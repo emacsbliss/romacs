@@ -2571,7 +2571,9 @@ binding instead of attempting navigation in the expired popup."
   "Return KEYMAP override for ENTRY in GROUP and BUF, or nil.
 Select the native winning entry from DESCRIPTIONS at lookup time."
   (and-let* ((key (plist-get entry :key))
-             ((keymap-popup--entry-needs-override-p entry group)))
+             ;; Look up :if in the source.  Only the native binding enforces it.
+             ((or (plist-get entry :if) (plist-get group :if)
+                  (keymap-popup--entry-needs-override-p entry group))))
     (cons key
           (list 'menu-item ""
                 (lambda ()

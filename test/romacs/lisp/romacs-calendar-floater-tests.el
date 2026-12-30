@@ -279,35 +279,56 @@ and the months either side."
           (keymap-popup-dismiss)
           (romacs-floater-dismiss (get-buffer calendar-buffer)))))))
 
-(ert-deftest romacs-calendar-floater-menu-checks-conditions-at-the-date ()
+(keymap-popup-define romacs-calendar-floater-tests--date-map
+  :group "Day"
+  "f" ("Tomorrow" calendar-forward-day :if (lambda () (derived-mode-p 'calendar-mode)))
+  "z" ("Document only" calendar-backward-day :if (lambda () (not (derived-mode-p 'calendar-mode))))
+  :group ("Week" :if (lambda () (derived-mode-p 'calendar-mode)))
+  "w" ("Next week" calendar-forward-week))
+
+(defun romacs-calendar-floater-tests--menu-move (map key label days &optional hidden)
+  "KEY and a click on LABEL in MAP each move DAYS.  HIDDEN must not move."
   (require 'romacs-popup)
   (romacs-calendar-floater-tests--on (12 3 2026)
     (save-window-excursion
-      (let ((home (selected-window)) (map (make-sparse-keymap))
+      (let ((home (selected-window))
             (romacs-floater-outside-display-function #'ignore)
             (keymap-popup-backend #'keymap-popup-backend-side-window))
         (calendar)
         (set-window-buffer (split-window home) calendar-buffer)
-        (keymap-set map "f" #'calendar-forward-day)
-        (keymap-popup-attach map '("f" ("Tomorrow" calendar-forward-day
-                                         :if (lambda () (derived-mode-p 'calendar-mode))
-                                         :inapt-if (lambda () (not (derived-mode-p 'calendar-mode))))))
         (unwind-protect
             (progn
               (romacs-popup-take-keys (get-buffer calendar-buffer))
               (with-current-buffer calendar-buffer (keymap-popup map))
               (should (eq (selected-window) home))
-              (execute-kbd-macro (kbd "f"))
-              (should (equal (calendar-cursor-to-date) '(12 4 2026)))
+              (execute-kbd-macro (kbd key))
+              (should (equal (calendar-cursor-to-date) (list 12 (+ 3 days) 2026)))
               (with-current-buffer calendar-buffer (keymap-popup map))
               (let* ((menu (keymap-popup--popup-buffer))
-                     (at (with-current-buffer menu (goto-char (point-min)) (1- (search-forward "Tomorrow"))))
+                     (at (with-current-buffer menu (goto-char (point-min)) (1- (search-forward label))))
                      (pos (list (get-buffer-window menu) at '(2 . 1) 0)))
                 (execute-kbd-macro (vector (list 'down-mouse-1 pos) (list 'mouse-1 pos))))
-              (should (equal (calendar-cursor-to-date) '(12 5 2026)))
+              (when hidden
+                (with-current-buffer calendar-buffer (keymap-popup map))
+                (execute-kbd-macro (kbd hidden)))
+              (should (equal (calendar-cursor-to-date) (list 12 (+ 3 days days) 2026)))
               (should (eq (selected-window) home)))
           (keymap-popup-dismiss)
           (romacs-floater-dismiss (get-buffer calendar-buffer)))))))
+
+(ert-deftest romacs-calendar-floater-menu-checks-conditions-at-the-date ()
+  (let ((map (make-sparse-keymap)))
+    (keymap-set map "f" #'calendar-forward-day)
+    (keymap-popup-attach map '("f" ("Tomorrow" calendar-forward-day
+                                     :if (lambda () (derived-mode-p 'calendar-mode))
+                                     :inapt-if (lambda () (not (derived-mode-p 'calendar-mode))))))
+    (romacs-calendar-floater-tests--menu-move map "f" "Tomorrow" 1)))
+
+(ert-deftest romacs-calendar-floater-menu-item-filter ()
+  (romacs-calendar-floater-tests--menu-move romacs-calendar-floater-tests--date-map "f" "Tomorrow" 1 "z"))
+
+(ert-deftest romacs-calendar-floater-menu-group-filter ()
+  (romacs-calendar-floater-tests--menu-move romacs-calendar-floater-tests--date-map "w" "Next week" 7))
 
 (ert-deftest romacs-calendar-floater-prefix-keys-through-popup ()
   "Prefix bindings (`C-x ]', `C-x [', `g d') run through popup key dispatch;
