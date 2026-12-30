@@ -229,7 +229,7 @@ fn a_dismissed_launch_finishes_once_even_if_reopening_it_fails() {
     shared.server = Some(ServerWindow { state: ServerState::Hidden, title: String::new() });
     let input = crossbeam_channel::never();
     let (tx, rx) = crossbeam_channel::bounded(1);
-    shared.open_server(1, rx);
+    shared.open_server(1, rx, SizeVersion::default());
     shared.finish_launch(&input).unwrap();
     assert_eq!((settled.get(), replies.get()), (0, 0), "the close hook's window may still open");
     tx.send(Err("surface failed".into())).unwrap();
@@ -323,7 +323,7 @@ fn queued_gain_from_a_retired_window_cannot_release_its_replacement() {
     let (mut shared, replies, focus) = waiting_launcher();
     shared.server = Some(ServerWindow { state: ServerState::Hidden, title: "romacs".into() });
     let (send, ready) = crossbeam_channel::bounded(1);
-    shared.open_server(1, ready);
+    shared.open_server(1, ready, SizeVersion::default());
     focus.set(Some(1));
     shared.report_ready(&crossbeam_channel::never()).unwrap();
     assert_eq!(replies.get(), 0, "destroy still pending");
@@ -409,7 +409,7 @@ fn same_size_server_landing_cannot_reuse_a_startup_read_paint() {
     assert_eq!(vm.eval_source("(buffer-name (window-buffer))").unwrap().display().unwrap(), "\"*Romacs*\"");
     let initial = scene(&mut vm);
     let (send, ready) = crossbeam_channel::bounded(1);
-    shared.open_server(1, ready);
+    shared.open_server(1, ready, SizeVersion::default());
     assert!(!shared.can_paint());
     send.send(Ok(())).unwrap();
     assert!(shared.poll_server());
@@ -424,7 +424,7 @@ fn a_server_can_lose_then_retry_a_delayed_window_without_claiming_ready() {
     let (mut shared, replies, focus) = waiting_launcher();
     shared.server = Some(ServerWindow { state: ServerState::Hidden, title: "romacs".into() });
     let (tx, rx) = crossbeam_channel::bounded(1);
-    shared.open_server(1, rx);
+    shared.open_server(1, rx, SizeVersion::default());
     assert_eq!(shared.watch_opening(), Some(1));
     assert!(shared.window_shown(), "Show is accepted before the compositor answers");
     assert!(!shared.poll_server());
@@ -436,7 +436,7 @@ fn a_server_can_lose_then_retry_a_delayed_window_without_claiming_ready() {
     shared.report_ready(&crossbeam_channel::never()).unwrap();
     assert_eq!(replies.get(), 0);
     let (tx, rx) = crossbeam_channel::bounded(1);
-    shared.open_server(1, rx);
+    shared.open_server(1, rx, SizeVersion::default());
     assert_eq!(shared.watch_opening(), Some(2));
     tx.send(Ok(())).unwrap();
     assert!(shared.poll_server());
@@ -454,7 +454,7 @@ fn an_abandoned_opening_does_not_leave_a_server_shown() {
     let (mut shared, replies, focus) = waiting_launcher();
     shared.server = Some(ServerWindow { state: ServerState::Hidden, title: "romacs".into() });
     let (tx, rx) = crossbeam_channel::bounded(1);
-    shared.open_server(1, rx);
+    shared.open_server(1, rx, SizeVersion::default());
     focus.set(Some(1));
     shared.report_ready(&crossbeam_channel::never()).unwrap();
     drop(tx);
@@ -567,9 +567,8 @@ fn special_events_are_not_pending_input() {
 #[test]
 fn window_resize_is_not_pending_input() {
     let mut shared = Shared::default();
-    shared.pending.push_back(InputEvent::WindowResize {
-        width: 1280,
-        height: 800,
+    shared.pending.push_back(InputEvent::WindowResize { version: SizeVersion::default(),
+        width: 1280, height: 800,
         scale_factor: 1.0,
         emacs_frame_id: 0,
     });
@@ -690,7 +689,7 @@ fn discard_pending_drops_user_input_and_keeps_system_events() {
         action: PointerAction::Button { button: 1, pressed: true, travel: 0, modifiers: 0 },
     });
     shared.pending.push_back(cc);
-    shared.pending.push_back(InputEvent::WindowResize { width: 800, height: 600, scale_factor: 1.0, emacs_frame_id: 1 });
+    shared.pending.push_back(InputEvent::WindowResize { version: SizeVersion::default(), width: 800, height: 600, scale_factor: 1.0, emacs_frame_id: 1 });
     sender.send(click).unwrap();
     sender.send(InputEvent::WindowFocus { focused: true, emacs_frame_id: 1 }).unwrap();
     let cut = cutoff.discard_now();
@@ -723,6 +722,7 @@ fn next_event_records_and_clears_event_frame() {
     let (_tx, input) = crossbeam_channel::unbounded();
     let native = crossbeam_channel::never();
     let shared = RefCell::new(Shared::default());
+    shared.borrow_mut().roots.opened(4, SizeVersion::default());
     let tracked_key = InputEvent::Tracked {
         delivery: InputDelivery::new(),
         event: Box::new(InputEvent::Key { key: FrontendKey::Character('a'), modifiers: 0, pressed: true, emacs_frame_id: 2 }),
@@ -730,7 +730,7 @@ fn next_event_records_and_clears_event_frame() {
     shared.borrow_mut().pending.extend([
         tracked_key,
         InputEvent::WindowFocus { focused: true, emacs_frame_id: 3 },
-        InputEvent::WindowResize { width: 640, height: 480, scale_factor: 2.0, emacs_frame_id: 4 },
+        InputEvent::WindowResize { version: SizeVersion::default(), width: 640, height: 480, scale_factor: 2.0, emacs_frame_id: 4 },
         InputEvent::Model { id: 1, event: romacs_display_protocol::model::ModelEvent::Readiness { current: true, rev: 1, req: 0 } },
         InputEvent::Key { key: FrontendKey::Character('b'), modifiers: 0, pressed: true, emacs_frame_id: 0 },
         InputEvent::WindowClose { emacs_frame_id: 5 },
@@ -741,7 +741,7 @@ fn next_event_records_and_clears_event_frame() {
     };
     assert_eq!(step(), (HostEvent::Key(CommandEvent::Character(i64::from(b'a'))), Some(2)));
     assert_eq!(step(), (HostEvent::Focus(true), Some(3)));
-    assert_eq!(step(), (HostEvent::Resize { width: 640, height: 480, scale: 2.0 }, Some(4)));
+    assert_eq!(step(), (HostEvent::Resize { stamp: 0, width: 640, height: 480, scale: 2.0 }, Some(4)));
     assert!(matches!(step(), (HostEvent::Model { id: 1, .. }, None)));
     assert_eq!(step(), (HostEvent::Key(CommandEvent::Character(i64::from(b'b'))), None));
     assert_eq!(step(), (HostEvent::Closed, Some(5)));

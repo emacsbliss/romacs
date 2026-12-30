@@ -69,8 +69,14 @@ impl Vm {
     pub fn frame_snapshot_once(&mut self, width: u32, height: u32) -> Result<romacs_layout_input::FrameSnapshot> {
         self.ensure_windows()?;
         let frame = self.selected_root_id();
+        let before = self.top_geometry(self.selected_top_frame())?;
         self.publish_input_wishes()?;
         self.prepare_redisplay()?;
+        // A setter or native event in a hook supersedes the caller's size.
+        let now = self.top_geometry(self.frame_of_id(frame)?)?;
+        let (width, height) = if (before.host, before.asked) == (now.host, now.asked) {
+            (width, height)
+        } else { now.host };
         // REENTRY(frame_snapshot_of, clean): only a native id and dimensions survive the callbacks
         self.frame_snapshot_of(frame, width, height)
     }
@@ -93,6 +99,8 @@ impl Vm {
         // took another height than the last.
         let mut pane_headers = self.pane_headers_snapshot(frame, &windows, false)?;
         if self.refit_pane_headers(self.frame_of_id(frame)?, pane_headers.as_ref())? {
+            // The first pass ran mode lines and headers, which can resize.
+            let (width, height) = self.host_size(frame).ok_or("the frame is gone")?;
             windows = self.frame_window_snapshots(frame, width, height)?;
             pane_headers = self.pane_headers_snapshot(frame, &windows, true)?;
         }

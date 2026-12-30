@@ -1,7 +1,7 @@
 //! Romacs GUI and batch entry point. The --wayland test transport uses JSON lines.
 use render::Shown;
 use romacs_display_runtime::diagnostic_line;
-use romacs_display_runtime::paint_host::{PaintHost, PaintSender};
+use romacs_display_runtime::paint_host::{Opening, PaintHost, PaintSender};
 use romacs_display_runtime::render_thread::DisplaySelection;
 use romacs_display_runtime::thread_comm::InputEvent;
 use romacs_vm::Vm;
@@ -288,8 +288,6 @@ fn configure_trace(live: bool, trace_latency: bool, trace_scene: bool) -> Option
     if let Some(phases) = &mut phases { phases.mark("main"); }
     phases
 }
-
-type Opening = crossbeam_channel::Receiver<Result<(), String>>;
 
 struct Evaluator {
     session: cli::Session,

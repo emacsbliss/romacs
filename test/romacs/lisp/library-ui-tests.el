@@ -1429,7 +1429,7 @@ ends with what can go."
     (library-ui-tests--keys "/ type:book RET")
     (cl-flet ((shown () (string-search "· Shelf" (buffer-string))))
       (should (shown))
-      (cl-letf (((symbol-function 'window-default-line-height) (lambda (&rest _) 2)))
+      (cl-letf (((symbol-function 'window-default-line-height) (lambda (&rest _) 4)))
         (library-ui--sync)
         (should-not (shown)))
       (library-ui--sync)
