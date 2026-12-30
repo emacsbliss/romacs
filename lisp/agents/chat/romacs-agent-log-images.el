@@ -181,8 +181,11 @@ above its first and below its last."
   "What an image link shows in place of its text: NAME after ICON, by
 default the image glyph, one word, so that a line never breaks between
 them, in FACE.  The chat and its composer show the no-break space plain."
-  (propertize (concat (or icon (romacs-agent-glyph 'image)) "\u00a0" (string-replace " " "\u00a0" name))
-              'face (or face 'romacs-agent-log-image-link)))
+  (let ((text (propertize (concat (or icon (romacs-agent-glyph 'image)) "\u00a0" (string-replace " " "\u00a0" name))
+                          'face (or face 'romacs-agent-log-image-link))))
+    ;; A key's heavier strokes fill in the lines of a file glyph.
+    (when icon (add-face-text-property 0 (length icon) '(:weight normal) nil text))
+    text))
 
 (defun romacs-agent-log-images--pack (images width)
   "IMAGES, (W ROWS FILE) each, in groups side by side within WIDTH, nil
@@ -270,7 +273,7 @@ first, each in order.")
 
 (defun romacs-agent-log-images--mark-box (lit)
   "The box a composer's mark stands on, a selection's when LIT."
-  (romacs-ui-box :face (if lit 'romacs-input-mark-lit 'romacs-input-mark) :radius 6 :extent 'inline :bleed '(0 . -1)))
+  (romacs-ui-box :face (if lit 'romacs-input-mark-lit 'romacs-input-mark) :radius 6 :extent 'inline :bleed '(0 . -2)))
 
 (defun romacs-agent-log-images-light (lit-p)
   "Light the composer's marks whose link LIT-P, called with where one
@@ -294,7 +297,7 @@ starts, holds for."
   "What the composer shows for its image link NUMBER, or without one for its
 link to FILE, whose name it is.  In its box is a column on each side of it:
 the cursor stands in the first.  LIT is that box's."
-  (let ((face (if lit 'romacs-input-mark-ink 'romacs-input-key)))
+  (let ((face (if lit 'romacs-input-mark-ink 'romacs-input-mark-text)))
     (concat "\u00a0" (if number (romacs-agent-log-images--label (number-to-string number) face)
                        (let ((name (file-name-nondirectory (directory-file-name file))))
                          (romacs-agent-log-images--label (romacs-truncate-middle (if (equal name "") file name) 32)

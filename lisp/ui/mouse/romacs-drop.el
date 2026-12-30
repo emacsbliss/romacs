@@ -194,8 +194,9 @@ as many as REFUSED that are none here: as `romacs-drop--label' returns it."
                (to (if place " to " "")) (room (- columns (string-width icon) (string-width to)))
                (place (if place (romacs-truncate-middle place (max 1 (/ room 2) (- room (string-width does)))) ""))
                (does (romacs-truncate-middle does (max 1 (- room (string-width place))))))
-    (concat (propertize icon 'face (if (stringp says) 'romacs-layer-toast-error 'romacs-popup-key))
-            does (propertize to 'face 'romacs-popup-also) (propertize place 'face 'romacs-popup-key))))
+    (concat (propertize icon 'face (if (stringp says) 'romacs-layer-toast-error '((:weight normal) romacs-input-key)))
+            (propertize does 'face 'romacs-input-header)
+            (propertize to 'face 'romacs-input-hint) (propertize place 'face 'romacs-input-key))))
 
 (defconst romacs-drop--buffer " *romacs-drop*" "The label's buffer.")
 
@@ -220,7 +221,7 @@ composer floating there and the card on top of it."
 (defun romacs-drop--show (pane says)
   "Show what SAYS says (`romacs-drop--says') at PANE's foot.
 What lies under the label gets the pointer, and the files let go on it."
-  (require 'romacs-popup)
+  (require 'romacs-input-core)
   ;; What the last command said is over, as before the next one.
   (unless (romacs-drop--shown-p) (romacs-layer-toast-clear))
   (let* ((text (romacs-drop--text says (max 1 (- (romacs-popup-window-columns 'hints pane) 2))))
@@ -230,7 +231,7 @@ What lies under the label gets the pointer, and the files let go on it."
     (romacs-layer-show buffer :position `(window-bottom-center ,pane 12 ,(romacs-drop--foot pane) 12)
                        :columns (+ 2 (/ (string-pixel-width text) (float (frame-char-width (window-frame pane))))) :lines 1
                        :parameters `(,@(romacs-popup--parameters
-                                        'hints 'romacs-popup nil (if (stringp says) 'romacs-layer-toast-error 'romacs-popup-key))
+                                        'hints 'romacs-input-surface nil (if (stringp says) 'romacs-layer-toast-error 'romacs-input-key))
                                      (romacs-layer-pointer-passthrough . t)))))
 
 (defun romacs-drop--shown-p ()
