@@ -123,7 +123,12 @@
     (setq romacs-agent-research-view--page page
           romacs-agent-research-view--commands (romacs-agent-research-view--commands page body))
     (setq-local truncate-lines (not entry))
-    (if entry (kill-local-variable 'cursor-type) (setq-local cursor-type nil))
+    (if entry
+        (progn
+          (kill-local-variable 'line-prefix)
+          (kill-local-variable 'cursor-type))
+      (romacs-list-inset (* 2 (frame-char-width)))
+      (setq-local cursor-type nil))
     (romacs-list-highlight)
     (set-buffer-modified-p nil)))
 

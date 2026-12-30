@@ -38,6 +38,18 @@
     (and (stringp key) (<= 1 (length key) 128)
          (string-match-p "\\`[-A-Za-z0-9._:]+\\'" key))))
 
+(ert-deftest romacs-agent-research-view-result-margins ()
+  (with-temp-buffer
+    (romacs-agent-research-mode)
+    (let ((id (make-string 64 ?a)))
+      (romacs-agent-research-view--draw (list :items (list (list :id id :kind "finding" :excerpt "One"))))
+      (should line-prefix)
+      (should (equal (get-text-property 0 'display line-prefix)
+                     `(space :width (,(* 2 (frame-char-width))))))
+      (should (equal (get-text-property (point) 'romacs-research-id) id))
+      (romacs-agent-research-view--draw (list :id id :kind "finding" :text "A paragraph."))
+      (should-not line-prefix))))
+
 (ert-deftest romacs-agent-research-view-stays-on-results ()
   (save-window-excursion
     (with-temp-buffer
@@ -294,6 +306,8 @@
        (should (seq-some (lambda (ov) (overlay-get ov 'romacs-block)) (overlays-at (point))))
        (romacs-agent-research-test--key "RET")
        (funcall reply (append (list :id old) page) nil)
+       (should word-wrap)
+       (should (eq (char-table-extra-slot buffer-display-table 1) ?\s))
        (should-not truncate-lines)
        (should-not (local-variable-p 'cursor-type))
        (should (equal cursor-type (default-value 'cursor-type)))

@@ -317,22 +317,35 @@ Measure all NAMES but only the display text and prefixes in visible ROWS."
             names)
       (+ width prefix 2))))
 
-(defun romacs-complete--note (suffix column used room)
-  "Fit SUFFIX at COLUMN, reserving room for a trailing key after USED."
+(defun romacs-complete--note (suffix column used room fixed)
+  "Fit SUFFIX after USED within ROOM.  If FIXED, never shift COLUMN."
   (let* ((at (text-property-any 0 (length suffix) 'face 'romacs-popup-key suffix))
          (key (and at (string-trim-left (substring suffix at))))
          (cost (if (and key (<= (+ used 3 (string-width key)) room)) (+ 3 (string-width key)) 0))
          (note (cond (at (string-trim (substring suffix 0 at)))
                      ((string-match-p "\\`[ \t\n\r]\\|[ \t\n\r]\\'" suffix) (string-trim suffix))
                      (t suffix)))
-         (column (max column (+ used 2)))
+         (column (if fixed column (max column (+ used 2))))
          (available (- room column cost)))
-    (concat (when (and (not (string-empty-p note))
+    (concat (when (and (>= column (+ used 2)) (not (string-empty-p note))
                        (>= available (min 8 (string-width note))))
               (concat (make-string (- column used) ?\s) (romacs-complete--cut note available t)))
             (when (> cost 0) (romacs-ui-at-right key 1 1)))))
 
-(defun romacs-complete--format-candidate (cand prefix suffix index width selected indent hint file &optional column)
+(defun romacs-complete--fit-name (name prefix suffix room column kind)
+  "Keep both ends of NAME and leave command documentation at COLUMN."
+  (let* ((start (string-width prefix))
+         (width (max 1 (- room start))))
+    (cond
+     ((eq kind 'file)
+      (romacs-complete--file-text name (max 1 (/ width 2) (- width (string-width suffix)))))
+     ;; Allow at least sixteen columns for a command.  A key alone needs no column.
+     ((and (eq kind 'command) (>= (- column start 2) 16)
+           (not (string-empty-p suffix)) (not (eq (get-text-property 0 'face suffix) 'romacs-popup-key)))
+      (romacs-complete--middle name (- column start 2)))
+     (t (romacs-complete--middle name width)))))
+
+(defun romacs-complete--format-candidate (cand prefix suffix index width selected indent hint kind &optional column)
   "Format CAND with PREFIX and SUFFIX at INDEX, fitting multiline text to WIDTH.
 INDENT gives a boxed row its padding.  HINT is (KEY . UNIT)."
   (let ((truncate-string-ellipsis "…"))
@@ -345,18 +358,13 @@ INDENT gives a boxed row its padding.  HINT is (KEY . UNIT)."
     (when (and column (> (string-width prefix) column))
       (setq prefix (if (< column 3) ""
                      (concat (romacs-complete--cut (string-trim-right prefix) (- column 2)) "  "))))
-    (let ((room (max 1 (- width (or indent 0) (string-width prefix)))))
-      ;; File rows share the space with attributes.  Other annotations give
-      ;; way to the name and are clipped at the right edge.
-      (setq cand (if file
-                     (romacs-complete--file-text cand (max 1 (/ room 2) (- room (string-width suffix))))
-                   (romacs-complete--middle cand room))))
-    (setq cand (concat prefix cand))
+    (setq cand (concat prefix (romacs-complete--fit-name cand prefix suffix (- width (or indent 0)) column kind)))
     (when (and column (not (string-empty-p suffix))
                (or (> (length suffix) 1) (string-match-p "[[:alnum:]]" suffix)))
-      (setq suffix (romacs-complete--note suffix column (string-width cand) (- width (or indent 0)))))
+      (setq suffix (romacs-complete--note suffix column (string-width cand) (- width (or indent 0))
+                                          (eq kind 'command))))
     (setq cand (concat cand suffix))
-    (when (and file (or (not (string-empty-p suffix)) (string-search "/" cand)))
+    (when (and (eq kind 'file) (or (not (string-empty-p suffix)) (string-search "/" cand)))
       (setq cand (romacs-complete--cut cand (- width (or indent 0)))))
     (when indent (setq cand (concat (make-string indent ?\s) cand)))
     ;; In a field, where RET keeps what is typed, the row has the key that takes it.
@@ -375,7 +383,8 @@ INDENT gives a boxed row its padding.  HINT is (KEY . UNIT)."
 
 (defun romacs-complete--prepare-rows (start count &optional titles)
   "Decorate the candidates fitting COUNT lines from START in the source.
-TITLES gives the group of each candidate.  Repeat the top heading."
+TITLES gives the group of each candidate.  Repeat the top heading.
+Return the row kind (file, command or nil) followed by the rows."
   (pcase-let* ((first start)
                (capacity (if titles (romacs-complete--capacity titles count start 1) count))
                (`(,category ,group ,affixes) (romacs-complete--visible-candidates start capacity))
@@ -394,7 +403,7 @@ TITLES gives the group of each candidate.  Repeat the top heading."
     ;; A heading and its first candidate move together.
     (when (and titles (or (< start romacs-complete--total) (> first 0)))
       (dotimes (_ (- count (length rows))) (push "\n" rows)))
-    (cons (memq category '(file project-file)) (nreverse rows))))
+    (cons (pcase category ((or 'file 'project-file) 'file) ('command 'command)) (nreverse rows))))
 
 (defun romacs-complete--heading (line width indent)
   "Fit a heading LINE inside WIDTH with the candidates’ INDENT."
@@ -403,24 +412,27 @@ TITLES gives the group of each candidate.  Repeat the top heading."
             (romacs-complete--cut (string-remove-suffix "\n" line) (- width (or indent 0)) t)
             "\n")))
 
-(defun romacs-complete--layout (prepared count selected width indent hint held-above &optional last-gap names)
+(defun romacs-complete--layout (prepared count selected width indent hint held-above &optional names)
   "Keep notes in the same column while scrolling through NAMES."
   (let ((column (romacs-complete--cached-column width)))
-    (when (and (not column) (not (car prepared)) (seq-some #'consp (cdr prepared)))
-      (setq column (romacs-complete--column (cdr prepared) names (and names (/ (* width 36) 100)))
+    (when (and (not column) (not (eq (car prepared) 'file)) (seq-some #'consp (cdr prepared)))
+      ;; Command names keep their half of the panel as the matches narrow.
+      (setq column (if (and names (eq (car prepared) 'command))
+                       (/ width 2)
+                     (romacs-complete--column (cdr prepared) names (and names (/ (* width 36) 100))))
             romacs-complete--note-column (cons width column)))
-    (romacs-complete--arrange-candidates prepared count selected width indent hint held-above column last-gap)))
+    (romacs-complete--arrange-candidates prepared count selected width indent hint held-above column)))
 
 (defun romacs-complete--arrange-candidates (prepared count selected width indent hint
-                                                     &optional held-above column last-gap)
+                                                     &optional held-above column)
   "Fit PREPARED rows in COUNT lines of WIDTH, keeping SELECTED in sight.
 SELECTED is a row number, -1 for an offer, or nil for neither.
 INDENT and HINT are as in `romacs-complete--format-candidate'.
 HELD-ABOVE freezes the top while a mouse button is down.
-LAST-GAP reserves columns at the right of the final line for a count.
 Return (CURRENT-LINE TITLES-ABOVE . LINES)."
   (let* ((rows (cdr prepared))
-         (column (unless (car prepared) (min (/ width 2) (or column (romacs-complete--column rows)))))
+         (kind (car prepared))
+         (column (unless (eq kind 'file) (min (/ width 2) (or column (romacs-complete--column rows)))))
          (current (or (if (natnump selected)
                           (cl-position selected rows :key #'car-safe)
                         (cl-position-if #'consp rows)) 0))
@@ -429,14 +441,13 @@ Return (CURRENT-LINE TITLES-ABOVE . LINES)."
     (cons (and selected (>= selected 0) (- current above))
           (cons above
                 (cl-loop for row in (nthcdr above rows)
-                         for remaining downfrom (min count (- (length rows) above)) to 1
-                         for room = (if (and last-gap (= remaining 1)) (- width last-gap) width)
+                         repeat count
                          collect
                          (pcase row
                            (`(,index ,cand ,prefix ,suffix)
                             (romacs-complete--format-candidate
-                             cand prefix suffix index room selected indent hint (car prepared) column))
-                           (_ (romacs-complete--heading row room indent))))))))
+                             cand prefix suffix index width selected indent hint kind column))
+                           (_ (romacs-complete--heading row width indent))))))))
 
 (provide 'romacs-complete-rows)
 ;;; romacs-complete-rows.el ends here

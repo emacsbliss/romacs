@@ -70,7 +70,7 @@
                 row)))
     (should (equal (line "which definition to visit" nil 16) "Air  which …\n"))
     (should (equal (line "abcdefghijk" nil 13) "Air  abcdefg…\n"))
-    (should (equal (line "  12345" t 8) "Air  …\n"))))
+    (should (equal (line "  12345" 'file 8) "Air  …\n"))))
 
 (ert-deftest romacs-complete-plain-group-heading ()
   (let ((romacs-complete--candidates ["Notes: Air"])
@@ -435,6 +435,40 @@
                                 (romacs-complete--compute '("a" . 1) '("aaz" "aay" "aax" "abc" "a") nil nil t
                                                           nil 'buffer-name-history))
                      ["a" "abc" "aax" "aay" "aaz"])))))
+
+(ert-deftest romacs-complete-command-doc-source ()
+  (let ((note (caddar (read-extended-command--affixation '("abort-minibuffers")))))
+    (should (string-search "minibuffer" note))
+    (should-not (string-match-p "[.]c:[0-9]" note))))
+
+(ert-deftest romacs-complete-command-doc-column ()
+  (with-temp-buffer
+    (let ((romacs-complete--candidates ["find-file" "find-file-other-window" "find-file-read-only-other-frame"])
+          (romacs-complete--index 2) (romacs-complete--total 3)
+          (completion-extra-properties '(:category command :affixation-function read-extended-command--affixation)))
+      (let* ((rows (romacs-complete--prepare-rows 0 3))
+             (draw (lambda (width) (cddr (romacs-complete--layout
+                                          rows 3 2 width nil nil nil romacs-complete--candidates)))))
+        ;; Two cells for the command icon, also when the host has no icon font.
+        (dolist (row (cdr rows)) (setf (nth 2 row) "  "))
+        ;; Give ordinary names room and keep the notes aligned as matches narrow.
+        (pcase-let* ((`(,a ,b ,c) (funcall draw 74))
+                     (at (string-search "Edit" a))
+                     (matches ["find-file"]))
+          (should (string-search "find-file-read-only-other-frame" c))
+          (should at)
+          (dolist (line (list b c)) (should (equal at (string-search "Edit" line))))
+          (romacs-complete--reset-column matches)
+          (let ((line (nth 2 (romacs-complete--layout (seq-take rows 2) 1 0 74 nil nil nil matches))))
+            (should (equal at (string-search "Edit" line)))))
+        (pcase-let ((`(,a ,b ,c) (funcall draw 60)))
+          (should (string-match-p "find-.*….*frame  " c))
+          (dolist (line (list b c)) (should (equal (string-search "Edit" a) (string-search "Edit" line))))
+          (should (equal (romacs-complete--candidate) "find-file-read-only-other-frame")))
+        ;; If the column cannot hold a recognisable name, leave its note out.
+        (let ((line (cadr (funcall draw 36))))
+          (should (string-search "find-file-other-window" line))
+          (should-not (string-search "Edit" line)))))))
 
 (ert-deftest romacs-complete-command-columns ()
   (with-temp-buffer
