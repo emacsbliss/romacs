@@ -14,6 +14,7 @@
 ;;; Code:
 
 (require 'romacs-markdown)
+(require 'romacs-link)
 (require 'romacs-key-hint)
 (require 'seq)
 (require 'subr-x)
@@ -28,13 +29,6 @@
 (declare-function romacs-markdown--fontify-buffer "markdown.rs" (beg end faces))
 (declare-function romacs-markdown--links "markdown.rs" (beg end))
 (declare-function documents-open-link "documents" (path &optional argument))
-(declare-function gnosis-nodes-path "gnosis-nodes-index" (id))
-(declare-function gnosis-nodes-goto-id "gnosis-nodes" (&optional id))
-(declare-function library-follow "library" (link &optional argument))
-(declare-function gnosis-lecture-open "gnosis-lecture" (path &optional argument validate))
-(declare-function gnosis-model-explore-open "gnosis-model-explore" (resource &key view labels highlight))
-(declare-function org-id-open "org-id" (link arg))
-
 ;;; Parser-owned label bounds
 
 (defun romacs-markdown--link-close-in-buf (lbeg lend)
@@ -167,18 +161,6 @@ Each link carries `romacs-markdown-link-target' as (LABEL . DEST)."
 
 ;;; Opening links
 
-(defvar romacs-markdown-link-handlers nil
-  "Alist mapping lowercase URI schemes to link handlers.
-Each entry is (SCHEME . HANDLER), where SCHEME is a lowercase scheme
-string without a trailing colon (for example \"id\" or \"gnosis-model\")
-and HANDLER is called with (REST OTHER-WINDOW) where REST is the part
-after \"SCHEME:\".")
-
-(defun romacs-markdown-register-link-handler (scheme handler)
-  "Register HANDLER for Markdown URI SCHEME in `romacs-markdown-link-handlers'."
-  (let ((key (downcase scheme)))
-    (setf (alist-get key romacs-markdown-link-handlers nil nil #'equal) handler)))
-
 (defun romacs-markdown--parse-line-fragment (fragment)
   "Parse GitHub/editor line anchor FRAGMENT (e.g. `L10', `L10-L20', `L10C4').
 Return (LINE . COL) with integers or nil."
@@ -214,56 +196,13 @@ Select another window first when OTHER-WINDOW is non-nil."
    other-window
    (lambda () (documents-open-link (format "%s::%d" path page)))))
 
-(defun romacs-markdown--open-id-link (id other-window)
-  "Open Org or Gnosis node ID, in another window when OTHER-WINDOW is non-nil."
-  (when (string-empty-p id) (user-error "Empty id link"))
-  (romacs-markdown--in-target-window
-   other-window
-   (lambda ()
-     (if (and (require 'gnosis-nodes nil t)
-              (ignore-errors (gnosis-nodes-path id)))
-         (gnosis-nodes-goto-id id)
-       (require 'org-id)
-       (org-id-open id nil)))))
-
-(defun romacs-markdown--open-library-link (rest other-window)
-  "Open citation REST in the selected window or another if OTHER-WINDOW."
-  (require 'library)
-  (romacs-markdown--in-target-window other-window (lambda () (library-follow rest))))
-
-(defun romacs-markdown--open-gnosis-lecture-link (rest other-window)
-  "Open `gnosis-lecture:' link payload REST, in another window when OTHER-WINDOW."
-  (require 'gnosis-lecture)
-  (romacs-markdown--in-target-window other-window (lambda () (gnosis-lecture-open rest))))
-
-(defun romacs-markdown--open-gnosis-model-link (rest other-window)
-  "Open `gnosis-model:' link payload REST (RESOURCE or RESOURCE#TARGET).
-Select another window first when OTHER-WINDOW is non-nil."
-  (let* ((parts (split-string rest "#"))
-         (resource (car parts))
-         (target (or (and (cadr parts) (not (string-empty-p (cadr parts))) (cadr parts))
-                     (when (string-match "\\`\\([^?]+\\)\\?target=\\([^&]+\\)" resource)
-                       (prog1 (match-string 2 resource)
-                         (setq resource (match-string 1 resource)))))))
-    (when (string-empty-p resource) (user-error "Invalid gnosis-model link"))
-    (require 'gnosis-model-explore)
-    (romacs-markdown--in-target-window
-     other-window
-     (lambda ()
-       (gnosis-model-explore-open resource :highlight (and target (list target)))))))
-
-(romacs-markdown-register-link-handler "id" #'romacs-markdown--open-id-link)
-(romacs-markdown-register-link-handler "library" #'romacs-markdown--open-library-link)
-(romacs-markdown-register-link-handler "gnosis-lecture" #'romacs-markdown--open-gnosis-lecture-link)
-(romacs-markdown-register-link-handler "gnosis-model" #'romacs-markdown--open-gnosis-model-link)
-
 (defun romacs-markdown--open-scheme (dest other-window)
-  "Dispatch DEST through `romacs-markdown-link-handlers' if its scheme matches."
-  (when (string-match "\\`\\([a-zA-Z][a-zA-Z0-9+.-]*\\):\\(.*\\)\\'" dest)
-    (when-let* ((handler (alist-get (downcase (match-string 1 dest))
-                                    romacs-markdown-link-handlers nil nil #'equal)))
-      (funcall handler (match-string 2 dest) other-window)
-      t)))
+  "Open a registered DEST in OTHER-WINDOW if requested.  Report acceptance."
+  (when-let* ((parts (romacs-link-split dest))
+              (type (car parts))
+              (open (romacs-link-operation type :open)))
+    (romacs-markdown--in-target-window other-window (lambda () (funcall open (cdr parts))))
+    t))
 
 (defun romacs-markdown--split-file-line-col (raw base-dir)
   "Resolve RAW against BASE-DIR as an existing file with optional `:LINE[:COL]'.
@@ -324,7 +263,8 @@ With LOCAL-ONLY, return nil before probing a decoded remote path."
      ((string-prefix-p "file:" dest t)
       (when-let* ((parts (romacs-markdown--file-url-parts dest t)))
         (if (eq (car parts) :page) (cadr parts) (car parts))))
-     ((or (string-empty-p dest) (string-prefix-p "#" dest)
+     ((or (assoc (car (romacs-link-split dest)) romacs-link-types)
+          (string-empty-p dest) (string-prefix-p "#" dest)
           (file-remote-p dir) (file-remote-p dest)
           (string-match-p "\\`[[:alpha:]][[:alnum:]+.-]*://" dest)) nil)
      (t (or (car (romacs-markdown--split-file-line-col dest dir))
@@ -337,7 +277,7 @@ Runs `romacs-markdown-follow-link-functions' first.  Opens `file://'
 URLs and local paths (resolved against BASE-DIR or `default-directory')
 in Romacs, jumping to `#page=N' via `documents-open-link' or `#L<N>' /
 `:LINE[:COL]' anchors; dispatches registered URI schemes through
-`romacs-markdown-link-handlers' (`id:', `library:', `gnosis-lecture:',
+`romacs-link-types' (`id:', `library:', `gnosis-lecture:',
 `gnosis-model:'); opens other URI schemes with `browse-url'.  Uses
 another window when OTHER-WINDOW is non-nil."
   (when (string-empty-p dest)
@@ -349,13 +289,11 @@ another window when OTHER-WINDOW is non-nil."
         (if (eq (car parts) :page)
             (romacs-markdown--open-document (cadr parts) (cddr parts) other-window)
           (romacs-markdown--open-file (car parts) (cadr parts) (cddr parts) other-window))))
-     ((string-match-p "\\`[a-zA-Z][a-zA-Z0-9+.-]*://" dest)
-      (or (romacs-markdown--open-scheme dest other-window)
-          (browse-url dest)))
+     ((romacs-markdown--open-scheme dest other-window))
+     ((string-match-p "\\`[a-zA-Z][a-zA-Z0-9+.-]*://" dest) (browse-url dest))
      ((when-let* ((colon (romacs-markdown--split-file-line-col dest base-dir)))
         (romacs-markdown--open-file (car colon) (cadr colon) (cddr colon) other-window)
         t))
-     ((romacs-markdown--open-scheme dest other-window))
      ((string-match-p "\\`[a-zA-Z][a-zA-Z0-9+.-]*:" dest)
       (browse-url dest))
      ((string-prefix-p "#" dest)

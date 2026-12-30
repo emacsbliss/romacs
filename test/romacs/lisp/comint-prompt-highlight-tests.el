@@ -32,6 +32,28 @@
                  ""))
              (number-sequence (point-min) (1- (point-max)))))
 
+(ert-deftest comint-history-drops-a-failure-when-the-prompt-resumes ()
+  (require 'romacs-layer)
+  (comint-prompt-highlight-tests--with-shell process
+    (comint-output-filter process "$ ")
+    (ring-insert comint-input-ring "echo hi")
+    (let ((romacs-layer--question nil) (regexp-search-ring nil))
+      (save-window-excursion
+        (switch-to-buffer (current-buffer))
+        (goto-char (point-max))
+        (comint-history-isearch-backward-regexp)
+        (unwind-protect
+            (progn
+              (isearch-process-search-string "z" "z")
+              (should-not isearch-success)
+              (should (string-match-p "z" romacs-layer--question))
+              (isearch-delete-char)
+              (isearch-process-search-string "ech" "ech")
+              (should isearch-success)
+              (should (string-suffix-p "echo hi" (buffer-string)))
+              (should-not romacs-layer--question))
+          (isearch-done t))))))
+
 (ert-deftest comint-prompt-highlight-survives-colours-of-a-split-escape ()
   "Colouring from the escape character on covers text of the piece before."
   (comint-prompt-highlight-tests--with-shell process

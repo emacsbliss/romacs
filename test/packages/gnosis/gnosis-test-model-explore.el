@@ -102,6 +102,25 @@ the display and cue requests, latest first."
                   (lambda (targets) (push targets cued) t)))
          ,@body))))
 
+(ert-deftest gnosis-model-explore-review-return-buffer ()
+  (require 'gnosis-review)
+  (gnosis-test-model-explore--stubbed
+    (let* ((review (current-buffer))
+           (resource (gnosis-model-import (gnosis-test-model-targets--fixture)))
+           (link (format "[[gnosis-model:%s#tip]]" resource))
+           (id (gnosis-test--add-basic-thema "Q" "A" nil link))
+           (entry (cl-letf (((symbol-function 'gnosis-model-open)
+                             (lambda (&rest args)
+                               (save-current-buffer (apply #'gnosis-test-model--canvas args)))))
+                    (gnosis-view-linked-node id))))
+      (unwind-protect
+          (progn
+            (should-not (with-current-buffer review gnosis-link-view-mode))
+            (should (eq (car entry) (current-buffer)))
+            (should (and gnosis-model-explore-mode gnosis-link-view-mode)))
+        (gnosis-link-view--cleanup entry)
+        (unless (eq review (car entry)) (kill-buffer (car entry)))))))
+
 (defmacro gnosis-test-model-explore--viewer (scene &rest body)
   "Run BODY in a stand-in viewer of SCENE, a scene file form, or the
 target fixture when nil.  `viewer' is its id, `resource' its scene and

@@ -21,6 +21,7 @@
 ;;; Code:
 
 (require 'color)
+(require 'romacs-link)
 (require 'gnosis-model)
 (require 'romacs-key-hint)
 
@@ -189,6 +190,15 @@ selected window's buffer."
         buffer)
     (let ((display-buffer-overriding-action '(display-buffer-same-window)))
       (gnosis-model-open path view (gnosis-model--canvas-size)))))
+
+(defun gnosis-model-follow (path)
+  "Open model PATH with its authored highlight."
+  (pcase (romacs-link-model path)
+    (`(,resource . ,target)
+     (let ((id (gnosis-model-explore-open resource :highlight (and target (list target)))))
+       (set-buffer (gnosis-model-explore--buffer id))
+       id))
+    (_ (user-error "Invalid gnosis-model link"))))
 
 (cl-defun gnosis-model-explore-open (resource &key view (labels t) highlight beside)
   "Open an explorer of managed scene RESOURCE; return its viewer id.

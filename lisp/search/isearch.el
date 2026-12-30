@@ -1396,6 +1396,8 @@ used to set the value of `isearch-regexp-function'."
 ;; Some high level utilities.  Others below.
 (defvar isearch--current-buffer nil)
 
+(declare-function romacs-layer-question "romacs-layer" (text))
+
 (defun isearch-update ()
   "This is called after every isearch command to update the display.
 The second last thing it does is to run `isearch-update-post-hook'.
@@ -1410,10 +1412,11 @@ The last thing is to trigger a new round of lazy highlighting."
     ;; even within intangible text.
     (push 'isearch cursor-sensor-inhibit))
 
-  (if (and (null unread-command-events)
-	   (null executing-kbd-macro))
+  (if (not (or unread-command-events executing-kbd-macro))
       (progn
-        (if (not (input-pending-p))
+        (unless (input-pending-p)
+          (when (and isearch-message-function (fboundp 'romacs-layer-question))
+            (romacs-layer-question nil))
           (funcall (or isearch-message-function #'isearch-message)))
         (if (and isearch-slow-terminal-mode
                  (not (or isearch-small-window
@@ -1457,9 +1460,7 @@ The last thing is to trigger a new round of lazy highlighting."
                 (isearch-highlight isearch-other-end (point) isearch-match-data)
               (isearch-highlight (point) isearch-other-end isearch-match-data))
           (isearch-dehighlight))))
-  (setq ;; quit-flag nil  not for isearch-mode
-   isearch-adjusted nil
-   isearch-yank-flag nil)
+  (setq isearch-adjusted nil isearch-yank-flag nil)
   ;; We must prevent the point moving to the end of composition when a
   ;; part of the composition has just been searched.
   (setq disable-point-adjustment t)
@@ -1494,7 +1495,7 @@ If NOPUSH is non-nil, we don't push the string on the search ring."
       (setq cursor-sensor-inhibit (delq 'isearch cursor-sensor-inhibit))))
 
   (setq overriding-terminal-local-map isearch--saved-local-map)
-  ;; (setq pre-command-hook isearch-old-pre-command-hook) ; for lemacs
+  (when (fboundp 'romacs-layer-question) (romacs-layer-question nil))
   (setq minibuffer-message-timeout isearch-original-minibuffer-message-timeout)
   (isearch-dehighlight)
   (lazy-highlight-cleanup lazy-highlight-cleanup)
@@ -3471,13 +3472,8 @@ If there is no completion possible, say so and continue searching."
 
 (defun isearch-message (&optional c-q-hack ellipsis)
   "Generate and print the message string."
-
-  ;; N.B.: This function should always be called with point at the
-  ;; search point, because in certain (rare) circumstances, undesired
-  ;; scrolling can happen when point is elsewhere.  These
-  ;; circumstances are when follow-mode is active, the search string
-  ;; spans two (or several) windows, and the message about to be
-  ;; displayed will cause the echo area to expand.
+  ;; Call at the search point.  Expanding the echo area elsewhere can
+  ;; scroll windows in follow-mode.
   (let ((cursor-in-echo-area ellipsis)
 	(m isearch-message)
 	(fail-pos (isearch-fail-pos t)))
@@ -3493,7 +3489,10 @@ If there is no completion possible, say so and continue searching."
 	     (isearch-message-prefix ellipsis isearch-nonincremental)
 	     m
 	     (isearch-message-suffix c-q-hack)))
-    (if c-q-hack m (let ((message-log-max nil)) (message "%s" m)))))
+    (if c-q-hack m
+      (let ((message-log-max nil))
+        (prog1 (message "%s" m)
+          (when (fboundp 'romacs-layer-question) (romacs-layer-question m)))))))
 
 (defun isearch--describe-regexp-mode (regexp-function &optional space-before)
   "Make a string for describing REGEXP-FUNCTION.

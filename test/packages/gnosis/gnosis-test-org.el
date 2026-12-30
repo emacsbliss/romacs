@@ -151,7 +151,7 @@
             ":STUDY_SOURCES: [[id:l1][L1]] pp. 1, 2; [[library:l2::page=3][L2]]\n:END:\n"
             "[[id:body]]\n"
             "** No ID\n:PROPERTIES:\n:SOURCE: [[id:inner]]\n:END:\n")
-    (let ((links '(("l1" . "topic") ("l2" . "topic") ("body" . "topic") ("inner" . "topic"))))
+    (let ((links '(("l1" . "topic") ("library:l2" . "topic") ("body" . "topic") ("inner" . "topic"))))
       (should (equal (gnosis-org-collect-id-links) (cons '("book" . "root") links)))
       (goto-char (point-min))
       (search-forward "* Topic")
