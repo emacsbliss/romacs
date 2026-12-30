@@ -175,8 +175,9 @@ next one opened brings them, as it does after a call that failed."
   (when-let* ((page romacs-browser-page)
               (status (ignore-errors
                         (romacs-browser-call page "Romacs.adblock.status" (list :page page) 2)))
-              ;; The buffer may show another page since.
-              ((eq (romacs-browser-adblock--status-step 'reply page romacs-browser-page) 'publish)))
+              ;; A dead page can keep its ID while the call waits.
+              (state (ignore-errors (romacs-browser-page-state page)))
+              ((eq (romacs-browser-adblock--status-step 'reply page romacs-browser-page state) 'publish)))
     (setq romacs-browser-adblock--page-status status)
     (force-mode-line-update)))
 

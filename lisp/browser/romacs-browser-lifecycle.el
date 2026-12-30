@@ -40,12 +40,13 @@ KEEP forbids installation or retry.  MADE is one installer's result."
     ('configure (if (equal attempt sent) 'skip 'send))
     ('failed (if (eq attempt sent) 'rollback 'keep))))
 
-(defun romacs-browser-adblock--status-step (event page current)
-  "Badge action for EVENT from PAGE when CURRENT is shown."
+(defun romacs-browser-adblock--status-step (event page current &optional state)
+  "Badge action for EVENT from PAGE when CURRENT is shown.
+For a reply, STATE is the page state read after the wait."
   (pcase event
-    ((or 'dead 'start-failed) 'clear)
+    ((or 'dead 'start-failed 'crashed 'closed) 'clear)
     ('load-finished 'defer)
-    ('reply (and (eq page current) 'publish))))
+    ('reply (and (eq page current) state (not (plist-get state :dead)) 'publish))))
 
 (provide 'romacs-browser-lifecycle)
 ;;; romacs-browser-lifecycle.el ends here

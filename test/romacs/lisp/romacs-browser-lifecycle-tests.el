@@ -4,6 +4,7 @@
 ;;; Code:
 
 (require 'ert)
+(require 'cl-lib)
 (require 'romacs-browser)
 (require 'romacs-browser-adblock)
 (require 'romacs-browser-lifecycle)
@@ -92,6 +93,52 @@
     (should (eq (romacs-browser-adblock--status-step 'load-finished 1 1) 'defer))
     (should (eq (romacs-browser-adblock--status-step 'dead 1 1) 'clear))
     (should-not (romacs-browser-adblock--status-step 'reply 1 2))))
+
+(ert-deftest romacs-browser-lifecycle-terminal-events-clear-only-page-status ()
+  "A retained tab or popup loses its badge, while the helper keeps its options."
+  (let* ((stamp (cons 1 "{}"))
+         (romacs-browser-adblock--sent stamp)
+         (romacs-browser--buffers (make-hash-table))
+         (romacs-browser--worlds (make-hash-table :test #'equal))
+         (romacs-browser-event-handlers nil)
+         (romacs-browser-page-functions nil)
+         (stale nil))
+    (dolist (event '(dead start-failed crashed closed))
+      (with-temp-buffer
+        (romacs-browser-own-page 7 (current-buffer))
+        (add-hook 'romacs-browser-page-functions #'romacs-browser-adblock--on-event nil t)
+        (setq-local romacs-browser-adblock--page-status '(:enabled t :blocked 3))
+        (romacs-browser--deliver 7 event nil)
+        (unless (equal (romacs-browser-adblock--badge) "")
+          (push (cons event (romacs-browser-adblock--badge)) stale))
+        (should (eq romacs-browser-adblock--sent stamp))))
+    (should-not stale)))
+
+(ert-deftest romacs-browser-lifecycle-badge-rechecks-live-page-after-rpc ()
+  "Only a readable, live original page can publish a nonempty reply."
+  (with-temp-buffer
+    (let ((romacs-browser--dispatching nil)
+          (romacs-browser--due nil)
+          (replies nil))
+      (dolist (outcome '(live dead missing error replacement empty))
+        (let ((state '(:dead nil)))
+          (setq-local romacs-browser-page 7
+                      romacs-browser-adblock--page-status '(:enabled t :blocked 3))
+          (cl-letf (((symbol-function 'romacs-browser-call)
+                     (lambda (&rest _)
+                       (when (memq outcome '(dead missing error))
+                         (romacs-browser-adblock--on-event 7 'dead nil))
+                       (pcase outcome
+                         ('dead (setq state '(:dead t)))
+                         ('missing (setq state nil))
+                         ('error (setq state 'gone))
+                         ('replacement (setq romacs-browser-page 8)))
+                       (unless (eq outcome 'empty) '(:enabled t :blocked 4))))
+                    ((symbol-function 'romacs-browser-page-state)
+                     (lambda (_) (if (eq state 'gone) (error "Page closed") state))))
+            (romacs-browser-adblock--on-event 7 'load-finished nil)
+            (push (plist-get romacs-browser-adblock--page-status :blocked) replies))))
+      (should (equal (reverse replies) '(4 nil nil nil 3 3))))))
 
 (provide 'romacs-browser-lifecycle-tests)
 ;;; romacs-browser-lifecycle-tests.el ends here
