@@ -207,7 +207,8 @@ and a string describing how the process finished.")
                    (compilation--count compilation-num-infos-found "note" 'compilation-info)))
    " · "))
 
-(defvar compilation-mode-line-errors '(:eval (compilation--counts)))
+(defconst compilation--default-errors '(:eval (compilation--counts)))
+(defvar compilation-mode-line-errors compilation--default-errors)
 (put 'compilation-mode-line-errors 'risky-local-variable t)
 
 ;; If you make any changes to `compilation-error-regexp-alist-alist',
@@ -2322,12 +2323,9 @@ Returns the compilation buffer created."
 		  outbuf command))))
           ;; Make the buffer's mode line show process state.
           (setq mode-line-process
-                '((:propertize "running " face shadow)
-                  compilation-mode-line-errors))
+                '((:propertize "running " face compilation-mode-line-run) compilation-mode-line-errors))
 
-          ;; Set the process as killable without query by default.
-          ;; This allows us to start a new compilation without
-          ;; getting prompted.
+          ;; Allow a new compilation to replace this one without prompting.
           (when compilation-always-kill
             (set-process-query-on-exit-flag proc nil))
 
@@ -2705,12 +2703,15 @@ commands of Compilation major mode are available.  See
   "Summarize STATE and CODE, respecting a mode's own exit LABEL."
   (cond ((eq state 'signal) (propertize "killed" 'face 'compilation-mode-line-fail))
         ((stringp label) label)
-        ((> compilation-num-errors-found 0) (compilation--counts))
         (t (let ((result (if (zerop code)
                              (propertize "success" 'face 'compilation-mode-line-exit)
                            (propertize "failed" 'face 'compilation-mode-line-fail)))
-                 (counts (compilation--counts)))
-             (if (equal counts "") result (concat result " · " counts))))))
+                 (counts (and (equal compilation-mode-line-errors compilation--default-errors)
+                              (compilation--counts))))
+             (cond ((null counts) (list result " " 'compilation-mode-line-errors))
+                   ((equal counts "") result)
+                   ((> compilation-num-errors-found 0) counts)
+                   (t (concat result " · " counts)))))))
 
 (defun compilation-handle-exit (process-status exit-status msg)
   "Write MSG in the current buffer and hack its `mode-line-process'."
@@ -2745,8 +2746,7 @@ commands of Compilation major mode are available.  See
     (let ((text (format "%s %s" mode-name (string-trim-right (car status)))))
       (message "%s" text)
       (setq mode-line-process
-            (propertize (compilation--result process-status exit-status (cdr status))
-                        'help-echo text)))
+            (list :propertize (compilation--result process-status exit-status (cdr status)) 'help-echo text)))
     ;; Force mode line redisplay soon.
     (force-mode-line-update)
     (if (and opoint (< opoint omax))

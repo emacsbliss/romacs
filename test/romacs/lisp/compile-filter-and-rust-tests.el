@@ -39,6 +39,8 @@
                   (compilation-mode exit 1 "1 error · 2 warnings" 1 2)
                   (grep-mode exit 0 "4 matches" 4)
                   (grep-mode exit 1 "no matches")
+                  (grep-mode exit 1 "3 matches · failed" 3)
+                  (grep-mode exit 2 "1 match · failed" 1)
                   (grep-mode exit 2 "failed")))
     (pcase-let ((`(,mode ,state ,code ,expected ,count ,warnings) case))
       (with-temp-buffer
@@ -53,6 +55,17 @@
             (set-buffer-modified-p (and count t)))
           (compilation-handle-exit state code "finished")
           (should (equal (string-trim (format-mode-line mode-line-process)) expected)))))))
+
+(ert-deftest compile-status-keeps-custom-counts ()
+  (with-temp-buffer
+    (compilation-mode)
+    (let ((noninteractive nil) (compilation--start-time (float-time)))
+      (setq-local compilation-mode-line-errors '("E=" (:eval (number-to-string compilation-num-errors-found)))
+                  compilation-num-errors-found 2)
+      (compilation-handle-exit 'exit 1 "failed")
+      (should (string-search "E=2" (format-mode-line mode-line-process nil nil (current-buffer))))
+      (setq compilation-num-errors-found 3)
+      (should (string-search "E=3" (format-mode-line mode-line-process nil nil (current-buffer)))))))
 
 (ert-deftest compile-rust-regexp-matches-leading-spaces ()
   "The `rust' rule matches diagnostics with zero or more leading spaces."

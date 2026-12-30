@@ -624,7 +624,8 @@ Set up `compilation-exit-message-function' and run `grep-setup-hook'."
   (cond
    ((not (eq status 'exit)) (cons msg code))
    ((or (> code 1) (and (= code 1) (buffer-modified-p)))
-    (cons msg (propertize "failed" 'face 'compilation-mode-line-fail)))
+    (cons msg (concat (when-let* ((hits (grep--match-count))) (concat hits " · "))
+                      (propertize "failed" 'face 'compilation-mode-line-fail))))
    ((not (buffer-modified-p)) '("finished with no matches found\n" . "no matches"))
    (t (let ((hits (or (grep--match-count) "matches")))
         (cons (format "finished with %s found\n" hits) hits)))))
@@ -978,8 +979,7 @@ The value depends on `grep-command', `grep-template',
   (setq-local compilation-transform-file-match-alist
               (append grep-compilation-transform-finished-rules
                       compilation-transform-file-match-alist))
-  (setq-local compilation-mode-line-errors
-              grep-mode-line-matches)
+  (setq-local compilation-mode-line-errors grep-mode-line-matches)
   ;; compilation-directory-matcher can't be nil, so we set it to a regexp that
   ;; can never match.
   (setq-local compilation-directory-matcher
