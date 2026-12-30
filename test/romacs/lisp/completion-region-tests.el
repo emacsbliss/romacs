@@ -11,6 +11,44 @@
 (let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
   (require 'completion-region-test-support))
 
+(defun completion-region-tests--eglot-wait (wait)
+  (require 'eglot)
+  (romacs-capf-tests--with-source
+    (let ((calls 0) changed)
+      (cl-letf (((symbol-function 'eglot-server-capable) #'always)
+                ((symbol-function 'eglot--current-server-or-lose) #'always)
+                ((symbol-function 'eglot--CompletionParams) #'ignore)
+                ((symbol-function 'eglot--request)
+                 (lambda (_ method params &rest _)
+                   (when (and (eq method wait) (not changed))
+                     (save-excursion (goto-char 6) (delete-char 1) (insert " "))
+                     (setq changed t))
+                   (if (eq method :completionItem/resolve) params
+                     (let ((line (if (= (cl-incf calls) 1) 1 0)) (start (if (= calls 1) 2 8)))
+                       `(:isIncomplete :json-false :items
+                         [(:label "alpha" :data t :sortText "a"
+                           :textEdit (:range (:start (:line ,line :character ,start)
+                                              :end (:line ,line :character ,(1+ start)))
+                                      :newText "alpha()"))
+                          (:label "atom" :sortText "b")]))))))
+        (setq completion-at-point-functions '(eglot-completion-at-point))
+        (insert "first\n  a\nsecond\n")
+        (goto-char 10)
+        (add-hook 'before-change-functions #'eglot--before-change nil t)
+        (cl-letf (((symbol-function 'eglot--signal-textDocument/didChange) #'ignore))
+          (execute-kbd-macro (kbd "C-M-i"))
+          (when completion-region--timer (timer-event-handler completion-region--timer))
+          (execute-kbd-macro (kbd "TAB")))
+        (should changed)
+        (should (equal (buffer-string) (if (eq wait :completionItem/resolve)
+                                           "first   alpha\nsecond\n" "first   alpha()\nsecond\n")))))))
+
+(ert-deftest completion-region-eglot-wait-list ()
+  (completion-region-tests--eglot-wait :textDocument/completion))
+
+(ert-deftest completion-region-eglot-wait-resolve ()
+  (completion-region-tests--eglot-wait :completionItem/resolve))
+
 (ert-deftest completion-region-queued-movement ()
   (pcase-dolist (`(,keys ,name) '(("C-n" "alpha") ("C-n C-n" "alpine") ("C-p" "alpine")))
     (romacs-capf-tests--with-source
