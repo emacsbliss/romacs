@@ -13,7 +13,7 @@
 
 (require 'cl-lib)
 (require 'subr-x)
-(require 'romacs-key-hint)
+(require 'romacs-view-keys)
 (require 'romacs-list)
 (require 'romacs-list-whole)
 (require 'romacs-truncate)
@@ -80,13 +80,12 @@ A column that has no room is nil.")
 
 (defun romacs-remote--header ()
   "The dashboard's keys, those that fit."
-  (romacs-key-hints-after " " '((romacs-remote-ui-open . "open")
+  (romacs-view-keys-after " " '((romacs-remote-ui-open . "open")
                                 (romacs-remote-ui-term . "term")
                                 (romacs-remote-ui-ping . "ping")
                                 (romacs-remote-ui-deploy . "deploy")
                                 (romacs-remote-ui-disconnect . "disconnect")
-                                (romacs-remote-refresh . "refresh"))
-                          'romacs-remote-dim))
+                                (romacs-remote-refresh . "refresh"))))
 
 (defun romacs-remote--ui-row-target ()
   "The host's row on the current dashboard line, or signal."

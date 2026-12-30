@@ -56,6 +56,24 @@
             (should (<= (string-width keys) width))
             (when (= width 41) (should (string-search "rename" keys)))))))))
 
+(ert-deftest romacs-view-keys-lists-with-a-header-of-their-own-keep-the-menu ()
+  "In a narrow window their other keys go first, and the menu's is there."
+  (require 'recentf)
+  (require 'romacs-authenticator)
+  (require 'romacs-remote-ui)
+  (require 'vc-review)
+  (dolist (view '((recentf-dialog-mode . "open") (romacs-authenticator-mode . "copy")
+                  (romacs-remote-mode . "open") (vc-review-mode . "against")))
+    (with-temp-buffer
+      (funcall (car view))
+      (cl-letf (((symbol-function 'window-header-line-height) (lambda (&rest _) 25))
+                ((symbol-function 'window-width) (lambda (&rest _) 42)))
+        (let ((line (funcall (seq-find #'functionp (flatten-tree header-line-format)))))
+          (ert-info ((symbol-name (car view)))
+            (should (string-search (cdr view) line))
+            (should (string-suffix-p "? keys" line))
+            (should (<= (string-width line) 42))))))))
+
 (ert-deftest romacs-view-keys-compile-actions-follow-output ()
   (with-temp-buffer
     (compilation-mode)
