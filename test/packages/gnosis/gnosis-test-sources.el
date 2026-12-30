@@ -259,8 +259,13 @@
             (unwind-protect
                 (progn
                   (funcall done (list :project (make-string 64 ?b) :id id :kind "finding" :text "A") nil)
-                  (should (string-search "C-c C-c" (romacs--pane-header-text)))
-                  (call-interactively (key-binding (kbd "C-c C-c")))
+                  (let* ((key (romacs-key-hint-key #'gnosis-link-view--exit))
+                         (hint (concat (romacs-key-hint-description key) " back")))
+                    (save-window-excursion
+                      (delete-other-windows)
+                      (split-window-right 40)
+                      (should (string-search hint (romacs--pane-header-text))))
+                    (call-interactively (key-binding key)))
                   (should (eq review (window-buffer)))
                   (with-current-buffer view (should-not gnosis-link-view-mode)))
               (kill-buffer view))))))))

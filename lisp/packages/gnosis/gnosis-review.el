@@ -49,6 +49,7 @@
 (require 'gnosis-nodes)
 (require 'gnosis-links)
 (require 'keymap-popup)
+(require 'romacs-key-hint)
 
 (autoload 'gnosis-review-agent-eval "gnosis-agent-eval")
 (autoload 'gnosis-leech-display "gnosis-leech")
@@ -876,7 +877,7 @@ When non-nil, call VALIDATE before and after navigation callbacks."
         ;; Nested mode hooks must create their own occurrence.
         (setq gnosis-link-view--entry nil)
         (gnosis-link-view--restore-header)
-        (let ((hint (substitute-command-keys " \\[gnosis-link-view--exit] Return to review ")))
+        (let ((hint (concat "  " (romacs-key-hints '((gnosis-link-view--exit . "back")) 'romacs-ui-muted))))
           (setcdr owner (list (local-variable-p 'romacs-pane-header-return) romacs-pane-header-return hint)))
         (setq gnosis-link-view--owner owner)
         (setq-local romacs-pane-header-return (nth 3 owner)))

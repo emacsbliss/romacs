@@ -224,7 +224,7 @@
         (should-not (romacs-pane-header--diagnostics))))))
 
 (ert-deftest romacs-pane-header-the-defaults-name-the-segments ()
-  (should (eq (car romacs-pane-header-segments) 'tab))
+  (should (equal (car romacs-pane-header-segments) '(tab :priority 109)))
   (should (eq (car romacs-pane-header-inactive-segments) 'tab))
   (dolist (name '(right-align state selection search repeat global-mode diagnostics header-line process vc))
     (should (cl-find name romacs-pane-header-segments :key (lambda (s) (if (consp s) (car s) s)))))
