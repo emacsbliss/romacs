@@ -11,6 +11,7 @@
 (require 'cl-lib)
 (require 'romacs-agent-core)
 (require 'romacs-agent-transport)
+(require 'romacs-agent-wake-state)
 
 (declare-function romacs-agent--read-status "romacs-agent-journal" (session))
 
@@ -378,29 +379,23 @@ when that wait fails.  A receipt for a later end would erase it."
   "Whether CHILD's END must wait, recording that in BLOCKED for later ends.
 A claim or worker has a release event.  Return `recheck' for a queue
 inversion or superseded end: the releasing event can already be past."
-  (let ((id (romacs-agent-id child)))
-    (if (< (gethash id blocked (car end)) (car end)) 'recheck
-      (when-let* ((reason (or (and (romacs-agent--superseded-p child end) 'recheck)
-                              (gethash child romacs-agent-tools--wait-claims)
-                              (and (nth 4 end) (romacs-agent--worker-pending-p child t)))))
+  (let* ((id (romacs-agent-id child))
+         (claim (gethash child romacs-agent-tools--wait-claims))
+         (step (romacs-agent--wake-barrier-step
+                end (gethash id blocked) (romacs-agent--superseded-p child end) claim)))
+    (if (eq step 'behind) 'recheck
+      (when-let* ((reason (pcase step
+                            ('superseded 'recheck)
+                            ('claimed claim)
+                            ('worker (romacs-agent--worker-pending-p child t)))))
         (puthash id (car end) blocked)
         reason))))
-
-(defun romacs-agent-tools--in-order (ends)
-  "ENDS, each (CHILD . END), with each child's in the order of their seqs,
-in the places its ends had: one given back to wait after a later end of
-its child came (`romacs-agent-tools--wake-still') still goes first."
-  (let ((sorted (make-hash-table :test #'eq)))
-    (dolist (end ends) (push end (gethash (car end) sorted)))
-    (maphash (lambda (child list) (puthash child (sort list (lambda (a b) (< (cadr a) (cadr b)))) sorted)) sorted)
-    (mapcar (lambda (end) (pop (gethash (car end) sorted))) ends)))
 
 (defun romacs-agent-tools--unhanded (child)
   "CHILD's turn ends not yet handed on by this process, oldest first: the
 newest of its ends, newest first, down to the last handed on."
-  (let ((handed (gethash child romacs-agent-tools--handed 0)) (new nil))
-    (cl-loop for end in (romacs-agent-ends child) while (> (car end) handed) do (push end new))
-    new))
+  (let ((handed (gethash child romacs-agent-tools--handed 0)))
+    (romacs-agent--ends-after (romacs-agent-ends child) handed)))
 
 (defconst romacs-agent-tools--wake-rules '("end" "failure" "all" "none")
   "When a delegated task's end wakes its parent: each end; only a failed
@@ -415,10 +410,6 @@ one; once every task of the parent's delegated with \"all\" has ended; never
 else a `user-error'."
   (if (or (null wake) (member wake romacs-agent-tools--wake-rules)) wake
     (user-error "wake must be one of %s" (string-join romacs-agent-tools--wake-rules ", "))))
-
-(defun romacs-agent-tools--reply-wakes-p (rule)
-  "Whether a successful, non-quiet reply wakes the parent under RULE."
-  (not (member rule '("none" "failure"))))
 
 (defun romacs-agent-tools--quiet-p (result)
   "Whether a child's RESULT asks nothing of its parent: empty (a resumed

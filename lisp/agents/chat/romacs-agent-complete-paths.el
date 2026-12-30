@@ -12,6 +12,7 @@
 (require 'cl-lib)
 (require 'romacs-agent-core)
 (require 'romacs-fzf)
+(require 'romacs-link)
 (require 'seq)
 (require 'subr-x)
 
@@ -70,17 +71,23 @@
         (user-error "Selected region changed"))
       (concat (format "Romacs buffer %S" name)
               (if region (apply #'format " (characters %d to %d exclusive, tick %d)" region)
-                suffix)))))
+                suffix)
+              (when-let* ((link (romacs-agent-complete-paths--link buffer))) (format " (%s)" link))))))
+
+(defun romacs-agent-complete-paths--link (buffer)
+  "The link to what BUFFER shows, which outlasts its name, or nil.  A file has its path."
+  (with-current-buffer buffer
+    (unless buffer-file-name (car (romacs-link-here)))))
 
 (defun romacs-agent-complete-paths--label (path)
   "Distinguish a file named PATH from the active region shortcut."
   (if (equal path "region") "./region" path))
 
-(defun romacs-agent-complete-paths--buffers (dir suffix seen exclude)
-  "Build recent buffer rows with SUFFIX, recording SEEN paths.
+(defun romacs-agent-complete-paths--buffers (dir suffix seen exclude buffers)
+  "Rows of BUFFERS with SUFFIX, in their order, recording SEEN paths.
 A file's is relative to DIR, or outside it from `~/'."
-  (let (region modified files others)
-    (dolist (buffer (seq-take (buffer-list) 100))
+  (let (region rows)
+    (dolist (buffer buffers)
       (unless (or (memq buffer exclude)
                   (string-match-p "\\` \\|[[:cntrl:]]" (buffer-name buffer)))
         (with-current-buffer buffer
@@ -96,12 +103,12 @@ A file's is relative to DIR, or outside it from `~/'."
             (unless (or (gethash path seen) (string-match-p "[[:cntrl:]]" path))
               (puthash path t seen)
               (let ((text (concat "@" path suffix)))
-                (if live
-                    (let ((row (list text (if file "modified buffer" "live buffer")
-                                     (romacs-agent-complete-paths--reference buffer suffix))))
-                      (if file (push row modified) (push row others)))
-                  (push (list text "open file") files))))))))
-    (nconc (and region (list region)) (nreverse modified) (nreverse files) (nreverse others))))
+                (push (if live
+                          (list text (if file "modified buffer" "live buffer")
+                                (romacs-agent-complete-paths--reference buffer suffix))
+                        (list text "open file"))
+                      rows)))))))
+    (nconc (and region (list region)) (nreverse rows))))
 
 (defun romacs-agent-complete-paths--matches (query files)
   "FILES that QUERY abbreviates in either case, best first, as completion
@@ -138,7 +145,10 @@ its characters mean to a search (`!', `^')."
                             (match-string 0 query)) ""))
            (name (string-remove-suffix suffix query))
            (seen (make-hash-table :test #'equal))
-           (buffers (romacs-agent-complete-paths--buffers dir suffix seen exclude))
+           (open (buffer-list))
+           ;; Nothing typed offers the recent ones, a name finds any.
+           (buffers (romacs-agent-complete-paths--buffers
+                     dir suffix seen exclude (if (string-empty-p name) (seq-take open 100) open)))
            (files (funcall files-for dir (unless (file-name-absolute-p name) (file-name-directory name))))
            rows)
       (dolist (path (romacs-agent-complete-paths--top name files))

@@ -13,6 +13,7 @@
 (require 'romacs-agent-rpc)
 (require 'romacs-key-hint)
 (require 'romacs-mail)
+(require 'romacs-mail-buffer)
 (require 'romacs-mail-find)
 (require 'romacs-mail-point)
 
@@ -321,7 +322,7 @@ Keep MSG, BODY-HTML and REMOTE-MEDIA on that view, including on reload."
                     ((buffer-live-p buf)))
           (with-current-buffer buf
             (unless romacs-mail-html-view-mode
-              (romacs-mail-rename-for-subject "*web*" "Mail HTML" (gethash "subject" msg))
+              (romacs-mail-buffer-rename "*web*" "Mail HTML" msg t)
               (romacs-mail-html-view-mode 1))
             (unless (equal path romacs-mail-html--temp-file)
               (romacs-mail-html--cleanup-buffer))

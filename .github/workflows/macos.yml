@@ -62,13 +62,17 @@ jobs:
           cargo test --locked -p romacs-vm --lib -- \
             --skip gc_mark::tests::a_workers_panic_reaches_the_coordinator
           log="$RUNNER_TEMP/vm-tests.log"
+          exact=(savejourney::filename_case_asks_the_filesystem
+                 savejourney::filename_case_beside_a_huge_directory)
           selected=(clipboard:: directory_files_and_attributes::
                     environment::the_keepers_socket_lies_in_the_sessions_runtime_directory
                     external_surfaces:: fileio:: filesave:: gc_payload:: line_events::
                     process_attributes_native:: scaling_fixes:: scanner:: sysname:: world_trace::)
           # The first failure ends the group, and its status the step.
           {
-            cargo test --locked -p romacs-vm --test all -- --exact savejourney::filename_case_asks_the_filesystem &&
+            for name in "${exact[@]}"; do
+              cargo test --locked -p romacs-vm --test all -- --exact "$name" || exit
+            done
             cargo test --locked -p romacs-vm --test all -- "${selected[@]}" \
               --skip line_events::a_quit_stops_between_runs_after_batching_starts || exit
             for tests in buffer_order:: inotify:: o7m_frozen_code::; do
@@ -81,7 +85,7 @@ jobs:
           } 2>&1 | tee "$log" || exit
           # A run of no tests passes, as does a filter that names none.
           if grep '^test result: ok\. 0 passed' "$log"; then exit 1; fi
-          for name in "${selected[@]}"; do
+          for name in "${exact[@]}" "${selected[@]}"; do
             grep -q "^test $name.* ok$" "$log" || { echo "no test ran for $name"; exit 1; }
           done
       - name: Clean workspace artifacts before saving cache
@@ -208,10 +212,14 @@ jobs:
         run: |
           cargo check --locked --all-targets -p romacs-display-protocol -p romacs-display-runtime -p romacs-vm-gui
           log="$RUNNER_TEMP/gui-tests.log"
-          for tests in world_build:: compiled_lisp_no_world:: compile_parent:: compiled_lisp_world_key:: isolates_gnu::; do
+          for tests in world_build:: compiled_lisp_no_world:: compile_parent:: compiled_lisp_world_key:: isolates_gnu:: batch_command_line::; do
             cargo test --locked -p romacs-vm-gui --test all -- "$tests" --test-threads=1 2>&1 | tee "$log"
             grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$log"
           done
+          cargo test --locked -p romacs-vm-gui --lib -- --exact \
+            native::pointer_tests::pointer_beside_a_measured_page_is_on_its_row_and_in_a_margin_is_not \
+            --test-threads=1 2>&1 | tee "$log"
+          grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$log"
           cargo test --locked -p romacs-display-protocol --lib -- modifier_policy::
           cargo test --locked -p romacs-display-runtime --lib -- app_quit:: macos_app:: \
             render_thread::modifier_sides:: render_thread::bootstrap::composite_alpha_tests:: \
