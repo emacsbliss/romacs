@@ -6,7 +6,10 @@ use super::{
 use super::apply::{apply, apply_remembered};
 use super::closures::{enter_closure, simple_arity};
 use super::primitives::{cached_primitive, enter_generated, leaf_call, primitive};
-use super::program::{EntryTarget, ensure_lowered, inline_body};
+use super::program::{
+    EntryTarget, INLINE_ARITY_MASK, INLINE_SHIFT, clear_inline, ensure_lowered, inline_body,
+    set_inline_body,
+};
 use super::slow_call::{autoload, invoke_slow, lambda_list};
 use super::symbols::{remember_leaf, remember_symbol, resolve_function, symbol_entry};
 use super::unwind::{macro_changed, raise_called, uncallable_condition};
@@ -27,7 +30,10 @@ pub(super) fn direct(mut e: Eng<'_, '_>, pc: Pc<'_>) -> Value {
         let argc = pc.d();
         match entry.cached {
             EntryTarget::Lowered(function) if entry.simple_arity == argc => {
-                return enter_speculated(e, pc, entry.target, function);
+                #[cfg(test)]
+                { e.vm.test_stats.speculative_hits += 1; }
+                let width = e.vm.functions[e.function].regs.max(1);
+                return enter_closure(e, pc, entry.target, function, argc, width, pc.c(), argc);
             }
             EntryTarget::Leaf(leaf) if entry.simple_arity == LEAF_ENTRY + argc => {
                 crate::stall_sample::set_leaf(entry.target.0);
@@ -48,6 +54,9 @@ pub(super) fn direct(mut e: Eng<'_, '_>, pc: Pc<'_>) -> Value {
                 let target = e.vm.slots[pc.b()].function;
                 let width = e.vm.functions[e.function].regs.max(1);
                 return enter_closure(e, pc, target, function, GENERAL_ENTRY, width, pc.c(), argc);
+            }
+            EntryTarget::Lowered(function) if (entry.simple_arity & INLINE_ARITY_MASK) == argc => {
+                return enter_speculated(e, pc, entry.target, function, (entry.simple_arity >> INLINE_SHIFT) - 1);
             }
             _ => {}
         }
@@ -77,11 +86,11 @@ pub(super) fn direct(mut e: Eng<'_, '_>, pc: Pc<'_>) -> Value {
 /// purity analysis discharges a check across arbitrary Lisp calls. Nothing
 /// may allocate, collect, or invoke Lisp between here and entry.
 #[inline]
-fn enter_speculated(mut e: Eng<'_, '_>, pc: Pc<'_>, target: Value, function: usize) -> Value {
+fn enter_speculated(mut e: Eng<'_, '_>, pc: Pc<'_>, target: Value, function: usize, inline_idx: usize) -> Value {
     #[cfg(test)]
     { e.vm.test_stats.speculative_hits += 1; }
     let (start, argc) = (pc.c(), pc.d());
-    if let Some(body) = e.inline_bodies[pc.site()].as_ref()
+    if let Some(body) = e.inline_bodies[inline_idx].as_ref()
         && let Some(value) = body.evaluate(e.regs_slice(start, argc), e.vm.symbols_with_pos_enabled())
     {
         if !depth_room(&mut e) { return Value::UNBOUND; }
@@ -150,7 +159,7 @@ pub(super) fn invoke(mut e: Eng<'_, '_>, pc: Pc<'_>, target: Value, start: usize
                         }
                         EntryTarget::Lowered(function) => {
                             let callee = en.vm.slots[target.payload() - 1].function;
-                            break 'enter (callee, function, entry.simple_arity);
+                            break 'enter (callee, function, entry.lowered_arity());
                         }
                         _ => {}
                     }
@@ -178,7 +187,7 @@ pub(super) fn invoke(mut e: Eng<'_, '_>, pc: Pc<'_>, target: Value, start: usize
         if !closure_hit(en.vm, entry, function) {
             return resolve_entry(e, pc, target, start, argc);
         }
-        (target, function, entry.simple_arity)
+        (target, function, entry.lowered_arity())
     };
     let width = en.vm.functions[en.function].regs.max(1);
     enter_closure(e, pc, callee, function, simple_arity, width, start, argc)
@@ -243,7 +252,9 @@ fn resolve_entry(mut e: Eng<'_, '_>, pc: Pc<'_>, target: Value, start: usize, ar
     }
     if let Some(d) = prim::generated(target) {
         let leaf = prim::site_leaf(d, argc);
-        en.inline_bodies[site] = None;
+        if en.entries[site].inline_index().is_some() {
+            clear_inline(&mut en.entries, &mut en.inline_bodies, site);
+        }
         en.entries[site] = EntryCache {
             world_version: direct_site_version(en.vm, pc.call_kind() == CallKind::Direct, pc.b(), target),
             target,
@@ -262,7 +273,9 @@ fn resolve_entry(mut e: Eng<'_, '_>, pc: Pc<'_>, target: Value, start: usize, ar
         };
         if primitive_path(target) == PrimitivePath::Value {
             let desc = crate::prim_call::legacy_call(p);
-            en.inline_bodies[site] = None;
+            if en.entries[site].inline_index().is_some() {
+                clear_inline(&mut en.entries, &mut en.inline_bodies, site);
+            }
             en.entries[site] = EntryCache {
                 world_version: direct_site_version(en.vm, pc.call_kind() == CallKind::Direct, pc.b(), target),
                 target,
@@ -284,7 +297,7 @@ fn enter_resolved(mut e: Eng<'_, '_>, pc: Pc<'_>, target: Value, start: usize, a
         return fail(&mut e, "resolve_entry without a lowered closure");
     };
     let width = e.vm.functions[e.function].regs.max(1);
-    enter_closure(e, pc, target, function, entry.simple_arity, width, start, argc)
+    enter_closure(e, pc, target, function, entry.lowered_arity(), width, start, argc)
 }
 /// `invoke` out of line, for the slow paths that end in it: they hand frame
 /// addresses to calls, which would keep an inlined `invoke`'s dispatch
@@ -351,7 +364,7 @@ fn cache_closure(en: &mut Engine<'_>, pc: Pc<'_>, target: Value) -> bool {
     if !ensure_lowered(en, function) {
         return false;
     }
-    en.inline_bodies[site] = if direct && version != 0 && simple_arity != GENERAL_ENTRY {
+    let body = if direct && version != 0 && simple_arity != GENERAL_ENTRY {
         #[cfg(test)]
         if en.vm.test_stats.disable_inline {
             None
@@ -363,12 +376,19 @@ fn cache_closure(en: &mut Engine<'_>, pc: Pc<'_>, target: Value) -> bool {
     } else {
         None
     };
+    let packed_arity = set_inline_body(
+        &mut en.entries,
+        &mut en.inline_bodies,
+        site,
+        simple_arity,
+        body,
+    );
     en.entries[site] = EntryCache {
         world_version: version,
         // A function id is stable through moving GC. Never retain one
         // particular environment as the cache key or copy its captures.
         target: Value::UNBOUND,
-        simple_arity,
+        simple_arity: packed_arity,
         cached: EntryTarget::Lowered(function),
     };
     true
