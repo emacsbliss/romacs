@@ -68,10 +68,9 @@ pub(super) fn decode(encoding: &Encoding, bytes: Vec<u8>) -> Result<Image> {
 
 /// Exactly `size` bytes, in a buffer with room for `room`.
 fn inflate(bytes: &[u8], size: usize, room: usize) -> Result<Vec<u8>> {
-    // The byte more shows a stream that goes on past its pixels.
-    let mut pixels = vec![0; room + 1];
+    let mut pixels = vec![0; room];
     let mut stream = Decompress::new(true);
-    let status = stream.decompress(bytes, &mut pixels[..=size], FlushDecompress::Finish).map_err(|_| INVALID)?;
+    let status = stream.decompress(bytes, &mut pixels[..size], FlushDecompress::Finish).map_err(|_| INVALID)?;
     let whole = stream.total_out() == size as u64 && stream.total_in() == bytes.len() as u64;
     if status != Status::StreamEnd || !whole {
         return Err(INVALID);
@@ -95,9 +94,9 @@ fn expand_raw(mut pixels: Vec<u8>, raw: usize, rgba: usize) -> Result<Vec<u8>> {
 /// Turns the N-byte pixels at the front of `rgba` into RGBA, in place.
 fn widen<const N: usize>(rgba: &mut [u8], pixel: impl Fn([u8; N]) -> [u8; 4]) {
     for at in (0..rgba.len() / 4).rev() {
-        let mut from = [0; N];
-        from.copy_from_slice(&rgba[N * at..][..N]);
-        rgba[4 * at..][..4].copy_from_slice(&pixel(from));
+        if let Some(&from) = rgba[N * at..].first_chunk() {
+            rgba[4 * at..][..4].copy_from_slice(&pixel(from));
+        }
     }
 }
 
@@ -112,9 +111,6 @@ fn decode_png(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>)> {
     let mut reader = decoder.read_info().map_err(|_| INVALID)?;
     let frame = reader.next_frame(&mut rgba).map_err(|_| INVALID)?;
     reader.finish().map_err(|_| INVALID)?;
-    if (frame.width, frame.height) != (width, height) {
-        return Err(INVALID);
-    }
     match frame.color_type {
         png::ColorType::Rgba => {}
         png::ColorType::GrayscaleAlpha => widen(&mut rgba, |[grey, alpha]| [grey, grey, grey, alpha]),
@@ -229,7 +225,7 @@ mod tests {
             ("zlib, something after it", ZLIB, [&zlib[..], &[0]].concat(), INVALID),
             ("zlib, one byte more", ZLIB, deflate(&[0; 7]), INVALID),
             ("zlib, one byte less", ZLIB, deflate(&[0; 5]), INVALID),
-            ("png, no end chunk", Encoding::Png, cut(&rgb_png(), 12), INVALID),
+            ("png, all pixels but no end", Encoding::Png, cut(&rgb_png(), 1), INVALID),
             ("png, larger than its pixels", Encoding::Png, claiming(rgb_png(), [2, 2]), INVALID),
             ("png, too wide", Encoding::Png, claiming(rgb_png(), [16_385, 1]), LIMIT),
             ("png, too many bytes", Encoding::Png, claiming(rgb_png(), [16_000, 16_001]), LIMIT),
