@@ -740,5 +740,11 @@ The card is back as its own question is read on, however the other ended."
         (should (<= (length (split-string said "\n")) 8))
         (should (< tries 15))))))
 
+(ert-deftest rmc-return-is-no-answer ()
+  "Where nothing takes nil for an answer, Return and \\`C-j' are refused."
+  (dolist (key '(?\r ?\n))
+    (should (equal (car (car (rmc-tests--ask (vector key ?n) "Kill it?" '((?y "yes") (?n "no"))))) ?n)))
+  (should (equal (caar (rmc-tests--ask [?\r] "Kill it?" '((?\r "yes") (?n "no")))) ?\r)))
+
 (provide 'rmc-tests)
 ;;; rmc-tests.el ends here

@@ -493,8 +493,9 @@ Another key is refused (`rmc--refuse-key')."
         (unless (eq key ?\C-g) (define-key map (vector key) pick))
         ;; The parent quits with the key itself.
         (when (eq key ?\e) (define-key map [escape] pick))))
-    (define-key map [remap self-insert-command]
-                (romacs-refusing-command (lambda () (interactive) (rmc--refuse-key show))))
+    ;; Return would answer with nothing, which no caller expects.
+    (dolist (command '(self-insert-command exit-minibuffer))
+      (define-key map (vector 'remap command) (romacs-refusing-command (lambda () (interactive) (rmc--refuse-key show)))))
     map))
 
 (defun read-multiple-choice--from-minibuffer (prompt choices help-string show-help)
