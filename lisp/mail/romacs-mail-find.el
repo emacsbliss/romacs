@@ -280,7 +280,8 @@ edit since the address book itself may still be loading."
         (let ((reply (apply-partially #'romacs-mail-find--people-reply minibuffer table asked))
               (params (apply #'romacs-agent-rpc-object "text" text "limit" 30 (and field (list "field" field)))))
           (condition-case err (romacs-mail-request "addresses" params reply)
-            (error (funcall reply nil err)))))
+            (error (romacs-mail--notify (error-message-string err) 'error)
+                   (funcall reply nil err)))))
       (when (vectorp found) (append found nil)))))
 
 ;;; The completion table
