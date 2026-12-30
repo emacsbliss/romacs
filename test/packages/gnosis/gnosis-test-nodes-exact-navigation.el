@@ -11,6 +11,22 @@
 
 (require 'gnosis-test-node-selection)
 
+(ert-deftest gnosis-test-nodes-visit-title-retains-file-id ()
+  "The cursor reaches the file title, where tags still belong to the file."
+  (gnosis-test-node-selection--with-vault
+    (let ((file (gnosis-test-node-selection--file
+                 "plants.org" "plants" "Plants" nil
+                 "* Seeds\n:PROPERTIES:\n:ID: seeds\n:END:\n")))
+      (gnosis-nodes-goto-id "plants")
+      (should (equal buffer-file-name file))
+      (should (looking-at "Plants"))
+      (should (equal (gnosis-org-get-id) "plants"))
+      (gnosis-nodes-insert-tags '("garden"))
+      (should (equal (gnosis-nodes--filetags) '("garden")))
+      (gnosis-nodes-goto-id "seeds")
+      (should (org-at-heading-p))
+      (should (equal (gnosis-org-get-id) "seeds")))))
+
 (ert-deftest gnosis-test-nodes-backlink-reveals-first-reference ()
   "The backlink picker reveals the first actual citation in the source node."
   (dolist (body '("* Read [[id:dest][first]]"

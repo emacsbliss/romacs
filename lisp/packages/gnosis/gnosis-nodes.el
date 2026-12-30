@@ -611,6 +611,16 @@ Returns a list of (ID TITLE BACKLINK-COUNT) for each node."
 
 ;;; Navigation
 
+(defun gnosis-nodes--file-title-position ()
+  "Return the start of the title text before the first heading."
+  (save-excursion
+    (let ((case-fold-search t)
+          (end (save-excursion (outline-next-heading) (point))))
+      (catch 'title
+        (while (re-search-forward "^[ \t]*#\\+title:[ \t]*" end t)
+          (when (eq (org-element-type (org-element-at-point)) 'keyword)
+            (throw 'title (point))))))))
+
 (defun gnosis-nodes-visit (id file)
   "Visit node or journal entry ID in FILE, widened, in `gnosis-nodes-mode'."
   (let ((org-id-track-globally nil))
@@ -619,6 +629,9 @@ Returns a list of (ID TITLE BACKLINK-COUNT) for each node."
     (find-file file)
     (widen)
     (org-id-goto id)
+    (when-let* (((org-before-first-heading-p))
+                (title (gnosis-nodes--file-title-position)))
+      (goto-char title))
     (gnosis-nodes-mode 1)))
 
 (defun gnosis-nodes-goto-id (&optional id)
