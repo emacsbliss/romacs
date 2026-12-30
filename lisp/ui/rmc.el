@@ -281,7 +281,7 @@ It is for the current buffer, in the font of that."
 It is painted as in BUFFER.  No room is too low for a single row."
   (let ((laid (rmc--card-rows (split-string text "\n") columns)))
     (and (not (length> laid rows))
-         (or (not height) (length= laid 1) (<= (rmc--painted-height laid buffer) height)))))
+         (or (not height) (length= laid 1) (<= (romacs-layer--painted-height laid buffer) height)))))
 
 (defconst rmc--most-near 12 "How many numbers past a boundary `rmc--most' tries.")
 

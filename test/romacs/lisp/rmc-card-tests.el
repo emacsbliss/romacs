@@ -180,5 +180,34 @@
                             (* 3 (frame-char-height)))))
         (romacs-layer--toast-time-up (caar romacs-layer--toasts))))))
 
+;; Red when each page of a long help reads all that is left of it.
+(ert-deftest rmc-card-pages-read-each-row-a-few-times ()
+  (let* ((rows (mapcar (lambda (n) (format "%d" n)) (number-sequence 1 400))) (read 0)
+         (count (lambda (rows) (cl-incf read (length rows)))) pages)
+    (unwind-protect (progn (advice-add 'rmc--lines :before count) (setq pages (rmc--card-pages rows 10)))
+      (advice-remove 'rmc--lines count))
+    (should (equal (apply #'append pages) rows))
+    (should (= (length pages) 40))
+    (should (< read (* 4 (length rows))))))
+
+;; Red when a pane with room for plain rows alone hides an error in tall ones.
+(ert-deftest rmc-toast-too-tall-for-its-pane-shows-in-the-frame ()
+  (require 'romacs-layer)
+  (rmc-card-tests--painted
+    (let* ((romacs-layer--toasts nil) (romacs-layer-toast-max 1) (romacs-layer-toast-position 'window)
+           (plain (+ 12 (* 2 romacs-layer--toast-padding) (* romacs-layer-toast-lines (frame-char-height)))))
+      (cl-letf (((symbol-function 'frame-creation-function) #'romacs--create-frame)
+                ((symbol-function 'romacs-layer--toast-window) #'selected-window)
+                ((symbol-function 'romacs-chrome-window-edges) (lambda (_) (list 0 0 (frame-native-width) plain)))
+                ((symbol-function 'romacs-chrome-bottom) (lambda (&rest _) (* 4 plain)))
+                ((symbol-function 'window-text-pixel-size)
+                 (lambda (&rest _) (cons 10 (rmc-card-tests--height (nth 1 (car romacs-layer--toasts)))))))
+        (dolist (case `(("First\nsecond" . ,plain) ("第一行\n第二行" . ,(* 4 plain))))
+          (unwind-protect
+              (progn (romacs-layer-toast (car case) 'error)
+                     (should (frame-visible-p (romacs-layer--frame-of (caar romacs-layer--toasts) (romacs-chrome-root-frame))))
+                     (should (= (nth 3 (romacs-layer--toast-area)) (cdr case))))
+            (romacs-layer--toast-time-up (caar romacs-layer--toasts))))))))
+
 (provide 'rmc-card-tests)
 ;;; rmc-card-tests.el ends here
