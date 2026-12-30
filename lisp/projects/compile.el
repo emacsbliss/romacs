@@ -211,6 +211,11 @@ and a string describing how the process finished.")
 (defvar compilation-mode-line-errors compilation--default-errors)
 (put 'compilation-mode-line-errors 'risky-local-variable t)
 
+(defconst compilation--details
+  '(:eval (let ((text (format-mode-line compilation-mode-line-errors nil nil (current-buffer))))
+            (unless (equal text "") (concat " " (string-replace "%" "%%" text))))))
+(put 'compilation--details 'risky-local-variable t)
+
 ;; If you make any changes to `compilation-error-regexp-alist-alist',
 ;; be sure to run the ERT test in test/lisp/progmodes/compile-tests.el.
 ;; emacs -batch -l compile-tests.el -f ert-run-tests-batch-and-exit
@@ -2301,9 +2306,7 @@ Returns the compilation buffer created."
 		 (start-file-process-shell-command
                   (compilation--downcase-mode-name mode-name)
 		  outbuf command))))
-          ;; Make the buffer's mode line show process state.
-          (setq mode-line-process
-                '((:propertize "running " face compilation-mode-line-run) compilation-mode-line-errors))
+          (setq mode-line-process '((:propertize "running" face compilation-mode-line-run) compilation--details))
 
           ;; Allow a new compilation to replace this one without prompting.
           (when compilation-always-kill
@@ -2685,7 +2688,7 @@ commands of Compilation major mode are available.  See
                            (propertize "failed" 'face 'compilation-mode-line-fail)))
                  (counts (and (equal compilation-mode-line-errors compilation--default-errors)
                               (compilation--counts))))
-             (cond ((null counts) (list result " " 'compilation-mode-line-errors))
+             (cond ((null counts) (list result 'compilation--details))
                    ((equal counts "") result)
                    ((> compilation-num-errors-found 0) counts)
                    (t (concat result " · " counts)))))))
@@ -2704,11 +2707,8 @@ commands of Compilation major mode are available.  See
                    (cons msg exit-status)))
     (goto-char (point-max))
     (compilation-insert-annotation (if (= omax (point)) "\n" "") mode-name " " (car status))
-    (if (and (numberp compilation-window-height)
-	     (zerop compilation-window-height))
-	(message "%s" (cdr status)))
-    (if (bolp)
-	(forward-char -1))
+    (when (and (numberp compilation-window-height) (zerop compilation-window-height)) (message "%s" (cdr status)))
+    (when (bolp) (forward-char -1))
     (compilation-insert-annotation
      " at "
      (substring (current-time-string) 0 19)

@@ -45,6 +45,16 @@ mode inherits the nearest registration unless it sets its own header."
     (if (and room (> (string-width menu) room)) ""
       (string-join (delete "" (list actions menu)) gap))))
 
+(defvar compilation-locs)
+
+(defun romacs-view-keys--build (keys)
+  "Offer actions from KEYS that apply to the build so far."
+  (let ((actions (if (and (hash-table-p compilation-locs) (> (hash-table-count compilation-locs) 0))
+                     keys (cdr keys))))
+    (if (when-let* ((proc (get-buffer-process (current-buffer)))) (process-live-p proc))
+        (cons '(kill-compilation . "stop") (assq-delete-all 'recompile (copy-sequence actions)))
+      actions)))
+
 (defun romacs-view-keys--header ()
   ;; Wdired changes the mode and map in place.
   (when-let* ((keys (romacs-view-keys--current)))
@@ -56,7 +66,8 @@ mode inherits the nearest registration unless it sets its own header."
                            ;; Selection icon, spaces and a count like "2L 39c".
                            (if (region-active-p) 10 0))
                       0))))
-           (hints (romacs-view-keys--hints keys room)))
+           (actions (if (eq (caar keys) 'compile-goto-error) (romacs-view-keys--build keys) keys))
+           (hints (romacs-view-keys--hints actions room)))
       (unless (equal hints "")
         (romacs-key-hint-escape-percent hints)))))
 

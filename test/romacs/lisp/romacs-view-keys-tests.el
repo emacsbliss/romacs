@@ -54,12 +54,30 @@
   (should (= (romacs-view-keys--room 60 25 0) 4))
   (should (= (romacs-view-keys--room 85 19 18) 4)))
 
+(ert-deftest romacs-view-keys-compile-actions-follow-output ()
+  (with-temp-buffer
+    (compilation-mode)
+    (let ((proc (make-pipe-process :name "build" :buffer (current-buffer)
+                                   :sentinel #'ignore :noquery t)))
+      (unwind-protect
+          (progn
+            (should-not (string-search "open" (romacs-view-keys--header)))
+            (should (string-search "C-c C-k stop" (romacs-view-keys--header)))
+            (compilation-filter proc "main.c:4:2: warning: missing return\n")
+            (should (string-search "open" (romacs-view-keys--header))))
+        (delete-process proc))
+      (should-not (string-search "stop" (romacs-view-keys--header)))
+      (should (string-search "again" (romacs-view-keys--header))))))
+
 (ert-deftest romacs-view-keys-compile-fits-beside-status ()
   (save-window-excursion
     (delete-other-windows)
     (with-temp-buffer
       (switch-to-buffer (current-buffer))
       (compilation-mode)
+      (let ((inhibit-read-only t))
+        (insert "main.c:4:2: error: missing return\n")
+        (compilation--ensure-parse (point-max)))
       (setq-local mode-line-process "1 error · 1 warning")
       ;; Batch windows have no embedded header.
       (cl-letf (((symbol-function 'window-header-line-height) (lambda () 0)))

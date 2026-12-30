@@ -60,10 +60,10 @@
   (with-temp-buffer
     (compilation-mode)
     (let ((noninteractive nil) (compilation--start-time (float-time)))
-      (setq-local compilation-mode-line-errors '("E=" (:eval (number-to-string compilation-num-errors-found)))
+      (setq-local compilation-mode-line-errors '("E=" (:eval (number-to-string compilation-num-errors-found)) " 100%%")
                   compilation-num-errors-found 2)
       (compilation-handle-exit 'exit 1 "failed")
-      (should (string-search "E=2" (format-mode-line mode-line-process nil nil (current-buffer))))
+      (should (string-search "E=2 100%" (format-mode-line mode-line-process nil nil (current-buffer))))
       (setq compilation-num-errors-found 3)
       (should (string-search "E=3" (format-mode-line mode-line-process nil nil (current-buffer)))))))
 
