@@ -108,6 +108,36 @@
           (yank)
           (should (equal (buffer-string) (concat "{ script = " expr "; }"))))))))
 
+(ert-deftest nix-mode-kill-one-binding-or-inherited-name ()
+  (dolist (example '(("{ " "a = 1;" " b = 2; }")
+                     ("{ inherit " "a" " b; }")))
+    (pcase-let ((`(,before ,target ,after) example)
+                (kill-ring nil) (kill-ring-yank-pointer nil) (last-command nil)
+                (interprogram-cut-function nil))
+      (with-temp-buffer
+        (nix-mode)
+        (insert before)
+        (save-excursion (insert target after))
+        (kill-sexp 1)
+        (should (equal (car kill-ring) target))
+        (should (equal (buffer-string) (concat before after)))))))
+
+(ert-deftest nix-mode-kill-sexp-stops-at-list-boundaries ()
+  (with-temp-buffer
+    (nix-mode)
+    (let ((source "[ a b c ]")
+          (kill-ring nil) (kill-ring-yank-pointer nil) (last-command nil)
+          (interprogram-cut-function nil))
+      (insert source)
+      (goto-char (point-min))
+      (search-forward "c")
+      (should-error (kill-sexp 1) :type 'scan-error)
+      (should (equal (buffer-string) source))
+      (search-backward "a")
+      (should-error (backward-kill-sexp 1) :type 'scan-error)
+      (should (equal (buffer-string) source))
+      (should-not kill-ring))))
+
 (ert-deftest nix-mode-comment-after-shell-glob ()
   (with-temp-buffer
     (nix-mode)

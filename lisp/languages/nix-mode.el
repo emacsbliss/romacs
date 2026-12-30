@@ -322,7 +322,9 @@ functions have no name."
                    (list ,(rx bos (or "attrset_expression" "rec_attrset_expression"
                                        "let_attrset_expression" "list_expression"
                                        "formals" "parenthesized_expression") eos))
-                   (sexp (not ,(rx bos (or "source_code" "comment") eos)))
+                   (sexp (not ,(rx bos (or "source_code" "comment"
+                                           "binding_set" "inherited_attrs"
+                                           (any "][(){};,")) eos)))
                    (sentence ,(rx bos (or "binding" "inherit" "inherit_from") eos))
                    (text ,(rx bos (or "comment" "string_fragment") eos)))))
     (treesit-major-mode-setup)
