@@ -123,7 +123,7 @@ fn yazi_direct_and_shared_memory_probes_finish_before_da1() {
         assert_eq!(replies.len(), 3);
         assert_eq!(replies[0], "\x1b_Gi=278941603;OK\x1b\\");
         assert!(replies[1].starts_with("\x1b_Gi=916472805;ENOTSUP"));
-        assert_eq!(replies[2], "\x1b[?6c");
+        assert_eq!(replies[2], "\x1b[?62;22c");
         assert!(h.capture().unwrap().pixels.uploads.is_empty());
     }
 }

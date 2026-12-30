@@ -39,6 +39,9 @@ The helper uses one comparable `WindowSize` for grid dimensions and the
 PTY, with saturating pixel products for the 16-bit kernel fields.
 The 14t report computes both products in 32 bits.
 
+Primary device attributes are `62;22`, a VT220 with ANSI colour, and never
+4, which claims sixel. kitten icat takes a shorter answer for none.
+
 The event loop keeps the last output of a child that exits. When reading fails
 after bytes that wait for the terminal's lock, as the `EIO` of a hangup does,
 it parses those bytes first. At the exit it ends an open synchronized update.
