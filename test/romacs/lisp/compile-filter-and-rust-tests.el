@@ -87,6 +87,17 @@
                                 for display = (get-text-property i 'display)
                                 when display collect display)))))))
 
+;; Red when the parser of a user's own list matches nothing at all, for ever.
+(ert-deftest grep-takes-a-list-that-starts-with-no-regexp ()
+  (dolist (own '(nil (gnu) (("^\\([^:\n]+\\):\\([0-9]+\\):" 1 2))))
+    (with-temp-buffer
+      (let ((grep-regexp-alist own)) (grep-mode))
+      (dolist (entry compilation-error-regexp-alist)
+        (when (consp entry) (should-not (string-match-p (car entry) ""))))
+      (let ((inhibit-read-only t)) (insert "one.el:3:text\n"))
+      (compilation--ensure-parse (point-max))
+      (should (eq (and own t) (and (get-text-property (point-min) 'compilation-message) t))))))
+
 (ert-deftest grep-edit-context-has-no-source-marker ()
   (require 'grep)
   (with-temp-buffer
@@ -96,6 +107,111 @@
     (goto-char (point-min))
     (search-forward "before")
     (delete-char -1)))
+
+;; Red when a row that is not its file's line any more is written over that line.
+(ert-deftest grep-edit-changes-only-rows-as-in-their-file ()
+  (require 'grep)
+  (let* ((dir (file-name-as-directory (make-temp-file "grep-edit" t)))
+         (file (expand-file-name "one.txt" dir)) said)
+    (write-region "first\nneedle here\nneedle now\n" nil file nil 'quiet)
+    (unwind-protect
+        (dolist (case '((nil "needle here!") ((gnu) "needle here")))
+          (with-current-buffer (find-file-noselect file)
+            (erase-buffer) (insert "first\nneedle here\nneedle now\n") (set-buffer-modified-p nil))
+          (with-temp-buffer
+            (setq default-directory dir)
+            (let ((grep-regexp-alist (or (car case) grep-regexp-alist))) (grep-mode))
+            (let ((inhibit-read-only t)) (insert "one.txt:2:needle here\none.txt:3:needle then\n"))
+            (compilation--ensure-parse (point-max))
+            (cl-letf (((symbol-function 'message) (lambda (&rest args) (setq said (apply #'format args)))))
+              (grep-change-to-grep-edit-mode))
+            (dolist (row '("needle here" "needle then"))
+              (goto-char (point-min))
+              (search-forward row)
+              (condition-case nil (insert "!") (text-read-only nil))))
+          (should (equal (with-current-buffer (find-file-noselect file) (buffer-string))
+                         (format "first\n%s\nneedle now\n" (cadr case))))
+          (should (string-search (if (car case) "2 rows" "1 row ") said)))
+      (when-let* ((buffer (find-buffer-visiting file)))
+        (with-current-buffer buffer (set-buffer-modified-p nil)) (kill-buffer buffer))
+      (delete-directory dir t))))
+
+;; Red when an edit lands on text the row was not read from: a narrowed file,
+;; a line changed since, or a row kept from an earlier edit.
+(ert-deftest grep-edit-writes-only-over-the-line-it-read ()
+  (require 'grep)
+  (let* ((dir (file-name-as-directory (make-temp-file "grep-edit" t)))
+         (file (expand-file-name "one.txt" dir))
+         (source (progn (write-region "first\nneedle here\nlast\n" nil file nil 'quiet)
+                        (find-file-noselect file)))
+         (edit (lambda (text)
+                 (goto-char (point-min)) (search-forward "one.txt:2:")
+                 (condition-case nil (insert text) (text-read-only nil))))
+         (line (lambda (text)
+                 (with-current-buffer source
+                   (save-restriction
+                     (widen) (goto-char (point-min)) (forward-line)
+                     (delete-region (point) (pos-eol)) (insert text))))))
+    (unwind-protect
+        (with-temp-buffer
+          (setq default-directory dir)
+          (grep-mode)
+          (let ((inhibit-read-only t)) (insert "one.txt:2:needle here\n"))
+          (compilation--ensure-parse (point-max))
+          (grep-change-to-grep-edit-mode)
+          (with-current-buffer source (narrow-to-region 1 5))
+          (funcall edit "a") (funcall edit "b")
+          (with-current-buffer source
+            (should (equal (buffer-string) "firs"))
+            (widen)
+            (should (equal (buffer-string) "first\nbaneedle here\nlast\n")))
+          (funcall line "newer")
+          (funcall edit "c")
+          (grep-edit-save-changes)
+          (grep-change-to-grep-edit-mode)
+          (funcall edit "d")
+          (should (equal (with-current-buffer source (buffer-string)) "first\nnewer\nlast\n"))
+          (grep-edit-save-changes)
+          (funcall line "cbaneedle here")
+          (grep-change-to-grep-edit-mode)
+          (funcall edit "e")
+          (should (equal (with-current-buffer source (buffer-string)) "first\necbaneedle here\nlast\n")))
+      (with-current-buffer source (set-buffer-modified-p nil))
+      (kill-buffer source)
+      (delete-directory dir t))))
+
+;; Red when the second row of one line writes over the first's edit, or when
+;; undoing a yank of several lines leaves some of it.
+(ert-deftest grep-edit-of-one-line-shown-twice-and-its-undo ()
+  (require 'grep)
+  (let* ((dir (file-name-as-directory (make-temp-file "grep-edit" t)))
+         (file (expand-file-name "one.txt" dir))
+         (source (progn (write-region "needle here\n" nil file nil 'quiet) (find-file-noselect file)))
+         (text (lambda () (with-current-buffer source (buffer-string)))))
+    (unwind-protect
+        (with-temp-buffer
+          (setq default-directory dir)
+          (grep-mode)
+          (let ((inhibit-read-only t)) (insert "one.txt:1:needle here\none.txt:1:needle here\n"))
+          (compilation--ensure-parse (point-max))
+          (grep-change-to-grep-edit-mode)
+          (goto-char (point-min)) (search-forward "needle")
+          (undo-boundary)
+          (insert "X\nY\nZ")
+          (should (equal (funcall text) "needleX here\n"))
+          (undo-boundary)
+          (let ((last-command nil)) (undo))
+          (should (equal (funcall text) "needle here\n"))
+          (should (equal (buffer-substring-no-properties (point-min) (pos-eol)) "one.txt:1:needle here"))
+          (undo-boundary)
+          (let ((last-command nil)) (undo))
+          (should (equal (funcall text) "needleX here\n"))
+          (goto-char (point-max)) (search-backward "needle") (forward-char 6)
+          (insert "SECOND")
+          (should (equal (funcall text) "needleX here\n")))
+      (with-current-buffer source (set-buffer-modified-p nil))
+      (kill-buffer source)
+      (delete-directory dir t))))
 
 (ert-deftest compile-finished-has-the-status-face ()
   (with-temp-buffer
