@@ -14,6 +14,7 @@
 (require 'romacs-agent-launch)
 (require 'romacs-mcp)
 (require 'romacs-agent-delivery)
+(require 'romacs-agent-delivery-state)
 (require 'romacs-agent-store)
 (require 'romacs-agent-sent)
 (require 'romacs-agent-journal-file)
@@ -129,12 +130,6 @@ take their single row off the queue before launching."
         (when failed (signal (car failed) (cdr failed))))
     (remhash parts romacs-agent--delivering)))
 
-(defun romacs-agent--queued-id-set (ids)
-  "Index queued message IDS for lookup by value, or return nil for none."
-  (when ids
-    (let ((known (make-hash-table :test #'equal)))
-      (dolist (id ids known) (puthash id t known)))))
-
 (defun romacs-agent--queued-except (items ids)
   "Keep ITEMS in order except for those named by IDS."
   (if-let* ((known (and items (romacs-agent--queued-id-set ids))))
@@ -201,11 +196,12 @@ A ring may prune an input but never lowers its request counter."
   (pcase-let* ((`(,parts ,previous ,request . ,_) group)
                (run (process-get previous 'host-run)))
     (and host request run (equal run (process-get host 'host-run))
-         (if (process-get host 'ring-host)
-             (when-let* ((last (process-get host 'last-request)))
-               (< last request))
-           (and (file-regular-p (expand-file-name "journal.jsonl" (romacs-agent-dir session)))
-                (equal '(t) (romacs-agent--journal-file-inputs session (mapcar #'romacs-agent-item-id parts))))))))
+         (let ((ring (process-get host 'ring-host)))
+           (romacs-agent--absence-proven-p
+            request ring
+            (if ring (process-get host 'last-request)
+              (and (file-regular-p (expand-file-name "journal.jsonl" (romacs-agent-dir session)))
+                   (romacs-agent--journal-file-inputs session (mapcar #'romacs-agent-item-id parts)))))))))
 
 (defun romacs-agent--save-delivery (session items)
   "Persist SESSION's recovered or uncertain delivery marks for ITEMS."
@@ -566,8 +562,8 @@ KEEP requests queuing it for a later resume."
        (signal (car err) (cdr err)))))
   ;; A message to a settled session, from its user or another session,
   ;; brings it back: it is active again.  Romacs's own prompts do not.
-  (when (and (or (romacs-agent-item-user item) (romacs-agent-item-messages item))
-             (eql (romacs-agent-settled-seq session) romacs-agent--inactive-settlement))
+  (when (romacs-agent--reactivate-p (romacs-agent-item-user item) (romacs-agent-item-messages item)
+                                    (romacs-agent-settled-seq session) romacs-agent--inactive-settlement)
     (romacs-agent-settle session t))
   item)
 
@@ -623,14 +619,18 @@ selection's restart under way brings it back itself."
     (condition-case err (romacs-agent--opened session)
       (error (romacs-agent--raise session (list :type 'error :text (error-message-string err)))))))
 
+(defun romacs-agent--queue-boundary (cell)
+  (or (romacs-agent-item-position (car cell))
+      (signal 'wrong-type-argument '(number-or-marker-p nil))))
+
 (defun romacs-agent--enqueue-first (session item &optional done)
   "Put ITEM ahead of what waits for SESSION's harness; DONE as
 `romacs-agent--keep-item' says."
   (setf (romacs-agent-item-front item) t)
   (unless (romacs-agent-item-position item)
     (setf (romacs-agent-item-position item)
-          (if (romacs-agent-queue session) (- (romacs-agent-item-position (car (romacs-agent-queue session))) 1e-3)
-            (float-time))))
+          (let ((queue (romacs-agent-queue session)))
+            (romacs-agent--queue-position t (and queue (romacs-agent--queue-boundary queue)) (unless queue (float-time))))))
   (push item (romacs-agent-queue session))
   (cl-incf (romacs-agent-queue-length session))
   (unless (romacs-agent-queue-tail session) (setf (romacs-agent-queue-tail session) (romacs-agent-queue session)))
@@ -640,10 +640,9 @@ selection's restart under way brings it back itself."
 (defun romacs-agent--enqueue (session item)
   (unless (romacs-agent-item-position item)
     (setf (romacs-agent-item-position item)
-          ;; The time it came, after the last one waiting whatever the clock says.
-          (if (romacs-agent-queue session)
-              (max (float-time) (+ (romacs-agent-item-position (car (romacs-agent-queue-tail session))) 1e-3))
-            (float-time))))
+          (let ((queue (romacs-agent-queue session)) (now (float-time)))
+            (romacs-agent--queue-position nil (and queue (romacs-agent--queue-boundary (romacs-agent-queue-tail session)))
+                                          now))))
   (cl-incf (romacs-agent-queue-length session))
   (let ((cell (list item)))
     (if (romacs-agent-queue session)
