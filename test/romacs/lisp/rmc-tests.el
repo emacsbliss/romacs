@@ -29,10 +29,14 @@ A batch frame, 25 pixels high, has none.")
   "TEXT as it reads: the space that keeps a key with its name is one."
   (string-replace "\u00a0" " " (substring-no-properties text)))
 
+(defun rmc-tests--shown ()
+  "The current buffer's text but for what is hidden."
+  (mapconcat (lambda (pos) (if (invisible-p pos) "" (string (char-after pos)))) (number-sequence (point-min) (1- (point-max)))))
+
 (defun rmc-tests--state ()
   "The windows' places, the selected one, the cards' texts and the minibuffer's."
   (list (mapcar #'window-edges (window-list nil 'no-minibuffer)) (selected-window) (rmc-tests--cards)
-        (and (minibufferp) (rmc-tests--plain (buffer-string)))))
+        (and (minibufferp) (rmc-tests--plain (rmc-tests--shown)))))
 
 (defun rmc-tests--ask (keys &rest question)
   "Type KEYS at QUESTION, the arguments of `read-multiple-choice'.
@@ -110,6 +114,66 @@ whatever was typed, asked in between or closed by hand."
           (should (equal (mapcar (lambda (state) (nth 3 state)) states)
                          (list full "Which? typed" "Inner?  i in · ? help " (concat full "typed") "Which? typed" (concat full "typed")))))
       (dolist (key '([f9] [f10] [f11])) (define-key map key nil)))))
+
+(ert-deftest rmc-help-leaves-typed-text-and-its-undo ()
+  "Undo takes back what was typed, before the card opened or while it shows,
+and after a question within; the prompt stays whole."
+  (let ((map (current-global-map)) (full "Which?  a all · n none · ? help ") texts)
+    (define-key map [f9] (lambda () (interactive) (insert "typed")))
+    (define-key map [f10] (lambda () (interactive) (read-multiple-choice "Inner?" '((?i "in")))))
+    (define-key map [f11] (lambda () (interactive) (push (rmc-tests--plain (buffer-string)) texts)))
+    (unwind-protect
+        (dolist (keys '([f9 ?? f11 ?\C-_ f11 ?a] [?? f9 f10 ?i f11 ?\C-_ f11 ?a] [?? f9 f10 ?? ?i ?? f11 ?\C-_ f11 ?a]))
+          (setq texts nil)
+          (should (eq (caar (rmc-tests--ask keys "Which?" rmc-tests--choices)) ?a))
+          (should (equal texts (list full (concat full "typed")))))
+      (dolist (key '([f9] [f10] [f11])) (define-key map key nil)))))
+
+(ert-deftest rmc-keys-show-where-the-card-does-not ()
+  "An error while the card is drawn, or no room for it, leaves the choices."
+  (let ((full "Which?  a all · n none · ? help "))
+    (let ((rmc-tests--rows -100))
+      (should (equal (mapcar (lambda (state) (cddr state)) (nth 2 (rmc-tests--ask [?? f8 ?n] "Which?" rmc-tests--choices)))
+                     `((nil ,full)))))
+    (let ((map (current-global-map)) (show (symbol-function 'romacs-popup-show)) (left 0) seen)
+      (define-key map [f9] (lambda () (interactive)
+                             (let ((help (lookup-key (current-local-map) "?"))) (ignore-errors (funcall help)))
+                             (push (cddr (rmc-tests--state)) seen)))
+      (unwind-protect
+          ;; The first card fails, then one that already showed.
+          (dolist (shown '(0 1))
+            (setq left shown seen nil)
+            (cl-letf (((symbol-function 'romacs-popup-show)
+                       (lambda (&rest args) (if (< (cl-decf left) 0) (error "No card") (apply show args)))))
+              (rmc-tests--ask (vconcat (make-vector (1+ shown) 'f9) [?n]) "Which?" rmc-tests--choices))
+            (should (equal (car seen) (list nil full))))
+        (define-key map [f9] nil)))))
+
+(ert-deftest rmc-dialog-answers-its-help-keys-unopened ()
+  "A dialog whose help was not asked for at once explains itself too."
+  (let ((use-dialog-box-override t) (help-char ?\C-h))
+    (dolist (key '(?? ?\C-h))
+      (pcase-let ((`(,answer ,_ (,asked ,helped) ,_) (rmc-tests--ask (vector 'f8 key 'f8 ?n) "Which?" rmc-tests--choices)))
+        (should (eq (car answer) ?n))
+        (should-not (nth 2 asked))
+        (should (string-search "Every one of them" (car (nth 2 helped))))))))
+
+(ert-deftest rmc-question-leaves-the-callers-string ()
+  (let ((prompt (copy-sequence "Which?")))
+    (rmc--question prompt rmc-tests--choices)
+    (should (equal-including-properties prompt "Which?"))))
+
+(ert-deftest rmc-question-names-no-help-key-it-answers-with ()
+  "With `?' and `help-char' both choices, no key is left for the help."
+  (let ((help-char ?\C-h) (rmc-tests--rows 2) (choices '((?? "what") (?\C-h "how") (?n "none"))))
+    (should (equal (rmc-tests--plain (rmc--question "Which?" choices)) "Which?  ? what · C-h how · n none"))
+    (let ((card (caar (mapcar (lambda (state) (nth 2 state)) (nth 2 (rmc-tests--ask [f8 ?n] "Which?" choices nil t))))))
+      (should (string-suffix-p "1/3" card)))))
+
+(ert-deftest rmc-blank-help-says-the-choices ()
+  (dolist (help '("" " \n"))
+    (should (string-search "Every one of them"
+                           (caar (mapcar (lambda (state) (nth 2 state)) (nth 2 (rmc-tests--ask [?? f8 ?n] "Which?" rmc-tests--choices help))))))))
 
 (ert-deftest rmc-question-in-a-toast-keeps-its-keys ()
   "Choices a toast has no rows for go before `?', and a card that opens
