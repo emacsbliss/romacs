@@ -28,6 +28,10 @@
   :parent romacs-capf--offer-map
   "RET" #'ignore "<return>" #'ignore)
 
+(defvar-keymap romacs-capf--lost-map
+  :parent romacs-capf--cancel-map
+  "RET" #'romacs-capf-cancel "<return>" #'romacs-capf-cancel)
+
 (defvar-keymap romacs-capf--dismiss-map
   :parent romacs-capf--offer-map
   "RET" #'romacs-capf-cancel "<return>" #'romacs-capf-cancel)
@@ -35,14 +39,16 @@
 (defun completion-region--keymap (phase movement &optional requested)
   "Keys for PHASE and the last MOVEMENT since the field changed.
 Movement and TAB require a ready row.  Return normally runs the
-source command.  If a REQUESTED choice vanishes, Return dismisses it."
+source command.  When an update loses a choice, Return dismisses it.
+REQUESTED means the trigger itself asked to choose the first row."
   (cond
    ((null phase) nil)
    ((eq phase 'searching) romacs-capf--cancel-map)
-   ((eq phase 'hidden) romacs-capf--dismiss-map)
+   ((eq phase 'lost) romacs-capf--lost-map)
+   ((or (eq phase 'hidden) (eq movement 'lost)) romacs-capf--dismiss-map)
    ;; Keep the same map through an edit.  Accept itself requires ready rows.
    ((or (and (eq phase 'shown) (eq movement 'chosen))
-        (and (eq phase 'stale) (eq movement 'refresh))
+        (and (memq phase '(stale retrying)) (eq movement 'refresh))
         (and requested (not (eq phase 'shown)))) romacs-capf--chosen-map)
    ((and requested (not (eq movement 'notice))) romacs-capf--dismiss-map)
    ((or movement requested) romacs-capf--missed-map)
@@ -62,11 +68,11 @@ source command.  If a REQUESTED choice vanishes, Return dismisses it."
 (defun completion-region--keys (phase &optional missed)
   (let* ((movement (or (when (eq phase 'shown)
                          (cond ((romacs-capf--chosen-p) 'chosen) ((completion-region--notice-p) 'notice)))
-                       (unless (and (eq phase 'shown) (eq missed 'refresh)) missed)))
+                       (if (and (eq phase 'shown) (eq missed 'refresh)) 'lost missed)))
          (base (completion-region--keymap phase movement (plist-get romacs-capf--properties :romacs-choose)))
          (extra (plist-get romacs-capf--properties :romacs-map))
          (map (if (and base (cdr extra)) (make-composed-keymap extra base) base)))
-    (setq completion-region--missed (and (memq movement '(missed refresh)) movement))
+    (setq completion-region--missed (and (memq movement '(missed refresh lost)) movement))
     (unless (equal map romacs-capf--map)
       (when romacs-capf--map (internal-pop-keymap romacs-capf--map 'overriding-terminal-local-map))
       (setq romacs-capf--map map)
@@ -81,7 +87,8 @@ source command.  If a REQUESTED choice vanishes, Return dismisses it."
 (defun romacs-capf--input ()
   (pcase-let ((`(,start ,end . ,_) completion-in-region--data))
     ;; Even edits outside the field can invalidate numeric edits in a callback.
-    (cl-list* (buffer-chars-modified-tick) (buffer-substring-no-properties start end) (- (point) start))))
+    (without-restriction
+      (cl-list* (buffer-chars-modified-tick) (buffer-substring-no-properties start end) (- (point) start)))))
 
 (defun completion-region--current (data field)
   (and (eq data (romacs-capf--here)) (equal field (romacs-capf--input))))
@@ -117,14 +124,16 @@ source command.  If a REQUESTED choice vanishes, Return dismisses it."
     ('queued '(queued . schedule))
     ('pending '(waiting . wait))
     ('searching '(searching . release))
+    ('moved '(retrying . retry))
+    ('lost '(lost . dismiss))
     ('invalid '(stale . close))
     ('displayed '(shown . keep))
     ('hidden '(hidden . keep))
-    ('post (if (eq phase 'running) (list phase) '(running . check)))
+    ('post (if (memq phase '(running lost)) (list phase) '(running . check)))
     ('timer (pcase phase
               ('queued '(running . search))
               ((or 'shown 'hidden) '(running . refit))
-              ((or 'waiting 'searching 'stale) '(running . resume))
+              ((or 'waiting 'searching 'stale 'retrying) '(running . resume))
               (_ (list phase))))
     (0 '(stale . close))
     (1 (if opening '(running . take) '(shown . draw)))
@@ -168,7 +177,8 @@ source command.  If a REQUESTED choice vanishes, Return dismisses it."
 
 (defun completion-region--changed (beg _end _old)
   (when completion-region--command (setq completion-region--missed nil))
-  (unless (eql (car completion-region--field) (buffer-chars-modified-tick))
+  (unless (or (eq completion-region--phase 'lost)
+              (eql (car completion-region--field) (buffer-chars-modified-tick)))
     (cond
      ;; A trigger looks up its token again on acceptance.  Changes elsewhere
      ;; only move its anchor, unlike a provider's numeric edit ranges.
@@ -187,7 +197,7 @@ source command.  If a REQUESTED choice vanishes, Return dismisses it."
                                (unless completion-region--command
                                  (or completion-region--missed (and (romacs-capf--chosen-p) 'refresh))))
       (setq completion-region--opening nil completion-region--field nil)
-      (unless (memq completion-region--phase '(running searching)) (setq completion-region--phase 'stale))
+      (unless (memq completion-region--phase '(running searching retrying)) (setq completion-region--phase 'stale))
       (unless (or completion-region--command (eq completion-region--phase 'running))
         (completion-region--defer))))))
 
@@ -220,9 +230,7 @@ source command.  If a REQUESTED choice vanishes, Return dismisses it."
         (setq same nil shown nil))
       (cond
        ;; A provider may have captured numeric bounds before output moved us.
-       ((/= start (car data))
-        (setq completion-region--field nil)
-        (unless (eq action 'resume) 'stale))
+       ((/= start (car data)) (setq completion-region--field nil))
        ((not answer) nil)
        ((and (not shown) (plist-get romacs-capf--properties :romacs-choose))
         (and same (romacs-capf--offer data field)))
@@ -248,9 +256,17 @@ source command.  If a REQUESTED choice vanishes, Return dismisses it."
 
 (defun completion-region--finish (data outcome)
   "Commit OUTCOME only to the region that began this step."
+  ;; After output took a choice away, the first Return dismisses it.
+  (when (and (eq outcome 'invalid) (memq completion-region--missed '(refresh lost))
+             (eq data (romacs-capf--here)))
+    (setq outcome 'lost))
   (let ((next (completion-region--next completion-region--phase outcome completion-region--opening
                                        completion-in-region--data data)))
     (pcase (cdr next)
+      ('dismiss
+       (setq completion-region--phase 'lost)
+       (completion-region--keys 'lost)
+       (romacs-popup-hide romacs-capf--card))
       ('close (romacs-capf-cancel))
       ((or 'release 'keep 'wait 'retry 'schedule)
        (setq completion-region--phase (car next))
@@ -266,6 +282,13 @@ source command.  If a REQUESTED choice vanishes, Return dismisses it."
        (when-let* ((hint (plist-get romacs-capf--properties :romacs-hint)))
          (funcall hint (if (and (eq (car next) 'shown) (not completion-region--missed) (romacs-capf--chosen-p))
                            romacs-capf--map 'held)))))))
+
+(defun completion-region--interrupted (event phase data start)
+  ;; Give output moving the bounds one more pass.  Never loop on a
+  ;; provider that edits its own input.
+  (cond ((not (eq event 'timer)) 'edited)
+        ((and (not (eq phase 'retrying)) (eq data (romacs-capf--here)) (/= start (car data))) 'moved)
+        (t 'invalid)))
 
 (defun completion-region-step (event)
   "Run one EVENT, including the lifetime check, under the same session guard."
@@ -285,7 +308,8 @@ source command.  If a REQUESTED choice vanishes, Return dismisses it."
       (setq completion-region--phase (car next))
       (unwind-protect
           (when (and (romacs-capf--here) (<= (car data) (point) (cadr data)))
-            (let* ((field (romacs-capf--input))
+            (let* ((start (marker-position (car data)))
+                   (field (romacs-capf--input))
                    (result (romacs-capf--with-table
                             (pcase action
                               ('match (romacs-capf--setup data field))
@@ -298,8 +322,7 @@ source command.  If a REQUESTED choice vanishes, Return dismisses it."
               (setq outcome
                     (cond ((eq result 'stale) 'late)
                           ((not (completion-region--current data (if result completion-region--field field)))
-                           ;; A retry that edits its own input cannot make progress.
-                           (if (eq event 'timer) 'invalid 'edited))
+                           (completion-region--interrupted event phase data start))
                           ((eq result 'pending)
                            (if (and romacs-capf--frame
                                     (not (buffer-local-value 'romacs-complete--candidates romacs-capf--card)))
@@ -440,6 +463,7 @@ source command.  If a REQUESTED choice vanishes, Return dismisses it."
   "Let an unchosen Return run without a card."
   (setq completion-region--command this-command)
   (when (or (not (eq (window-buffer) romacs-capf--source))
+            (eq completion-region--phase 'lost)
             (and (memq last-command-event '(13 return))
                  (not (memq this-command '(ignore romacs-capf-cancel)))
                  (not (eq (indirect-function this-command) (indirect-function 'romacs-capf-accept)))))
@@ -468,9 +492,10 @@ source command.  If a REQUESTED choice vanishes, Return dismisses it."
     ;; TAB can arrive before the search.  Finish it for this session
     ;; only.  Return after outside output also needs its choice restored.
     (when (or refresh (eq completion-region--phase 'queued)) (completion-region-step 'timer))
-    (when (and (eq data (romacs-capf--here)) (romacs-capf--ready)
-               (or (not refresh) (romacs-capf--chosen-p)))
-      (completion-region-step 'accept))))
+    (when (eq data (romacs-capf--here))
+      (cond ((and (romacs-capf--ready) (or (not refresh) (romacs-capf--chosen-p)))
+             (completion-region-step 'accept))
+            (refresh (romacs-capf-cancel))))))
 
 (defun romacs-capf-mouse-press (event)
   "Choose the row pressed by EVENT without leaving the source."

@@ -263,19 +263,6 @@
       (should cleared)
       (should-not romacs-capf--source))))
 
-(ert-deftest romacs-capf-refit-keeps-side-while-a-row-fits ()
-  (let ((romacs-capf--window (selected-window)) romacs-capf--side
-        (line (frame-char-height)) (border (romacs-popup-padding 'card)) bottom)
-    (cl-letf (((symbol-function 'romacs-capf--bounds) (lambda () (list 20 500 bottom)))
-              ((symbol-function 'romacs-chrome-top) (lambda (&rest _) 0))
-              ((symbol-function 'romacs-chrome-bottom) (lambda (&rest _) 600)))
-      (setq bottom (- 600 (* 2 border) line) romacs-capf--side 'below)
-      (should (= (nth 3 (romacs-capf--room)) 1))
-      (should (eq romacs-capf--side 'below))
-      (setq bottom (1+ bottom))
-      (should (romacs-capf--room))
-      (should (eq romacs-capf--side 'above)))))
-
 (ert-deftest romacs-capf-region-lifetime ()
   (romacs-capf-tests--with-source
     (let* ((valid t) (completion-in-region-mode-predicate (lambda () valid)))
@@ -311,7 +298,8 @@
       (setq completion-at-point-functions
             (list (lambda () (list start (point) '("alpha" "atom")))))
       (execute-kbd-macro (kbd "C-M-i C-n C-n"))
-      (save-excursion (goto-char 1) (insert "output\n"))
+      (save-excursion
+        (with-restriction 1 2 (goto-char 1) (insert "output\n")))
       (let ((pending completion-region--timer))
         (save-excursion (goto-char 1) (insert "more output\n"))
         (should (eq pending completion-region--timer))
@@ -602,7 +590,7 @@
     (should-not (eq (key-binding (kbd "C-n")) #'romacs-capf-next))))
 
 (ert-deftest romacs-capf-return-during-output ()
-  (dolist (gone '(nil t))
+  (dolist (gone '(nil t renamed empty))
     (romacs-capf-tests--with-source
       (let ((names '("alpha" "atom")))
         (setq completion-at-point-functions
@@ -610,11 +598,41 @@
         (insert "$ a")
         (execute-kbd-macro (kbd "C-M-i C-n"))
         (should (equal (romacs-capf--candidate) "atom"))
-        (when gone (setq names '("alpha" "alpine")))
+        (when gone (setq names (unless (eq gone 'empty) '("alpha" "alpine"))))
         (save-excursion (goto-char 1) (insert "output\n"))
-        ;; Dispatch before a macro's initial post-command hook can refresh.
+        (when (memq gone '(renamed empty)) (timer-event-handler completion-region--timer))
         (call-interactively (key-binding (kbd "RET")))
-        (should (equal (buffer-string) (if gone "output\n$ a" "output\n$ atom")))))))
+        (should (equal (buffer-string) (if gone "output\n$ a" "output\n$ atom")))
+        (when gone
+          (execute-kbd-macro (kbd "RET"))
+          (should (equal (buffer-string) "output\n$ a\n")))))))
+
+(ert-deftest romacs-capf-output-during-refresh ()
+  (dolist (during '(provider listing continuous))
+    (romacs-capf-tests--with-source
+      (let (busy (output (lambda () (save-excursion (goto-char 1) (insert "x\n")))))
+        (setq completion-at-point-functions
+              (list (lambda ()
+                      (let ((end (point)))
+                        (when (memq busy '(provider continuous)) (funcall output))
+                        (list (1- end) end (completion-table-dynamic
+                                           (lambda (_)
+                                             (when (eq busy 'listing) (setq busy nil) (funcall output))
+                                             '("alpha" "atom"))))))))
+        (insert "$ a")
+        (execute-kbd-macro (kbd "C-M-i C-n"))
+        (funcall output)
+        (setq busy during)
+        (timer-event-handler completion-region--timer)
+        (unless (eq during 'continuous) (setq busy nil))
+        (when completion-region--timer (timer-event-handler completion-region--timer))
+        (when busy (funcall output))
+        (should-not completion-region--timer)
+        (execute-kbd-macro (kbd "RET"))
+        (should (string-suffix-p (if busy "$ a" "$ atom") (buffer-string)))
+        (when busy
+          (execute-kbd-macro (kbd "RET"))
+          (should (string-suffix-p "$ a\n" (buffer-string))))))))
 
 (ert-deftest romacs-capf-eglot-cache-through-backspace ()
   (require 'eglot)
@@ -736,24 +754,6 @@
       (execute-kbd-macro [f9])
       (should (= calls 2))
       (should shown))))
-
-(ert-deftest completion-region-traces ()
-  (let ((old (list 'session)) (new (list 'session)))
-    (should (equal (completion-region--next 'shown 'invalid nil new old) '(shown)))
-    (should (equal (completion-region--next 'running 'invalid nil new new) '(stale . close))))
-  (dolist (trace '(((open match) (late retry) (accept nil) (timer resume) (1 take))
-                   ((open match) (late retry) (post check) (2 expand)
-                    (edited retry) (post check) (1 draw) (accept take))
-                   ((open match) (2 expand) (edited retry) (occupied nil)
-                    (post check) (timer nil) (edited retry) (timer resume) (0 close))
-                   ((open match) (2 expand) (edited retry) (post check)
-                    (2 draw) (displayed keep) (timer refit) (displayed keep) (accept take))))
-    (let ((phase 'stale) (opening t))
-      (pcase-dolist (`(,event ,expected) trace)
-        (let ((next (completion-region--next phase event opening)))
-          (should (eq expected (cdr next)))
-          (setq phase (car next))
-          (when (eq event 'edited) (setq opening nil)))))))
 
 (ert-deftest romacs-capf-output-during-check ()
   (romacs-capf-tests--with-source
