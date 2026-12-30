@@ -206,7 +206,7 @@
                   "provider" "claude" "result" :null "role" :null "state" "idle" "status" "idle"
                   "taskId" id "link" (concat "agent:" id) "title" (format "Task %d" number) "turns" 0 "worktree" :null
                   ;; What it does now, as its summary says.
-                  "objective" :null "stateKey" "idle" "activity" "idle" "activeTool" :null "turnStartedAt" :null
+                  "objective" :null "stateKey" "idle" "activity" "idle" "activeTool" :null "turnStartedAt" :null "turnConfirmed" :null
                   "lastActivityAt" (+ 500.0 number) "watchUnit" :null "contextUsed" :null
                   "contextWindow" :null "workers" []
                   ;; The caller's messages to it, and what waits for it: none here.
@@ -214,7 +214,7 @@
     (cl-loop for (key value) on (alist-get number romacs-agent-tools-summary-tests--differences)
              by #'cddr do (puthash key value object))
     (when row
-      (dolist (key '("next" "activity" "turnStartedAt" "contextUsed" "contextWindow" "workers" "sentMessages"))
+      (dolist (key '("next" "activity" "turnStartedAt" "turnConfirmed" "contextUsed" "contextWindow" "workers" "sentMessages"))
         (remhash key object))
       (puthash "workerCount" 0 object)
       (puthash "activeWorkers" 0 object)

@@ -332,19 +332,21 @@ dispatch.  DELIVERY is the expected route, ADMIT, VALID and MESSAGES as in
          (romacs-agent--raise child (list :type 'error :text (error-message-string err))))))
     item))
 
-(defun romacs-agent-tools--tell (child text &optional mode valid messages replaced admit)
+(defun romacs-agent-tools--tell (child text &optional mode valid messages replaced admit explain)
   "Send TEXT to CHILD and report what happened to its queue item.
 MODE `auto' starts an idle task, steers a running steerable turn, else
 queues; `steer' asks to write into the running turn, `interrupt' cuts it
 short, `replace' supersedes REPLACED, otherwise send as the next turn.
 VALID, when given, is asked before a waiting message goes.  Nil drops
 it.  ADMIT, when given, checks ownership after resuming for a next
-turn.  MESSAGES records its senders (`romacs-agent--input').
+turn.  EXPLAIN, when given, receives the reason an interrupt waits.
+MESSAGES records its senders (`romacs-agent--input').
 Return `sent' or `steered' for a write, `interrupting' or `queued' if
 waiting, `discarded' if dropped, and nil for empty text."
   (romacs-agent-tools--check-message-target child)
   (unless (string-empty-p (string-trim text))
-    (let* ((delivery (romacs-agent-tools--delivery child mode messages))
+    (let* ((state (romacs-agent-state child))
+           (delivery (romacs-agent-tools--delivery child mode messages))
            (item (pcase delivery
                    ('steered (romacs-agent-send child text nil valid nil messages))
                    ('interrupting (romacs-agent-send-later child text t nil valid messages))
@@ -352,9 +354,17 @@ waiting, `discarded' if dropped, and nil for empty text."
       (cond ((eq (romacs-agent-item-held item) 'written) (if (eq delivery 'steered) 'steered 'sent))
             ((not (memq item (romacs-agent-queue child))) 'discarded)
             ((eq delivery 'interrupting)
-             (condition-case nil (progn (romacs-agent-interrupt child) 'interrupting)
-               (user-error 'queued)))
-            (t 'queued)))))
+             (condition-case err (progn (romacs-agent-interrupt child) 'interrupting)
+               (user-error
+                (when explain (funcall explain (error-message-string err)))
+                'queued)))
+            (t
+             (when (and explain (eq mode 'interrupt))
+               (funcall explain (pcase state
+                                  ('detached "Session is reconnecting and could not be interrupted yet")
+                                  ('starting "Session is starting")
+                                  (_ "No active turn to interrupt"))))
+             'queued)))))
 
 (defun romacs-agent-tools--auto-steer-p (child &optional messages)
   "Whether an automatic send with MESSAGES can steer CHILD's running turn now."
@@ -445,12 +455,18 @@ and the message's id and number."
          (_ (when (and sender (not by-user) (equal kind "external") (equal mode "interrupt"))
               (user-error "Session %s is independent: its turn is not yours to interrupt, use mode auto or queue"
                           (romacs-agent-id target))))
+         (_ (when (equal kind "parent")
+              (romacs-agent-tools--check-message-target target)
+              (romacs-agent--check-message-worktree target)))
          (numbered (romacs-agent-sent-numbered target (romacs-agent-tools--message kind sender in-reply-to by-user)))
          (message (if (equal mode "queue") (plist-put (copy-sequence numbered) :explicit-queue t) numbered))
          (replaced (and (equal mode "replace") (romacs-agent-tools--waiting-from target caller)))
+         reason
          (delivery (romacs-agent-messages-observe
                     target message text
-                    (lambda () (romacs-agent-tools--tell target text (intern mode) nil (list message) replaced)))))
+                    (lambda ()
+                      (romacs-agent-tools--tell target text (intern mode) nil (list message) replaced nil
+                                                (lambda (why) (setq reason why)))))))
     ;; Text no harness takes is never copied: it would ride every wake after.
     (when (and (equal kind "sibling") (romacs-agent--encodable-p (romacs-agent-item text)))
       (let ((parent (plist-get (romacs-agent-options target) :parent)))
@@ -459,6 +475,7 @@ and the message's id and number."
     (let ((record (romacs-agent-sent-acked (romacs-agent-tools--ack target) message)))
       ;; What became of it, a steer asked for included: T3 Code's delivery.
       (puthash "delivery" (symbol-name delivery) record)
+      (when reason (puthash "deliveryReason" reason record))
       record)))
 
 (defun romacs-agent-tools--send (arguments)

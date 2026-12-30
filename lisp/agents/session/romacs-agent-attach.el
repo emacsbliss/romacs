@@ -26,8 +26,7 @@
 ;;; Upper-layer dispatch seam
 
 (defvar romacs-agent--resume-function nil
-  "Function called with (SESSION &optional MESSAGE) to resume a stopped or
-restarted session, for a message when MESSAGE is non-nil.")
+  "Resume SESSION after a stop or restart, optionally for MESSAGE.")
 
 ;;; Writing lines
 
@@ -280,11 +279,11 @@ the lines after it waiting."
     (romacs-agent--raise session (list :type 'status :text (cond ((romacs-agent-reaped-p session) "asleep")
                                                                   ((romacs-agent-stopped session) "stopped")
                                                                   (t "detached"))))
-    (romacs-agent--resume-promised session)
+    (romacs-agent--after-stop session #'romacs-agent--resume-promised)
     (romacs-agent--reattach-later session)
     ;; A selection waiting for this harness takes effect.
     (when (and romacs-agent--settle-function (romacs-agent-pending-selection session))
-      (funcall romacs-agent--settle-function session)))
+      (romacs-agent--after-stop session romacs-agent--settle-function)))
   (when (and (eq (romacs-agent-state session) 'ended) (null (romacs-agent-connection session))
              romacs-agent--recover-writes-function)
     (funcall romacs-agent--recover-writes-function session))
@@ -307,10 +306,11 @@ relaunch owns its own resume (romacs#313)."
           ((gethash (romacs-agent-unit session) romacs-agent--unit-stops)
            (romacs-agent--systemctl-stop
             (romacs-agent-unit session)
-            (lambda (ok) (romacs-agent--resume-promised session nil (not ok)))))
+            (lambda (ok) (romacs-agent--after-stop session #'romacs-agent--resume-promised nil (not ok)))))
           ((romacs-agent--relaunch-gone-p session) (funcall romacs-agent--resume-function session t))
           ((eql tries 0) (message "Supervisor still running for session %s" (romacs-agent-id session)))
-          (t (run-at-time 0.1 nil #'romacs-agent--resume-promised session (1- (or tries romacs-agent--exit-tries)))))))
+          (t (run-at-time 0.1 nil #'romacs-agent--after-stop session #'romacs-agent--resume-promised
+                          (1- (or tries romacs-agent--exit-tries)))))))
 
 (defun romacs-agent--sentinel (process _event)
   "PROCESS, an attachment, ended: once its records waiting are handled

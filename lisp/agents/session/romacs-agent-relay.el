@@ -469,7 +469,8 @@ keep counting down TRIES even if the attachment disappears."
         ((or tries expected) (1- (or tries limit)))))
 
 (defvar romacs-agent--settle-function nil
-  "Function called with (SESSION) at points where a waiting selection may apply.")
+  "Settle a selection or dispatch for SESSION with optional LATER.
+LATER defers both until after the current record.")
 
 (defvar romacs-agent--stop-event-function nil
   "Report supervisor stop status or failure to the session.")
@@ -743,6 +744,14 @@ its harness looks for it from TO."
 (defun romacs-agent--cwd-gone-p (session)
   "Whether SESSION's directory, when it has one, no longer exists."
   (when-let* ((cwd (romacs-agent-cwd session))) (not (file-directory-p cwd))))
+
+(defun romacs-agent--check-worktree-cwd (session)
+  "Refuse to resume SESSION outside its recorded worktree."
+  (when-let* ((options (romacs-agent-options session))
+              (worktree (plist-get options :worktree))
+              ((romacs-agent--cwd-gone-p session)))
+    (user-error "Cannot resume from the missing directory %s. Restore worktree %s (branch %s) or relocate the session explicitly"
+                (romacs-agent-cwd session) worktree (or (plist-get options :branch) "unrecorded"))))
 
 (defun romacs-agent--copy-once (copies)
   "Make each of COPIES, (SOURCE . TARGET), absolute, a file or a whole
