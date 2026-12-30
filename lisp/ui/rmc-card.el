@@ -135,10 +135,12 @@ says its choices.  The first is by the question alone if it can tell them all."
 
 (defun rmc--card-page (pages page most key)
   "PAGE of PAGES, as `rmc--card-turns' has them, in at most MOST rows.
-If there are more its number and KEY, which turns them, if any, are in the last."
-  (let ((count (length pages)) (muted (lambda (text) (propertize text 'face 'romacs-ui-muted))))
-    (if (or (= count 1) (= most 1)) (nth page pages)
-      `(,@(nth page pages)
+If there are more its number and KEY, which turns them, if any, are in the last,
+which stays where the longest page has it."
+  (let* ((count (length pages)) (shown (nth page pages))
+         (short (- (min (1- most) (apply #'max (mapcar #'length pages))) (length shown))) (muted (lambda (text) (propertize text 'face 'romacs-ui-muted))))
+    (if (or (= count 1) (= most 1)) shown
+      `(,@shown ,@(make-list (max 0 short) "")
         ,(propertize (concat (funcall muted (format "%d/%d" (1+ page) count))
                              (and key (concat (funcall muted " · ") (propertize (key-description (vector key)) 'face 'romacs-popup-key)
                                               (funcall muted (if (< (1+ page) count) " next" " first")))))

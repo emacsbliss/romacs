@@ -50,22 +50,25 @@ Lines that are indented, items or in columns stay as they are."
         (setq joins prose)))
     (string-join (nreverse lines) "\n")))
 
-(defun disabled-command--help (cmd)
-  "What a question about the disabled CMD explains: what CMD does, the first
-paragraph of its documentation, then why it is disabled."
-  (concat
-   (disabled-command--prose
-    (car (split-string (or (ignore-errors (documentation cmd)) "It has no documentation.") "\n\n")))
-   "\n\n"
-   (if (stringp (get cmd 'disabled)) (disabled-command--prose (string-trim (get cmd 'disabled)))
-     "It is disabled because it often confuses new users.")))
+(defun disabled-command--help (cmd keys)
+  "What a question about the disabled CMD explains.
+It is KEYS, if they were typed for it, and why it is disabled, then what it
+does, the first paragraph of its documentation."
+  (let ((why (get cmd 'disabled)) (typed (and keys (eq (key-binding keys t) cmd) (key-description keys))))
+    (concat
+     (disabled-command--prose
+      (concat (and typed (format "You typed %s. " (propertize typed 'face 'help-key-binding)))
+              (if (stringp why) (string-trim why) "It is disabled because it often confuses new users.")))
+     "\n\n"
+     (disabled-command--prose
+      (car (split-string (or (ignore-errors (documentation cmd)) "It has no documentation.") "\n\n"))))))
 
 ;; It is ok here to assume that this-command is a symbol
 ;; because we won't get called otherwise.
 ;;;###autoload
-(defun disabled-command-function (&optional cmd _keys)
+(defun disabled-command-function (&optional cmd keys)
   (let* ((cmd (or cmd this-command))
-         (help-string (disabled-command--help cmd))
+         (help-string (disabled-command--help cmd (or keys (this-command-keys))))
          (char (car (read-multiple-choice (format "%s is disabled. Use it?" cmd)
                                           '((?n "no") (?y "always") (?\s "once") (?! "enable all this session"))
                                           help-string
