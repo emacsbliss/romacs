@@ -180,6 +180,39 @@
       (kill-buffer source)
       (delete-directory dir t))))
 
+;; Red when the second row of one line writes over the first's edit, or when
+;; undoing a yank of several lines leaves some of it.
+(ert-deftest grep-edit-of-one-line-shown-twice-and-its-undo ()
+  (require 'grep)
+  (let* ((dir (file-name-as-directory (make-temp-file "grep-edit" t)))
+         (file (expand-file-name "one.txt" dir))
+         (source (progn (write-region "needle here\n" nil file nil 'quiet) (find-file-noselect file)))
+         (text (lambda () (with-current-buffer source (buffer-string)))))
+    (unwind-protect
+        (with-temp-buffer
+          (setq default-directory dir)
+          (grep-mode)
+          (let ((inhibit-read-only t)) (insert "one.txt:1:needle here\none.txt:1:needle here\n"))
+          (compilation--ensure-parse (point-max))
+          (grep-change-to-grep-edit-mode)
+          (goto-char (point-min)) (search-forward "needle")
+          (undo-boundary)
+          (insert "X\nY\nZ")
+          (should (equal (funcall text) "needleX here\n"))
+          (undo-boundary)
+          (let ((last-command nil)) (undo))
+          (should (equal (funcall text) "needle here\n"))
+          (should (equal (buffer-substring-no-properties (point-min) (pos-eol)) "one.txt:1:needle here"))
+          (undo-boundary)
+          (let ((last-command nil)) (undo))
+          (should (equal (funcall text) "needleX here\n"))
+          (goto-char (point-max)) (search-backward "needle") (forward-char 6)
+          (insert "SECOND")
+          (should (equal (funcall text) "needleX here\n")))
+      (with-current-buffer source (set-buffer-modified-p nil))
+      (kill-buffer source)
+      (delete-directory dir t))))
+
 (ert-deftest compile-finished-has-the-status-face ()
   (with-temp-buffer
     (compilation-mode)

@@ -72,7 +72,8 @@ Return how many are."
           (unless (and (compilation--loc->marker loc)
                        (marker-buffer (compilation--loc->marker loc)))
             (compilation--update-markers loc dummy compilation-error-screen-columns compilation-first-column))
-          (setq m (compilation--loc->marker loc))
+          ;; A marker of its own: two rows can show one line, as of a file named twice.
+          (setq m (copy-marker (compilation--loc->marker loc)))
           (if (grep-edit--of-source-p (prop-match-end match) m)
               (progn
                 (puthash m (grep-edit--source-line m) grep-edit--lines)
