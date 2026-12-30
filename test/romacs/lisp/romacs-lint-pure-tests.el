@@ -203,6 +203,7 @@ fix: pass what it gives in as an argument, or return what to do and let the call
              for mine = (cl-remove-if-not (lambda (text) (string-search (format "in trial-planted-%d:" i) text)) found)
              do (ert-info ((format "%s: %S" code mine))
                   (should (= (length mine) 1))
+                  (should (string-prefix-p (if (eq kind 'shared) "warning: " "error: ") (car mine)))
                   (should (string-search (format "[purity-%s]" kind) (car mine)))
                   (should (string-search (format "] `%s' " name) (car mine)))))
     (should (cl-some (lambda (text) (string-search "in trial-kind: [purity-effect]" text)) found))
