@@ -264,7 +264,7 @@ Returns records (KEY-STR LABEL PREFIX-P BUCKET BINDING)."
   '((tabulated-list-sort . "Sort by column") (tabulated-list-filter . "Filter rows")
     (tabulated-list-widen-current-column . "Widen column")
     (tabulated-list-narrow-current-column . "Narrow column")
-    (revert-buffer . "Refresh") (quit-window . "Close") (describe-mode . "Describe mode")))
+    (revert-buffer . "Refresh") (quit-window . "Close view") (describe-mode . "Describe mode")))
 
 (defun romacs-mode-menu--motion-p (command)
   "Recognize directional commands, excluding edits like backward deletion."
