@@ -62,6 +62,17 @@
   "Face of the directory part of a file candidate, shown after its name;
 the name keeps the default face.")
 
+(defun romacs-complete--row-faces (text)
+  "Use the panel scale over TEXT, leaving user-set faces alone."
+  (cons (or text '(default romacs-complete-name default))
+        (cl-loop for entry in '((completions-annotations romacs-complete-note)
+                                (romacs-ui-muted romacs-complete-note)
+                                (romacs-complete-directory romacs-complete-note)
+                                (romacs-complete-current romacs-complete-name romacs-complete-current)
+                                (romacs-popup-key romacs-complete-match romacs-popup-key))
+                 unless (or (get (car entry) 'face-modified) (assq 'user (get (car entry) 'theme-face)))
+                 collect entry)))
+
 (defvar-local romacs-complete--scroll 0
   "Scroll position.")
 

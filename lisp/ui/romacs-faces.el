@@ -72,6 +72,9 @@ in the theme's accent.")
 (defface romacs-complete-name '((t))
   "The name of a candidate on glass, stronger than its group label.")
 
+(defface romacs-complete-note '((t :inherit shadow))
+  "A completion annotation, legible on both glass and the selected row.")
+
 (defface romacs-complete-group-title '((t :inherit romacs-ui-rule-label))
   "Title above a group of completion candidates.")
 

@@ -510,11 +510,9 @@ source command.  If a REQUESTED choice vanishes, Return dismisses it."
   (with-current-buffer romacs-capf--card
     (use-local-map romacs-capf--mouse-map)
     (setq-local romacs-layer-choice t
-                face-remapping-alist '((default romacs-complete-name default)
-                                       (shadow romacs-ui-muted)
-                                       (completions-annotations romacs-ui-muted)
-                                       (romacs-complete-directory romacs-ui-muted)
-                                       (romacs-complete-multiline romacs-ui-muted))
+                face-remapping-alist (append '((shadow romacs-complete-note)
+                                               (romacs-complete-multiline romacs-complete-note))
+                                             (romacs-complete--row-faces nil))
                 truncate-lines t cursor-type nil mode-line-format nil
                 header-line-format nil tab-line-format nil buffer-undo-list t))
   (let ((completion-in-region-mode-predicate (or completion-in-region-mode-predicate #'always)))

@@ -84,7 +84,8 @@ Without a key colour, try the accent, link colour and default text."
         (face-spec-set 'romacs-popup-drawer-footer spec 'face-defface-spec)))))
 
 (defconst romacs-popup--drawer-band-remaps
-  '((header-line romacs-popup-drawer-header)
+  '((help-key-binding romacs-popup-key)
+    (header-line romacs-popup-drawer-header)
     (header-line-active romacs-popup-drawer-header)
     (header-line-inactive romacs-popup-drawer-header)
     (mode-line romacs-popup-drawer-footer)
