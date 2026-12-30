@@ -25,8 +25,7 @@
 
 (defvar gnosis-review--running)
 (defvar gnosis-nodes-dir)
-(defvar gnosis-dir)
-(defvar gnosis-db)
+(autoload 'gnosis-card-collection "gnosis-card")
 (declare-function gnosis--ensure-db "gnosis-db" ())
 (declare-function gnosis-select "gnosis-db" (value table &optional restrictions flatten))
 (declare-function gnosis-weak-nodes "gnosis-weak" (&optional node-ids threshold today))
@@ -220,12 +219,24 @@ KEYS lists allowed fields; WHAT names the field in error messages."
     (list :api-version 1 :total (length filtered)
           :nodes (romacs-agent-gnosis--weak-json filtered limit))))
 
+(defun romacs-agent-gnosis--links (ids)
+  "Return citation links in card IDS order, preserving decimal precision."
+  (vconcat (mapcar (lambda (id) (format "card:%s" id)) ids)))
+
+(defun romacs-agent-gnosis--linked (item key)
+  "Return ITEM with a citation for its card at KEY."
+  (if-let* ((id (plist-get item key)))
+      (append item (list :link (format "card:%s" id)))
+    item))
+
 (defun romacs-agent-gnosis--weak-json (nodes limit)
   "Return weak NODES, the first LIMIT when non-nil, as a JSON-safe vector."
   (vconcat (mapcar (lambda (n)
                      (let ((row (copy-sequence n)))
                        (plist-put row :node (romacs-link-node-key (plist-get n :node)))
-                       (plist-put row :items (vconcat (plist-get n :items)))))
+                       (plist-put row :items
+                                  (vconcat (mapcar (lambda (item) (romacs-agent-gnosis--linked item :thema))
+                                                   (plist-get n :items))))))
                    (if limit (seq-take nodes limit) nodes))))
 
 (defconst romacs-agent-gnosis--schedule-weak 5
@@ -236,14 +247,6 @@ KEYS lists allowed fields; WHAT names the field in error messages."
   (list :parameters (plist-get fit :parameters) :items (plist-get fit :items)
         :fitted (symbol-name (plist-get fit :fitted))))
 
-(defun romacs-agent-gnosis--existing-db ()
-  "Return the Gnosis connection for a read-only query, creating no collection.
-Signal `user-error' when no connection is open and `gnosis-dir' holds no
-database yet."
-  (unless (or gnosis-db (file-exists-p (expand-file-name "gnosis.db" gnosis-dir)))
-    (user-error "No Gnosis collection in %s yet" gnosis-dir))
-  (gnosis--ensure-db))
-
 (defun romacs-agent-gnosis--study-schedule (arguments)
   "Handle `gnosis_study' action `schedule' with JSON ARGUMENTS.
 Read-only: every value is Gnosis's own function's, and a missing collection
@@ -252,7 +255,7 @@ review history, so it is computed only for `fit'."
   (let ((limit (or (romacs-agent-gnosis--pos-limit arguments) romacs-agent-gnosis--schedule-weak)))
     (require 'gnosis-review)
     (require 'gnosis-weak)
-    (romacs-agent-gnosis--schedule (romacs-agent-gnosis--existing-db) limit
+    (romacs-agent-gnosis--schedule (gnosis-card-collection) limit
                                    (eq (gethash "fit" arguments) t))))
 
 (defun romacs-agent-gnosis--schedule (db limit fit)
@@ -279,7 +282,7 @@ review history, so it is computed only for `fit'."
                                           (plist-get item :recent-wrong))))
           out (plist-put out :request
                          (and req (plist-put (copy-sequence req) :state (symbol-name (plist-get req :state))))))
-    out))
+    (romacs-agent-gnosis--linked out :id)))
 
 (defun romacs-agent-gnosis--study-leeches (arguments)
   "Handle `gnosis_study' action `leeches' with JSON ARGUMENTS."
@@ -305,6 +308,12 @@ review history, so it is computed only for `fit'."
   (let* ((result (romacs-agent-gnosis--study-action action arguments))
          (selection (and (listp result) (plist-get result :selection)))
          (ids (plist-get selection :topic-ids)))
+    (when-let* ((selected (and (listp result) (plist-get result :selected-ids))))
+      (setq result (append result (list :links (romacs-agent-gnosis--links selected))))
+      (when (plist-get result :items)
+        (plist-put result :items
+                   (vconcat (mapcar (lambda (row) (romacs-agent-gnosis--linked row :thema-id))
+                                    (plist-get result :items))))))
     (if (not ids) result
       (plist-put result :selection
                  (plist-put (copy-sequence selection) :topic-ids
@@ -349,7 +358,7 @@ review history, so it is computed only for `fit'."
 
 (romacs-agent-gnosis--register
  "gnosis_study"
- "Manage Gnosis native practice and scheduled review sessions (never grades; human answers natively). \
+ "Cite cards with link or links. Manage Gnosis native practice and scheduled review sessions (never grades; human answers natively). \
 Topics use node keys from gnosis_content. Actions: start_practice (thema-ids or topic-ids, limit, optional policy), start_practice_groups (tags or \
 thema-groups, limit, optional policy), start_review_groups (due items from tags or thema-groups, limit), \
 current (active practice reservation or null), status (exact session-id: practice, due, or tutoring), \
@@ -386,13 +395,16 @@ up to limit (default 5) of weak-total, and with fit=true the FSRS fit report, sl
       :goal (romacs-agent-gnosis--req-string arguments "goal") :source (romacs-agent-gnosis--req-string arguments "source")))
     ("status" (gnosis-agent-review-status (romacs-agent-gnosis--session arguments)))
     ("results" (gnosis-agent-review-results (romacs-agent-gnosis--session arguments)))
-    ("save_question" (gnosis-agent-review-save-question (romacs-agent-gnosis--session arguments)
-                                                        (romacs-agent-gnosis--req-string arguments "question-id")))
+    ("save_question"
+     (romacs-agent-gnosis--linked
+      (gnosis-agent-review-save-question (romacs-agent-gnosis--session arguments)
+                                         (romacs-agent-gnosis--req-string arguments "question-id"))
+      :thema-id))
     (_ (user-error "Unknown gnosis_tutor action: %s" action))))
 
 (romacs-agent-gnosis--register
  "gnosis_tutor"
- "Run local Gnosis tutoring sessions (native answering owns acceptance; no themata or grades created). \
+ "Cite cards with link or links. Run local Gnosis tutoring sessions (native answering owns acceptance; no themata or grades created). \
 Actions: start (questions array up to 128 records {id, type, question, answer[], choices[], \
 reference-answer, rubric, hints[], parathema, tags[], source}, goal, source), status (session-id), \
 results (transcript and outcomes for session-id), save_question (save question-id from paused session-id \
@@ -458,7 +470,7 @@ as an ordinary thema on explicit request)."
 
 (romacs-agent-gnosis--register
  "gnosis_content"
- "Inspect and organize Gnosis content (tags, sources, search, atomic preview/apply). \
+ "Cite cards with link or links. Inspect and organize Gnosis content (tags, sources, search, atomic preview/apply). \
 Actions: sync (call after writing, moving or deleting notes: indexes what changed; optional files, else \
 the changed ones -> each note's nodes with the count of cards citing them, broken-links, problems such as \
 an ID another note has), search (cards: literal text, optional tag, source-id, limit, cursor token), fetch (decimal-string ids \
@@ -524,7 +536,8 @@ apply (atomically apply plan-token). Source IDs are destination keys. Only node 
     (when-let* ((err (plist-get r :error))) (setq item (append item (list :error err))))
     (when-let* ((st (plist-get r :inbox-state))) (setq item (append item (list :inbox-state (symbol-name st)))))
     (when-let* ((ids (plist-get r :matches)))
-      (setq item (append item (list :matches (vconcat (mapcar #'number-to-string ids))))))
+      (setq item (append item (list :matches (vconcat (mapcar #'number-to-string ids))
+                                     :links (romacs-agent-gnosis--links ids)))))
     item))
 
 (defun romacs-agent-gnosis--cards-drafts (arguments)
@@ -549,6 +562,7 @@ apply (atomically apply plan-token). Source IDs are destination keys. Only node 
           :page (plist-get entry :page) :span (plist-get entry :span)
           :agent (plist-get entry :agent) :reason (plist-get entry :reason)
           :target (plist-get entry :target)
+          :links (when-let* ((ids (plist-get entry :themata))) (romacs-agent-gnosis--links ids))
           :themata (when-let* ((ids (plist-get entry :themata))) (vconcat (mapcar #'number-to-string ids)))
           :type (and thema (downcase (nth 1 thema))) :question (and thema (nth 2 thema))
           :tags (and thema (vconcat (nth 6 thema))) :error (plist-get entry :error))))
@@ -580,8 +594,12 @@ apply (atomically apply plan-token). Source IDs are destination keys. Only node 
      (require 'gnosis-agent-content)
      (let ((cards (gethash "cards" arguments)))
        (unless (vectorp cards) (user-error "cards must be an array of 1 to 500 records"))
-       (gnosis-agent-content-create (vconcat (mapcar #'romacs-agent-gnosis--data cards))
-                                    :dry-run (eq (gethash "dry-run" arguments) t))))
+       (let ((result (gnosis-agent-content-create (vconcat (mapcar #'romacs-agent-gnosis--data cards))
+                                                  :dry-run (eq (gethash "dry-run" arguments) t))))
+         (seq-doseq (row (plist-get result :cards))
+           (when-let* ((ids (plist-get row :ids)))
+             (plist-put row :links (romacs-agent-gnosis--links ids))))
+         result)))
     ("propose" (require 'gnosis-inbox) (romacs-agent-gnosis--cards-propose arguments))
     ("check" (require 'gnosis-inbox) (romacs-agent-gnosis--cards-check arguments))
     ("inbox" (require 'gnosis-inbox) (romacs-agent-gnosis--cards-inbox arguments))
@@ -589,7 +607,7 @@ apply (atomically apply plan-token). Source IDs are destination keys. Only node 
 
 (romacs-agent-gnosis--register
  "gnosis_cards"
- "Author Gnosis cards directly or via the learner approval inbox (Gnosis has no decks: use tags; \
+ "Cite cards with link or links. Author Gnosis cards directly or via the learner approval inbox (Gnosis has no decks: use tags; \
 model cards use gnosis_model). Actions: create (explicit user-authorized direct creation: cards array \
 1..500 {type basic|double|mcq|cloze|mc-cloze|agent-eval|image-occlusion, question, answer[], choices[], \
 hints[], image, regions[], region, resource, policy, parathema, rubric, aliases[], tags[], key}, \
@@ -638,12 +656,15 @@ inbox (inspect pending/recent proposals: optional state pending|applied|rejected
                                            (romacs-agent-gnosis--data (romacs-mcp-arg arguments "display"))))
     ("close" (gnosis-agent-model-close (romacs-agent-gnosis--req-string arguments "viewer")))
     ("card_preview" (romacs-agent-gnosis--model-card-preview arguments))
-    ("card_save" (gnosis-agent-model-card-save (romacs-agent-gnosis--value-of (romacs-agent-gnosis--req-string arguments "plan-token"))))
+    ("card_save"
+     (romacs-agent-gnosis--linked
+      (gnosis-agent-model-card-save (romacs-agent-gnosis--value-of (romacs-agent-gnosis--req-string arguments "plan-token")))
+      :thema-id))
     (_ (user-error "Unknown gnosis_model action: %s" action))))
 
 (romacs-agent-gnosis--register
  "gnosis_model"
- "Inspect 3D Gnosis model scenes, drive native viewers, and author model cards (never grades). \
+ "Cite cards with link or links. Inspect 3D Gnosis model scenes, drive native viewers, and author model cards (never grades). \
 Actions: status (renderer availability and open viewers), scenes (managed scenes list), describe \
 (validate resource HEX64/scene.json and list targets), show (open viewer for resource; optional view \
 [yaw,pitch,zoom], labels bool, highlight target ids; opens beside the learner's windows), aim (re-aim \
@@ -711,7 +732,7 @@ plan-token), card_save (save plan-token idempotently)."
 
 (defconst romacs-agent-gnosis--study-note
   "Study workspace (Gnosis notes). Read any local AGENTS.md conventions before editing. \
-Keep notes as Org files with stable `[[id:...][...]]' links. After editing notes call `gnosis_content` \
+Keep notes as Org files with stable `[[id:...][...]]' links. Cite other items with the link tools return. After editing notes call `gnosis_content` \
 (`action: \"sync\"`, `files`) and fix the problems and broken links it reports. Stage flashcards for learner \
 approval via `gnosis_cards` (`action: \"propose\"`, check duplicates first with `action: \"check\"`; \
 never `create` unless explicitly asked); the learner reviews drafts in `M-x gnosis-inbox`. \

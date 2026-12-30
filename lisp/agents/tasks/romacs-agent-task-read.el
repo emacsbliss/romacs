@@ -52,6 +52,7 @@ does; fields it has none of are left out."
                    `(("kind" . ,(cond (thread "thread") ((plist-get row :subagent) "subagent") (t "command")))
                      ("id" . ,(or thread (plist-get row :tool)))
                      ("taskId" . ,thread)
+                     ("link" . ,(and thread (concat "agent:" thread)))
                      ("title" . ,(plist-get row :title))
                      ("state" . ,(plist-get row :state))
                      ("stateKey" . ,(plist-get row :key))

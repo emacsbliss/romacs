@@ -151,6 +151,7 @@
     (let ((next (+ offset (length text))))
       (romacs-mcp--object
        "messageId" id "sentAt" sent "from" from "to" to "kind" kind
+       "fromLink" (concat "agent:" from) "toLink" (concat "agent:" to)
        "byUser" (if (zerop user) :false t) "inReplyTo" (or reply :null)
        "lastObserved" state "text" text "nextTextOffset" (if (< next size) next :null)))))
 

@@ -35,6 +35,39 @@
              (ignore #'reply)
              ,@body))))))
 
+(ert-deftest romacs-agent-log-links-restore-only-exact-records ()
+  (require 'romacs-agent-test-state)
+  (require 'romacs-agent-test-stored)
+  (romacs-agent-test-with-store
+    (let ((romacs-agent--sessions (make-hash-table :test #'equal))
+          (check (romacs-link-operation "agent" :check))
+          (title (romacs-link-operation "agent" :title)))
+      (cl-loop for harness in '(codex claude agy) for n from 1 do
+               (let* ((id (format "abcd1234-0000-0000-0000-%012d" n))
+                      (session (romacs-agent--make :id id :title "Saved" :harness harness
+                                                   :cwd store-root :state 'ended :settled-seq 2))
+                      (dir (romacs-agent-test-write-row session)))
+                 (delete-file (expand-file-name "host.json" dir))
+                 (romacs-agent-test-old-records
+                  session (list (json-serialize (list :seq 1 :note (list :type "run" :padding (make-string 300000 ?x))))
+                                "{\"seq\":2,\"exit\":0}"))
+                 (should-not (funcall check "abcd1234"))
+                 (should (eq (funcall check id) 'found))
+                 (should (equal (funcall title id) "Saved"))
+                 (should-not (gethash id romacs-agent--sessions))
+                 (let ((foreign (concat id "-foreign")))
+                   (rename-file dir (concat dir "-foreign"))
+                   (should-error (romacs-markdown-open-link (concat "agent:" foreign)) :type 'user-error)
+                   (should-not (gethash id romacs-agent--sessions))
+                   (rename-file (concat dir "-foreign") dir))
+                 (should-error (romacs-markdown-open-link "agent:abcd1234") :type 'user-error)
+                 (should-error (romacs-markdown-open-link "agent:Saved") :type 'user-error)
+                 (save-window-excursion
+                   (romacs-markdown-open-link (concat "agent:" id))
+                   (should (equal id (romacs-agent-id romacs-agent-log--session)))
+                   (should (eq harness (romacs-agent-harness romacs-agent-log--session)))
+                   (kill-buffer)))))))
+
 (ert-deftest romacs-agent-log-links-preview-never-stats-remote-target ()
   (let ((exists (symbol-function 'file-exists-p)))
     (cl-letf (((symbol-function 'file-exists-p)

@@ -112,6 +112,75 @@
           entry))
     (error (user-error "Invalid research record %d" seq))))
 
+(defun romacs-agent-research-store--hint (directory id)
+  "Look up ID in DIRECTORY's optional index, without opening a WAL.
+Even a read-only WAL connection could create shared memory files."
+  (let ((file (expand-file-name "index.sqlite" directory)))
+    (when (and (not (file-symlink-p directory)) (not (file-symlink-p file))
+               (file-regular-p file))
+      (ignore-errors
+        (when (with-temp-buffer
+                (set-buffer-multibyte nil)
+                (insert-file-contents-literally file nil 18 20)
+                (equal (buffer-string) "\001\001"))
+          (when-let* ((db (sqlite-open file t)))
+            (unwind-protect
+                (car (sqlite-select db "SELECT e.seq,s.seq,(SELECT max(seq) FROM entries) FROM entries e
+                         LEFT JOIN entries s ON s.supersedes=e.id WHERE e.id=?" (list id)))
+              (sqlite-close db))))))))
+
+(defun romacs-agent-research-store--candidate (directory project id)
+  "Verify the index hint for ID against PROJECT's published files."
+  (when-let* ((hint (romacs-agent-research-store--hint directory id))
+              (seq (car hint))
+              ((and (integerp seq) (> seq 0)))
+              ;; An interrupted commit can leave a correction beyond the index.
+              ((not (file-exists-p (romacs-agent-research-store--file directory (1+ (nth 2 hint))))))
+              (entry (romacs-agent-research-store--read
+                      (romacs-agent-research-store--file directory seq) project seq))
+              ((equal id (plist-get entry :id))))
+    (if-let* ((next (cadr hint)))
+        (let ((successor (romacs-agent-research-store--read
+                          (romacs-agent-research-store--file directory next) project next)))
+          (when (equal id (plist-get successor :supersedes))
+            (append entry (list :supersededBy (plist-get successor :id)))))
+      entry)))
+
+(defun romacs-agent-research-store--scan (directory project id)
+  "Recover ID and its successor from PROJECT's files in DIRECTORY."
+  (when (or (file-symlink-p directory)
+            (directory-files directory nil "\\`[0-9]+\\.json\\'" t 1))
+    (user-error "Invalid research journal"))
+  (let ((seq 0) found next)
+    (dolist (file (directory-files directory t "\\.org\\'"))
+      (unless (equal file (romacs-agent-research-store--file directory (cl-incf seq)))
+        (user-error "Incomplete research journal at record %d" seq))
+      (let ((entry (romacs-agent-research-store--read file project seq)))
+        (when (equal id (plist-get entry :id)) (setq found entry))
+        (when (equal id (plist-get entry :supersedes)) (setq next (plist-get entry :id)))))
+    (when found (append found (and next (list :supersededBy next))))))
+
+(defun romacs-agent-research-store-find (root id project)
+  "Find verified ID under ROOT, confined to PROJECT when given.
+Try every index before scanning journals.  A damaged journal cannot
+hide a valid hit elsewhere or turn an incomplete search into a miss."
+  (let* ((case-fold-search nil)
+         (inhibit-eol-conversion t)
+         (projects (cond (project (list project))
+                         ((file-exists-p root) (directory-files root nil "\\`[0-9a-f]\\{64\\}\\'" t))
+                         ((not (file-accessible-directory-p (file-name-directory root)))
+                          (user-error "Cannot access research root"))))
+         failure)
+    (catch 'found
+      (dolist (lookup '(romacs-agent-research-store--candidate romacs-agent-research-store--scan))
+        (dolist (name projects)
+          (condition-case err
+              (when-let* ((entry (funcall lookup (expand-file-name name root) name id)))
+                (throw 'found entry))
+            (error (setq failure (error-message-string err))))))
+      (if failure (user-error "Cannot verify research journal: %s" failure)
+        (user-error "Unknown research ID")))))
+
 (defun romacs-agent-research-store--lookup (db id)
   "Return (ID SUCCESSOR) if ID exists in DB."
   (car (sqlite-select db "SELECT e.id, s.id FROM entries e

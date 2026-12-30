@@ -311,7 +311,10 @@ collection without creating it, and reads an existing one without writing."
                                         "answer" ["Aorta"] "image" png "regions" regions
                                         "region" "aorta" "tags" ["anatomy"] "key" "occ-1")))))
         (should (eq t (plist-get created :written)))
-        (should (equal "created" (plist-get (aref (plist-get created :cards) 0) :status)))))))
+        (let ((row (aref (plist-get created :cards) 0)))
+          (should (equal "created" (plist-get row :status)))
+          (should (equal (plist-get row :links)
+                         (vector (concat "card:" (aref (plist-get row :ids) 0))))))))))
 
 (defun romacs-agent-gnosis-study-tests--asset-files ()
   "Return all regular files under `gnosis-dir'/assets."

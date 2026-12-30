@@ -593,7 +593,7 @@ delegated; a unit not running now is refused."
   "Describe the watches now kept for task ID after acting on WATCH.
 STOP means a watch was removed."
   (romacs-mcp--object
-   "taskId" id
+   "taskId" id "link" (concat "agent:" id)
    "unit" (or (plist-get watch :unit) :null) "output" (or (plist-get watch :output) :null)
    "file" (or (plist-get watch :file) :null) "section" (or (plist-get watch :section) :null)
    "interval" (or (plist-get watch :interval) :null)
@@ -610,7 +610,7 @@ STOP means a watch was removed."
 
 (romacs-mcp-register-tool
  "romacs_task_watch"
- "Watch a systemd --user unit (a check, a build) a task waits on, instead of holding a waiter: when it ends, the \
+ "Cite with link. Watch a systemd --user unit (a check, a build) a task waits on, instead of holding a waiter: when it ends, the \
 task (taskId, default your own session) is sent the unit, its status from the matching invocation's record at \
 $XDG_RUNTIME_DIR/unit-exit/UNIT (the full unit name) or else from what systemd keeps of it, and the last 20 lines of output from a file the job writes, \
 relative to the task's directory, as its next message. Its parent is not \
@@ -690,7 +690,7 @@ for a busy task, and watching or ending the unit again replaces it."
 
 (defun romacs-agent-watch--status (id schedule)
   (romacs-mcp--object
-   "taskId" id "scheduled" (if schedule t :false)
+   "taskId" id "link" (concat "agent:" id) "scheduled" (if schedule t :false)
    "everySeconds" (or (plist-get schedule :every) :null)
    "nextAt" (or (plist-get schedule :next-at) :null)
    "sent" (or (plist-get schedule :ticks) 0)
@@ -746,7 +746,7 @@ for a busy task, and watching or ending the unit again replaces it."
 
 (romacs-mcp-register-tool
  "romacs_task_schedule"
- "Schedule a prompt in your own chat or a direct child (taskId, default self). action: create with prompt and \
+ "Cite with link. Schedule a prompt in your own chat or a direct child (taskId, default self). action: create with prompt and \
 everySeconds (minimum 60, e.g. 1800), status, list, runNow or cancel. One per chat until stop, settlement or \
 restart. Identical creates preserve nextAt (Unix seconds). Busy chats and active workers skip a period. \
 runNow uses the same checks and resets the deadline. Cancel before changing the prompt or interval."

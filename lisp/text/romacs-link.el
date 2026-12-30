@@ -11,6 +11,14 @@
 ;;; Code:
 
 (require 'subr-x)
+(autoload 'gnosis-card-open "gnosis-card")
+(autoload 'gnosis-card-check "gnosis-card")
+(autoload 'gnosis-card-title "gnosis-card")
+(autoload 'romacs-agent-link-open "romacs-agent-session")
+(autoload 'romacs-agent-link-title "romacs-agent-index")
+(autoload 'romacs-agent-link-check "romacs-agent-index")
+(autoload 'romacs-agent-research-follow "romacs-agent-research-view")
+(autoload 'romacs-mail-link-open "romacs-mail-link")
 (autoload 'gnosis-lecture-open "gnosis-lecture")
 (autoload 'gnosis-model-follow "gnosis-model-explore")
 (autoload 'gnosis-link-title "gnosis-links")
@@ -38,7 +46,11 @@
     ("gnosis-lecture" :open gnosis-lecture-open :title romacs-link-lecture-title
      :target romacs-link-lecture-file)
     ("gnosis-model" :open gnosis-model-follow :title romacs-link-model-resource
-     :target romacs-link-model-resource))
+     :target romacs-link-model-resource)
+    ("research" :open romacs-agent-research-follow)
+    ("agent" :open romacs-agent-link-open :title romacs-agent-link-title :check romacs-agent-link-check)
+    ("mail" :open romacs-mail-link-open)
+    ("card" :open gnosis-card-open :title gnosis-card-title :check gnosis-card-check))
   "Link operations by scheme.  A missing checker means unknown.")
 
 (defconst romacs-link-prefixes

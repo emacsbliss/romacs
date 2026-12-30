@@ -12,6 +12,7 @@
 (require 'cl-lib)
 (require 'subr-x)
 (require 'romacs-mcp)
+(autoload 'romacs-mail-link "romacs-mail-link")
 
 (declare-function sqlite-select "sqlite.c" (db query &optional values return-type))
 (declare-function romacs-mail-account-maildir "romacs-mail-bridge" (name maildir &optional root))
@@ -264,7 +265,7 @@ FROM %s%s ORDER BY newest DESC, id ASC LIMIT ? OFFSET ?" name from where-sql)
   (let* ((newest (nth 1 raw))
          (tags (vconcat (split-string (or (nth 6 raw) "") " " t)))
          (obj (romacs-mcp--object
-               "thread" (nth 8 raw)
+               "thread" (nth 8 raw) "link" (romacs-mail-link (nth 8 raw))
                "seen" (romacs-agent-mail--seen (json-parse-string (nth 9 raw)))
                "date" newest
                "date_iso" (romacs-agent-mail--iso-date newest)
@@ -278,6 +279,7 @@ FROM %s%s ORDER BY newest DESC, id ASC LIMIT ? OFFSET ?" name from where-sql)
       (puthash "hit"
                (romacs-mcp--object
                 "message" (or (gethash "mail" hit) :null)
+                "link" (if-let* ((name (gethash "mail" hit))) (romacs-mail-link name) :null)
                 "author" (or (gethash "author" hit) :null)
                 "snippet" (or (gethash "snippet" hit) :null))
                obj))
@@ -288,7 +290,7 @@ FROM %s%s ORDER BY newest DESC, id ASC LIMIT ? OFFSET ?" name from where-sql)
   (let* ((name (gethash "mail" row))
          (date (gethash "date" row))
          (obj (romacs-mcp--object
-               "message" name
+               "message" name "link" (romacs-mail-link name)
                "parent" (gethash "parent" row)
                "depth" (or (gethash "depth" row) 0)
                "name" (or (gethash "name" row) "")
@@ -316,7 +318,7 @@ FROM %s%s ORDER BY newest DESC, id ASC LIMIT ? OFFSET ?" name from where-sql)
          (sig-status (plist-get data :sig-status))
          (sig-info (plist-get data :sig-info))
          (obj (romacs-mcp--object
-               "message" (gethash "mail" msg)
+               "message" (gethash "mail" msg) "link" (romacs-mail-link (gethash "mail" msg))
                "date" date
                "date_iso" (romacs-agent-mail--iso-date date)
                "from" (or (gethash "from" msg) "")

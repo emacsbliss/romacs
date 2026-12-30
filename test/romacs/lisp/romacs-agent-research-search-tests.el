@@ -39,7 +39,7 @@
                  (items (plist-get (romacs-agent-research-search-test--run dir history) :items)))
             (should (= (length items) 2))
             (should (equal (aref items 1)
-                           (list :id old :kind "finding" :excerpt needle :supersededBy new))))
+                           (list :id old :link (concat "research:" old) :kind "finding" :excerpt needle :supersededBy new))))
           (should-error (romacs-agent-research-search-test--run
                          dir (append search (list :cursor old))) :type 'user-error)
           (let ((page (romacs-agent-research-search-test--run dir (list :op "read" :id old))))
@@ -56,13 +56,13 @@
                (old (romacs-agent-research-search-test--save dir "Cold run" (upcase link)))
                (middle (romacs-agent-research-search-test--save dir "Warm run" "v2" old))
                (new (romacs-agent-research-search-test--save dir "Invalid method" "v3" middle))
-               (current (list :id new :kind "finding" :excerpt "Invalid method")))
+               (current (list :id new :link (concat "research:" new) :kind "finding" :excerpt "Invalid method")))
           (should (equal (romacs-agent-research-search-test--run dir search)
                          (list :items (vector (append current (list :matchedId old))))))
           (should (equal (romacs-agent-research-search-test--run dir '(:op "search" :query "RUN"))
                          (list :items (vector (append current (list :matchedId middle))))))
           (should (equal (romacs-agent-research-search-test--run dir (append search '(:history t)))
-                         (list :items (vector (list :id old :kind "finding"
+                         (list :items (vector (list :id old :link (concat "research:" old) :kind "finding"
                                                     :excerpt (upcase link) :supersededBy middle))))))
       (delete-directory dir t))))
 
@@ -80,9 +80,9 @@
           (should (<= (string-bytes (json-serialize page)) 2048))
           (should (equal (plist-get page :cursor) latest))
           (should (equal (plist-get page :items)
-                         (vector (list :id latest :kind "finding" :excerpt text :matchedId first))))
+                         (vector (list :id latest :link (concat "research:" latest) :kind "finding" :excerpt text :matchedId first))))
           (should (equal (romacs-agent-research-search-test--run dir resume)
-                         (list :items (vector (list :id older :kind "finding"
+                         (list :items (vector (list :id older :link (concat "research:" older) :kind "finding"
                                                     :excerpt text :matchedId second)))))
           (romacs-agent-research-search-test--save dir "revised" "v3" latest)
           (should-error (romacs-agent-research-search-test--run dir resume) :type 'user-error))

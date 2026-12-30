@@ -73,13 +73,14 @@
              '((romacs-agent-research-open . "Open")))
            (when (or (plist-get page :cursor) (plist-get page :nextOffset))
              '((romacs-agent-research-next . "More")))
-           (if (plist-get page :id)
-               (cons '(romacs-agent-research-back . "Results")
-                     (unless (plist-get page :supersededBy)
-                       '((romacs-agent-research-amend . "Amend"))))
-             '((romacs-agent-research-filter . "Search")
-               (romacs-agent-research-history . "History")
-               (romacs-agent-research-add . "Add"))))
+           (when romacs-agent-research-view--cwd
+             (if (plist-get page :id)
+                 (cons '(romacs-agent-research-back . "Results")
+                       (unless (plist-get page :supersededBy)
+                         '((romacs-agent-research-amend . "Amend"))))
+               '((romacs-agent-research-filter . "Search")
+                 (romacs-agent-research-history . "History")
+                 (romacs-agent-research-add . "Add")))))
    'shadow))
 
 (defun romacs-agent-research-view--draw (page)
@@ -113,7 +114,9 @@
      (unless (plist-get request :cursor)
        (setq romacs-agent-research-view--search request))
      (romacs-agent-research-view--draw result))
-    ("read"
+    ((or "lookup" "read")
+     (when (eq romacs-agent-research-view--project t)
+       (setq romacs-agent-research-view--project (plist-get result :project)))
      (if-let* ((offset (plist-get request :offset)))
          (let ((text (concat (plist-get romacs-agent-research-view--page :text) (plist-get result :text))))
            (romacs-agent-research-view--draw (plist-put result :text text))
@@ -139,6 +142,10 @@
 
 (defun romacs-agent-research-view--request (request)
   (romacs-agent-research-view--check-idle)
+  (unless romacs-agent-research-view--cwd
+    (unless (equal (plist-get request :op) "read")
+      (user-error "Open a project journal to search or record"))
+    (setq request (plist-put (copy-sequence request) :op "lookup")))
   (romacs-agent-research-view--cancel)
   (let ((buffer (current-buffer))
         (ticket (cons request nil)))
@@ -244,6 +251,7 @@
 
 (defun romacs-agent-research-view--record (entry)
   (romacs-agent-research-view--check-idle)
+  (unless romacs-agent-research-view--cwd (user-error "Read-only research link"))
   (when (eq romacs-agent-research-view--project t)
     (user-error "Load the journal before recording"))
   (let* ((id (plist-get entry :id))
@@ -299,6 +307,12 @@
   (setq-local truncate-lines nil word-wrap t)
   (add-hook 'kill-buffer-hook #'romacs-agent-research-view--cancel nil t)
   (add-hook 'change-major-mode-hook #'romacs-agent-research-view--cancel nil t))
+
+(defun romacs-agent-research-follow (id)
+  "Open research ID read-only, without binding it to a checkout."
+  (switch-to-buffer (generate-new-buffer "*Research entry*"))
+  (romacs-agent-research-mode)
+  (romacs-agent-research-view--request (list :op "read" :id id)))
 
 ;;;###autoload
 (defun romacs-agent-research ()

@@ -41,12 +41,13 @@ A blank TEXT clears it and returns nil.  Its title stays."
          (text (gethash "objective" arguments)))
     (unless (stringp text) (user-error "objective must be a string"))
     (let ((objective (romacs-agent-set-objective session text)))
-      (romacs-mcp--object "taskId" id "title" (romacs-agent-title session) "objective" (or objective :null)))))
+      (romacs-mcp--object "taskId" id "link" (concat "agent:" id)
+                          "title" (romacs-agent-title session) "objective" (or objective :null)))))
 
 (romacs-mcp-register-tool
  "romacs_task_objective"
  "Say in one short line (at most 200 characters) what your own session works on now, e.g. \"Rewrite the regexp engine\". \
-Set it when you start and again when your work moves on: it replaces the last one, and an empty one clears it. Your title stays. \
+Set it when you start and again when your work moves on: it replaces the last one, and an empty one clears it. Your title stays. Cite with link. \
 Other sessions read it in romacs_task_list and find you by it with titleContains, so put nothing private in it."
  (romacs-mcp--schema '(("instance" . "string") ("objective" . "string")) '("objective"))
  #'romacs-agent-tools--objective)

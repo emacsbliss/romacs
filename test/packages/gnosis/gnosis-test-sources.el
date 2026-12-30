@@ -200,6 +200,32 @@
   "An interrupted source view must not split the frame or strand the book."
   (dolist (event '(quit error)) (gnosis-test-sources--interrupt event)))
 
+(ert-deftest gnosis-sources-card-link-opens-content-without-writes ()
+  (require 'romacs-markdown-links)
+  (gnosis-test-with-db
+    (let ((default-directory gnosis-dir)
+          (check (romacs-link-operation "card" :check))
+          (open (romacs-link-operation "card" :open)))
+      (with-temp-file "card" (insert "file"))
+      (gnosis-add-thema-fields "basic" "Recall" nil '("Answer") "[[agent:session]]" nil 0 nil nil 12)
+      (let ((before (sqlite-select gnosis-db "SELECT total_changes()")))
+        (should (eq 'found (funcall check "12")))
+        (should (eq 'missing (funcall check "13")))
+        (dolist (bad '("012" "+12" "13" "9223372036854775808"))
+          (should-error (funcall open bad) :type 'user-error))
+        (save-window-excursion
+          (romacs-markdown-open-link "card:12")
+          (should (and buffer-read-only (derived-mode-p 'org-mode)))
+          (should (search-forward "Answer" nil t))
+          (should (search-forward "agent:session" nil t))
+          (should (equal (org-element-property :type (org-element-context)) "agent"))
+          (kill-buffer))
+        (should (equal before (sqlite-select gnosis-db "SELECT total_changes()"))))
+      (let ((gnosis-db nil) (gnosis-dir (expand-file-name "absent" gnosis-dir)))
+        (should-not (funcall check "12"))
+        (should-error (funcall open "12") :type 'user-error)
+        (should-not (file-exists-p gnosis-dir))))))
+
 (ert-deftest gnosis-sources-typed-destinations ()
   "Org registration and a colliding node must not change citation identities."
   (gnosis-test-sources--with-item
@@ -431,20 +457,24 @@
                      '(("a" 1 0 0) ("b" 0 0 0) ("library:book" 0 1 1) ("root" 1 0 0)))))))
 
 (ert-deftest gnosis-sources-shared-model-is-not-a-topic ()
-  "A common model never joins two notes or brings its card into an exam."
+  "A common non-node source never joins two notes or brings its card into an exam."
   (gnosis-test-with-db
     (let* ((gnosis-nodes-dir gnosis-dir)
            (note (expand-file-name "a.org" gnosis-dir))
-           (model "gnosis-model:r")
-           (card (gnosis-add-thema-fields "basic" "Q" nil '("A") "[[gnosis-model:r#x]]"
-                                          nil 0 (list model))))
+           (keys (list "gnosis-model:r" "agent:session" "card:12"
+                       (concat "mail:x~" (make-string 32 ?a)) (concat "research:" (make-string 64 ?a))))
+           (text (mapconcat (lambda (key) (concat "[[" key "]]")) keys " "))
+           (card (gnosis-add-thema-fields "basic" "Q" nil '("A") text
+                                          nil 0 (gnosis-extract-id-links text))))
       (dolist (id '("a" "b"))
         (let ((path (expand-file-name (concat id ".org") gnosis-dir)))
           (with-temp-file path
-            (insert ":PROPERTIES:\n:ID: " id "\n:END:\n#+title: Test\n[[gnosis-model:r#x]]"))
+            (insert ":PROPERTIES:\n:ID: " id "\n:END:\n#+title: Test\n" text))
           (gnosis-nodes-update-file path)))
-      (should (equal (sort (gnosis-select 'source 'node-links `(= dest ,model) t) #'string<)
-                     '("a" "b")))
+      (dolist (key keys)
+        (should (equal (sort (gnosis-select 'source 'node-links `(= dest ,key) t) #'string<)
+                       '("a" "b")))
+        (should (equal (gnosis-select 'source 'thema-links `(= dest ,key) t) (list card))))
       (should (equal (gnosis-collect-nodes-at-depth "a" 2 2) '("a")))
       (should-not (gnosis-study-topic-ids '("a") nil 2 2))
       (should-not (gnosis-weak--rows))

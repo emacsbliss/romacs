@@ -233,7 +233,11 @@ Yield until the source can own the return key.  Cancel on quit or stale review."
          (when-let* ((target (romacs-link-lecture path)))
            (gnosis-lecture--choice target path))
        (when-let* ((target (ignore-errors (gnosis-lecture--docview-target path))))
-         (gnosis-lecture--choice target nil))))))
+         (gnosis-lecture--choice target nil))))
+    (`(,type . ,path)
+     (when (and (not (equal type "id")) (romacs-link-operation type :open))
+       (let ((title (romacs-link-operation type :title)))
+         (list (or (and title (funcall title path)) link) 'link type path))))))
 
 (defun gnosis-lecture--choice (target path)
   "Label TARGET, keeping PATH for navigation."
@@ -262,6 +266,7 @@ Yield until the source can own the return key.  Cancel on quit or stale review."
   "Visit source TARGET at its authored place.
 Pass VALIDATE to the document navigation."
   (pcase target
+    (`(link ,type ,path) (funcall (romacs-link-operation type :open) path))
     (`(model . ,path) (funcall (romacs-link-operation "gnosis-model" :open) path))
     (`(lecture . ,path) (gnosis-lecture-open path nil validate))
     (`(library ,id ,fields) (gnosis-lecture-open-item id fields validate))

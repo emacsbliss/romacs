@@ -41,6 +41,7 @@ With BRIEF, its workers are left out."
          (status (romacs-agent-tools--status summary))
          (task (romacs-mcp--object
                 "taskId" (romacs-agent-summary-id summary) "status" status
+                "link" (concat "agent:" (romacs-agent-summary-id summary))
                 "state" (symbol-name (romacs-agent-summary-state summary)) "title" (romacs-agent-summary-title summary)
                 "objective" (funcall null (romacs-agent-summary-objective summary))
                 "provider" (romacs-agent-summary-provider summary)
@@ -123,7 +124,7 @@ changes and shares with the caller (`romacs-agent-colleagues-describe')."
                                   (romacs-agent-tools--status-page task arguments))))))
 
 (defconst romacs-agent-tools--ack-keys
-  '("taskId" "status" "state" "title" "provider" "harness" "model" "worktree" "branch" "limit" "failureReason"
+  '("taskId" "link" "status" "state" "title" "provider" "harness" "model" "worktree" "branch" "limit" "failureReason"
     "waitingOn" "next" "planOffered" "lastMessageRead" "unreadMessages" "queued")
   "The fields of a task's record (`romacs-agent-tools--task') an action on
 it answers with: what its caller acts on next.")

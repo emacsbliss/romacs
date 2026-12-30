@@ -299,7 +299,7 @@ ROWS, and call ON-READY."
                        (user-error "%s exists already: save to another file" target)))
                     target)))
          (obj (romacs-mcp--object
-               "message" message "part" att-part "name" att-name "type" ctype
+               "message" message "link" (romacs-mail-link message) "part" att-part "name" att-name "type" ctype
                "size" (or (gethash "size" att) :null)
                "path" (or saved path) "temp_path" path)))
     (when (or (eq inc-text t) (and (null inc-text) (romacs-agent-mail--text-mime-p ctype)))
@@ -334,7 +334,7 @@ ROWS, and call ON-READY."
                (let ((path (or (gethash "path" pres) (error "Daemon returned no part path"))))
                  (funcall resolve
                           (romacs-agent-mail--attachment-result
-                           message att path save-to inc-text max-chars))))
+                           (gethash "mail" msg) att path save-to inc-text max-chars))))
              reject)))
         reject)))))
 

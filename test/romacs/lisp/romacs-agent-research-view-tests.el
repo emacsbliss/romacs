@@ -37,6 +37,28 @@
     (and (stringp key) (<= 1 (length key) 128)
          (string-match-p "\\`[-A-Za-z0-9._:]+\\'" key))))
 
+(ert-deftest romacs-agent-research-view-link-stays-in-its-journal ()
+  (let ((id (make-string 64 ?a)) (project (make-string 64 ?b)) sent done cancelled)
+    (save-window-excursion
+      (cl-letf (((symbol-function 'romacs-agent-research-submit)
+                 (lambda (cwd _session _harness request callback binding)
+                   (should-not cwd)
+                   (setq sent (cons binding request) done callback)
+                   (lambda () (setq cancelled t)))))
+        (let ((original (current-buffer)))
+          (romacs-agent-research-follow id)
+          (let ((view (current-buffer)))
+            (switch-to-buffer original)
+            (funcall done (list :project project :id id :text "A" :kind "finding" :nextOffset 1) nil)
+            (should (eq original (window-buffer)))
+            (with-current-buffer view
+              (should-error (romacs-agent-research-add) :type 'user-error)
+              (should-error (romacs-agent-research-amend) :type 'user-error)
+              (romacs-agent-research-next)
+              (should (equal sent (list project :op "lookup" :id id :offset 1)))
+              (kill-buffer))
+            (should cancelled)))))))
+
 (ert-deftest romacs-agent-research-view-correction-keeps-evidence ()
   (romacs-agent-research-test--visit
    (lambda (cwd session harness request done project)

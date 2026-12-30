@@ -547,14 +547,13 @@ When MODE is one of those symbols, set it directly."
              (romacs-agent-display (current-buffer)))))
         (t (user-error "Nothing to open here"))))
 
+(autoload 'romacs-agent-link-open "romacs-agent-session")
+
 (defun romacs-agent-log--follow-conversation (dest)
   "Open a `conversation://ID' link inside Romacs if ID names a known session."
   (when (string-prefix-p "conversation://" dest)
-    (let* ((id (substring dest (length "conversation://")))
-           (session (or (romacs-agent-get id)
-                        (user-error "Unknown conversation: %s" id))))
-      (romacs-agent-show session)
-      t)))
+    (romacs-agent-link-open (substring dest (length "conversation://")))
+    t))
 
 (setq romacs-agent-log--open-command 'romacs-agent-log-open)
 (add-hook 'romacs-markdown-follow-link-functions #'romacs-agent-log--follow-conversation)

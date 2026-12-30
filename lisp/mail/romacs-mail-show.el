@@ -2,12 +2,8 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 ;;; Commentary:
-;; Thread view for `romacs-mail': messages oldest first, collapsed except
-;; unread ones and the last, full-width header strips, tag chips, clickable
-;; attachments via `part', and live `changed' refreshes.  The shared message
-;; library owns decoded bodies and quoted text.  Long quotes fold to one line.
-;; The same mode shows one message opened from a thread tree; `romacs-mail-show'
-;; opens a thread the way `romacs-mail-thread-view' says.
+;; Show one message (tree or link), or a thread oldest first, expanding
+;; unread messages and the last.  The shared message library owns bodies.
 
 ;;; Code:
 
@@ -369,6 +365,8 @@ stay where they were in their own message while it is there."
      "show" (romacs-mail-show--asks)
      (lambda (result err)
        (let* ((msgs (and (hash-table-p result) (append (gethash "messages" result) nil)))
+              (one (and (not romacs-mail-show--tree) (not (romacs-desktop-view-recipe)) romacs-mail-show--message-id))
+              (msgs (and (or (not one) (and msgs (not (cdr msgs)) (equal one (romacs-mail-name (car msgs))))) msgs))
               (error (or err (unless msgs (romacs-mail--error "not_found" "no messages")))))
          (unwind-protect
              (romacs-mail-show--take msgs error visit)
@@ -389,7 +387,8 @@ stay where they were in their own message while it is there."
       (apply #'romacs-mail-rename-for-subject
              `(,@(if romacs-mail-show--message-id '("*romacs-mail-message:" "Message") '("*romacs-mail-thread:" "Thread"))
                ,(gethash "subject" (car msgs))))
-      (when (and (car visit) (eq visit romacs-mail-tag-visit))
+      (when (and (car visit) (eq visit romacs-mail-tag-visit)
+                 (or romacs-mail-show--tree (not romacs-mail-show--message-id) (get-buffer-window (current-buffer) t)))
         (setcar visit nil)
         (romacs-mail-show--mark-read msgs)
         (when (eq visit romacs-mail-tag-visit) (romacs-mail-show--auto-open msgs)))))))
