@@ -21,9 +21,12 @@
 (defvar dired-copy-preserve-time)
 (defvar dired-recursive-copies)
 (declare-function dired-copy-file-recursive "dired-aux" (from to ok-flag &optional preserve-time top recursive dereference))
-(declare-function dired-create-files "dired-aux" (file-creator operation fn-list name-constructor &optional marker-char))
+(declare-function dired-create-files "dired-aux" (file-creator operation fn-list name-constructor &optional marker-char on-success))
 (declare-function dired-dnd-handle-local-file "dired" (uri action))
 (declare-function dired-handle-overwrite "dired-aux" (to))
+(declare-function dired-goto-file "dired" (file))
+(declare-function dired-current-directory "dired" (&optional localp))
+(declare-function romacs-drop-confirm "romacs-drop" (pane says))
 (declare-function dired-log "dired" (log &rest args))
 
 (defun romacs-dired-drop--refusal ()
@@ -42,7 +45,8 @@
 (defun romacs-dired-drop--identities (files)
   "The identities of FILES, as the keys of a hash table."
   (let ((table (make-hash-table :test 'equal)))
-    (dolist (file files table) (puthash (romacs-dired-drop--identity file) t table))))
+    (dolist (file files table)
+      (when-let* ((id (romacs-dired-drop--identity file))) (puthash id t table)))))
 
 (defun romacs-dired-drop--skip (from to sources)
   "Why FROM is not to be copied as TO, a name in the listing, or nil.
@@ -89,14 +93,25 @@ since a name was found good: it is asked of again."
   (when-let* ((why (romacs-dired-drop--refusal))) (user-error "%s" why))
   (require 'dired-aux)
   (let* ((directory (romacs-dired-drop--directory)) (files (mapcar #'directory-file-name paths))
-         (sources (romacs-dired-drop--identities files)))
+         (sources (romacs-dired-drop--identities files))
+         (pane (selected-window))
+         (confirm (and (display-graphic-p) (eq (window-buffer pane) (current-buffer))))
+         (copied nil))
     (save-excursion
       ;; Asked of each when its turn comes: the last copy may have made it.
       (dired-create-files (romacs-dired-drop--creator sources) "Copy" files
                           (lambda (from) (romacs-dired-drop--to from directory sources))
-                          dired-keep-marker-copy))
+                          dired-keep-marker-copy (and confirm (lambda (count) (setq copied count)))))
     ;; Each came in where point is: read once more, they are in their order.
-    (with-temp-message (current-message) (revert-buffer))))
+    (with-temp-message (current-message) (revert-buffer))
+    (when (and copied (> copied 0) (window-live-p pane) (eq (window-buffer pane) (current-buffer)))
+      ;; Leave point in an inserted subdirectory if the user was there.
+      (when (equal (dired-current-directory) directory)
+        (dired-goto-file (concat directory (file-name-nondirectory (car files)))))
+      (require 'romacs-drop)
+      (message nil)
+      (romacs-drop-confirm pane (list 'check (format (ngettext "Copied %d file" "Copied %d files" copied) copied)
+                                      (abbreviate-file-name (directory-file-name directory)))))))
 
 (defun romacs-dired-drop (uris action)
   "Copy the files of URIS to the directory of this listing.

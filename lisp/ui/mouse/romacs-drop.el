@@ -238,8 +238,33 @@ What lies under the label gets the pointer, and the files let go on it."
   "Whether the label shows, over whichever frame."
   (get-buffer-window romacs-drop--buffer 'visible))
 
+(defvar romacs-drop--confirmation nil
+  "The current confirmation's (TIMER PANE BUFFER), or nil during a drag.")
+
+(defun romacs-drop--check-pane ()
+  "End the confirmation if its pane went away or changed buffers."
+  (when-let* ((owner romacs-drop--confirmation))
+    (unless (romacs-drop--shows-p (nth 1 owner) (nth 2 owner)) (romacs-drop--hide))))
+
+(defun romacs-drop-confirm (pane says)
+  "Briefly show SAYS at PANE's foot after a successful drop.
+SAYS has the same form as a drag label (see `romacs-drop--says')."
+  ;; A slow copy may end after another drag has begun.
+  (when romacs-drop--confirmation (romacs-drop--hide))
+  (when (and (not (romacs-drop--shown-p)) (romacs-drop--show pane says))
+    (let ((owner (list nil pane (window-buffer pane))))
+      (setcar owner (run-at-time 1.8 nil (lambda () (when (eq owner romacs-drop--confirmation) (romacs-drop--hide)))))
+      (setq romacs-drop--confirmation owner)
+      (add-hook 'pre-command-hook #'romacs-drop--hide)
+      (add-hook 'window-state-change-hook #'romacs-drop--check-pane))))
+
 (defun romacs-drop--hide ()
   "Hide the label, and return non-nil if it showed."
+  (when romacs-drop--confirmation
+    (cancel-timer (car romacs-drop--confirmation))
+    (setq romacs-drop--confirmation nil)
+    (remove-hook 'pre-command-hook #'romacs-drop--hide)
+    (remove-hook 'window-state-change-hook #'romacs-drop--check-pane))
   (when (romacs-drop--shown-p)
     (romacs-layer-hide romacs-drop--buffer)
     t))
@@ -250,9 +275,10 @@ They are (PANE NAMES COUNT REFUSED): the first of their names, how many they
 are, and how many more are no files here.  PANE is as `romacs-drop-let-go'
 has it.  Return non-nil when the screen changed."
   (pcase-let ((`(,pane ,names ,count ,refused) files))
-    (if (windowp pane)
-        (romacs-drop--show pane (romacs-drop--says pane names count refused))
-      (romacs-drop--hide))))
+    (cond ((windowp pane)
+           (when romacs-drop--confirmation (romacs-drop--hide))
+           (romacs-drop--show pane (romacs-drop--says pane names count refused)))
+          ((not romacs-drop--confirmation) (romacs-drop--hide)))))
 
 (provide 'romacs-drop)
 ;;; romacs-drop.el ends here
