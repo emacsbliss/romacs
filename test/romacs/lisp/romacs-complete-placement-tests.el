@@ -338,6 +338,26 @@ each is from the next one's top: (TOP HEIGHT STEP), or nil without lines.")
             (should-not rows)))
       (unless on (romacs-complete-mode -1)))))
 
+(ert-deftest romacs-complete-file-prompt-gives-back-wrapped-lines ()
+  (let ((on romacs-complete-mode) (executing-kbd-macro t) (resize-mini-windows 'grow-only)
+        (romacs-complete-map (copy-keymap romacs-complete-map)) (unread-command-events (list 'f7 ?\C-g))
+        heights)
+    (define-key romacs-complete-map [f7]
+      (lambda () (interactive)
+        (dolist (name (list "a" (make-string 150 ?x) "a"))
+          (delete-minibuffer-contents)
+          (insert name)
+          (romacs-complete--update)
+          (romacs-complete--exhibit)
+          (push (window-pixel-height (minibuffer-window)) heights))))
+    (unwind-protect
+        (cl-letf (((symbol-function 'frame-creation-function) #'romacs--create-frame))
+          (romacs-complete-mode 1)
+          (condition-case nil (read-file-name "Find file: ") (quit nil))
+          (should (> (cadr heights) (caddr heights)))
+          (should (= (car heights) (caddr heights))))
+      (unless on (romacs-complete-mode -1)))))
+
 (ert-deftest romacs-complete-lower-window-can-use-the-room-above ()
   (romacs-complete-placement-tests--in-prompt
     (setq-local romacs-complete-position 'window)

@@ -41,8 +41,10 @@
   :group 'minibuffer
   :prefix "romacs-complete-")
 
-(defcustom romacs-complete-count-format (cons "%-9s " "%s/%s")
-  "Format string used for the candidate count."
+(defcustom romacs-complete-count-format (cons "%s" "%s/%s")
+  "Formats for the count at the right of the prompt, or nil to hide it.
+The inner format takes the selection and total.  The outer format takes
+that result, or just zero when there are no matches."
   :type '(choice (const :tag "No candidate count" nil) (cons string string)))
 
 (defcustom romacs-complete-group-format
@@ -143,15 +145,32 @@ call `romacs-complete-refresh' on the minibuffer.")
        (equal romacs-complete--input (romacs-complete--query))))
 
 (defun romacs-complete--format-count ()
-  "The count, reserving room for the last selection in this set."
-  (pcase-let* ((`(,outer . ,inner) romacs-complete-count-format)
-               (total romacs-complete--total)
-               (current (cond ((>= romacs-complete--index 0) (1+ romacs-complete--index))
-                              (romacs-complete--allow-prompt "*")
-                              (t "!")))
-               (text (format outer (format inner current total)))
-               (width (string-width (format outer (format inner total total)))))
-    (concat text (make-string (max 0 (- width (string-width text))) ?\s))))
+  "The count to show for this selection."
+  (pcase-let ((`(,outer . ,inner) romacs-complete-count-format))
+    (format outer (if (zerop romacs-complete--total) "0"
+                    (format inner (cond ((>= romacs-complete--index 0) (1+ romacs-complete--index))
+                                        (romacs-complete--allow-prompt "*")
+                                        (t "!"))
+                            romacs-complete--total)))))
+
+(defvar-local romacs-complete--count-ov nil
+  "Overlay aligning the prompt and the count on the first input line.")
+
+(defun romacs-complete--count-suffix ()
+  "The count at the right edge, or nil if it would crowd the input.
+Point is at the end of the first line.  Include the icon indent and
+any depth indicator.  Leave the last column for the continuation glyph."
+  (when romacs-complete-count-format
+    (let* ((count (romacs-complete--format-count))
+           (gap (- (window-width (minibuffer-window)) 1 (current-column) (string-width count))))
+      (dolist (ov (overlays-in (point-min) (point)))
+        (when-let* ((prefix (overlay-get ov 'before-string)))
+          (setq gap (- gap (string-width prefix))))
+        (when (and (not (eq ov romacs-complete--count-ov)) (overlay-get ov 'after-string))
+          (setq gap 0)))
+      (when (and (>= gap 2) (not (string-search "\n" count)))
+        (concat (propertize " " 'cursor t) (make-string (1- gap) ?\s)
+                (propertize count 'face 'romacs-ui-muted))))))
 
 ;;;; Completion table
 

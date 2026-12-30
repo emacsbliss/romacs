@@ -271,7 +271,10 @@ prompt it does so once that is left."
   (remove-hook 'minibuffer-setup-hook #'romacs-complete--setup)
   ;; Romacs: icomplete, when the user enables it, owns its minibuffers.
   (when (and romacs-complete-mode (not (bound-and-true-p icomplete-mode)))
-    (pcase-dolist (`(,variable . ,value) romacs-complete--locals)
+    ;; Give wrapped lines back as the input shortens.
+    (pcase-dolist (`(,variable . ,value) (if resize-mini-windows
+                                             (cons '(resize-mini-windows . t) romacs-complete--locals)
+                                           romacs-complete--locals))
       (push (if (local-variable-p variable) (cons variable (symbol-value variable)) variable)
             romacs-complete--reader-locals)
       (set (make-local-variable variable) value))
