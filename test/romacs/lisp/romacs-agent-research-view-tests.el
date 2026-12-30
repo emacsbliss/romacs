@@ -285,7 +285,9 @@
            (romacs-agent-research-test--key "RET")
            (should (equal (nth 3 sent) (list :op "read" :id id)))
            (funcall reply nil "Missing reference")
-           (should (string-match-p "Missing reference" header-line-format))
+           ;; The keys are in the header, after what went wrong: none in the text.
+           (should (string-match-p "Missing reference.*b results" (romacs-agent-research-view--header)))
+           (should-not (string-search "results" (buffer-string)))
            (should (search-backward "αβγ"))
            (romacs-agent-research-test--key "b")
            (should (equal (nth 3 sent) '(:op "search" :query "trace")))))))
