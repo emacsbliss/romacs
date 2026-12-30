@@ -453,6 +453,105 @@ the last record seen, not from where that run began."
       (should (equal released (list session)))
       (should (equal (file "a.txt") "two\n")))))
 
+(defun romacs-agent-rollback-tests--apart (function)
+  "Call FUNCTION with a state root, tables, hooks and timers of its own.
+A session the tests are run in keeps its own as they are."
+  (let* ((root (make-temp-file "romacs-rollback-state-" t))
+         (process-environment (cons (concat "XDG_STATE_HOME=" root) process-environment))
+         (romacs-agent-event-functions nil) (romacs-agent-caught-up-functions nil) (romacs-agent-echo-functions nil)
+         (romacs-agent--turn-uuids (make-hash-table :test #'eq :weakness 'key))
+         (romacs-agent-renew--written (make-hash-table :test #'eq :weakness 'key))
+         (romacs-agent-ui--announced (make-hash-table :test #'eq :weakness 'key))
+         (romacs-agent-ui--children-changed (make-hash-table :test #'eq))
+         (romacs-agent-ui--children-timer nil) (romacs-mcp--catalog-cache nil)
+         (undo-auto-current-boundary-timer nil))
+    (unwind-protect (cl-letf (((symbol-function 'run-at-time) #'ignore)) (funcall function))
+      (delete-directory root t))))
+
+(defun romacs-agent-rollback-tests--attached (session function)
+  "Call FUNCTION with SESSION attached and ready, then let its pipe go."
+  (let ((pipe (romacs-agent-connection (romacs-agent-test-attach session t))))
+    (romacs-agent--apply-driver-state session '(:initialized t))
+    (unwind-protect (funcall function)
+      (delete-process pipe)
+      (when (buffer-live-p (process-buffer pipe)) (kill-buffer (process-buffer pipe))))))
+
+(defun romacs-agent-rollback-tests--reading (session during)
+  "Roll SESSION back to its prompt 20, calling DURING as its journal is first read.
+Return the rollback's outcome, or the error it was refused with."
+  (let ((read (symbol-function 'romacs-agent--journal-records)) (outcome nil))
+    ;; SMELL(test-stub): stands for a read slow enough that another turn runs in it.
+    (cl-letf (((symbol-function 'romacs-agent--journal-records)
+               (lambda (one)
+                 (when during (funcall (prog1 during (setq during nil))))
+                 (funcall read one))))
+      (condition-case err (romacs-agent-rollback session 20 (lambda (result) (setq outcome result)))
+        ((error quit) (setq outcome err))))
+    outcome))
+
+(ert-deftest romacs-agent-rollback-holds-before-it-reads-the-journal ()
+  "A message sent, or a rollback asked, while the journal is read waits or
+is refused: neither is accepted and then rolled back."
+  (romacs-agent-rollback-tests--apart
+   (lambda ()
+     (romacs-agent-rollback-tests--with ()
+       (romacs-agent-rollback-tests--journal
+        session (romacs-agent-rollback-tests--prompt 10 "one") (romacs-agent-rollback-tests--assistant "u1")
+        (romacs-agent-rollback-tests--prompt 20 "two") (romacs-agent-rollback-tests--assistant "u2"))
+       (romacs-agent-rollback-tests--attached
+        session
+        (lambda ()
+          (let ((second nil) (queued nil) (early nil))
+            ;; SMELL(test-stub): a harness that refuses, told apart from one asked twice.
+            (cl-letf (((symbol-function 'romacs-agent--claude-rollback)
+                       (lambda (&rest _) (romacs-mcp--object "refuse" "no such turn"))))
+              (should (equal (romacs-agent-rollback-tests--reading
+                              session (lambda ()
+                                        (romacs-agent-send session "meanwhile")
+                                        (setq second (condition-case err (romacs-agent-rollback session 20 #'ignore)
+                                                       (user-error (car err)))
+                                              queued (mapcar #'car (romacs-agent-queue session)) early (length written))))
+                             '(:error "no such turn"))))
+            (should (equal (list second queued early) '(user-error ("meanwhile") 0)))
+            ;; The harness was asked once, and given what waited once it refused.
+            (should-not (romacs-agent-rollback--holder session))
+            (should-not (romacs-agent-queue session))
+            (should (= (length written) 2))
+            (should (gethash "refuse" (cadr written))))))))))
+
+(ert-deftest romacs-agent-rollback-that-cannot-go-on-lets-its-hold-go ()
+  "What ends the read of the journal, or of the prompt, ends the hold, and
+the messages that waited go on."
+  (romacs-agent-rollback-tests--apart
+   (lambda ()
+     (dolist (case '(prompt error quit moved exited interrupted))
+       (romacs-agent-rollback-tests--with ()
+         (romacs-agent-rollback-tests--journal
+          session (romacs-agent-rollback-tests--prompt 10 "one") (romacs-agent-rollback-tests--prompt 20 "two"))
+         (let ((released 0) (held nil) (text (symbol-function 'romacs-agent--prompt-text)))
+           ;; SMELL(test-stub): what waited is let go once.
+           (cl-letf (((symbol-function 'romacs-agent--dispatch) (lambda (_) (cl-incf released)))
+                     ;; SMELL(test-stub): a record its driver cannot read.
+                     ((symbol-function 'romacs-agent--prompt-text)
+                      (lambda (&rest args) (if (eq case 'prompt) (error "Unreadable") (apply text args)))))
+             (ert-info ((format "%s" case))
+               (should (memq (car (romacs-agent-rollback-tests--reading
+                                   session (lambda ()
+                                             (setq held (romacs-agent-rollback--holder session))
+                                             (pcase case
+                                               ('error (error "Journal gone"))
+                                               ('quit (signal 'quit nil))
+                                               ('moved (romacs-agent--set-run-state session 'running))
+                                               ;; Its driver starts anew, the hold with it.
+                                               ('exited (setf (romacs-agent-driver-state session) nil))
+                                               ('interrupted (setf (romacs-agent-interrupted session) t))))))
+                             (pcase case ('quit '(quit)) ((or 'error 'prompt) '(error)) (_ '(user-error)))))
+               (should-not (romacs-agent-rollback--holder session))
+               (should held)
+               (should (= released (if (eq case 'exited) 0 1)))
+               (should-not written)
+               (should-not (cl-some #'romacs-agent--rollback-note-p (romacs-agent--journal-records session)))))))))))
+
 (ert-deftest romacs-agent-rollback-waits-for-a-pending-start-checkpoint ()
   ;; A turn so quick that its start checkpoint is still being taken: the
   ;; rollback is not refused, and finds the start behind it.

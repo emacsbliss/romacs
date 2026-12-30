@@ -103,16 +103,24 @@ REQUEST's own record: (REQUESTS . RECORD)."
                       :key (lambda (e) (plist-get e :type)))
              :text))
 
-(defun romacs-agent-rollback--ready (session request options)
-  "SESSION's live journal records and REQUEST's turns in them, (RECORDS
-TURNS), when SESSION can roll back to REQUEST with OPTIONS now; else a
-`user-error' saying why not."
+(defun romacs-agent-rollback--free-p (session)
+  "Whether SESSION runs no turn, and has none cut short to take up."
+  (and (romacs-agent--harness-free-p session) (not (romacs-agent-interrupted session))))
+
+(defun romacs-agent-rollback--check (session)
+  "Signal a `user-error' saying why when SESSION cannot roll back now.
+It reads no journal, so nothing comes between it and the hold."
   (unless (romacs-agent--harness-get session :rollback)
     (user-error "%s cannot roll a session back" (romacs-agent--harness-get session :display)))
-  (unless (and (romacs-agent--harness-free-p session) (not (romacs-agent-interrupted session)))
+  (unless (romacs-agent-rollback--free-p session)
     (user-error "Session %s is busy: roll it back when it is idle" (romacs-agent-title session)))
   (when (romacs-agent--held-p session)
-    (user-error "Session %s is rolling back or renewing already" (romacs-agent-title session)))
+    (user-error "Session %s is rolling back or renewing already" (romacs-agent-title session))))
+
+(defun romacs-agent-rollback--asked (session request options)
+  "What rolling SESSION back to REQUEST with OPTIONS takes from its journal.
+That is (RECORDS TURNS PROMPT): its live records, REQUEST's turns in them
+and its text.  A `user-error' says why when it cannot go back there."
   (let* ((records (romacs-agent--live-records (romacs-agent--journal-records session)))
          (turns (romacs-agent-rollback--turns records request)))
     (unless (cdr turns) (user-error "That prompt is no longer this session's conversation"))
@@ -130,7 +138,23 @@ TURNS), when SESSION can roll back to REQUEST with OPTIONS now; else a
                (not (seq-find (lambda (c) (and (equal (car c) request) (eq (nth 1 c) 'start)))
                               (romacs-agent-diff--checkpoints session))))
       (user-error "No checkpoint of this turn's files (no git project, or a turn from before checkpoints)"))
-    (list records turns)))
+    (list records turns (romacs-agent--prompt-text session (cdr turns)))))
+
+(defun romacs-agent-rollback--read-held (session request options token)
+  "`romacs-agent-rollback--asked' under TOKEN's hold on SESSION.
+REQUEST and OPTIONS are its own.  Another turn can run while the journal
+is read, so SESSION is looked at again after.  The hold is let go when
+this refuses, fails or is quit."
+  (let ((asked nil))
+    (romacs-agent-rollback--hold session token)
+    (unwind-protect
+        (let ((read (romacs-agent-rollback--asked session request options)))
+          ;; A run that ended meanwhile took the hold with it.
+          (unless (and (romacs-agent-rollback--free-p session)
+                       (eq (romacs-agent-rollback--holder session) token))
+            (user-error "The session moved on meanwhile: roll it back again"))
+          (setq asked read))
+      (unless asked (romacs-agent-rollback--release session token)))))
 
 (defun romacs-agent-rollback--files-plan (session records turns now options)
   "What rolling SESSION's files back to TURNS' start does with NOW, the
@@ -155,17 +179,16 @@ NAMES), nothing done, when a file to restore was changed by something
 else meanwhile and OPTIONS' :force is nil; (:error MESSAGE).  Refused at
 once (`user-error') while the session is busy, or for a prompt that is no
 longer its conversation's, or one with no checkpoint when :files."
-  (pcase-let* ((`(,records ,turns) (romacs-agent-rollback--ready session request options))
+  (romacs-agent-rollback--check session)
+  (pcase-let* ((token (list request))
                ;; Held from here to the end: messages sent meanwhile wait in its queue
                ;; (`romacs-agent-send'), so none is accepted and then rolled back.
-               (token (list request))
+               (`(,records ,turns ,prompt) (romacs-agent-rollback--read-held session request options token))
                (then (lambda (outcome)
                        (unless (eq (car outcome) :done) (romacs-agent-rollback--release session token))
                        (funcall then outcome)))
                (commit (lambda (plan) (romacs-agent-rollback--commit session token records request (car turns)
-                                                                     (romacs-agent--prompt-text session (cdr turns))
-                                                                     plan then))))
-    (romacs-agent-rollback--hold session token)
+                                                                     prompt plan then))))
     (if (not (plist-get options :files))
         (funcall commit nil)
       (romacs-agent-diff--snapshot
