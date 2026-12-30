@@ -198,6 +198,39 @@ heading, where another marked all of that directory."
                 (should (equal (funcall marked) '("a/1" "a/2"))))
             (kill-buffer)))))))
 
+(ert-deftest romacs-list-select-hidden-cursor-crosses-dired-subdirectory ()
+  (ert-with-temp-directory dir
+    :suffix ""
+    (let ((sub (expand-file-name "sub" dir)))
+      (make-directory sub)
+      (write-region "" nil (expand-file-name "one" sub) nil 'silent)
+      (save-window-excursion
+        (dired dir "-l")
+        (unwind-protect
+            (progn
+              (setq-local cursor-type nil)
+              (dired-insert-subdir sub)
+              (goto-char (point-max))
+              (cl-loop repeat (count-lines (point-min) (point-max))
+                       do (execute-kbd-macro (kbd "C-p"))
+                       until (equal (dired-get-filename nil t) sub))
+              (should (equal (dired-get-filename nil t) sub)))
+          (kill-buffer))))))
+
+(ert-deftest romacs-list-select-hidden-cursor-crosses-compiler-output ()
+  (require 'compile)
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (compilation-mode)
+      (setq-local cursor-type nil)
+      (let ((inhibit-read-only t))
+        (insert "main.c:3: error: first\nChecking sources\nCompiling\nlib.c:5: error: second\n")
+        (compilation--ensure-parse (point-max)))
+      (goto-char (point-min))
+      (execute-kbd-macro (kbd "<down> <down> <down>"))
+      (romacs-list-select-tests--rows '("second" . romacs-list-row)))))
+
 (ert-deftest romacs-list-select-only-result-lines ()
   (require 'grep)
   (require 'xref)

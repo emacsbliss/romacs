@@ -343,7 +343,8 @@
   (romacs-list-mark-cuts)
   (romacs-list-select-lines
    (lambda () (unless (plist-get romacs-agent-research-view--page :id)
-                (get-text-property (point) 'romacs-research-id))))
+                (get-text-property (point) 'romacs-research-id)))
+   nil t)
   (add-hook 'kill-buffer-hook #'romacs-agent-research-view--cancel nil t)
   (add-hook 'change-major-mode-hook #'romacs-agent-research-view--cancel nil t))
 
