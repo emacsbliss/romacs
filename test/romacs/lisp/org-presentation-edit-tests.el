@@ -547,6 +547,18 @@ that leaves Org takes none of the base's prefixes along."
           (ert-info ((symbol-name ours))
             (should-not (text-property-not-all (point-min) (point-max) ours nil))))))))
 
+(ert-deftest org-presentation-edit-pastes-a-bare-subtree ()
+  "What Org and Evil insert themselves, and do not yank, is bare as well."
+  (org-presentation-edit-tests--with "* Head a -> b\n- [ ] one\n"
+    (should (text-property-not-all 1 (point-max) 'display nil))
+    (kill-new "")
+    (org-copy-subtree)
+    (with-temp-buffer
+      (org-paste-subtree 1)
+      (should (string-search "a -> b" (buffer-string)))
+      (dolist (ours '(display org-presentation-blocks org-display-items))
+        (should-not (text-property-not-all (point-min) (point-max) ours nil))))))
+
 (ert-deftest org-presentation-edit-copies-from-a-plain-clone ()
   "A buffer of the note's text that is no note shows and copies it as well."
   (org-presentation-edit-tests--with "#+filetags: :one:two:\n* Head a -> b\n"

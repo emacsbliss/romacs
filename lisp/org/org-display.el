@@ -121,6 +121,7 @@ worker shows nothing: how wide a mark is, only the session can tell."
   (org-display-headings--setup)
   (org-table-display--setup)
   (org-display--wrap t)
+  (add-function :filter-return (local 'filter-buffer-substring-function) #'org-display--as-text)
   (save-restriction (widen) (font-lock-flush)))
 
 (defun org-display--bare-text (text)
@@ -130,7 +131,8 @@ worker shows nothing: how wide a mark is, only the session can tell."
 
 (defun org-display--as-text (string)
   "STRING as its text and not as a note shows that, itself where it is bare.
-Taken off as it is yanked: a buffer that shares a note's text has it too."
+Taken off as a note's text is copied, for what inserts that with no yank,
+and as any is yanked: a buffer that shares a note's text has it too."
   (let ((pos 0) (end (length string)) (keys '(display org-presentation-blocks org-display-items)))
     (when (cl-loop for key in keys thereis (text-property-not-all 0 end key nil string))
       (setq string (copy-sequence string))
@@ -157,6 +159,7 @@ Taken off as it is yanked: a buffer that shares a note's text has it too."
   "Release this buffer's display state, including outside narrowing."
   (remove-hook 'change-major-mode-hook #'org-display--teardown t)
   (remove-hook 'post-command-hook #'org-presentation-blocks--reveal t)
+  (remove-function (local 'filter-buffer-substring-function) #'org-display--as-text)
   (setq org-display--active nil)
   (save-restriction
     (widen)
