@@ -32,6 +32,8 @@
 (require 'gnosis-org)
 (require 'gnosis-sqlite)
 
+(defvar library-database)
+
 ;; Runtime dependencies from gnosis.el (loaded before interactive use)
 (declare-function gnosis-completing-read "gnosis")
 (declare-function gnosis-collect-thema-ids "gnosis")
@@ -247,7 +249,7 @@ initiating context is no longer valid; its return value is ignored."
 (defun gnosis-links--check-items (items)
   "Refuse cleanup if an external membership changed at the prompt."
   (maphash (lambda (key status)
-             (when (and key (not (romacs-link-node-id key))
+             (when (and key (not (equal (car (romacs-link-decode key)) "id"))
                         (not (eq status (gnosis-links--check key nil))))
                (user-error "Link target changed; restart link maintenance")))
            items))
@@ -297,9 +299,15 @@ initiating context is no longer valid; its return value is ignored."
            (gnosis-extract-id-links parathema))
    :test #'equal))
 
+(defun gnosis-links--library-status (item)
+  "Check ITEM during migration, identifying an unreadable catalog."
+  (condition-case err
+      (library-link-check item)
+    (error (error "Cannot read Library %s (%s)" library-database (error-message-string err)))))
+
 (defun gnosis-links--upgrade-card (db id text)
-  "Add new v14 citations in TEXT to card ID in DB, respecting ID cleanup."
-  (let (keys malformed)
+  "Remove superseded v13 rows for card ID in DB and return new rows from TEXT."
+  (let (keys malformed rows)
     (dolist (link (gnosis-org-bracket-links text))
       (if-let* ((key (romacs-link-destination link)))
           (push key keys)
@@ -307,13 +315,26 @@ initiating context is no longer valid; its return value is ignored."
           (`("library" . ,path)
            (when-let* ((item (car (library-link-parts path)))) (push item malformed))))))
     (dolist (item (delete-dups malformed))
-      (unless (or (member (romacs-link-node-key item) keys)
-                  (member (romacs-link-key "library" item) keys))
-        (gnosis-sqlite-execute db "DELETE FROM thema_links WHERE source=? AND dest IN (?,?)"
-                               (list id item (romacs-link-key "library" item)))))
-    (dolist (key (delete-dups keys))
-      (unless (romacs-link-node-id key)
-        (gnosis-sqlite-execute db "INSERT OR IGNORE INTO thema_links VALUES(?,?)" (list id key))))))
+      (let ((key (romacs-link-key "library" item)))
+        (unless (member key keys)
+          (dolist (dest (list item key))
+            (unless (member (romacs-link-node-key dest) keys)
+              (gnosis-sqlite-execute db "DELETE FROM thema_links WHERE source=? AND dest=?"
+                                     (list id dest)))))))
+    (dolist (key (delete-dups keys) rows)
+      (pcase (romacs-link-decode key)
+        (`("id" . ,_) nil)
+        (`("library" . ,item)
+         (let* ((pair (list id item))
+                (status (gnosis-links--library-status item))
+                (old (gnosis-sqlite-select db "SELECT 1 FROM thema_links WHERE source=? AND dest=?" pair)))
+           (when old
+             (gnosis-sqlite-execute db "DELETE FROM thema_links WHERE source=? AND dest=?" pair)
+             (when (member (romacs-link-node-key item) keys)
+               (push (list id (romacs-link-node-key item)) rows)))
+           (when (or old (not (eq status 'missing)))
+             (push (list id key) rows))))
+        (_ (push (list id key) rows))))))
 
 (defun gnosis-links--upgrade-destinations (db)
   "Qualify v13 destinations in DB, moving longer keys first to avoid cascades."
@@ -323,7 +344,7 @@ initiating context is no longer valid; its return value is ignored."
                        WHERE dest IS NOT NULL ORDER BY length(dest) DESC"))
       (when-let* ((dest (car row))
                   (key (cond ((gethash dest nodes) (romacs-link-node-key dest))
-                             ((eq (library-link-check dest) 'found) (romacs-link-key "library" dest))))
+                             ((eq (gnosis-links--library-status dest) 'found) (romacs-link-key "library" dest))))
                   ((not (equal key dest))))
         (dolist (table '("node_links" "thema_links"))
           (gnosis-sqlite-execute db (concat "UPDATE OR IGNORE " table " SET dest=? WHERE dest=?")
@@ -332,16 +353,21 @@ initiating context is no longer valid; its return value is ignored."
 
 (defun gnosis-links-upgrade (db)
   "Upgrade DB from stored edges and card text without reading note files.
+Unresolved Library items in notes stay bare until forced sync.
 Lecture and model links in unchanged notes enter on edit or forced sync."
-  (gnosis-links--upgrade-destinations db)
-  (pcase-dolist (`(,id ,question ,extra)
-                 (gnosis-sqlite-select
-                  db "SELECT t.id, t.keimenon, e.parathema FROM themata t
-                        LEFT JOIN extras e ON e.id = t.id
-                       WHERE t.keimenon LIKE '%[[library:%' OR t.keimenon LIKE '%[[gnosis-%'
-                          OR e.parathema LIKE '%[[library:%' OR e.parathema LIKE '%[[gnosis-%'"))
-    (gnosis-links--upgrade-card db id (concat question "\n" extra)))
-  (gnosis--db-set-version 14))
+  (let ((gnosis-db db)
+        (cards (gnosis-sqlite-select
+                db "SELECT t.id, t.keimenon, e.parathema FROM themata t
+                      LEFT JOIN extras e ON e.id = t.id
+                     WHERE t.keimenon LIKE '%[[library:%' OR t.keimenon LIKE '%[[gnosis-%'
+                        OR e.parathema LIKE '%[[library:%' OR e.parathema LIKE '%[[gnosis-%'")))
+    ;; Read bare rows before rewriting them.  New keys may themselves be v13 IDs.
+    (let ((rows (cl-loop for (id question extra) in cards
+                         append (gnosis-links--upgrade-card db id (concat question "\n" extra)))))
+      (gnosis-links--upgrade-destinations db)
+      (dolist (row rows)
+        (gnosis-sqlite-execute db "INSERT OR IGNORE INTO thema_links VALUES(?,?)" row)))
+    (gnosis--db-set-version 14)))
 
 (defun gnosis--stale-links ()
   "Return (source dest) pairs in DB but not in thema text.

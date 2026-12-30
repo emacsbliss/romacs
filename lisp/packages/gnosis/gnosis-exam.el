@@ -351,10 +351,9 @@ disk, fall back to same-file `node_links' parent edges or a file root."
          (raw-links
           (if (and struct (not (eq struct :none)))
               (gethash nid (plist-get struct :links))
-            (mapcar #'car
-                    (gnosis-sqlite-select
-                     db "SELECT dest FROM node_links WHERE source = ?"
-                     (list nid)))))
+            (mapcar #'car (gnosis-sqlite-select
+                           db "SELECT dest FROM node_links WHERE source = ?"
+                           (list nid)))))
          (linked (cl-remove-if (lambda (dest) (gethash dest ancestors))
                                (delq nil (mapcar #'romacs-link-node-id raw-links)))))
     (append children linked)))
@@ -532,12 +531,11 @@ Take the most demanding of all future exams in scope."
                                     (progn
                                       (unless links-loaded
                                         (setq links-loaded t
-                                              links
-                                              (delq nil
-                                                    (mapcar (lambda (row) (romacs-link-node-id (car row)))
-                                                            (gnosis-sqlite-select
-                                                             db "SELECT dest FROM thema_links WHERE source = ?"
-                                                             (list thema-id))))))
+                                              links (delq nil (mapcar
+                                                               (lambda (row) (romacs-link-node-id (car row)))
+                                                               (gnosis-sqlite-select db
+                                                                "SELECT dest FROM thema_links WHERE source = ?"
+                                                                (list thema-id))))))
                                       (and links
                                            (seq-intersection
                                             links (gnosis-exam-subtree-nodes db exam-nodes)))))

@@ -77,7 +77,7 @@ Preserve point and restriction; return nil when no heading or root owns an ID."
     (while (and text (string-match regexp text start))
       (setq start (match-end 0))
       (if (and indexed (match-beginning 1))
-          (push (match-string 1 text) links)
+          (push (match-string-no-properties 1 text) links)
         (let ((raw (match-string-no-properties (if indexed 2 1) text)))
           (when (string-search "\n" raw)
             (setq raw (replace-regexp-in-string "[ \t]*\n[ \t]*" " " raw)))
