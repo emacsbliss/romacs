@@ -72,6 +72,39 @@ A list (LABEL PREFIX . GROUPS) is a submenu (`romacs-menus-views--submenu')."
               specs)))
     (keymap-popup-attach map (apply #'append (nreverse specs)) :description title :exit-key "C-g" :flow t)))
 
+(defvar calendar-pick-function)
+
+(defun romacs-menus-views-calendar ()
+  "Return the calendar's menu for the current date action."
+  (romacs-menus-views--map
+   "Calendar"
+   `(:group "Show"
+     ,@(cond ((eq calendar-pick-function 'calendar-floater-agenda)
+              '(calendar-floater-pick "Agenda for this day"))
+             ((and (functionp calendar-pick-function) (not (eq calendar-pick-function 'ignore)))
+              '(calendar-floater-pick "Pick date")))
+     org-calendar-goto-agenda "Agenda from this day"
+     calendar-cursor-holidays "Holidays"
+     org-agenda-diary-entry "Add diary entry"
+     :group "Go to"
+     calendar-goto-today "Today"
+     calendar-goto-date "Go to date"
+     calendar-set-mark "Mark date"
+     :group "Move"
+     calendar-backward-day "Previous day"
+     calendar-forward-day "Next day"
+     calendar-backward-week "Previous week"
+     calendar-forward-week "Next week"
+     calendar-scroll-right "Previous month"
+     calendar-scroll-left "Next month"
+     calendar-scroll-calendar-right "Back three months"
+     calendar-scroll-calendar-left "Forward three months"
+     calendar-backward-year "Previous year"
+     calendar-forward-year "Next year"
+     :group "View"
+     describe-mode "Describe mode"
+     calendar-exit "Close calendar")))
+
 (defun romacs-menus-views-xref ()
   "Return the current cross-reference list's menu."
   (romacs-menus-views--map

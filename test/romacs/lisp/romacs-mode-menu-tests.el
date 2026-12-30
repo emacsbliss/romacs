@@ -259,6 +259,33 @@
             (should (eq (keymap-lookup menu "=") 'romacs-mail-home-refresh))
             (should (eq (keymap-lookup menu "G") 'romacs-mail-sync))))))))
 
+(defvar calendar-pick-function)
+
+(ert-deftest romacs-mode-menu-calendar-follows-the-date-action ()
+  (require 'calendar-floater)
+  (with-temp-buffer
+    (calendar-mode)
+    (rename-buffer "*Calendar*" t)
+    (use-local-map (copy-keymap (current-local-map)))
+    (keymap-unset (current-local-map) "c")
+    (cl-flet ((card (pick)
+                (let* ((calendar-pick-function pick)
+                       (map (romacs-mode-menu-test--opened))
+                       (state (keymap-popup--state-for-keymap map)))
+                  (should (equal (plist-get state :docstring) "Calendar"))
+                  (should (equal (plist-get state :exit-key) "C-g"))
+                  (keymap-popup--render (plist-get state :descriptions)))))
+      (let ((plain (card #'calendar-floater-agenda)))
+        (should (string-search "RET  Agenda for this day" plain))
+        (should (string-search "Previous month" plain))
+        (should-not (string-search "Pick date" plain)))
+      (should-not (string-search "RET" (card nil)))
+      (should-not (string-search "RET" (card #'ignore)))
+      (keymap-set (current-local-map) "c" #'org-calendar-goto-agenda)
+      (let ((picker (card #'identity)))
+        (should (string-search "RET  Pick date" picker))
+        (should (string-search "c  Agenda from this day" picker))))))
+
 (ert-deftest romacs-mode-menu-leads-with-the-header-key ()
   (require 'proced)
   (with-temp-buffer
