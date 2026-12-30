@@ -1142,7 +1142,7 @@ starting the compilation process."
 (defface compilation-mode-line-run '((t :inherit shadow))
   "Face for a running compilation." :version "24.3")
 
-(defface compilation-mode-line-exit '((t :inherit shadow))
+(defface compilation-mode-line-exit '((t :inherit compilation-info))
   "Face for a successful compilation." :version "24.3")
 
 (defface compilation-line-number

@@ -189,11 +189,11 @@
     (let* ((map (romacs-mode-menu--target-keymap (romacs-mode-menu--registered-major)))
            (rows (keymap-popup--collect-descriptions map))
            (text (keymap-popup--render (keymap-popup--resolve-descriptions rows map))))
-      (should (string-search "v  Preview" text))
+      (should (string-search "v  Preview match" text))
       (dolist (label '("Open match" "Replace in matches" "Edit matches" "Refresh matches"))
         (should (string-search label text)))
       (should (string-search "q  Close view" text))
-      (should (string-search "TAB  Open, close view" text))
+      (should (string-search "TAB  Open and close view" text))
       (should-not (string-search "C-o  Preview" text)))))
 
 (ert-deftest romacs-mode-menu-xref-commands ()

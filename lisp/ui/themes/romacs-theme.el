@@ -336,7 +336,7 @@ derived by `romacs-theme-rules'."
     (compilation-warning :inherit warning)
     (compilation-info :inherit success)
     (compilation-mode-line-run :inherit romacs-ui-muted)
-    (compilation-mode-line-exit :inherit romacs-ui-muted)
+    (compilation-mode-line-exit :inherit compilation-info)
     ;; A misspelling is no error: amber, as jinx's, apart from red links.
     (flyspell-incorrect :underline (wave warning))
     (which-key-key-face :foreground (text accent))
@@ -405,8 +405,8 @@ own faces, the fringes and dividers a pane is separated without,
 `font-lock-comment-delimiter-face', which keeps its defface relation
 (it inherits `font-lock-comment-face', as tests and every
 change to the comment face expect) where Modus gives it the comment's
-colour directly, Org headings on the document scale, neutral
-compilation status (Modus paints a running build as a warning), and
+colour directly, Org headings on the document scale, compilation
+status (muted while running, matching the log on success), and
 `flyspell-incorrect', in the warning colour where Modus gives the error one."
   (let ((name (symbol-name face)))
     (or (and (>= (length name) 7) (equal (substring name 0 7) "romacs-"))

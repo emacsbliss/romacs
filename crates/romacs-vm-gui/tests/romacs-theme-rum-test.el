@@ -47,8 +47,8 @@ glyphs derived from the interface's error, warning and info colours by
 `romacs-ui-faces' (ledger/divergences LISP-ELISP-FLYMAKE); a package's
 name, status and mark in the interface's own tones, and names in
 bookmarks and xref in bold alone, as code's colours are some themes'
-error red.  Running and successful builds use muted text so only errors
-and warnings call for attention in the header.")
+error red.  Running builds use muted text and successful ones inherit
+the compilation log's information face.")
 
 (defun romacs-theme-test--normalise (attributes default)
   (let ((base (plist-get default :height)) out)
