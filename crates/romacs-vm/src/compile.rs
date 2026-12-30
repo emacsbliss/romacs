@@ -163,10 +163,7 @@ impl Vm {
         let FunctionRequest { keep_captures, key_extra, loader_order, file_level, mut reached } = request;
         // Before the body compiles: its macros may edit the datum in place.
         let source = closure_key::Source::of(self, args, body, key_extra);
-        let mut b = Builder {
-            code: vec![], next: 0, env: NameMap::default(), sites: vec![],
-            local_specials: local_specials.clone(), loader_order, file_level, reached_head: None,
-        };
+        let mut b = Builder::new(local_specials.clone(), loader_order, file_level);
         let names = b.capture_env(outer, keep_captures && self.mutator.regime.lazy);
         let mut parameters = Vec::with_capacity(args.len());
         let (arity, required, rest) = crate::ir::lambda_parameters(args, |name| {
@@ -208,11 +205,11 @@ impl Vm {
         // call: GNU's interpreter decides whether each `let' binds
         // dynamically when it runs, after the files loaded since have
         // declared their variables special (VM2-LATE-SPECIAL1).
-        if self.mutator.regime.lazy || ((self.mutator.lambda_depth > 0 || self.mutator.regime.evaluating) && b.env.is_empty()) {
+        if self.mutator.regime.lazy || ((self.mutator.lambda_depth > 0 || self.mutator.regime.evaluating) && b.env().is_empty()) {
             return self.lazy_lambda(b, args, body, request.key_extra, false);
         }
         self.mutator.lambda_depth += 1;
-        let compiled = self.function(args, body, &b.env, &b.local_specials, request);
+        let compiled = self.function(args, body, b.env(), b.local_specials(), request);
         self.mutator.lambda_depth -= 1;
         let (id, names) = match compiled {
             Ok(function) => function,
@@ -264,7 +261,7 @@ impl Vm {
             return self.expr_now(b, f);
         }
         let (code, next, sites) = (b.code.len(), b.next, b.sites.len());
-        let (env, local_specials) = (b.env.clone(), b.local_specials.clone());
+        let mark = b.scope_mark();
         let (result, quit) = self.quit_watched(|vm| vm.expr_now(b, f));
         match result {
             Ok(r) => Ok(r),
@@ -278,8 +275,7 @@ impl Vm {
                 b.code.truncate(code);
                 b.next = next;
                 b.sites.truncate(sites);
-                b.env = env;
-                b.local_specials = local_specials;
+                b.restore_scope(mark);
                 self.expansion_failed(b, f, quit)
             }
         }
