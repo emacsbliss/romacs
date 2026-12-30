@@ -458,7 +458,7 @@ fn chunk_deadline_follows_progress() {
     let mut side = lock(&h.tap.shared);
     let at = Instant::now();
     for (offset, piece) in [(0, &b"a=t,i=7,f=24,s=3,v=1,m=1;AQID"[..]), (20, b"m=1;BAUG"), (40, b"m=0;BwgJ")] {
-        let reply = side.images.execute(piece, h.term.grid(), false, at + Duration::from_secs(offset));
+        let reply = side.images.execute(piece, h.term.grid(), false, at + Duration::from_secs(offset), &mut true);
         if offset == 40 {
             assert_eq!(reply.as_deref(), Some("\x1b_Gi=7;OK\x1b\\"));
         }
@@ -517,4 +517,85 @@ fn clear_tracking_only_remembers_rows_that_could_have_images() {
     h.send(DROP);
     h.parser.advance(&mut h.term, &clears);
     assert!(h.term.take_image_clears().is_none());
+}
+
+#[test]
+fn unterminated_apc_or_dcs_still_arms_tap_sync_deadline_and_flushes_at_exit() {
+    for prefix in ["\x1b_Gq=2,a=t,i=7,f=24,s=9,v=9,m=1;AAAA", "\x1bPq12"] {
+        let mut h = Harness::new();
+        h.dimensions(40, 4);
+        h.send(prefix);
+        h.send("\x1b[0m\r\n$ prompt \x1b[?2026hframe one");
+        assert!(h.tap.deadline().is_some(), "missing deadline after {prefix:?}");
+        assert!(h.parser.sync_timeout().sync_timeout().is_none(), "vte kept sync after {prefix:?}");
+        h.send(" and typed text");
+        h.tap.release(&mut h.parser, &mut h.term, true);
+        let mut projection = Projection::default();
+        projection.apply(roundtrip(h.capture().unwrap())).unwrap();
+        assert!(
+            projection.text(false).contains("$ prompt frame one and typed text"),
+            "lost text after {prefix:?}: {:?}",
+            projection.text(false)
+        );
+    }
+}
+
+#[test]
+fn full_table_prunes_at_most_once_per_parse_or_release() {
+    use std::fmt::Write;
+
+    let mut h = Harness::new();
+    h.term = Term::new(
+        Config { scrolling_history: 1000, ..Config::default() },
+        &TermSize::new(128, 64),
+        h.tap.listener.clone(),
+    );
+    h.send(UPLOAD);
+    for row in 0..512 {
+        let mut line = String::new();
+        for col in 1..=128 {
+            let p = row * 128 + col;
+            let _ = write!(line, "\x1b[{col}G\x1b_Gq=2,a=p,i=7,p={p},x=0,y=0,w=1,h=1,c=1,r=1,C=1\x1b\\");
+        }
+        line.push_str("\r\n");
+        h.send(&line);
+    }
+    let before = lock(&h.tap.shared).images.place_prunes();
+    let refused = |base: usize| -> String {
+        let mut batch = String::new();
+        for k in 0..10 {
+            let _ = write!(batch, "\x1b_Gq=1,a=p,i=7,p={},x=0,y=0,w=1,h=1,c=1,r=1,C=1\x1b\\", base + k);
+        }
+        batch
+    };
+    h.send(&refused(900_000));
+    assert_eq!(h.replies.try_iter().count(), 10);
+    assert_eq!(lock(&h.tap.shared).images.place_prunes(), before + 1);
+    h.send(&format!("\x1b[?2026h{}", refused(910_000)));
+    h.tap.release(&mut h.parser, &mut h.term, true);
+    assert_eq!(h.replies.try_iter().count(), 10);
+    assert_eq!(lock(&h.tap.shared).images.place_prunes(), before + 2);
+}
+
+#[test]
+fn default_source_extent_uses_remaining_raster_and_refuses_edges() {
+    let mut h = Harness::new();
+    h.send(&format!("\x1b_Gq=2,a=t,i=7,f=24,s=4,v=3;{}\x1b\\", "A".repeat(48)));
+    h.send("\x1b_Ga=p,i=7,p=1,c=1,r=1,C=1\x1b\\");
+    let whole = h.replies.try_recv().unwrap();
+    h.send("\x1b[1;2H\x1b_Ga=p,i=7,p=2,x=1,c=1,r=1,C=1\x1b\\");
+    let rest = h.replies.try_recv().unwrap();
+    assert_eq!((whole.as_str(), rest.as_str()), ("\x1b_Gi=7,p=1;OK\x1b\\", "\x1b_Gi=7,p=2;OK\x1b\\"));
+    h.send("\x1b[1;3H\x1b_Ga=p,i=7,p=3,x=1,y=1,w=0,h=0,c=1,r=1,C=1\x1b\\");
+    assert_eq!(h.replies.try_recv().unwrap(), "\x1b_Gi=7,p=3;OK\x1b\\");
+    for bad in ["x=4", "x=5", "y=3", "y=4"] {
+        h.send(&format!("\x1b_Ga=p,i=7,p=4,{bad},c=1,r=1,C=1\x1b\\"));
+        assert!(h.replies.try_recv().unwrap().contains("EINVAL"), "{bad}");
+    }
+    let damage = h.capture().unwrap();
+    let slices = &damage.grids[0].images[&damage.grids[0].screen[0]];
+    assert_eq!(slices.len(), 3);
+    assert_eq!(slices[0].source, [0, 0, 4, 3]);
+    assert_eq!(slices[1].source, [1, 0, 3, 3]);
+    assert_eq!(slices[2].source, [1, 1, 3, 2]);
 }

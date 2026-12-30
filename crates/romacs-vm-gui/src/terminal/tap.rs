@@ -47,19 +47,28 @@ impl<U: EventListener> Tap<U> {
         }
     }
 
-    fn segment<'a>(&mut self, parser: &mut Processor, term: &mut Term<U>, bytes: &'a [u8]) -> &'a [u8] {
+    fn advance(&mut self, parser: &mut Processor, term: &mut Term<U>, bytes: &[u8]) {
+        parser.advance(term, bytes);
+        if let Some(until) = parser.sync_timeout().sync_timeout() {
+            parser.stop_sync(term);
+            self.until = Some(until);
+        }
+    }
+
+    fn segment<'a>(
+        &mut self,
+        parser: &mut Processor,
+        term: &mut Term<U>,
+        bytes: &'a [u8],
+        allow_prune: &mut [bool; 2],
+    ) -> &'a [u8] {
         let Some((end, sequence)) = self.scanner.next(bytes) else {
-            parser.advance(term, bytes);
+            self.advance(parser, term, bytes);
             return &[];
         };
-        parser.advance(term, &bytes[..end]);
+        self.advance(parser, term, &bytes[..end]);
         match sequence {
-            Sequence::SetMode => {
-                if let Some(until) = parser.sync_timeout().sync_timeout() {
-                    parser.stop_sync(term);
-                    self.until = Some(until);
-                }
-            }
+            Sequence::SetMode => {}
             Sequence::Osc(payload) => {
                 if let Some(osc) = self.decoder.decode(&payload) {
                     let at = matches!(osc, Osc::Mark(_)).then(|| cursor(term)).flatten();
@@ -71,7 +80,13 @@ impl<U: EventListener> Tap<U> {
                 let alt = term.mode().contains(TermMode::ALT_SCREEN);
                 let reply = {
                     let mut side = lock(&self.shared);
-                    let reply = side.images.execute(&payload, term.grid(), alt, Instant::now());
+                    let reply = side.images.execute(
+                        &payload,
+                        term.grid(),
+                        alt,
+                        Instant::now(),
+                        &mut allow_prune[usize::from(alt)],
+                    );
                     term.track_image_clears(side.images.newest_rows());
                     reply
                 };
@@ -88,12 +103,12 @@ impl<U: EventListener> Tap<U> {
         &bytes[end..]
     }
 
-    fn replay(&mut self, parser: &mut Processor, term: &mut Term<U>) {
+    fn replay(&mut self, parser: &mut Processor, term: &mut Term<U>, allow_prune: &mut [bool; 2]) {
         self.until = None;
         let mut bytes = std::mem::take(&mut self.held);
         let mut rest = bytes.as_slice();
         while !rest.is_empty() {
-            rest = self.segment(parser, term, rest);
+            rest = self.segment(parser, term, rest, allow_prune);
         }
         self.until = None;
         bytes.clear();
@@ -116,13 +131,14 @@ impl<U: EventListener> Tap<U> {
 
 impl<U: EventListener + Send> PtyTap<U> for Tap<U> {
     fn parse(&mut self, parser: &mut Processor, term: &mut Term<U>, mut bytes: &[u8]) {
+        let mut allow_prune = [true; 2];
         while !bytes.is_empty() {
             if self.until.is_some() {
                 let Some(end) = self.hold(bytes) else { break };
-                self.replay(parser, term);
+                self.replay(parser, term, &mut allow_prune);
                 bytes = &bytes[end..];
             } else {
-                bytes = self.segment(parser, term, bytes);
+                bytes = self.segment(parser, term, bytes, &mut allow_prune);
             }
         }
         self.clears(term);
@@ -139,7 +155,8 @@ impl<U: EventListener + Send> PtyTap<U> for Tap<U> {
     fn release(&mut self, parser: &mut Processor, term: &mut Term<U>, exiting: bool) {
         let now = Instant::now();
         if exiting || self.until.is_some_and(|until| now >= until) {
-            self.replay(parser, term);
+            let mut allow_prune = [true; 2];
+            self.replay(parser, term, &mut allow_prune);
             self.clears(term);
         }
         lock(&self.shared).images.expire(now, exiting);

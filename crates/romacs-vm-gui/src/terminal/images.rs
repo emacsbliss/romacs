@@ -141,9 +141,15 @@ pub(super) struct Images {
     writing: Vec<(Weak<TerminalRaster>, usize)>,
     serial: u64,
     draft: Option<Draft>,
+    #[cfg(test)]
+    place_prunes: usize,
 }
 
 impl Images {
+    #[cfg(test)]
+    pub(super) fn place_prunes(&self) -> usize {
+        self.place_prunes
+    }
     pub(super) fn newest_rows(&self) -> [u64; 2] {
         self.screens.each_ref().map(|screen| screen.cells.last_key_value().map_or(0, |(&(id, _), _)| id))
     }
@@ -158,7 +164,14 @@ impl Images {
         }
     }
 
-    pub(super) fn execute(&mut self, bytes: &[u8], grid: &Grid<Cell>, alternate: bool, now: Instant) -> Option<String> {
+    pub(super) fn execute(
+        &mut self,
+        bytes: &[u8],
+        grid: &Grid<Cell>,
+        alternate: bool,
+        now: Instant,
+        allow_prune: &mut bool,
+    ) -> Option<String> {
         self.expire(now, false);
         let command = kitty::parse(bytes);
         let mut address = command.address;
@@ -174,7 +187,7 @@ impl Images {
                 draft.expires = now + LIFETIME;
                 return self.upload(draft, command.payload, command.more);
             }
-            Ok(Action::Place(source)) => self.place(address, source, grid, alternate),
+            Ok(Action::Place(source)) => self.place(address, source, grid, alternate, allow_prune),
             Ok(Action::Delete { visible, free }) => {
                 self.draft = None;
                 self.delete(address, visible, free, grid, alternate);
@@ -283,9 +296,23 @@ impl Images {
         Ok(())
     }
 
-    fn place(&mut self, address: Address, source: [u32; 4], grid: &Grid<Cell>, alternate: bool) -> Result<()> {
+    fn place(
+        &mut self,
+        address: Address,
+        source: [u32; 4],
+        grid: &Grid<Cell>,
+        alternate: bool,
+        allow_prune: &mut bool,
+    ) -> Result<()> {
         let Address { id, placement, .. } = address;
         let raster = self.rasters.get(&id).ok_or("ENOENT:unknown image")?;
+        let [x, y, width, height] = source;
+        let source = [
+            x,
+            y,
+            if width == 0 { raster.width.saturating_sub(x) } else { width },
+            if height == 0 { raster.height.saturating_sub(y) } else { height },
+        ];
         if !kitty::inside(source, raster.width, raster.height) {
             return Err(INVALID);
         }
@@ -296,7 +323,14 @@ impl Images {
         if screen.place(at, tile).is_ok() {
             return Ok(());
         }
+        if !std::mem::replace(allow_prune, false) {
+            return Err(LIMIT);
+        }
         // Detached helpers have no publication pass to prune evicted rows.
+        #[cfg(test)]
+        {
+            self.place_prunes += 1;
+        }
         let rows = grid.topmost_line().0..=grid.bottommost_line().0;
         let live: HashSet<_> = rows.map(|line| grid[Line(line)].row_stamp().0).collect();
         self.prune(alternate, |id| live.contains(&id));
