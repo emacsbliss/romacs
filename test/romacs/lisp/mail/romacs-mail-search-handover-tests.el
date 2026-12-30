@@ -239,5 +239,40 @@
         (should (romacs-mail-e2e--wait #'romacs-mail-search-field-tests--settled-p))
         (should (length= requests 2))))))
 
+(defun romacs-mail-handover--disconnect (unexpected)
+  "End the connection with a stale refresh pending, UNEXPECTED for a peer drop."
+  (let* ((list (current-buffer)) (send (symbol-function 'romacs-mail-request))
+         (romacs-mail-reconnect-functions (list (lambda () (romacs-mail-handover--replay list))))
+         calls spawned)
+    ;; Leave the request pending in the real connection until teardown.
+    (cl-letf (((symbol-function 'romacs-agent-rpc-send) #'ignore))
+      (romacs-mail-search-refresh))
+    (romacs-mail-handover--changed nil)
+    (should (romacs-mail-view-asked-p "search"))
+    (cl-letf (((symbol-function 'romacs-mail-request)
+               (lambda (method params &optional callback admit)
+                 (when (equal method "search") (push (romacs-mail-connected-p) calls))
+                 (funcall send method params callback admit)))
+              ;; SMELL(test-stub): Detect any attempt to spawn during teardown.
+              ((symbol-function 'romacs-mail--spawn-daemon) (lambda () (setq spawned t))))
+      (if unexpected (romacs-mail--drop romacs-mail--conn) (romacs-mail-disconnect))
+      (should-not calls)
+      (should-not spawned)
+      (should-not romacs-mail--conn)
+      (should-not (romacs-mail-view-asked-p "search"))
+      (should (romacs-mail-search-state-stale romacs-mail-search--state))
+      (if (not unexpected) (should-not romacs-mail--reconnect-timer)
+        (should romacs-mail--reconnect-timer)
+        (should (romacs-mail-e2e--wait #'romacs-mail-search-field-tests--settled-p))
+        (should (length= calls 1))
+        (should (car calls))
+        (should (length= (romacs-list-shown-rows) 4))))))
+
+(ert-deftest romacs-mail-handover-explicit-disconnect-stays-offline ()
+  (romacs-mail-handover--with 4 (romacs-mail-handover--disconnect nil)))
+
+(ert-deftest romacs-mail-handover-peer-drop-replays-only-when-ready ()
+  (romacs-mail-handover--with 4 (romacs-mail-handover--disconnect t)))
+
 (provide 'romacs-mail-search-handover-tests)
 ;;; romacs-mail-search-handover-tests.el ends here

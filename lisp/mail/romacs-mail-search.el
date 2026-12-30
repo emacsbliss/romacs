@@ -251,7 +251,7 @@ list was asked."
       ;; Stopped, or the index could not be read.
       (when (romacs-mail-search-state-asked romacs-mail-search--state)
         (romacs-mail-search--become (romacs-mail-search-state-interrupted romacs-mail-search--state))))
-    (when-let* ((next (romacs-mail-search-state-next romacs-mail-search--state)))
+    (when-let* (((romacs-mail-connected-p)) (next (romacs-mail-search-state-next romacs-mail-search--state)))
       (apply #'romacs-mail-search--run next))))
 
 (defun romacs-mail-search--run (query &optional filter live)
