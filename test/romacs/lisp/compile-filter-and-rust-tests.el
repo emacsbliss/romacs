@@ -131,6 +131,28 @@
       (compilation--ensure-parse (point-max))
       (should (= compilation-num-warnings-found 2)))))
 
+(ert-deftest compile-eshell-finds-diagnostics-while-running ()
+  "Eshell advances its own output marker while the process mark stays put."
+  (require 'esh-mode)
+  (require 'esh-proc)
+  (with-temp-buffer
+    (eshell-mode)
+    (compilation-shell-minor-mode 1)
+    (let ((proc (make-pipe-process :name "compile-eshell" :buffer (current-buffer)
+                                   :sentinel #'ignore :noquery t)))
+      (unwind-protect
+          (progn
+            (set-marker (process-mark proc) (point-max))
+            (eshell-interactive-process-filter proc "\na.c:3:4: error: x\nb.c:5:4: warning: y\n")
+            (should (process-live-p proc))
+            (should (< (process-mark proc) (point-max)))
+            (font-lock-ensure)
+            (should (= compilation-num-errors-found 1))
+            (should (= compilation-num-warnings-found 1))
+            (should (equal (compile-filter-and-rust-tests--first-message)
+                           '(gnu 2 "a.c" 3 4))))
+        (delete-process proc)))))
+
 (ert-deftest compile-comint-counts-complete-lines-before-exit ()
   "A hidden interactive build should have only its last line left at exit."
   (let* ((buffer (save-window-excursion (compilation-start "cat" t)))

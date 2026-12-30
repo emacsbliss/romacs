@@ -1932,14 +1932,14 @@ to `compilation-error-regexp-alist' if RULES is nil."
   (save-excursion
     (goto-char limit)
     (setq limit (pos-bol 2))
-    ;; Font lock can reach past the process mark into unsent input.
-    (when-let* ((proc (and compilation-shell-minor-mode (get-buffer-process (current-buffer)))))
+    ;; In Comint the process mark separates output from unsent input.
+    ;; Eshell moves its own output marker instead.
+    (when-let* (compilation-shell-minor-mode ((derived-mode-p 'comint-mode))
+                (proc (get-buffer-process (current-buffer))))
       (setq limit (min limit (process-mark proc))))
     (unless (markerp compilation--parsed)
-      ;; We use a marker for compilation--parsed so that users (such as
-      ;; grep.el) don't need to flush-parse when they modify the buffer
-      ;; in a way that impacts buffer positions but does not require
-      ;; re-parsing.
+      ;; A marker follows edits (e.g. in grep.el) that shift buffer
+      ;; positions without requiring a reparse.
       (goto-char (point-min))
       (text-property-search-forward 'compilation-annotation)
       ;; If we have no end marker, this will be `point-min' still.
