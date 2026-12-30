@@ -90,10 +90,11 @@
   (require 'vc-review)
   (require 'vc-reflog)
   (require 'romacs-agent-history)
+  (require 'vc-status)
   (dolist (view '((recentf-dialog-mode . "open") (romacs-authenticator-mode . "copy")
                   (romacs-remote-mode . "open") (vc-review-mode . "against")
                   (vc-log-graph-mode . "change") (vc-reflog-mode . "Reflog") (vc-change-mode . "reviewed")
-                  (romacs-agent-history-mode . "resumes")))
+                  (vc-status-mode . "harbor") (romacs-agent-history-mode . "resumes")))
     (with-temp-buffer
       (funcall (car view))
       (cl-letf (((symbol-function 'window-header-line-height) (lambda (&rest _) 25))
@@ -103,6 +104,9 @@
                 (romacs-agent--make :id "tides" :harness 'claude :state 'history
                                     :tools (make-hash-table :test #'equal) :streamed (make-hash-table :test #'equal)))
           (romacs-agent-log--header-show))
+        (when (eq (car view) 'vc-status-mode)
+          (setq vc-change--change (vc-change--make :root "/tmp/harbor/" :backend-name 'Git))
+          (vc-status--show-header-line))
         (let ((line (if (stringp header-line-format) header-line-format
                       (funcall (seq-find #'functionp (flatten-tree header-line-format))))))
           (ert-info ((symbol-name (car view)))

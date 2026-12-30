@@ -4,6 +4,7 @@
 
 (require 'ert)
 (require 'cl-lib)
+(require 'romacs-mode-menu)
 (require 'vc-status)
 (require 'vc-git)
 (require 'vc-blame)
@@ -325,12 +326,12 @@ that holds the git whose command line has the word `hold' names, until
         (hold "status")
         (vc-status-refresh)
         (wait (lambda () (and vc-status--slow (equal (held) "status") (not (vc-status-worktrees-busy-p)))))
-        (should (string-suffix-p "..." header-line-format))
+        (should (string-suffix-p "... · ? keys" header-line-format))
         (rename-file (directory-file-name root) moved)
         (unwind-protect (should-error (vc-status-refresh))
           (rename-file moved (directory-file-name root)))
         (should-not (vc-change-busy-p))
-        (should-not (string-suffix-p "..." header-line-format))
+        (should-not (string-search "..." header-line-format))
         (should-not (string-search "Slow:" (buffer-string)))))))
 
 (ert-deftest vc-status-stop-and-the-write-lock ()
@@ -1433,8 +1434,8 @@ rows of the old width: the next resize fits them."
       (should (equal (cl-loop while line collect (string-trim (substring-no-properties line))
                               do (setq line (get-text-property 0 'romacs-header-narrower line)))
                      '("* main  +6 −19  1 file  1 conflict  1 worktree  /srv/harbor  ..."
-                       "* main  +6 −19  1 file  1 conflict  1 worktree  harbor  ..."
-                       "* main  +6 −19  1 file  1 conflict  harbor  ..."
+                       "* main  +6 −19  1 conflict  1 worktree  /srv/harbor  ..."
+                       "* main  +6 −19  1 conflict  1 worktree  harbor  ..."
                        "* main  +6 −19  1 conflict  harbor  ..."
                        "* main  1 conflict  harbor  ..."
                        "1 conflict  harbor  ..."))))))
@@ -1459,13 +1460,11 @@ rows of the old width: the next resize fits them."
           (hl (substring-no-properties header-line-format)))
       ;; What stands there is what is so now: nothing is being read.
       (should (equal header-line-format (vc-status--header-line)))
-      (should-not (string-suffix-p "..." hl))
+      (should-not (string-search "..." hl))
       (should (string-match-p "Working tree clean" text))
       (should (string-match-p "Tag.*v0\\.1\\.0  \\+1$" text))
-      (should (string-match-p "main" hl))
-      (should (string-match-p "clean" hl))
-      (should-not (string-match-p "c commit\\|s stage\\|toggle hints" hl))
-      (should-not (string-match-p "c commit\\|s stage\\|toggle hints" text)))))
+      (should (string-match-p "main.*clean" hl))
+      (should-not (string-match-p "c commit\\|s stage\\|toggle hints" (concat hl "\n" text))))))
 
 (ert-deftest vc-status-worktrees-select-prioritizes-agents-and-caps ()
   (let* ((vc-review-owner-functions (list (lambda (path) (and (equal path "/wt/wt-agent") "Agent Alpha"))))
@@ -1906,7 +1905,8 @@ rows of the old width: the next resize fits them."
                        :files (list (list :section 'staged :file "a.el" :added 3 :deleted 1)
                                     (list :section 'unstaged :file "a.el" :added 2 :deleted 0)
                                     (list :section 'conflict :file "b.el" :added 0 :deleted 4))))
-           (expected (vc-status-render-header-line "/tmp/vc-status-cache/" data nil nil)))
+           (expected (vc-status-render-header-line "/tmp/vc-status-cache/" data nil nil nil
+                                                  (romacs-view-keys-after (propertize " · " 'face 'romacs-ui-muted) nil))))
       (cl-letf (((symbol-function 'vc-change-fingerprint) (lambda (entry _root) entry))
                 ((symbol-function 'vc-status-render-tree-summary-data)
                  (lambda (d) (setq calls (1+ calls)) (funcall orig d))))
@@ -1922,7 +1922,7 @@ rows of the old width: the next resize fits them."
         (let ((live (substring-no-properties (vc-status--header-line))))
           (should (= calls 1))
           (should (string-match-p "1 agent · 3 worktrees" live))
-          (should (string-match-p "\\.\\.\\.$" live)))))))
+          (should (string-suffix-p "... · ? keys" live)))))))
 
 (ert-deftest vc-status-every-view-shows-icons-as-the-options-say ()
   "A glyph, else the role's symbol or ASCII character; nothing with them off."

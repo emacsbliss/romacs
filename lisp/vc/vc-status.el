@@ -4,7 +4,7 @@
 
 ;;; Commentary:
 ;; `vc-status' shows a repository's state in one buffer per root: a
-;; compact persistent header line (no key hints), a Magit-style header
+;; compact persistent header line, a Magit-style header
 ;; block with ref tags, then foldable sections of conflicts, untracked,
 ;; unstaged and staged files (with per-file diffstat bars), linked and
 ;; agent-owned worktrees, stashes, unpushed/unpulled commits and recent
@@ -15,6 +15,7 @@
 
 (require 'cl-lib)
 (require 'keymap-popup)
+(require 'romacs-view-keys)
 (require 'vc-change)
 (require 'vc-ops)
 (require 'romacs-desktop-view)
@@ -115,11 +116,12 @@ Recent commits exclude commits already listed in Unpushed."
     (cddr vc-status--tree-summary)))
 
 (defun vc-status--header-line ()
-  "Compute the persistent status header line without key hints."
+  "Compute the persistent status header line, the menu's key its end."
   (vc-status-render-header-line (vc-status--root) vc-status--data
                                 (vc-status-worktrees-summary)
                                 (or vc-status--reading (vc-status-worktrees-busy-p))
-                                (vc-status--tree-summary)))
+                                (vc-status--tree-summary)
+                                (romacs-view-keys-after (propertize " · " 'face 'romacs-ui-muted) nil)))
 
 (defun vc-status--show-header-line ()
   "Make the header line say the buffer's state: a string of its own, for

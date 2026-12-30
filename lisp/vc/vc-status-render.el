@@ -4,7 +4,7 @@
 
 ;;; Commentary:
 ;; Pure formatting of a repository's status buffer (`vc-status.el'):
-;; the persistent header line (no key hints), the aligned Magit-style
+;; the persistent header line, the aligned Magit-style
 ;; header block with ref tags, section headings with diffstat totals,
 ;; log-style commit and stash rows, and worktree rows.  Faces inherit
 ;; theme faces and icons flow through `romacs-icon' on the `vc' surface;
@@ -170,27 +170,30 @@ Return nil when DATA is nil."
        " · "))))
 
 (defconst vc-status-render--header-yields
-  '((short files worktrees lines branch) (short files worktrees lines) (short files worktrees)
-    (short worktrees) (short) ())
+  '((files short worktrees lines branch) (files short worktrees lines) (files short worktrees)
+    (files short) (files) ())
   "What the header line leaves out, the narrowest first; `short' is its
-root's path, but for the folder's name.")
+root's path, but for the folder's name.  The menu's key stays.")
 
-(defun vc-status-render--header-forms (parts)
-  "PARTS, each (NAME . TEXT), as a header line.  Its first character names the
-line for a narrower window (`romacs-header-narrower'), and so does that one's."
+(defun vc-status-render--header-forms (parts keys)
+  "PARTS, each (NAME . TEXT), as a header line that ends in KEYS.
+Its first character names the line for a narrower window
+\(`romacs-header-narrower'), and so does that one's."
   (let (line)
     (dolist (yields vc-status-render--header-yields line)
       (let* ((left (if (memq 'short yields) 'root 'name))
              (text (concat " " (string-join (cl-loop for (name . text) in parts
                                                      when (and text (not (eq name left)) (not (memq name yields)))
                                                      collect text)
-                                            "  "))))
+                                            "  ")
+                          keys)))
         (setq line (if line (concat (propertize " " 'romacs-header-narrower line) (substring text 1)) text))))))
 
-(defun vc-status-render-header-line (root data worktrees busy-p &optional tree-summary)
-  "Render the status buffer's persistent header line without key hints.
-A narrow pane shows the root's folder alone, which outlives the counts of
-files and worktrees, then the lines changed, then the branch.
+(defun vc-status-render-header-line (root data worktrees busy-p &optional tree-summary keys)
+  "Render the status buffer's persistent header line, KEYS its end.
+A narrow pane leaves out the count of files, then all of the root's path
+but its folder, which outlives the count of worktrees, then the lines
+changed, then the branch.
 ROOT is the repository root, DATA the status plist, WORKTREES the
 worktree summary plist, and BUSY-P non-nil while reading.
 When TREE-SUMMARY is non-nil, reuse that precomputed summary instead of
@@ -208,7 +211,8 @@ scanning DATA's files."
        (worktrees . ,(vc-status-render--worktrees-summary worktrees))
        (root . ,(funcall root path))
        (name . ,(funcall root (if (string-empty-p folder) path folder)))
-       (busy . ,(when busy-p (propertize "..." 'face 'vc-status-label)))))))
+       (busy . ,(when busy-p (propertize "..." 'face 'vc-status-label))))
+     keys)))
 
 ;;;; Header block (Magit-style, zero key hints)
 
