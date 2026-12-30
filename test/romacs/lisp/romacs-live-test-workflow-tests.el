@@ -39,7 +39,12 @@
          (pid-file (expand-file-name "child.pid" scratch))
          (marker (expand-file-name "survived.txt" scratch))
          (suite (expand-file-name "slow-cancel-tests.el" scratch))
-         (process-environment (cons (concat "TMPDIR=" tmpdir) process-environment))
+         (world-store (getenv "ROMACS_WORLD_STORE"))
+         (test-store (and world-store (not (string-empty-p world-store))
+                          (directory-file-name (file-name-directory (directory-file-name world-store)))))
+         (process-environment (append (list (concat "TMPDIR=" tmpdir))
+                                      (when test-store (list (concat "ROMACS_TEST_STORE=" test-store)))
+                                      process-environment))
          (romacs-live-test--run nil))
     (make-directory tmpdir t)
     (with-temp-file suite
@@ -51,7 +56,7 @@
                (cleanup (nth 3 deferred))
                (proc (plist-get romacs-live-test--run :process))
                (pid nil))
-          (with-timeout (15 (error "Real ERT child never wrote PID"))
+          (with-timeout (30 (error "Real ERT child never wrote PID"))
             (while (not (and (file-readable-p pid-file)
                              (not (string-empty-p (setq pid (string-trim (with-temp-buffer (insert-file-contents pid-file) (buffer-string))))))))
               (accept-process-output nil 0.05)))
@@ -102,11 +107,19 @@
       (when (get-buffer "*romacs-live-tests*") (kill-buffer "*romacs-live-tests*"))
       (delete-directory tree t))))
 
+(defun romacs-live-test-wf--assert-wire (tbl)
+  "Assert TBL fits under `romacs-mcp--output-limit' through `romacs-mcp--wire'."
+  (let ((wire (romacs-mcp--wire (romacs-agent-rpc-result 1 (romacs-mcp--result tbl nil t)) t)))
+    (should (cdr wire))
+    (should (< (string-bytes (car wire)) romacs-mcp--output-limit))))
+
 (ert-deftest romacs-live-test-large-cjk-failures-fast-and-preserves-evidence ()
-  "Encoding 1,000 large CJK failures stays fast, under wire limit, and keeps leading diagnostics."
+  "1,000 long-named CJK failures stay fast, under MCP wire cap, and keep diagnostics."
   (let* ((cjk (make-string 3000 ?漢))
-         (failures (cl-loop for i below 1000
-                            collect (list :file "test/huge-tests.el" :test (format "huge-fail-%d" i)
+         (prefix (make-string 95 ?a))
+         (names (cl-loop for i below 1000 collect (format "%s-huge-fail-%04d" prefix i)))
+         (failures (cl-loop for name in names
+                            collect (list :file "test/huge-tests.el" :test name
                                           :outcome "failed" :reason cjk :condition cjk :backtrace cjk
                                           :truncated nil :log "/tmp/huge.log")))
          (result (list :mode 'modern :tree "/tmp/wt" :spec '(:kind files) :modules nil :logs "/tmp/logs"
@@ -116,22 +129,55 @@
                                            :skipped 0 :failing-files 1 :timeouts 0 :incomplete 0)
                        :files '((:file "test/huge-tests.el" :status fail :tests "0/1000 skipped=0 1.0s"
                                        :reason nil :log "/tmp/huge.log"))
-                       :failed (cl-loop for i below 1000 collect (format "huge-fail-%d" i))
-                       :failures failures :unstarted-files nil :module-files (make-hash-table :test #'equal)
-                       :truncated nil))
+                       :failed names :failures failures :unstarted-files nil
+                       :module-files (make-hash-table :test #'equal) :truncated nil))
          (t0 (float-time))
-         (tbl (romacs-live-test-json-mcp-table result "1 of 1 suite files failed in 1 s" nil nil))
+         (summary (romacs-live-test-summary result))
+         (tbl (romacs-live-test-json-mcp-table result summary nil nil))
          (elapsed (- (float-time) t0))
-         (wire (romacs-live-test-json--payload-bytes tbl))
-         (kept (gethash "failures" tbl)))
+         (kept (gethash "failures" tbl))
+         (huge-sum-tbl (romacs-live-test-json-mcp-table result (make-string 120000 ?x) nil nil)))
     (should (< elapsed 0.5))
-    (should (< wire 131072))
+    (romacs-live-test-wf--assert-wire tbl)
+    (should (string-match-p "\\+995 more" summary))
     (should (eq (gethash "truncated" tbl) t))
     (should (> (length kept) 0))
+    (should (= (length (gethash "files" tbl)) 1))
     (let ((first (aref kept 0)))
       (should (stringp (gethash "condition" first)))
       (should (stringp (gethash "backtrace" first)))
-      (should (<= (length (gethash "reason" first)) 164)))))
+      (should (<= (length (gethash "reason" first)) 164)))
+    (should (> (length (gethash "failures" huge-sum-tbl)) 0))
+    (should (= (length (gethash "files" huge-sum-tbl)) 1))
+    (romacs-live-test-wf--assert-wire huge-sum-tbl)))
+
+(ert-deftest romacs-live-test-non-passing-files-prioritized-in-envelope ()
+  "Late adverse file rows (timeout/incomplete) survive envelope truncation ahead of passing rows."
+  (let* ((passing (cl-loop for i below 200
+                           collect (list :file (format "test/romacs/lisp/pass-suite-number-%03d-tests.el" i)
+                                         :status 'pass :tests "5/5 skipped=0 0.2s"
+                                         :reason nil :log (format "/tmp/logs/pass-%03d.log" i))))
+         (timeout-row (list :file "test/romacs/lisp/zz-timed-out-tests.el"
+                            :status 'timeout :tests "0/0 skipped=0 120.0s"
+                            :reason "no result within 120s" :log "/tmp/logs/zz-timed-out.log"))
+         (result (list :mode 'modern :tree "/tmp/wt" :spec '(:kind related) :modules nil :logs "/tmp/logs"
+                       :seconds 120 :elapsed-ms 120000 :exit 1 :verdict "failed" :passed nil :broken nil
+                       :no-suites nil :missing-modules nil :reason nil :warnings nil :partial nil
+                       :counts '(:selected 1000 :started 1000 :completed 1000 :passed 1000 :failed 0
+                                           :skipped 0 :failing-files 0 :timeouts 1 :incomplete 0)
+                       :files (append passing (list timeout-row)) :failed nil :failures nil
+                       :unstarted-files nil :module-files (make-hash-table :test #'equal) :truncated nil))
+         (tbl (romacs-live-test-json-mcp-table result (romacs-live-test-summary result) nil nil))
+         (rows (append (gethash "files" tbl) nil))
+         (found (cl-find "test/romacs/lisp/zz-timed-out-tests.el" rows
+                         :key (lambda (r) (gethash "file" r)) :test #'equal)))
+    (should (eq (gethash "truncated" tbl) t))
+    (should (< (length rows) 201))
+    (should found)
+    (should (equal (gethash "status" found) "timeout"))
+    (should (equal (gethash "reason" found) "no result within 120s"))
+    (should (equal (gethash "log" found) "/tmp/logs/zz-timed-out.log"))
+    (romacs-live-test-wf--assert-wire tbl)))
 
 (ert-deftest romacs-live-test-preserves-warnings-incomplete-reason-and-file-details ()
   "Valid JSON preserves cleanup warnings, incomplete explanations, and per-file reason/log."

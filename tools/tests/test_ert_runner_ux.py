@@ -351,6 +351,16 @@ os.write(1, b"101 100\\n\\xff\\n" if '-eo' in sys.argv else b"{tagged} child \\x
         self.assertIn('All selected tests skipped', payload['reason'])
         self.assertEqual(payload['warnings'], ['host 99 cleanup: ps scan failed'])
 
+    def test_json_all_unmapped_related_keeps_specific_path(self):
+        stdout, stderr = io.StringIO(), io.StringIO()
+        argv = ['--json', '--related', 'tools/lib/romacs-real-ert-reporter.el']
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            code = ert.execute(argv, lambda: None)
+        self.assertEqual(code, 2)
+        payload = json.loads(stdout.getvalue())
+        self.assertEqual(payload['verdict'], 'incomplete')
+        self.assertIn('tools/lib/romacs-real-ert-reporter.el', payload['reason'])
+
     def test_timed_out_ps_preserves_detached_children_from_earlier_polls(self):
         process = Mock(pid=100, returncode=0)
         watch = schedule.ChildWatch()

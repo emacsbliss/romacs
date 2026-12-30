@@ -511,6 +511,12 @@
          (cl-every (lambda (f) (eq (plist-get f :status) 'pass)) (plist-get result :files))
          (null (romacs-live-test--broken result)))))
 
+(defun romacs-live-test--preview-names (names &optional limit)
+  "Join up to LIMIT (default 5) NAMES, noting how many more were omitted."
+  (let* ((cap (or limit 5)) (total (length names)))
+    (if (<= total cap) (string-join names ", ")
+      (format "%s, ... (+%d more)" (string-join (cl-subseq names 0 cap) ", ") (- total cap)))))
+
 (defun romacs-live-test-summary (result)
   "One line saying how RESULT's run went."
   (let* ((time (if (eql (plist-get result :seconds) 0) "<1 s" (format "%s s" (plist-get result :seconds))))
@@ -526,16 +532,18 @@
                 ((equal (plist-get result :verdict) "failed")
                  (format "%d of %d suite files failed in %s%s%s" failing (length files) time
                          (if (> unstarted 0) (format " (%d unstarted)" unstarted) "")
-                         (if failed (concat ": " (string-join failed ", ")) (if reason (concat ": " reason) ""))))
+                         (if failed (concat ": " (romacs-live-test--preview-names failed))
+                           (if reason (concat ": " reason) ""))))
                 (t (format "The runner failed%s%s" (if reason (concat ": " reason) "")
-                           (if failed (concat "; failed: " (string-join failed ", ")) "")))))
+                           (if failed (concat "; failed: " (romacs-live-test--preview-names failed)) "")))))
       (let ((failing (cl-count-if-not (lambda (f) (eq (plist-get f :status) 'pass)) files))
             (broken (romacs-live-test--broken result)))
         (cond (broken (format "The runner failed for %s%s" (string-join broken ", ")
-                              (if failed (concat "; failed: " (string-join failed ", ")) "")))
+                              (if failed (concat "; failed: " (romacs-live-test--preview-names failed)) "")))
               ((null files) (format "No suite ran for %s" (string-join (plist-get result :modules) ", ")))
               ((zerop failing) (format "%d suite files passed in %s" (length files) time))
-              (t (format "%d of %d suite files failed in %s: %s" failing (length files) time (string-join failed ", "))))))))
+              (t (format "%d of %d suite files failed in %s: %s" failing (length files) time
+                         (romacs-live-test--preview-names failed))))))))
 
 (defun romacs-live-test--show-result (result)
   "Show RESULT on a card of its own under the suite cards."

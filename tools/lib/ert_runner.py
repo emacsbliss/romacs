@@ -670,7 +670,8 @@ def checked_selection(args, bases):
     for path in sorted(missing):
         print(f'ERT incomplete: no related suites for {shown(path)}. Use --file or make check', file=sys.stderr)
     if not files:
-        raise ValueError('No suites selected; make check-list names the modules')
+        raise ValueError(f'no related suites for {", ".join(str(shown(p)) for p in sorted(missing))}'
+                         if missing else 'No suites selected; make check-list names the modules')
     if any(not p.is_file() or p.suffix != '.el' for p in files):
         raise ValueError('Every selected suite must be an existing .el file')
     return files, coverage, missing

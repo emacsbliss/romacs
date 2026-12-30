@@ -304,8 +304,15 @@ Return (KEPT . TRUNCATED-P), keeping at least MIN-KEEP items when present."
          (wrapped (json-serialize text :false-object :false :null-object :null)))
     (max (length (encode-coding-string text 'utf-8)) (length (encode-coding-string wrapped 'utf-8)))))
 
+(defun romacs-live-test-json--prioritize-files (files)
+  "Stable-partition FILES so adverse rows precede `pass', `skip' and `empty'."
+  (let (adverse benign)
+    (dolist (f files)
+      (if (memq (plist-get f :status) '(pass skip empty)) (push f benign) (push f adverse)))
+    (nconc (nreverse adverse) (nreverse benign))))
+
 (defun romacs-live-test-json--fit-envelope (table)
-  "Verify exact wire budget of pre-budgeted TABLE, shrinking only if needed."
+  "Verify exact wire budget of pre-budgeted TABLE, shrinking summary first."
   (cl-flet ((over () (> (romacs-live-test-json--payload-bytes table) romacs-live-test-json--envelope-budget))
             (cap-vec (key)
               (let* ((vec (gethash key table)) (n (length vec)))
@@ -317,6 +324,8 @@ Return (KEPT . TRUNCATED-P), keeping at least MIN-KEEP items when present."
                 (when (and (stringp s) (> (length s) lim))
                   (puthash "summary" (concat (substring s 0 lim) "...") table) (puthash "truncated" t table)))))
     (when (over)
+      (cap-summary 500)
+      (when (over) (cap-vec "failed"))
       (let ((failures (gethash "failures" table)))
         (dolist (step '(("backtrace" . 1000) ("backtrace" . nil) ("condition" . 500) ("condition" . nil) ("reason" . 120)))
           (when (over)
@@ -325,10 +334,27 @@ Return (KEPT . TRUNCATED-P), keeping at least MIN-KEEP items when present."
                 (when (and (stringp val) (or (null lim) (> (length val) lim)))
                   (puthash (car step) (if lim (concat (substring val 0 lim) "...") :null) row)
                   (puthash "truncated" t row) (puthash "truncated" t table)))))))
-      (dolist (key '("failures" "warnings" "unstartedFiles" "files" "failed" "missingModules"))
+      (dolist (key '("warnings" "unstartedFiles" "missingModules" "failures" "files"))
         (when (over) (cap-vec key)))
-      (when (over) (cap-summary 300))))
+      (when (over) (cap-summary 240))))
   table)
+
+(defun romacs-live-test-json--failure-cost (f)
+  "Conservative wire-byte estimate for failure plist F."
+  (+ 128 (romacs-live-test-json--str-cost (plist-get f :file))
+     (romacs-live-test-json--str-cost (plist-get f :test))
+     (romacs-live-test-json--str-cost (romacs-live-test-json--concise-reason
+                                       (plist-get f :reason) (plist-get f :condition)))
+     (romacs-live-test-json--str-cost (plist-get f :condition))
+     (romacs-live-test-json--str-cost (plist-get f :backtrace))
+     (romacs-live-test-json--str-cost (plist-get f :log))))
+
+(defun romacs-live-test-json--file-cost (f)
+  "Conservative wire-byte estimate for file plist F."
+  (+ 96 (romacs-live-test-json--str-cost (plist-get f :file))
+     (romacs-live-test-json--str-cost (plist-get f :tests))
+     (romacs-live-test-json--str-cost (plist-get f :reason))
+     (romacs-live-test-json--str-cost (plist-get f :log))))
 
 (defun romacs-live-test-json-mcp-table (result summary passed broken)
   "Build the bounded, backward-compatible MCP response table for RESULT.
@@ -339,36 +365,25 @@ legacy broken-module list."
                    (passed '(0 . "passed"))
                    ((or broken (null (plist-get result :files))) '(2 . "incomplete"))
                    (t '(1 . "failed"))))
-         (fb (romacs-live-test-json--take-budget
-              (plist-get result :failures) 64000
-              (lambda (f) (+ 128 (romacs-live-test-json--str-cost (plist-get f :file))
-                             (romacs-live-test-json--str-cost (plist-get f :test))
-                             (romacs-live-test-json--str-cost (romacs-live-test-json--concise-reason
-                                                               (plist-get f :reason) (plist-get f :condition)))
-                             (romacs-live-test-json--str-cost (plist-get f :condition))
-                             (romacs-live-test-json--str-cost (plist-get f :backtrace))
-                             (romacs-live-test-json--str-cost (plist-get f :log))))
-              1))
+         (sum-trunc (and (stringp summary) (> (length summary) 600)))
+         (sum-text (if sum-trunc (concat (substring summary 0 600) "...") summary))
+         (fb (romacs-live-test-json--take-budget (plist-get result :failures) 64000 #'romacs-live-test-json--failure-cost 1))
          (flb (romacs-live-test-json--take-budget
-               (plist-get result :files) 16000
-               (lambda (f) (+ 96 (romacs-live-test-json--str-cost (plist-get f :file))
-                              (romacs-live-test-json--str-cost (plist-get f :tests))
-                              (romacs-live-test-json--str-cost (plist-get f :reason))
-                              (romacs-live-test-json--str-cost (plist-get f :log))))))
+               (romacs-live-test-json--prioritize-files (plist-get result :files))
+               (if (plist-get result :failures) 20000 48000) #'romacs-live-test-json--file-cost 1))
          (fdb (romacs-live-test-json--take-budget (plist-get result :failed) 8000 #'romacs-live-test-json--str-cost))
          (unb (romacs-live-test-json--take-budget (plist-get result :unstarted-files) 4000 #'romacs-live-test-json--str-cost))
          (wrb (romacs-live-test-json--take-budget (plist-get result :warnings) 4000 #'romacs-live-test-json--str-cost))
          (mmb (romacs-live-test-json--take-budget (plist-get result :missing-modules) 2000 #'romacs-live-test-json--str-cost))
-         (truncated (or (plist-get result :truncated) (cdr fb) (cdr flb) (cdr fdb) (cdr unb) (cdr wrb) (cdr mmb)))
+         (truncated (or (plist-get result :truncated) sum-trunc (cdr fb) (cdr flb) (cdr fdb) (cdr unb) (cdr wrb) (cdr mmb)))
          (table (romacs-live-test-json--obj
-                 "summary" summary "passed" (if passed t :false)
+                 "summary" sum-text "passed" (if passed t :false)
                  "files" (vconcat (mapcar #'romacs-live-test-json--file-obj (car flb)))
                  "failed" (vconcat (car fdb)) "logs" (plist-get result :logs)
                  "exit" (car ev) "verdict" (cdr ev) "counts" (romacs-live-test-json--counts-object result)
                  "elapsedMs" (or (plist-get result :elapsed-ms) (* 1000 (or (plist-get result :seconds) 0)))
                  "partial" (if (plist-get result :partial) t :false)
-                 "unstartedFiles" (vconcat (car unb))
-                 "missingModules" (vconcat (car mmb))
+                 "unstartedFiles" (vconcat (car unb)) "missingModules" (vconcat (car mmb))
                  "warnings" (vconcat (car wrb))
                  "failures" (vconcat (mapcar #'romacs-live-test-json--failure-obj (car fb)))
                  "truncated" (if truncated t :false))))
