@@ -449,7 +449,7 @@ for a retry, or whether the user caused a failure or opened a search."
       (erase-buffer)
       (dolist (sym '(romacs-complete--shown romacs-complete--candidates romacs-complete--input
                      romacs-complete--groups romacs-complete--titles romacs-complete--note-column romacs-capf--width
-                     romacs-complete--allow-prompt romacs-complete--total
+                     romacs-complete--allow-prompt romacs-complete--total romacs-capf--visible
                      romacs-complete--metadata romacs-complete--hilit romacs-complete--scroll
                      romacs-complete--base romacs-complete--index romacs-complete--lock-candidate))
         (kill-local-variable sym)))
@@ -629,7 +629,7 @@ HINT receives the active choice map or `held' while Return is ignored."
     (unless same (setf (plist-get romacs-capf--properties :romacs-seen) nil))
     (setq completion-region--field field)
     (with-current-buffer romacs-capf--card
-      (romacs-complete--reset-column rows)
+      (when (romacs-complete--reset-column rows) (setq romacs-capf--visible nil))
       (unless same (romacs-complete--fit-scroll))
       (setq romacs-complete--index
             (cond ((or (zerop (length rows)) (eq (nth 2 (aref rows 0)) #'ignore)) -1)

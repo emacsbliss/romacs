@@ -25,6 +25,8 @@
 (defvar romacs-capf--frame nil)
 (defvar romacs-capf--position nil)
 (defvar-local romacs-capf--titles 0)
+(defvar-local romacs-capf--visible nil
+  "Rows on the last page drawn, before truncation.")
 (defvar-local romacs-capf--width nil
   "Width in columns for the current input, before clipping to the pane.")
 
@@ -132,9 +134,22 @@ Without a choice, TAB and the first forward step use the first visible row."
           (with-current-buffer romacs-capf--card
             (romacs-capf--paint room (list nil (propertize "Searching…\n" 'face 'romacs-ui-muted)) nil)))))
 
+(defun romacs-capf--row-changed-p (row)
+  "Compare the displayed text of a candidate on both pages.
+Scrolling a new row into view alone must not resize the card."
+  (when-let* (((consp row)) (old (assq (car row) romacs-capf--visible)))
+    (cl-loop for a in (cdr row) for b in (cdr old)
+             thereis (and (not (eq a b))
+                          (not (equal (romacs-complete--display-string (or a ""))
+                                      (romacs-complete--display-string (or b ""))))))))
+
 (defun romacs-capf--fit (rows available gutter)
   "Fit all names and GUTTER, sampling notes only from visible ROWS."
-  (when (and (not romacs-capf--width) (seq-some #'consp rows))
+  ;; A refresh installs a fresh vector even if the names are unchanged.
+  (when (if romacs-capf--width
+            (and (not (eq romacs-complete--shown romacs-complete--candidates))
+                 (seq-some #'romacs-capf--row-changed-p rows))
+          (seq-some #'consp rows))
     (let ((name (- (romacs-complete--column rows romacs-complete--candidates) 2))
           (note 0))
       (dolist (row rows)
@@ -142,6 +157,7 @@ Without a choice, TAB and the first forward step use the first visible row."
           (setq note (max note (string-width (string-trim (romacs-complete--display-string suffix)))))))
       (let ((body (+ name (if (zerop note) 0 (+ 2 (min 80 note))))))
         (setq romacs-capf--width (+ gutter (max 12 (+ 3 body)))))))
+  (setq romacs-capf--visible rows)
   (min available (or romacs-capf--width 14)))
 
 (defun romacs-capf--range (rows)
