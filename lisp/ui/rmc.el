@@ -103,7 +103,7 @@
 (defvar romacs-layer--toasts)
 (defvar romacs-layer-toast-lines)
 
-(defconst romacs-floater-card-gap 8 "Pixels between a question and the card by it.")
+(defvar romacs-floater-card-gap)
 
 (defvar-local rmc--card nil
   "What this buffer's card says, (HELP KEY PAGE SAY).
