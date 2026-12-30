@@ -41,18 +41,13 @@ If nil, the feature is disabled, i.e., all commands work normally.")
 
 (defun disabled-command--help (cmd keys)
   "What a question about the disabled CMD, invoked by KEYS, explains.
-What was asked for and what each answer does come first, then why CMD is
-disabled or the first paragraph of its documentation."
+What was asked for comes first, then why CMD is disabled or the first
+paragraph of its documentation."
   (concat
    (if (string-prefix-p "M-x" (key-description keys))
-       (format "The command %s is disabled.\n" cmd)
+       (format "The command %s is disabled.\n\n" cmd)
      (substitute-command-keys
-      (format "\\`%s' runs %s, which is disabled.\n" (key-description keys) cmd)))
-   (substitute-command-keys "\
-\\`n'    (also \\`C-g') leave it disabled and do nothing
-\\`y'    enable it, and never ask again
-\\`SPC'  use it this once, and leave it disabled
-\\`!'    use it, and enable all disabled commands this session\n\n")
+      (format "\\`%s' runs %s, which is disabled.\n\n" (key-description keys) cmd)))
    (if (stringp (get cmd 'disabled))
        (get cmd 'disabled)
      (concat
@@ -67,10 +62,10 @@ disabled or the first paragraph of its documentation."
          (keys (or keys (this-command-keys)))
          (help-string (disabled-command--help cmd keys))
          (char (car (read-multiple-choice "Use this command?"
-                                          '((?n "no")
-                                            (?y "yes")
-                                            (?\s "only once")
-                                            (?! "use and enable all"))
+                                          '((?n "no" "leave it disabled")
+                                            (?y "yes" "enable it, and never ask again")
+                                            (?\s "only once" "use it this once, and leave it disabled")
+                                            (?! "use and enable all" "use it, and enable all disabled commands this session"))
                                           help-string
                                           "*Disabled Command*"))))
     (pcase char
