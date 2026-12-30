@@ -4422,11 +4422,11 @@ resolved in a single monotonic pass."
 (cl-defun eglot--apply-text-edits (edits &optional version silent)
   "Apply EDITS for current buffer if at VERSION, or if it's nil.
 If SILENT, don't echo progress in mode-line."
-  (when (seq-empty-p edits) (cl-return-from eglot--apply-text-edits))
+  (unless edits (cl-return-from eglot--apply-text-edits))
   (unless (or (not version) (equal version eglot--docver))
     (jsonrpc-error "Edits on `%s' require version %d, have %d"
                    (current-buffer) version eglot--docver))
-  (atomic-file-change-group
+  (atomic-change-group
     (let* ((change-group (prepare-change-group))
            (howmany (length edits))
            (reporter (unless silent

@@ -55,19 +55,10 @@
   (setq-local completion-at-point-functions
               (list (lambda () (list 1 (point) '("alpha-beta" "another-answer")))))
   (cond
-   ((eq kind 'card)
+   ((memq kind '(card return))
     (execute-kbd-macro (kbd "C-M-i"))
     (should completion-in-region-mode)
-    (kbd "TAB"))
-   ((eq kind 'eglot)
-    (require 'eglot)
-    (use-local-map (make-sparse-keymap))
-    (local-set-key [f7] (lambda ()
-                          (interactive)
-                          (eglot--apply-text-edits
-                           [(:range (:start (:line 0 :character 0) :end (:line 0 :character 1))
-                             :newText "alpha")] nil t)))
-    [f7])
+    (if (eq kind 'return) (kbd "C-n RET") (kbd "TAB")))
    (t
     (require 'completion-preview)
     (use-local-map (make-sparse-keymap))
@@ -111,7 +102,11 @@
             (should (= asked (if (equal answer "rn") 2 1)))
             (when (equal answer "rn") (should-not (equal (cadr failure) "File reverted")))
             (if output
-                (should (equal (buffer-string) "OUTa"))
+                (progn
+                  (should (equal (buffer-string) "OUTa"))
+                  (if (eq lock 'foreign)
+                      (should (equal (file-symlink-p link) "other@host.invalid.123"))
+                    (should-not (file-symlink-p link))))
               (should-not failure)
               (should (string-prefix-p "alpha" (buffer-string)))
               (when (memq kind '(word sexp whole))
@@ -124,18 +119,70 @@
         (delete-file file)))))
 
 (ert-deftest completion-region-first-edit-output ()
-  (dolist (kind '(card word sexp whole eglot))
+  (dolist (kind '(card return word sexp whole))
     (dolist (lock '(off on foreign))
       (dolist (answer (if (eq lock 'foreign) '("s" "p" "q" "\C-g") '("y" "n" "rn" "\C-g")))
         (ert-info ((format "%s %s %S" kind lock answer))
           (completion-region-tests--first-edit kind lock answer t))))))
 
 (ert-deftest completion-region-first-edit-accepted ()
-  (dolist (kind '(card word sexp whole eglot))
+  (dolist (kind '(card return word sexp whole))
     (dolist (lock '(off on foreign))
       (dolist (answer (if (eq lock 'foreign) '("s" "p") '("y")))
         (ert-info ((format "%s %s %s" kind lock answer))
           (completion-region-tests--first-edit kind lock answer nil))))))
+
+(ert-deftest completion-region-first-edit-read-only ()
+  "Read-only buffers fail before either asking about the file or locking it."
+  (dolist (kind '(card word sexp whole))
+    (romacs-capf-tests--with-source
+      (let* ((file (make-temp-file "first-edit" nil ".txt" "a"))
+             (source (find-file-noselect file))
+             (link (make-lock-file-name file))
+             (create-lockfiles t))
+        (unwind-protect
+            (progn
+              (switch-to-buffer source)
+              (let ((key (completion-region-tests--edit-key kind)))
+                (setq buffer-read-only t)
+                (should-error (execute-kbd-macro key) :type 'buffer-read-only)
+                (should-not (file-symlink-p link))
+                (with-temp-file file (insert "changed on disk"))
+                (should-error (execute-kbd-macro (completion-region-tests--edit-key kind))
+                              :type 'buffer-read-only)))
+          (kill-buffer source)
+          (when (file-symlink-p link) (delete-file link))
+          (delete-file file))))))
+
+(ert-deftest completion-region-first-edit-failed-motion ()
+  (romacs-capf-tests--with-source
+    (let* ((file (make-temp-file "first-edit" nil ".txt" "a"))
+           (source (find-file-noselect file))
+           (create-lockfiles t))
+      (unwind-protect
+          (progn
+            (switch-to-buffer source)
+            (completion-region-tests--edit-key 'word)
+            (should-error (completion-preview-partial-insert #'forward-char 100) :type 'end-of-buffer)
+            (should (equal (buffer-string) "a"))
+            (should-not (file-symlink-p (make-lock-file-name file))))
+        (kill-buffer source)
+        (delete-file file)))))
+
+(ert-deftest completion-region-first-edit-hook-error ()
+  "Undo our own change on a hook error, never a preceding change."
+  (dolist (kind '(card word whole))
+    (dolist (hook '(before-change-functions after-change-functions))
+      (romacs-capf-tests--with-source
+        (buffer-enable-undo)
+        (insert "a")
+        (let ((key (completion-region-tests--edit-key kind)))
+          (add-hook hook (lambda (&rest _)
+                           (when (eq hook 'before-change-functions)
+                             (save-excursion (goto-char 1) (insert "OUT")))
+                           (error "Refused by change hook")) nil t)
+          (should-error (execute-kbd-macro key))
+          (should (equal (buffer-string) (if (eq hook 'before-change-functions) "OUTa" "a"))))))))
 
 (defun completion-region-tests--eglot-wait (wait)
   (require 'eglot)

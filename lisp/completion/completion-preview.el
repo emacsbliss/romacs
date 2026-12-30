@@ -134,6 +134,8 @@
 
 ;;; Code:
 
+(require 'completion-region)
+
 (defgroup completion-preview nil
   "In-buffer completion preview."
   :group 'completion)
@@ -665,6 +667,10 @@ point, otherwise hide it."
   "Insert the completion candidate that the preview is showing."
   (interactive nil completion-preview-active-mode)
   (completion-preview--barf-if-no-preview)
+  (completion-preview--accept t))
+
+(defun completion-preview--accept (&optional insert)
+  "Finish the current candidate, inserting it first if INSERT is non-nil."
   (let* ((pre (completion-preview--get 'completion-preview-base))
          (end (completion-preview--get 'completion-preview-end))
          (ind (completion-preview--get 'completion-preview-index))
@@ -675,8 +681,9 @@ point, otherwise hide it."
          (aft (completion-preview--get 'after-string))
          (str (concat pre com (nth ind all))))
     (completion-preview-active-mode -1)
-    (goto-char end)
-    (insert-and-inherit (substring-no-properties aft))
+    (when insert
+      (goto-char end)
+      (completion-region--edit end end aft (lambda () (insert-and-inherit (substring-no-properties aft)))))
     (when (functionp efn) (funcall efn str 'finished))))
 
 (defun completion-preview-partial-insert (fun &rest args)
@@ -695,34 +702,23 @@ Beyond moving point, FUN should not modify the current buffer."
     (let ((deactivate-mark nil) rollback)
       (catch 'abort-atomic-change
         (unwind-protect
-            (atomic-file-change-group
-              (let ((change-group (prepare-change-group)))
-                (save-excursion
-                  (goto-char end)
-                  (insert-and-inherit (substring-no-properties aft))
-                  (setq rollback t))
-                (apply fun args)
-                ;; Roll back an empty move without leaving a no-op undo entry.
-                (unless (< end (point)) (throw 'abort-atomic-change nil))
-                (delete-region (min (point) eoc) eoc)
-                (undo-amalgamate-change-group change-group)
-                (setq rollback nil)))
+            (completion-region--edit
+             end end aft
+             (lambda ()
+               (save-excursion
+                 (goto-char end)
+                 (insert-and-inherit (substring-no-properties aft))
+                 (setq rollback t)))
+             (lambda ()
+               (apply fun args)
+               (unless (< end (point)) (throw 'abort-atomic-change nil))
+               (delete-region (min (point) eoc) eoc)
+               (setq rollback nil)))
           ;; Only our own rollback accounts for a new tick after a failed move.
           (when (and rollback completion-preview--overlay)
             (overlay-put completion-preview--overlay 'revision (buffer-chars-modified-tick))))))
     (cond
-     ;; If we kept the entire completion candidate, call :exit-function.
-     ((<= eoc (point))
-      (let* ((pre (completion-preview--get 'completion-preview-base))
-             (ind (completion-preview--get 'completion-preview-index))
-             (all (completion-preview--get 'completion-preview-suffixes))
-             (com (completion-preview--get 'completion-preview-common))
-             (efn (plist-get
-                   (completion-preview--get 'completion-preview-props)
-                   :exit-function)))
-        (completion-preview-active-mode -1)
-        (when (functionp efn) (funcall efn (concat pre com (nth ind all))
-                                       'finished))))
+     ((<= eoc (point)) (completion-preview--accept))
      ;; If we kept anything, update preview overlay accordingly.
      ((< end (point))
       (completion-preview--inhibit-update)
