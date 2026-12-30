@@ -1190,7 +1190,8 @@ the label's text properties are kept."
              (raw-desc (car drawn)))
     (let* ((inapt (keymap-popup--inapt-active-p entry))
            (type (plist-get entry :type))
-           (desc (if (eq type 'keymap)
+           (cmd (plist-get entry :command))
+           (desc (if (or (eq type 'keymap) (and (symbolp cmd) (get cmd 'keymap-popup-launcher)))
                      (let ((d (concat raw-desc " ›")))
                        (add-face-text-property 0 (length d) 'keymap-popup-submenu t d) d)
                    raw-desc))
@@ -1230,7 +1231,7 @@ the label's text properties are kept."
            (key-width (cl-loop for entry in entries
                                maximize (keymap-popup--key-width (keymap-popup--display-key (plist-get entry :key)))))
            (header (and-let* ((name (car drawn)))
-                     (propertize name 'keymap-popup--heading t
+                     (propertize name 'romacs-grid-heading t
                                  'face (if group-inapt 'keymap-popup-inapt 'keymap-popup-group-header))))
            (lines (cl-loop for entry in entries
                            when (keymap-popup--render-entry entry prefix-mode key-width)
@@ -1262,7 +1263,7 @@ Keep declared rows unless KEYMAP asks for flow.  Omit a lone heading
 that repeats the card's TITLE."
   (let ((groups (apply #'append rendered-rows)))
     (when (and title (not (cdr groups)) (equal title (caar groups))
-               (get-text-property 0 'keymap-popup--heading (caar groups)))
+               (get-text-property 0 'romacs-grid-heading (caar groups)))
       (setq groups (list (cdar groups))))
     (romacs-grid-pages groups rows (or columns most-positive-fixnum)
                        (unless (and keymap (keymap-popup--meta keymap 'flow)) (mapcar #'length rendered-rows)))))
@@ -1531,18 +1532,18 @@ page's size, (COLUMNS . LINES), as the session's `:pages' and `:size'."
          (title (and (or (plist-get (keymap-popup--session-get buf :backend) :title)
                          (and window (zerop (window-mode-line-height window))))
                      (keymap-popup--title buf)))
-         ;; With a title, the exit hint goes right-aligned in its row
-         ;; where the row holds both (the title at least 10 columns, or
-         ;; whole), and the footer is only for paging.
+         ;; Keep the exit beside the title if at least ten columns of the
+         ;; title (or the whole title) fit.  Only paging then needs a footer.
          (hint (and title (keymap-popup--exit-hint buf)))
          (hint (and hint (or (null columns)
                              (>= (- columns 3 (string-width hint)) (min (string-width title) 10)))
                     hint))
-         ;; Beside a page: the title, its rule, the footer, and a blank line if there is room.
-         (gap (if (and (cdr room) (< (cdr room) 8)) 0 1))
-         (rows (and (cdr room) (max 1 (- (cdr room) (if title 2 0) gap 1))))
+         ;; Reserve title, rule and footer.  Separate the footer only if a line remains.
+         (rows (and (cdr room) (max 1 (- (cdr room) (if title 2 0) 1))))
          (menu (keymap-popup--active-get buf :keymap))
          (pages (keymap-popup--pages rendered-rows rows columns menu title))
+         (height (apply #'max (mapcar #'length pages)))
+         (gap (if (and rows (>= height rows)) 0 1))
          (title (and title (romacs-grid-cut title (if columns (- columns (if hint (+ 3 (string-width hint)) 0))
                                                      most-positive-fixnum))))
          ;; Keep the page across refreshes of the same menu.
@@ -1558,8 +1559,7 @@ page's size, (COLUMNS . LINES), as the session's `:pages' and `:size'."
                                (number-sequence 0 (1- (length pages)))))))
     (keymap-popup--set-session buf :page-menu menu :page page :pages (length pages)
                                :size (cons width
-                                           (+ (apply #'max (mapcar #'length pages))
-                                              (if title 2 0) (if footer (1+ gap) 0))))
+                                           (+ height (if title 2 0) (if footer (1+ gap) 0))))
     (with-current-buffer buf
       (let ((inhibit-read-only t))
         (erase-buffer)
@@ -1582,7 +1582,7 @@ page's size, (COLUMNS . LINES), as the session's `:pages' and `:size'."
                   "\n"))
         ;; Every page as tall as the tallest, so the footer stays put.
         (insert (string-join (nth page pages) "\n") "\n"
-                (make-string (- (apply #'max (mapcar #'length pages)) (length (nth page pages))) ?\n))
+                (make-string (- height (length (nth page pages))) ?\n))
         (when footer (insert (make-string gap ?\n) footer "\n"))
         (goto-char (point-min))
         (when window (set-window-start window (point-min)))))

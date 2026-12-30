@@ -224,6 +224,20 @@ A worker needs a world to adopt: harness/packages_live.py runs the session."
         (should (= (count-lines (point-min) (point-max)) 1))
         (should (equal (funcall shown) '(?I package-mark-install-line)))))))
 
+(ert-deftest romacs-package-menu-short-names-leave-the-sort-mark ()
+  (with-temp-buffer
+    (package-menu-mode)
+    (setq tabulated-list-sort-key '("Package")
+          tabulated-list-entries
+          (list (list (package-desc-create :name 'coastline) ["coastline" "2.1" "new" "test" "Maps"])))
+    ;; A fallback font may draw the sort triangle two cells wide.
+    (cl-letf (((symbol-function 'window-body-width) (lambda (&rest _) 62))
+              ((symbol-function 'string-pixel-width)
+               (lambda (text &rest _) (if (equal text (string tabulated-list-gui-sort-indicator-asc)) 20 10))))
+      (package-menu--display nil nil)
+      (should (string-search (string tabulated-list-gui-sort-indicator-asc) (nth 2 header-line-format)))
+      (should (string-search "Version" (nth 2 header-line-format))))))
+
 (ert-deftest romacs-package-menu-narrow-window-keeps-the-description ()
   (romacs-package-tests--with-archive
     (with-temp-buffer
@@ -237,8 +251,8 @@ A worker needs a world to adopt: harness/packages_live.py runs the session."
                         (mapcar (lambda (said) (and (string-search said text) t))
                                 '("Archive" "test" "Version" "1.3" "Status" "available" "A single-file package")))))
             (should (equal (shown 120) '(t t t t t t t)))
-            (should (equal (shown 95) '(nil nil t t t t t)))
-            (should (equal (shown 80) '(nil nil nil nil t t t)))
+            (should (equal (shown 70) '(nil nil t t t t t)))
+            (should (equal (shown 60) '(nil nil nil nil t t t)))
             ;; What is not shown still sorts, and is back with the room.
             (tabulated-list--sort-by-column-name "Version")
             (should (equal (shown 120) '(t t t t t t t)))))))))
@@ -269,9 +283,25 @@ its marks, its point and the row it shows as selected stay."
                             (should (= (char-after (point-min)) ?I))
                             (should (seq-some (lambda (overlay) (overlay-get overlay 'romacs-list-marked))
                                               (overlays-at (point-min))))))
+                  (resized 70 nil)
+                  (should (string-match-p "simple-depend  +[0-9]" (buffer-string)))
+                  (should (string-search "Version" (nth 2 header-line-format)))
                   (resized 54 nil)
                   (resized 120 t)))))
         (kill-buffer)))))
+
+(ert-deftest romacs-package-menu-keeps-manual-name-width ()
+  (romacs-package-tests--with-archive
+    (with-temp-buffer
+      (package-menu-mode)
+      (package-menu--generate nil '(simple-single simple-depend))
+      (goto-char (point-min))
+      (tabulated-list-widen-current-column 3)
+      (let ((wide (cadr (aref tabulated-list-format 0))))
+        (package-menu-filter-by-name "simple")
+        (should (= wide (cadr (aref tabulated-list-format 0))))
+        (package-menu-clear-filter)
+        (should (= wide (cadr (aref tabulated-list-format 0))))))))
 
 (ert-deftest romacs-package-menu-column-is-back-as-wide-as-it-was ()
   "A column the user widened, left out in a narrow window, keeps that width."

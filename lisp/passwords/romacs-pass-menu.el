@@ -25,7 +25,7 @@
   "The password store's list."
   :group 'romacs-pass)
 
-(defface romacs-pass-folder '((t :inherit font-lock-function-name-face))
+(defface romacs-pass-folder '((t :inherit bold))
   "A folder's line in the password store's list.")
 
 (defface romacs-pass-entry '((t :inherit default))

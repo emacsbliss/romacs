@@ -143,13 +143,15 @@ which runs in WINDOW's buffer."
       (romacs-list--unfocus (romacs-list--other-windows)))))
 
 ;;;###autoload
-(defun romacs-list-select-lines (name &optional bounds)
+(defun romacs-list-select-lines (name &optional bounds keep-on-row)
   "Show the line at point of this buffer as a list shows its row.
 NAME is called at the start of a line.  It returns what names the row there,
 or nil where the line is none, such as a heading.  For a row spanning
 several lines, BOUNDS returns its (START . END) at the same position.
+With KEEP-ON-ROW, move point off a heading or footer to an adjacent row
+in the focused window.  Use this only for an uninterrupted list of rows.
 An explicit local choice of Hl-Line mode, on or off, takes precedence."
-  (romacs-list--select-lines name bounds nil))
+  (romacs-list--select-lines name bounds nil keep-on-row))
 
 (defun romacs-list--copy-results (text)
   "Keep line-number padding out of copied TEXT, preserving other displays."
@@ -168,18 +170,26 @@ Leave the extra space after each line number behind when copying."
   (add-function :filter-return (local 'filter-buffer-substring-function) #'romacs-list--copy-results)
   (romacs-list--select-lines (lambda () (text-property-not-all (point) (pos-eol) property nil)) nil t))
 
-(defun romacs-list--select-lines (name bounds box-only)
+(defun romacs-list--line-id (name keep-on-row)
+  "Ask NAME for this line's ID, stepping onto a nearby row if KEEP-ON-ROW."
+  (or (save-excursion (goto-char (pos-bol)) (funcall name))
+      (when (and keep-on-row (not (region-active-p)) (not (bound-and-true-p isearch-mode)))
+        (cl-loop for step in '(1 -1)
+                 for at = (save-excursion (when (zerop (forward-line step)) (point)))
+                 for id = (and at (save-excursion (goto-char at) (funcall name)))
+                 when id return (progn (goto-char at) id)))))
+
+(defun romacs-list--select-lines (name bounds box-only &optional keep-on-row)
   (romacs-list-select-setup
    (lambda (focused _window)
-     (save-excursion
-       (goto-char (pos-bol))
-       (when-let* (((not (local-variable-p 'hl-line-mode)))
-                   ((not (and (bound-and-true-p global-hl-line-mode)
-                              (buffer-match-p global-hl-line-buffers (current-buffer)))))
-                   (id (save-excursion (funcall name)))
-                   (span (if bounds (funcall bounds) (cons (point) (min (point-max) (1+ (pos-eol))))))
-                   (face (if focused 'romacs-list-row 'romacs-list-row-inactive)))
-         (list (car span) (cdr span) (romacs-ui-band id face) (unless box-only face)))))))
+     (when-let* (((not (local-variable-p 'hl-line-mode)))
+                 ((not (and (bound-and-true-p global-hl-line-mode)
+                            (buffer-match-p global-hl-line-buffers (current-buffer)))))
+                 (id (romacs-list--line-id name (and focused keep-on-row)))
+                 (span (if bounds (save-excursion (goto-char (pos-bol)) (funcall bounds))
+                         (cons (pos-bol) (min (point-max) (1+ (pos-eol))))))
+                 (face (if focused 'romacs-list-row 'romacs-list-row-inactive)))
+       (list (car span) (cdr span) (romacs-ui-band id face) (unless box-only face))))))
 
 ;;;; Moving by lines
 

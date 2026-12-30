@@ -397,7 +397,7 @@ synchronously."
   :version "25.1")
 
 (defcustom package-name-column-width 30
-  "Column width for the Package name in the package menu."
+  "Maximum automatic width for package names, allowing room for the heading."
   :type 'natnum
   :version "28.1")
 
@@ -3360,7 +3360,7 @@ The most useful commands here are:
                package-menu-mode-line-format))
   (setq-local tool-bar-map package-menu--tool-bar-map)
   (setq tabulated-list-format
-        `[("Package" ,package-name-column-width package-menu--name-predicate)
+        `[("Package" ,package-name-column-width package-menu--name-predicate :pad-right 2)
           ("Version" ,package-version-column-width package-menu--version-predicate)
           ("Status"  ,package-status-column-width  package-menu--status-predicate)
           ("Archive" ,package-archive-column-width package-menu--archive-predicate)

@@ -239,6 +239,15 @@
             (call-interactively (key-binding (kbd (if compose "C-c ?" "?")))))
           (should (eq (keymap-lookup menu "z") 'ignore)))))))
 
+(ert-deftest romacs-mode-menu-mail-keeps-quit-for-the-view ()
+  (mapc #'require '(romacs-mail-home romacs-mail-search romacs-mail-tree romacs-mail-show))
+  (dolist (mode '(romacs-mail-home-mode romacs-mail-search-mode romacs-mail-tree-mode romacs-mail-show-mode))
+    (with-temp-buffer
+      (funcall mode)
+      (let ((state (keymap-popup--state-for-keymap (romacs-mode-menu-test--opened))))
+        (should-not (keymap-popup--exits-p "q" state))
+        (should (string-search "q  Close view" (keymap-popup--render (plist-get state :descriptions))))))))
+
 (ert-deftest romacs-mode-menu-mail-home-uses-the-headers-keys ()
   (require 'romacs-mail-home)
   (with-temp-buffer
@@ -485,6 +494,31 @@
               (ert-info ((format "%s after %s" key keys))
                 (should (equal shown (if (stringp shown) (plist-get entry :description)
                                        (length (romacs-mode-menu-test--rows (plist-get entry :target))))))))))))))
+
+(ert-deftest romacs-mode-menu-packages-on-a-short-frame ()
+  (with-temp-buffer
+    (package-menu-mode)
+    (let* ((map (romacs-mode-menu-test--opened))
+           (state (keymap-popup--state-for-keymap map))
+           (rows (keymap-popup--rows-to-columns (plist-get state :descriptions)))
+           (pages (keymap-popup--pages rows 8 53 map)))
+      (should (<= (length pages) 3))
+      (should (seq-some (lambda (page)
+                          (let ((text (string-join page "\n")))
+                            (and (string-search "Mark to install" text) (string-search "Execute" text))))
+                        pages))
+      (dolist (page (keymap-popup--pages rows 4 33 map))
+        (should (member (string-trim (car page)) '("Open" "Mark" "Show" "List")))))))
+
+(ert-deftest romacs-mode-menu-log-shows-launchers ()
+  (require 'vc-log-graph)
+  (with-temp-buffer
+    (vc-log-graph-mode)
+    (let* ((map (romacs-mode-menu-test--opened))
+           (text (keymap-popup--render (plist-get (keymap-popup--state-for-keymap map) :descriptions))))
+      (should (string-search "Branch ›" text))
+      (should (string-search "Search ›" text))
+      (should-not (string-search "Refresh log ›" text)))))
 
 (ert-deftest romacs-mode-menu-bookmark-aliases ()
   "Keep the shortest aliases on screen and every binding on the map."

@@ -70,7 +70,7 @@
 (ert-deftest keymap-popup-input-short-room-has-no-blank-line-above-the-footer ()
   "In a room of few rows that line is one more key's."
   (keymap-popup-input--with-source
-    (dolist (rows '(5 12))
+    (dolist (rows '(5 12 13))
       (let ((map (make-sparse-keymap)) (keys (mapcar #'char-to-string (number-sequence ?a ?t)))
             (keymap-popup-backend #'keymap-popup-backend-side-window))
         (dolist (key keys) (keymap-set map key #'ignore))
@@ -82,7 +82,7 @@
           (goto-char (point-min))
           (re-search-forward "^.*1/[0-9]+ ")
           (should (<= (line-number-at-pos) rows))
-          (should (eq (= rows 12) (string-empty-p (buffer-substring (pos-bol 0) (pos-eol 0))))))))))
+          (should (eq (= rows 13) (string-empty-p (buffer-substring (pos-bol 0) (pos-eol 0))))))))))
 
 (ert-deftest keymap-popup-input-native-prefix-control ()
   (keymap-popup-input--with-source

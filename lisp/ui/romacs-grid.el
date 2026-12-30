@@ -363,9 +363,17 @@ shortest, the most."
 
 ;;;; Entry
 
+(defun romacs-grid--split (block rows)
+  "Split BLOCK only if taller than ROWS, repeating a marked heading."
+  (if (and rows (> rows 1) (> (length block) rows) (get-text-property 0 'romacs-grid-heading (car block)))
+      (mapcar (lambda (chunk) (cons (car block) chunk))
+              (romacs-grid-chunks (cdr block) (1- rows) (lambda (_) 0)))
+    (romacs-grid-chunks block rows)))
+
 (defun romacs-grid-pages (blocks rows columns &optional bands height)
   "BLOCKS laid out in pages: a list of pages, each a list of lines.
 A block is a list of lines (a group: its title, then its keys).  Each
+heading marked `romacs-grid-heading' repeats when a group spans columns.  Each
 page is at most COLUMNS columns wide and, when ROWS is non-nil, at most
 ROWS lines tall; every line of BLOCKS is on one page, in order, a line
 wider than COLUMNS cut at a word (`romacs-grid-cut').  BANDS, how many
@@ -388,7 +396,7 @@ No blocks is one empty page."
            (or (null rows) (<= (romacs-grid--page-height declared) rows)))
       (list (romacs-grid--page-lines declared positions)))
      (t
-      (let ((chunks (mapcan (lambda (block) (romacs-grid-chunks block rows)) blocks)))
+      (let ((chunks (mapcan (lambda (block) (romacs-grid--split block rows)) blocks)))
         (let* ((height (or height (and rows (/ rows 2))))
                (pages (if (and rows (> (romacs-grid--band-height (romacs-grid--flow chunks nil columns)) rows))
                           (romacs-grid--flow-pages chunks rows columns)

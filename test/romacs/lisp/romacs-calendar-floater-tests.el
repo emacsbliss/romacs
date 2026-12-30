@@ -108,6 +108,39 @@ and its holidays."
             (should (equal (get-text-property (match-beginning 1) 'display (buffer-string)) '(space :width 28 :rule hairline)))
             (should (string-search "Christmas" (buffer-string)))))))))
 
+(ert-deftest romacs-calendar-floater-hints-follow-the-menu ()
+  (require 'romacs-mode-menu)
+  (with-temp-buffer
+    (calendar-mode)
+    (dolist (key '("?" "C-c C-k"))
+      (use-local-map (copy-keymap calendar-mode-map))
+      (local-set-key "?" #'ignore)
+      (local-set-key (kbd key) #'romacs-mode-menu)
+      (keymap-unset (current-local-map) "<")
+      (keymap-set (current-local-map) "[" #'calendar-scroll-right)
+      (let* ((text (calendar-floater--text '(12 3 2026) '(12 3 2026) nil t))
+             (title (car (split-string text "\n")))
+             (footer (car (last (split-string text "\n")))))
+        (should (equal (string-trim footer) (concat "RET agenda · " key " keys")))
+        (should (string-prefix-p " [" title))
+        (should (string-suffix-p ">" title))
+        (should (eq (get-text-property 1 'face title) 'help-key-binding))
+        (should (< (string-width footer) calendar-floater--width))))))
+
+(ert-deftest romacs-calendar-floater-vim-uses-the-cards-own-keys ()
+  (require 'romacs-editing-style)
+  (require 'romacs-mode-menu)
+  (let ((style romacs-editing-style))
+    (unwind-protect
+        (progn
+          (romacs-set-editing-style 'vim)
+          (with-temp-buffer
+            (calendar-mode)
+            (let ((text (calendar-floater--text '(12 3 2026) '(12 3 2026) nil t)))
+              (should (string-search "RET agenda · ? keys" text))
+              (should (string-match-p "^ < +December 2026 +>$" text)))))
+      (romacs-set-editing-style style))))
+
 (ert-deftest romacs-calendar-floater-picks-the-day ()
   "RET closes the floater and gives the selected day to `calendar-pick-function'."
   (romacs-calendar-floater-tests--on (12 3 2026)
@@ -261,7 +294,12 @@ normalizes before updating the floater."
   "Automatic popup dismissal removes hooks and leaves visibility checks side-effect free."
   (romacs-calendar-floater-tests--on (12 3 2026)
     (add-hook 'minibuffer-setup-hook #'calendar-floater--follow-prompt 90)
-    (calendar-floater--keys-ended)
+    (with-current-buffer (calendar-floater--buffer)
+      (setq calendar-floater--hints t)
+      (calendar-floater--draw '(12 3 2026))
+      (should (string-search "RET" (buffer-string)))
+      (calendar-floater--keys-ended)
+      (should-not (string-search "RET" (buffer-string))))
     (should-not (memq #'calendar-floater--follow-prompt minibuffer-setup-hook))
     (when (get-buffer calendar-buffer) (kill-buffer calendar-buffer))
     (should-not (calendar-floater--shown-p))
