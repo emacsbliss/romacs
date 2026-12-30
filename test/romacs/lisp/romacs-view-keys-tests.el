@@ -2,6 +2,7 @@
 
 (require 'ert)
 (require 'romacs-mode-menu)
+(require 'compile)
 (require 'dired)
 (require 'help-mode)
 (require 'proced)
@@ -45,12 +46,30 @@
 
 (ert-deftest romacs-view-keys-room-beside-status ()
   ;; The 18-column tab floor, a full status, and the 24-column cap.
-  (should (= (romacs-view-keys--room 29 8) 0))
-  (should (= (romacs-view-keys--room 30 8) 0))
-  (should (= (romacs-view-keys--room 31 8) 1))
-  (should (= (romacs-view-keys--room 60 23) 5))
-  (should (= (romacs-view-keys--room 60 24) 4))
-  (should (= (romacs-view-keys--room 60 25) 4)))
+  (should (= (romacs-view-keys--room 29 8 0) 0))
+  (should (= (romacs-view-keys--room 30 8 0) 0))
+  (should (= (romacs-view-keys--room 31 8 0) 1))
+  (should (= (romacs-view-keys--room 60 23 0) 5))
+  (should (= (romacs-view-keys--room 60 24 0) 4))
+  (should (= (romacs-view-keys--room 60 25 0) 4))
+  (should (= (romacs-view-keys--room 85 19 18) 4)))
+
+(ert-deftest romacs-view-keys-compile-fits-beside-status ()
+  (save-window-excursion
+    (delete-other-windows)
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (compilation-mode)
+      (setq-local mode-line-process ":exit [101] [3 0 0]")
+      ;; Batch windows have no embedded header.
+      (cl-letf (((symbol-function 'window-header-line-height) (lambda () 0)))
+        (let* ((noninteractive nil)
+               (wide (format-mode-line header-line-format)))
+          (split-window-right 60)
+          (let ((narrow (format-mode-line header-line-format)))
+            (should (string-search "open" narrow))
+            (should (string-prefix-p narrow wide))
+            (should (< (string-width narrow) (string-width wide)))))))))
 
 (ert-deftest romacs-view-keys-registered-commands-have-keys ()
   (dolist (library '(grep compile xref replace debug romacs-services-ui
@@ -86,6 +105,7 @@
     (with-temp-buffer
       (switch-to-buffer (current-buffer))
       (dired-mode)
+      (should (string-search "? keys" (romacs-view-keys--header)))
       (let ((dired-log-buffer (generate-new-buffer-name "*Dired test log*")))
         (romacs-view-keys-tests--check-failure
          dired-log-buffer (lambda () (dired-log-summary "Copy failed" nil)))))))
