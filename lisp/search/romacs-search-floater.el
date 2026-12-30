@@ -347,6 +347,7 @@ index of lines, which the mode line reads, where a window shows it."
             (unless (memq #'romacs-search-floater--claim romacs-layer-echo-claim-functions)
               (add-hook 'romacs-layer-echo-claim-functions #'romacs-search-floater--claim)
               (romacs-layer-toast-clear))
+            (romacs-layer-question nil)
             (romacs-search-floater--clear window frame)))))))
 
 (defun romacs-search-floater-hide ()
