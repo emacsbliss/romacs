@@ -40,13 +40,7 @@ fn ascii_multibyte_storage(b: &bytes::ByteBuffer) -> Result<crate::annotations::
 
 fn ascii_unibyte_storage(t: &crate::annotations::AnnotatedBuffer) -> Result<bytes::ByteBuffer> {
     let mut store = crate::text::recode_ascii_store(t.store(), false)?;
-    if !store.overlays().is_empty() {
-        let _ = crate::text::apply_store_overlay(
-            &mut store,
-            romacs_store::AnchorId { origin: 0, serial: 0 },
-            romacs_store::OverlayEdit::ClearOwner(t.overlay_owner),
-        )?;
-    }
+    store.clear_overlays();
     let mut b = bytes::ByteBuffer::from_store(t.state.clone(), t.per_buffer.clone(), store);
     b.syntax_table = t.syntax_table;
     b.category_table = t.category_table;

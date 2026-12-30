@@ -579,3 +579,36 @@ fn ascii_multibyte_empty_preconditions_and_insert_file_bytes() {
     let _ = std::fs::remove_file(&path);
     assert_eq!(lit.display().unwrap(), "(nil 4 7 9 255 128 90 5)");
 }
+
+#[test]
+fn dormant_terminal_indirect_overlay_unibyte() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude().unwrap();
+    vm.eval_source_raw(r#"(progn
+        (setq s2-term-pri (get-buffer-create "s2-term-pri")
+              s2-term-dor (get-buffer-create "s2-term-dor"))
+        (with-current-buffer s2-term-pri (insert "hello ascii terminal"))
+        (setq s2-term-ind (make-indirect-buffer s2-term-pri "s2-term-ind"))
+        (with-current-buffer s2-term-ind
+          (setq s2-term-ov (make-overlay 2 10))
+          (overlay-put s2-term-ov 'face 'highlight)))"#).unwrap();
+    let pri = vm.eval_source_raw("s2-term-pri").unwrap();
+    let dor = vm.eval_source_raw("s2-term-dor").unwrap();
+    let _outgoing = vm.swap_terminal_text(pri, dor, Vec::new()).unwrap();
+    let dor_idx = dor.object_index().unwrap();
+    {
+        let Object::Buffer(t) = &vm.objects[dor_idx] else { panic!("expected dormant Buffer") };
+        assert_eq!(t.base, Value::NIL);
+        assert!(t.indirect.is_empty());
+        assert!(!t.store().overlays().is_empty(), "foreign-owner indirect overlay must reside in dormant store");
+        let fast_uni = encoding::unibyte_storage(t, &mut []).unwrap();
+        assert!(fast_uni.store().overlays().is_empty(), "ByteBuffer.store must clear all overlay owners");
+        assert!(!t.store().overlays().is_empty(), "clear_overlays must not mutate original snapshot");
+    }
+    let state = vm.eval_source("(with-current-buffer s2-term-dor
+        (set-buffer-multibyte nil)
+        (let ((uni enable-multibyte-characters) (txt (buffer-string)))
+          (set-buffer-multibyte t)
+          (list uni enable-multibyte-characters txt (buffer-string))))").unwrap();
+    assert_eq!(state.display().unwrap(), "(nil t \"hello ascii terminal\" \"hello ascii terminal\")");
+}

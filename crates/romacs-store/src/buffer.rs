@@ -197,6 +197,12 @@ impl<V: Value> Buffer<V> {
         &self.overlays
     }
 
+    /// Clear every overlay in the buffer in O(1).
+    pub fn clear_overlays(&mut self) {
+        if self.overlays.is_empty() { return; }
+        self.overlays = Arc::default();
+    }
+
     /// GNU's `overlays-in` for OWNER over RANGE: an empty overlay at its
     /// end counts only at the text's end, wherever the narrowing is.
     #[must_use]
