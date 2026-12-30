@@ -28,9 +28,10 @@
 
 (defmacro romacs-capf--with-table (&rest body)
   (declare (indent 0))
-  `(let ((minibuffer-completion-table (nth 2 completion-in-region--data))
-         (minibuffer-completion-predicate (nth 3 completion-in-region--data))
-         (completion-extra-properties romacs-capf--properties))
+  `(let* ((completion--outer-context (completion--outer-context))
+          (minibuffer-completion-table (nth 2 completion-in-region--data))
+          (minibuffer-completion-predicate (nth 3 completion-in-region--data))
+          (completion-extra-properties romacs-capf--properties))
      ,@body))
 
 (defun completion-region--next (phase event opening &optional active owner)
@@ -161,6 +162,14 @@
         (completion-region--finish data outcome))
       (not (eq outcome 'invalid)))))
 
+(defun completion-region--exit (result status)
+  (when-let* ((exit (plist-get completion-extra-properties :exit-function)))
+    (pcase-let ((`(,minibuffer-completion-table ,minibuffer-completion-predicate
+                   ,completion-extra-properties ,completion-in-region-mode-predicate
+                   ,completion--provider) completion--outer-context))
+      (let ((completion--outer-context nil))
+        (funcall exit result status)))))
+
 (defun completion-region--take (data input)
   (pcase-let* ((`(,start ,end ,table ,pred) data)
                (candidate (romacs-capf--candidate))
@@ -185,9 +194,7 @@
             (progn
               (when (eq data (romacs-capf--here))
                 (unless exact (romacs-capf-cancel))
-                (when-let* ((exit (plist-get completion-extra-properties :exit-function)))
-                  (let ((completion-extra-properties nil))
-                    (funcall exit result (if exact 'exact 'finished)))))
+                (completion-region--exit result (if exact 'exact 'finished)))
               (setq done t)
               (and exact 'stale))
           (when (and (not done) undo (buffer-live-p source)) (cancel-change-group undo)))))))
@@ -329,8 +336,7 @@
   (when (minibuffer--completions-visible)
     (remove-hook 'after-change-functions #'completions--after-change t)
     (minibuffer-hide-completions))
-  (let* ((completion-in-region-mode-predicate (or completion-in-region-mode-predicate #'always))
-         (data (list (copy-marker start) (copy-marker end t) table pred)))
+  (let ((data (list (copy-marker start) (copy-marker end t) table pred)))
     (setq romacs-capf--source (current-buffer) romacs-capf--window (selected-window)
           romacs-capf--listing (list nil)
           romacs-capf--card (get-buffer-create " *completion at point*")
@@ -352,7 +358,8 @@
                                        (romacs-complete-multiline romacs-ui-muted))
                 truncate-lines t cursor-type nil mode-line-format nil
                 header-line-format nil tab-line-format nil buffer-undo-list t))
-  (completion-in-region-mode 1)
+  (let ((completion-in-region-mode-predicate (or completion-in-region-mode-predicate #'always)))
+    (completion-in-region-mode 1))
   (when (eq data (romacs-capf--here))
     (internal-push-keymap romacs-capf--map 'overriding-terminal-local-map)
     (when (completion-region--current data field) (completion-region--match data field))))

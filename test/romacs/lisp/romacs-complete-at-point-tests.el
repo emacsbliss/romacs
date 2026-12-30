@@ -190,7 +190,8 @@
       (insert "a")
       (completion-in-region 1 2 table #'always)
       (execute-kbd-macro (kbd "TAB"))
-      (dolist (step '(match decorate exit))
+      (should (equal (cdr (assq 'exit calls)) (list minibuffer-completion-table minibuffer-completion-predicate)))
+      (dolist (step '(match decorate))
         (should (equal (cdr (assq step calls)) (list table #'always)))))))
 
 (ert-deftest romacs-capf-interrupted-table ()
@@ -408,6 +409,26 @@
     (should-not (completion-in-region 1 2 '("alpha" "atom")))
     (should (eq t (completion-in-region 1 2 '("zoo" "zap"))))
     (should (eq t (completion-in-region 1 2 '("zoo"))))))
+
+(ert-deftest romacs-capf-sole-exit-opens-region ()
+  (romacs-capf-tests--with-source
+    (let ((minibuffer-completion-table '("outer"))
+          (minibuffer-completion-predicate #'ignore)
+          (completion-extra-properties '(:category outer))
+          context)
+      (setq completion-at-point-functions
+            (list (lambda ()
+                    (when (= (point) 2)
+                      (list 1 2 '("atom") :exit-function
+                            (lambda (&rest _)
+                              (setq context (list minibuffer-completion-table minibuffer-completion-predicate
+                                                  completion-extra-properties completion-in-region-mode-predicate
+                                                  completion--provider))
+                              (completion-in-region (point) (point) '("bee" "cat"))))))))
+      (insert "a")
+      (execute-kbd-macro (kbd "C-M-i TAB"))
+      (should (equal (buffer-string) "atombee"))
+      (should (equal context '(("outer") ignore (:category outer) nil nil))))))
 
 (ert-deftest romacs-capf-exit-replaces-session ()
   (romacs-capf-tests--with-source

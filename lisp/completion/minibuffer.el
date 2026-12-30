@@ -3359,54 +3359,51 @@ a completion function or god knows what else.")
     (let ((fresh (funcall hookfun)))
       (and (car-safe fresh) (= (car fresh) start) (cons completion-in-region--capf fresh)))))
 
+(defvar completion--outer-context nil)
+
+(defun completion--outer-context ()
+  "The caller's bindings for a completion exit that can start another region."
+  (or completion--outer-context
+      (list minibuffer-completion-table minibuffer-completion-predicate
+            completion-extra-properties completion-in-region-mode-predicate completion--provider)))
+
 (defun completion-at-point ()
   "Perform completion on the text around point.
 The completion method is determined by `completion-at-point-functions'."
   (interactive)
-  (let ((res (run-hook-wrapped 'completion-at-point-functions
-                               #'completion--capf-wrapper 'all)))
-    (pcase res
-      (`(,_ . ,(and (pred functionp) f)) (funcall f))
-      (`(,hookfun . (,start ,end ,collection . ,plist))
-       (unless (markerp start) (setq start (copy-marker start)))
-       (let* ((completion-extra-properties plist)
-              (completion--provider (completion--field-predicate hookfun start))
-              (completion-in-region-mode-predicate completion--provider))
-         (completion-in-region start end collection
-                               (plist-get plist :predicate))))
-      ;; Maybe completion already happened and the function returned t.
-      (_
-       (when (cdr res)
-         (message "Warning: %S failed to return valid completion data!"
-                  (car res)))
-       (cdr res)))))
+  (completion--at-point 'all))
 
 (defun completion-help-at-point (&optional only-if-eager)
   "Display the completions on the text around point.
 The completion method is determined by `completion-at-point-functions'."
   (interactive)
-  (let ((res (run-hook-wrapped 'completion-at-point-functions
-                               ;; Ignore misbehaving functions.
-                               #'completion--capf-wrapper 'optimist)))
-    (pcase res
+  (completion--at-point 'optimist only-if-eager))
+
+(defun completion--at-point (which &optional only-if-eager)
+  (let ((help (eq which 'optimist)))
+    (pcase (run-hook-wrapped 'completion-at-point-functions #'completion--capf-wrapper which)
       (`(,_ . ,(and (pred functionp) f))
-       (message "Don't know how to show completions for %S" f))
-      (`(,hookfun . (,start ,end ,collection . ,plist))
+       (if help (message "Don't know how to show completions for %S" f) (funcall f)))
+      (`(,hookfun ,start ,end ,collection . ,plist)
        (unless (markerp start) (setq start (copy-marker start)))
-       (let* ((minibuffer-completion-table collection)
-              (minibuffer-completion-predicate (plist-get plist :predicate))
+       (let* ((completion--outer-context (completion--outer-context))
               (completion-extra-properties plist)
-              (completion-in-region-mode-predicate (completion--field-predicate hookfun start)))
-         (completion-in-region--start start end collection minibuffer-completion-predicate)
-         (when (or (not only-if-eager)
-                   (completions--should-show-p (completion--field-metadata start)))
-           (minibuffer-completion-help start end))))
-      (`(,hookfun . ,_)
-       ;; The hook function already performed completion :-(
-       ;; Not much we can do at this point.
-       (message "%s already performed completion!" hookfun)
-       nil)
-      (_ (message "Nothing to complete at point")))))
+              (completion-in-region-mode-predicate (completion--field-predicate hookfun start))
+              (pred (plist-get plist :predicate)))
+         (if help
+             (let ((minibuffer-completion-table collection)
+                   (minibuffer-completion-predicate pred))
+               (completion-in-region--start start end collection pred)
+               (when (or (not only-if-eager)
+                         (completions--should-show-p (completion--field-metadata start)))
+                 (minibuffer-completion-help start end)))
+           (let ((completion--provider completion-in-region-mode-predicate))
+             (completion-in-region start end collection pred)))))
+      (`(,hookfun . ,result)
+       (if help (progn (message "%s already performed completion!" hookfun) nil)
+         (when result (message "Warning: %S failed to return valid completion data!" hookfun))
+         result))
+      (_ (when help (message "Nothing to complete at point"))))))
 
 ;;; Key bindings.
 
