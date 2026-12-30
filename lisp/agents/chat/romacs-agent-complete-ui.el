@@ -47,17 +47,16 @@
     (when changed
       (setq romacs-agent-complete-ui--dismissed nil
             romacs-agent-complete-ui--stamp state))
-    (if-let* ((token (romacs-agent-complete--token))
-              (rows (and (not romacs-agent-complete-ui--dismissed)
-                         (eq (window-buffer) (current-buffer))
-                         (display-graphic-p)
-                         (not (use-region-p))
-                         (romacs-agent-complete-candidates token)))
-              ((not (romacs-agent-complete-ui--submitted-p (car rows)))))
-        (completion-region-offer (car token) rows
-                                 #'romacs-agent-complete-accept #'romacs-agent-composer-tray-top
-                                 #'romacs-agent-complete-ui--foot)
-      (when (completion-region-offering-p #'romacs-agent-complete-accept) (romacs-capf-cancel)))))
+    (let* ((token (and (not romacs-agent-complete-ui--dismissed)
+                       (eq (window-buffer) (current-buffer))
+                       (display-graphic-p) (not (use-region-p))
+                       (romacs-agent-complete--token)))
+           (rows (and token (romacs-agent-complete-candidates token))))
+      (if (and token (not (and rows (romacs-agent-complete-ui--submitted-p (car rows)))))
+          (completion-region-offer (car token) rows
+                                   #'romacs-agent-complete-accept #'romacs-agent-composer-tray-top
+                                   #'romacs-agent-complete-ui--foot)
+        (when (completion-region-offering-p #'romacs-agent-complete-accept) (romacs-capf-cancel))))))
 
 (defun romacs-agent-complete-ui--after-command ()
   (unless (equal romacs-agent-complete-ui--stamp (romacs-agent-complete-ui--state))

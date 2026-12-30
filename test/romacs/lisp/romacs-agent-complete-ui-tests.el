@@ -80,6 +80,27 @@
       (execute-kbd-macro (kbd "C-j"))
       (should (equal accepted '("/clear"))))))
 
+(ert-deftest romacs-agent-complete-ui-return-without-rows-or-room ()
+  (dolist (trigger '("@" "/"))
+    (romacs-agent-complete-ui-tests--draft
+      (when (equal trigger "@") (setq rows '(("@" "Indexing…" ignore))))
+      (execute-kbd-macro trigger)
+      (should menu)
+      (if (equal trigger "/")
+          (cl-letf (((symbol-function 'romacs-capf--room) #'ignore)) (romacs-capf--refit))
+        (setq rows nil)
+        (romacs-agent-complete-refresh))
+      (should-not menu)
+      (execute-kbd-macro (kbd "RET"))
+      (should (equal trigger (buffer-string)))
+      (should-not accepted)
+      (if (equal trigger "/") (romacs-capf--refit)
+        (setq rows '(("@again" "")))
+        (romacs-agent-complete-refresh))
+      (should menu)
+      (execute-kbd-macro (kbd "<escape> RET"))
+      (should (equal (concat trigger "\n") (buffer-string))))))
+
 (ert-deftest romacs-agent-complete-ui-return-while-opening ()
   (romacs-agent-complete-ui-tests--draft
     (cl-letf (((symbol-function 'input-pending-p) #'always))

@@ -36,6 +36,7 @@ until a row is chosen."
   (cond
    ((null phase) nil)
    ((eq phase 'searching) romacs-capf--cancel-map)
+   ((eq phase 'hidden) romacs-capf--missed-map)
    ;; Keep the same map through an edit.  Accept itself requires ready rows.
    ((or (and (eq phase 'shown) (eq movement 'chosen))
         (and requested (not (eq phase 'shown)))) romacs-capf--chosen-map)
@@ -77,7 +78,14 @@ until a row is chosen."
   (and (eq data (romacs-capf--here)) (equal field (romacs-capf--input))))
 
 (defun completion-region--draw (data field)
-  (romacs-capf--draw (lambda () (completion-region--current data field))))
+  (or (and (or (nth 2 data) (not (plist-get romacs-capf--properties :romacs-choose)))
+           (romacs-capf--draw (lambda () (completion-region--current data field))))
+      ;; A trigger owns Return even when it has no rows or no room.
+      (when (and (plist-get romacs-capf--properties :romacs-choose)
+                 (completion-region--current data field))
+        (setq romacs-capf--position (marker-position (car data)) romacs-capf--frame nil)
+        (romacs-popup-hide romacs-capf--card)
+        'hidden)))
 
 (defmacro romacs-capf--with-table (&rest body)
   (declare (indent 0))
@@ -96,9 +104,10 @@ until a row is chosen."
     ('searching '(searching . release))
     ('invalid '(stale . close))
     ('displayed '(shown . keep))
+    ('hidden '(hidden . keep))
     ('post (if (eq phase 'running) (list phase) '(running . check)))
     ('timer (pcase phase
-              ('shown '(running . refit))
+              ((or 'shown 'hidden) '(running . refit))
               ((or 'waiting 'searching 'stale) '(running . resume))
               (_ (list phase))))
     (0 '(stale . close))
@@ -228,7 +237,7 @@ until a row is chosen."
     ;; A trigger supplies its new rows in post-command, before this hook.
     ;; With the same field and position there is no provider to ask again.
     (when (and (plist-get romacs-capf--properties :romacs-choose)
-               (romacs-capf--ready) (= romacs-capf--position (car completion-in-region--data)))
+               (romacs-capf--settled-p) (= romacs-capf--position (car completion-in-region--data)))
       (setq event 'occupied)))
   (let* ((data completion-in-region--data)
          (phase completion-region--phase)
@@ -254,6 +263,7 @@ until a row is chosen."
                            (if (and romacs-capf--frame
                                     (not (buffer-local-value 'romacs-complete--candidates romacs-capf--card)))
                                'searching 'pending))
+                          ((eq result 'hidden) 'hidden)
                           (result 'displayed)
                           (t 'invalid)))))
         (completion-region--finish data outcome))
@@ -371,11 +381,14 @@ until a row is chosen."
     (romacs-capf-cancel)))
 
 (defun romacs-capf--refit (&optional object &rest _)
-  (when (and (or (not (windowp object)) (eq object romacs-capf--window)) (romacs-capf--ready))
+  (when (and (or (not (windowp object)) (eq object romacs-capf--window)) (romacs-capf--settled-p))
     (completion-region-step 'timer)))
 
 (defun romacs-capf--ready ()
-  (and (eq completion-region--phase 'shown) (romacs-capf--here)
+  (and (eq completion-region--phase 'shown) (romacs-capf--settled-p)))
+
+(defun romacs-capf--settled-p ()
+  (and (memq completion-region--phase '(shown hidden)) (romacs-capf--here)
        (equal completion-region--field (romacs-capf--input))))
 
 (defun romacs-capf--before ()
@@ -484,6 +497,7 @@ until a row is chosen."
   "Offer already ranked ROWS from START to point, anchored above TOP.
 The trigger chose the first row.  CHOOSE takes a (LABEL NOTE ACTION)
 row instead of inserting its label.  A sole ignore action is a notice.
+Empty ROWS hide the card but hold Return until the trigger ends.
 HINT receives the active choice map or `held' while Return is ignored."
   (if (completion-region-offering-p choose)
       (progn
@@ -505,7 +519,7 @@ HINT receives the active choice map or `held' while Return is ignored."
         (romacs-complete--reset-column)
         (romacs-complete--fit-scroll))
       (setq romacs-complete--index
-            (cond ((eq (nth 2 (aref rows 0)) #'ignore) -1)
+            (cond ((or (zerop (length rows)) (eq (nth 2 (aref rows 0)) #'ignore)) -1)
                   ((not romacs-complete--lock-candidate) 0)
                   ((< romacs-complete--index 0) -1)
                   (t (or (seq-position rows (romacs-capf--candidate) #'equal) -1)))
