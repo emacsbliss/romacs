@@ -56,14 +56,29 @@ Meant for .dir-locals.el.  A relative name is looked up from
   (setq-local compilation-error-regexp-alist
               '(("^ +at \\(/[^:\n]+\\):\\([0-9]+\\):\\([0-9]+\\):" 1 2 3))))
 
+(defvar nix-tools--buffers nil
+  "Alist from the name of a run to the (BUFFER . BUFFER-NAME) it was given.")
+
+(defun nix-tools--buffer-name (name)
+  "The name of the buffer for a run called NAME: its last one's, or a new one.
+A buffer that was renamed or changed its mode since is a person's to keep."
+  (pcase-let ((`(,buffer . ,given) (alist-get name nix-tools--buffers nil nil #'equal)))
+    (if (and (buffer-live-p buffer)
+             (equal (buffer-name buffer) given)
+             (eq (buffer-local-value 'major-mode buffer) 'nix-compilation-mode))
+        given
+      (let ((new (generate-new-buffer (format "*%s*" name))))
+        (setf (alist-get name nix-tools--buffers nil nil #'equal) (cons new (buffer-name new)))
+        (buffer-name new)))))
+
 (put 'nix-tools--run 'romacs-lint-cost '(process . "starts Nix"))
 (defun nix-tools--run (name argv)
-  "Run ARGV, a list of strings, in the compilation buffer *NAME*.
+  "Run ARGV, a list of strings, in the compilation buffer for NAME.
 Return the buffer."
   ;; To any other terminal Nix writes colours, which hide an error's place.
   (let ((compilation-environment (cons "TERM=dumb" compilation-environment)))
     (compilation-start (mapconcat #'shell-quote-argument argv " ")
-                       'nix-compilation-mode (lambda (_mode) (format "*%s*" name)))))
+                       'nix-compilation-mode (lambda (_mode) (nix-tools--buffer-name name)))))
 
 ;;; A Nix file and an attribute of it
 
@@ -131,6 +146,19 @@ A package matches when every regexp does.  FLAKE defaults to
 
 ;;; Going to a definition
 
+(defvar-local nix-tools--stopped nil
+  "Whether the run in this buffer was interrupted.")
+
+(defun nix-tools--note-stop (process &rest _)
+  "Note in its buffer that a Nix PROCESS is being interrupted.
+Nix then exits as it does after an error, so its status cannot tell.
+Return nil, for `interrupt-process-functions' to go on."
+  (when-let* ((buffer (and (processp process) (process-buffer process)))
+              ((buffer-live-p buffer))
+              ((eq (buffer-local-value 'major-mode buffer) 'nix-compilation-mode)))
+    (with-current-buffer buffer (setq nix-tools--stopped t)))
+  nil)
+
 (defun nix-tools--parse-edit (output)
   "The (FILE . LINE) in OUTPUT of nix edit under the editor \"echo emacs\".
 LINE is 1 when Nix knows none.  Nil when OUTPUT names no file."
@@ -148,12 +176,13 @@ LINE is 1 when Nix knows none.  Nil when OUTPUT names no file."
 
 (defun nix-tools--edit-finish (origin buffer status)
   "Visit the definition nix edit wrote in BUFFER, asked for in ORIGIN.
-STATUS is how the run ended: a failed one shows BUFFER, and a stopped or
+STATUS is how the run ended: a failed one shows BUFFER.  A stopped or
 replaced one does nothing."
-  (let ((place (and (equal status "finished\n")
-                    (nix-tools--parse-edit (with-current-buffer buffer (buffer-string))))))
-    (cond (place (nix-tools--visit-from origin (car place) (cdr place)))
-          ((string-match-p "\\`\\(finished\\|exited\\)" status) (display-buffer buffer)))))
+  (unless (buffer-local-value 'nix-tools--stopped buffer)
+    (if-let* (((equal status "finished\n"))
+              (place (nix-tools--parse-edit (with-current-buffer buffer (buffer-string)))))
+        (nix-tools--visit-from origin (car place) (cdr place))
+      (display-buffer buffer))))
 
 ;;;###autoload
 (defun nix-edit (file attribute)
@@ -162,6 +191,7 @@ Nix looks for it in the background; its output shows only when it fails."
   (interactive (nix-tools--read-target))
   (when (file-remote-p default-directory)
     (user-error "Cannot look for a definition on another machine"))
+  (add-hook 'interrupt-process-functions #'nix-tools--note-stop)
   (let* ((origin (current-buffer))
          ;; Nix gives the line only to an editor it knows by name.
          (compilation-environment (cons "EDITOR=echo emacs" compilation-environment))
@@ -240,6 +270,8 @@ As \".\" Nix takes only the files Git tracks, not the whole directory."
 (defun nix-flake-update (&optional inputs)
   "Update INPUTS, a list of names, in the flake's lock file; nil is all."
   (interactive (list (split-string (read-string "Inputs to update (empty for all): "))))
+  (when nix-flake--no-update-lock-file
+    (user-error "Keep the lock file is on: turn it off to update"))
   (apply #'nix-flake--run '("flake" "update") "--" inputs))
 
 (keymap-popup-define nix-flake-map

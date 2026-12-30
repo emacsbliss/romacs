@@ -92,6 +92,32 @@ still going is replaced without a question."
         (should (equal (let ((default-directory root)) (nix-tools-tests--argv))
                        '("flake" "update" "--impure" "--" "nixpkgs")))))))
 
+(ert-deftest nix-tools-update-refuses-a-kept-lock-file ()
+  "Nix has no such option for an update, which is there to change that file."
+  (nix-tools-tests--with-nix "true"
+    (nix-tools-tests--write "flake.nix" "{ }")
+    (with-temp-buffer
+      (setq-local nix-flake--no-update-lock-file t)
+      (should-error (nix-flake-update) :type 'user-error)
+      (should-error (nix-flake-update '("nixpkgs")) :type 'user-error)
+      (should-not (file-exists-p "argv")))))
+
+(ert-deftest nix-tools-output-spares-a-namesake ()
+  "A person's buffer of the same name is kept, and so is renamed output.
+Nix's own buffer is used again."
+  (nix-tools-tests--with-nix "true"
+    (let ((notes (generate-new-buffer "*nix-build*")) (buffer nil) (name nil))
+      (cl-flet ((build () (let ((made (nix-build "default.nix"))) (nix-tools-tests--finish made) made)))
+        (with-current-buffer notes (insert "my notes"))
+        (setq buffer (build) name (buffer-name buffer))
+        (should-not (eq buffer notes))
+        (should (eq (build) buffer))
+        (with-current-buffer buffer (rename-uniquely))
+        (with-current-buffer notes (rename-buffer name))
+        (should-not (memq (build) (list buffer notes)))
+        (should (equal (with-current-buffer notes (buffer-string)) "my notes"))
+        (should (string-search "Nix finished" (with-current-buffer buffer (buffer-string))))))))
+
 (ert-deftest nix-tools-project-file-is-found-from-below ()
   "A relative `nix-file' from .dir-locals.el holds in subdirectories, unasked."
   (nix-tools-tests--with-nix "true"
@@ -144,10 +170,13 @@ echo \"error: undefined variable 'nope'\"; echo \"       at $c$PWD/bad.nix:2:5:\
       (should (get-buffer-window buffer)))))
 
 (ert-deftest nix-tools-edit-stopped-or-replaced-visits-nothing ()
-  "Only the last run visits, and a stopped one shows nothing."
+  "Only the last run visits, and a stopped one shows nothing.
+Nix catches the interrupt and exits 1, as after an error."
   (nix-tools-tests--with-nix
-      "for name; do :; done; echo \"emacs +1 $PWD/$name.nix\"; test $name = quick || read forever < fifo"
-    (call-process "mkfifo" nil nil nil "fifo")
+      "trap 'echo error: interrupted; kill $!; exit 1' INT
+for name; do :; done
+test $name = quick || { sleep 20 > /dev/null 2>&1 & }
+echo \"emacs +1 $PWD/$name.nix\"; wait"
     (switch-to-buffer (get-buffer-create "origin"))
     (cl-flet ((start-slow ()
                 (let ((buffer (nix-edit "default.nix" "slow")))
@@ -160,7 +189,9 @@ echo \"error: undefined variable 'nope'\"; echo \"       at $c$PWD/bad.nix:2:5:\
         (should (equal (buffer-name (window-buffer)) "origin"))
         (should-not (get-buffer-window buffer)))
       (start-slow)
-      (nix-tools-tests--finish (nix-edit "default.nix" "quick"))
+      (let ((buffer (nix-edit "default.nix" "quick")))
+        (should-not (get-buffer-window buffer))
+        (nix-tools-tests--finish buffer))
       (should (equal (buffer-name (window-buffer)) "quick.nix"))
       (should-not (get-buffer "slow.nix"))
       (switch-to-buffer "origin")
@@ -178,7 +209,8 @@ Without a terminal host, a list of the scripts it is given stands for it."
     (let* ((root default-directory) (started nil) (running t) (nix-tools--repl nil)
            (other (get-buffer-create "*nix repl*"))
            (romacs-term-open-function
-            (lambda (script directory) (push (list script directory) started) (length started))))
+            (lambda (script directory) (push (list script directory (current-buffer)) started)
+              (length started))))
       (cl-letf (((symbol-function 'romacs-select-buffer) #'switch-to-buffer)
                 ((symbol-function 'romacs--term-running-p) (lambda (_) running))
                 ((symbol-function 'romacs--term-state) (lambda (_) (list :running running)))
@@ -206,7 +238,7 @@ Without a terminal host, a list of the scripts it is given stands for it."
               (call-process (caar started))
               (should (equal (nix-tools-tests--argv) '("run" ".#a $(b)"))))
           (setq running nil)
-          (mapc #'kill-buffer (match-buffers '(major-mode . romacs-term-mode))))))))
+          (mapc (lambda (start) (kill-buffer (nth 2 start))) started))))))
 
 (ert-deftest nix-tools-real-nix-offline ()
   "An installed Nix takes these command lines and its answers are understood."
@@ -220,8 +252,11 @@ Without a terminal host, a list of the scripts it is given stands for it."
        (format "{\n  hello = derivation { name = \"hello\"; system = \"any\"; builder = \"none\"; }
     // { meta.position = \"%s:2\"; };\n}\n" (expand-file-name "default.nix")))
       (should (string-search "greeting" (nix-tools-tests--finish (nix-flake-show))))
-      (should (string-search "'hello' is not available"
-                             (nix-tools-tests--finish (nix-log "default.nix" "hello"))))
+      (let ((text (nix-tools-tests--finish (nix-log "default.nix" "hello"))))
+        ;; It read the file, so what it names is the build it has no log of.
+        (should (string-match "-- hello\n\\(\\(?:.*\n\\)*\\)\nNix exited abnormally" text))
+        (should (string-search "hello" (match-string 1 text)))
+        (should-not (string-search "default.nix" (match-string 1 text))))
       (switch-to-buffer (get-buffer-create "origin"))
       (nix-tools-tests--finish (nix-edit "default.nix" "hello"))
       (should (equal (buffer-name (window-buffer)) "default.nix"))
