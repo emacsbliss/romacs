@@ -57,21 +57,8 @@
 (require 'romacs-layer)
 (require 'romacs-complete-state)
 
-(defcustom romacs-complete-sort-function #'romacs-complete-sort-history-length-alpha
-  "Default sorting function, used if no `display-sort-function' is specified."
-  :group 'romacs-complete
-  :type '(choice
-          (const :tag "No sorting" nil)
-          (const :tag "By history, length and alpha" romacs-complete-sort-history-length-alpha)
-          (const :tag "By length and alpha" romacs-complete-sort-length-alpha)
-          (function :tag "Custom function")))
-
-(defcustom romacs-complete-sort-override-function nil
-  "Override sort function which overrides the `display-sort-function'."
-  :group 'romacs-complete
-  :type '(choice (const nil) function))
-
 (require 'romacs-complete-panel)
+(require 'romacs-complete-at-point)
 
 (defvar-keymap romacs-complete-map
   :doc "Minibuffer keymap of `romacs-complete-mode'.
@@ -114,60 +101,6 @@ It inherits from `minibuffer-local-map'."
   "Reader settings to restore as (VARIABLE . VALUE) or an inherited VARIABLE.")
 
 ;;;; Minibuffer updates
-
-(defun romacs-complete--order-candidates (all field file default)
-  "Return (CANDIDATES . GROUPS) for ALL, promoting FIELD and DEFAULT.
-For FILE completion filter ignored names first and prefer FIELD's directory."
-  (when file
-    (setq all (romacs-complete--filename-try-filter all field)))
-  (setq all (funcall (or romacs-complete-sort-override-function
-                         (romacs-complete--metadata-get 'display-sort-function)
-                         romacs-complete-sort-function #'identity)
-                     all))
-  (when (and (stringp default) (not (equal default "")))
-    (setq all (romacs-complete--move-to-front default all)))
-  (unless (equal field "")
-    (when (and file (not (string-suffix-p "/" field)))
-      (setq all (romacs-complete--move-to-front (concat field "/") all)))
-    (setq all (romacs-complete--move-to-front field all)))
-  (setq all (delete-consecutive-dups all))
-  (if-let* ((group (and all (romacs-complete--metadata-get 'group-function))))
-      (romacs-complete--group-by group all)
-    (list all)))
-
-(defun romacs-complete--compute (input table pred default rm &optional metadata history)
-  "Return completion state for INPUT in the source buffer.
-Use TABLE, PRED, DEFAULT and require-match RM.  Reuse METADATA if supplied.
-HISTORY is the reader's history variable, absent outside a reader.
-Bind `completion-extra-properties' here and when preparing visible rows."
-  (pcase-let* ((`(,str . ,pt) input)
-               (romacs-complete--metadata (or metadata (completion-metadata (substring str 0 pt) table pred)))
-               (minibuffer-history-variable (or history t))
-               (field (romacs-complete--field str pt table pred))
-               (file (eq 'file (romacs-complete--metadata-get 'category)))
-               (`(,all ,base ,hilit) (romacs-complete--completions str pt table pred))
-               (romacs-complete--base base)
-               (`(,candidates . ,groups) (romacs-complete--order-candidates all field file default))
-               (missing (and default (equal str "") (not (member default candidates))))
-               (allowed (romacs-complete--prompt-allowed-p str table pred rm missing))
-               (lock (romacs-complete--locked-index candidates allowed))
-               (rows (and candidates (vconcat candidates))))
-    `((romacs-complete--input . ,input)
-      (romacs-complete--base . ,romacs-complete--base)
-      (romacs-complete--metadata . ,romacs-complete--metadata)
-      (romacs-complete--candidates . ,rows)
-      (romacs-complete--total . ,(length rows))
-      (romacs-complete--hilit . ,hilit)
-      (romacs-complete--allow-prompt . ,allowed)
-      (romacs-complete--lock-candidate . ,lock)
-      (romacs-complete--groups . ,groups)
-      (romacs-complete--index
-       . ,(cond (lock)
-                ((or missing (eq romacs-complete-preselect 'prompt) (not candidates)) -1)
-                ((and file (eq romacs-complete-preselect 'directory)
-                      (= (length romacs-complete--base) (length str))
-                      (test-completion str table pred)) -1)
-                (t 0))))))
 
 (defun romacs-complete--reader-compute (input)
   "Compute INPUT using the current reader's table and selection policy."
@@ -393,69 +326,6 @@ When the prefix argument is 0, the group order is reset."
   (if (or (use-region-p) (not transient-mark-mode))
       (call-interactively #'kill-ring-save)
     (kill-new (substring-no-properties (romacs-complete--candidate)))))
-
-;;;; Sorting (vertico-sort.el)
-
-(defvar-local romacs-complete-sort--history nil
-  "History hash table and corresponding base string.")
-
-(defcustom romacs-complete-sort-history-duplicate 10
-  "History position shift for duplicate history elements.
-The more often a duplicate element occurs in the history, the earlier it
-appears in the completion list.  The shift decays exponentially with
-`romacs-complete-sort-history-decay'.  Note that duplicates occur only if
-`history-delete-duplicates' is disabled."
-  :group 'romacs-complete-faces
-  :type 'number)
-
-(defcustom romacs-complete-sort-history-decay 10
-  "Exponential decay for the position shift of duplicate elements.
-The shift will decay away after `romacs-complete-sort-history-duplicate' times
-`romacs-complete-sort-history-decay' history elements."
-  :group 'romacs-complete-faces
-  :type 'number)
-
-(defun romacs-complete-sort--history ()
-  "Recompute history hash table and return it."
-  (or (and (equal (car romacs-complete-sort--history) romacs-complete--base) (cdr romacs-complete-sort--history))
-      (let* ((base romacs-complete--base)
-             (base-len (length base))
-             (hist (and (not (eq minibuffer-history-variable t)) ;; Disabled for `t'.
-                        (symbol-value minibuffer-history-variable)))
-             (ht (make-hash-table :test #'equal :size (length hist)))
-             (file-p (and (> base-len 0) ;; Step-wise completion, unlike `project-find-file'
-                          (eq minibuffer-history-variable 'file-name-history)))
-             (curr-file (when-let* ((win (and file-p (minibuffer-selected-window)))
-                                    (file (buffer-file-name (window-buffer win))))
-                          (abbreviate-file-name file)))
-             (decay (/ -1.0 (* romacs-complete-sort-history-duplicate romacs-complete-sort-history-decay))))
-        (cl-loop for elem in hist for idx from 0
-                 when (and (not (equal curr-file elem))
-                           (or (= base-len 0) (string-prefix-p base elem)))
-                 do (let* ((sep (and file-p (string-search "/" elem base-len)))
-                           (key (if (= base-len 0) elem (substring elem base-len (and sep (1+ sep)))))
-                           (prior (gethash key ht))
-                           (rank (cond (prior (- prior (round (* romacs-complete-sort-history-duplicate
-                                                                (exp (* decay idx))))))
-                                       ((= idx 0) (/ most-negative-fixnum 2))
-                                       (t idx))))
-                      (puthash key rank ht)))
-        (cdr (setq romacs-complete-sort--history (cons base ht))))))
-
-(defun romacs-complete-sort-history-length-alpha (candidates)
-  "Sort CANDIDATES by history, length, alpha."
-  (if (eq minibuffer-history-variable t)
-      (minibuffer--sort-by-length-alpha candidates)
-    (let ((hhash (romacs-complete-sort--history)) hcands rest)
-      (dolist (cand candidates)
-        (if-let* ((idx (gethash cand hhash))) (push (cons idx cand) hcands) (push cand rest)))
-      (setq hcands (sort hcands #'car-less-than-car))
-      (cl-loop for item on hcands do (setcar item (cdar item)))
-      (nconc hcands (minibuffer--sort-by-length-alpha (nreverse rest))))))
-
-(defun romacs-complete-sort-length-alpha (candidates)
-  "Sort CANDIDATES by length, alpha."
-  (minibuffer--sort-by-length-alpha candidates))
 
 ;;;; File names (vertico-directory.el)
 
@@ -734,6 +604,10 @@ placed by `romacs-complete-position', and messages show briefly as toasts in the
 frame's top-right corner (`romacs-layer-toast').  Turning it on turns
 Fido, Icomplete and Vertico off.  Enabling Vertico turns this mode off."
   :global t :group 'romacs-complete
+  (when (eq (default-value 'completion-in-region-function)
+            (if romacs-complete-mode #'completion--in-region #'romacs-complete-at-point))
+    (setq-default completion-in-region-function
+                  (if romacs-complete-mode #'romacs-complete-at-point #'completion--in-region)))
   (dolist (fun '(completing-read-default completing-read-multiple))
     (if romacs-complete-mode
         (advice-add fun :around #'romacs-complete--advice)

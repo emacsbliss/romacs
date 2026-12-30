@@ -494,6 +494,17 @@ Every Romacs UI surface holds to seven invariants:
    multi-line sessions keep their companion buffer alive without creating child
    frames so ERT suites run headlessly.
 
+** Choices
+
+Offering choices leaves every window's edges and the selection alone.
+While you type, point and focus stay in the text.  A completion card
+keeps the line it completes clear and the selected row in sight.
+
+On a card, TAB takes the offered row.  RET takes a row only after you
+move to it.  Otherwise RET does its usual job, such as sending a shell
+line.  Escape or C-g closes just the card and leaves the text as typed.
+A choice for text that has since changed is never inserted.
+
 ** Selecting and pasting
 
 A middle click pastes what was last selected in any program (the desktop's

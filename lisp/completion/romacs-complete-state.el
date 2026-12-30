@@ -263,6 +263,137 @@ MISSING means the default is absent from the candidates for empty input."
   (setq romacs-complete--index index
         romacs-complete--lock-candidate (or (>= index 0) romacs-complete--allow-prompt)))
 
+;;;; Sorting (vertico-sort.el)
+
+(defvar-local romacs-complete-sort--history nil
+  "History hash table and corresponding base string.")
+
+(defcustom romacs-complete-sort-history-duplicate 10
+  "History position shift for duplicate history elements.
+The more often a duplicate element occurs in the history, the earlier it
+appears in the completion list.  The shift decays exponentially with
+`romacs-complete-sort-history-decay'.  Note that duplicates occur only if
+`history-delete-duplicates' is disabled."
+  :group 'romacs-complete-faces
+  :type 'number)
+
+(defcustom romacs-complete-sort-history-decay 10
+  "Exponential decay for the position shift of duplicate elements.
+The shift will decay away after `romacs-complete-sort-history-duplicate' times
+`romacs-complete-sort-history-decay' history elements."
+  :group 'romacs-complete-faces
+  :type 'number)
+
+(defun romacs-complete-sort--history ()
+  "Recompute history hash table and return it."
+  (or (and (equal (car romacs-complete-sort--history) romacs-complete--base) (cdr romacs-complete-sort--history))
+      (let* ((base romacs-complete--base)
+             (base-len (length base))
+             (hist (and (not (eq minibuffer-history-variable t)) ;; Disabled for `t'.
+                        (symbol-value minibuffer-history-variable)))
+             (ht (make-hash-table :test #'equal :size (length hist)))
+             (file-p (and (> base-len 0) ;; Step-wise completion, unlike `project-find-file'
+                          (eq minibuffer-history-variable 'file-name-history)))
+             (curr-file (when-let* ((win (and file-p (minibuffer-selected-window)))
+                                    (file (buffer-file-name (window-buffer win))))
+                          (abbreviate-file-name file)))
+             (decay (/ -1.0 (* romacs-complete-sort-history-duplicate romacs-complete-sort-history-decay))))
+        (cl-loop for elem in hist for idx from 0
+                 when (and (not (equal curr-file elem))
+                           (or (= base-len 0) (string-prefix-p base elem)))
+                 do (let* ((sep (and file-p (string-search "/" elem base-len)))
+                           (key (if (= base-len 0) elem (substring elem base-len (and sep (1+ sep)))))
+                           (prior (gethash key ht))
+                           (rank (cond (prior (- prior (round (* romacs-complete-sort-history-duplicate
+                                                                (exp (* decay idx))))))
+                                       ((= idx 0) (/ most-negative-fixnum 2))
+                                       (t idx))))
+                      (puthash key rank ht)))
+        (cdr (setq romacs-complete-sort--history (cons base ht))))))
+
+(defun romacs-complete-sort-history-length-alpha (candidates)
+  "Sort CANDIDATES by history, length, alpha."
+  (if (eq minibuffer-history-variable t)
+      (minibuffer--sort-by-length-alpha candidates)
+    (let ((hhash (romacs-complete-sort--history)) hcands rest)
+      (dolist (cand candidates)
+        (if-let* ((idx (gethash cand hhash))) (push (cons idx cand) hcands) (push cand rest)))
+      (setq hcands (sort hcands #'car-less-than-car))
+      (cl-loop for item on hcands do (setcar item (cdar item)))
+      (nconc hcands (minibuffer--sort-by-length-alpha (nreverse rest))))))
+
+(defun romacs-complete-sort-length-alpha (candidates)
+  "Sort CANDIDATES by length, alpha."
+  (minibuffer--sort-by-length-alpha candidates))
+
+(defcustom romacs-complete-sort-function #'romacs-complete-sort-history-length-alpha
+  "Default sorting function, used if no `display-sort-function' is specified."
+  :group 'romacs-complete
+  :type '(choice
+          (const :tag "No sorting" nil)
+          (const :tag "By history, length and alpha" romacs-complete-sort-history-length-alpha)
+          (const :tag "By length and alpha" romacs-complete-sort-length-alpha)
+          (function :tag "Custom function")))
+
+(defcustom romacs-complete-sort-override-function nil
+  "Override sort function which overrides the `display-sort-function'."
+  :group 'romacs-complete
+  :type '(choice (const nil) function))
+
+(defun romacs-complete--order-candidates (all field file default)
+  "Return (CANDIDATES . GROUPS) for ALL, promoting FIELD and DEFAULT.
+For FILE completion filter ignored names first and prefer FIELD's directory."
+  (when file
+    (setq all (romacs-complete--filename-try-filter all field)))
+  (setq all (funcall (or romacs-complete-sort-override-function
+                         (romacs-complete--metadata-get 'display-sort-function)
+                         romacs-complete-sort-function #'identity)
+                     all))
+  (when (and (stringp default) (not (equal default "")))
+    (setq all (romacs-complete--move-to-front default all)))
+  (unless (equal field "")
+    (when (and file (not (string-suffix-p "/" field)))
+      (setq all (romacs-complete--move-to-front (concat field "/") all)))
+    (setq all (romacs-complete--move-to-front field all)))
+  (setq all (delete-consecutive-dups all))
+  (if-let* ((group (and all (romacs-complete--metadata-get 'group-function))))
+      (romacs-complete--group-by group all)
+    (list all)))
+
+(defun romacs-complete--compute (input table pred default rm &optional metadata history)
+  "Return completion state for INPUT in the source buffer.
+Use TABLE, PRED, DEFAULT and require-match RM.  Reuse METADATA if supplied.
+HISTORY is the reader's history variable, absent outside a reader.
+Bind `completion-extra-properties' here and when preparing visible rows."
+  (pcase-let* ((`(,str . ,pt) input)
+               (romacs-complete--metadata (or metadata (completion-metadata (substring str 0 pt) table pred)))
+               (minibuffer-history-variable (or history t))
+               (field (romacs-complete--field str pt table pred))
+               (file (eq 'file (romacs-complete--metadata-get 'category)))
+               (`(,all ,base ,hilit) (romacs-complete--completions str pt table pred))
+               (romacs-complete--base base)
+               (`(,candidates . ,groups) (romacs-complete--order-candidates all field file default))
+               (missing (and default (equal str "") (not (member default candidates))))
+               (allowed (romacs-complete--prompt-allowed-p str table pred rm missing))
+               (lock (romacs-complete--locked-index candidates allowed))
+               (rows (and candidates (vconcat candidates))))
+    `((romacs-complete--input . ,input)
+      (romacs-complete--base . ,romacs-complete--base)
+      (romacs-complete--metadata . ,romacs-complete--metadata)
+      (romacs-complete--candidates . ,rows)
+      (romacs-complete--total . ,(length rows))
+      (romacs-complete--hilit . ,hilit)
+      (romacs-complete--allow-prompt . ,allowed)
+      (romacs-complete--lock-candidate . ,lock)
+      (romacs-complete--groups . ,groups)
+      (romacs-complete--index
+       . ,(cond (lock)
+                ((or missing (eq romacs-complete-preselect 'prompt) (not candidates)) -1)
+                ((and file (eq romacs-complete-preselect 'directory)
+                      (= (length romacs-complete--base) (length str))
+                      (test-completion str table pred)) -1)
+                (t 0))))))
+
 ;;;; Selected candidate and highlighting
 
 (defun romacs-complete--remove-face (beg end face &optional obj)
@@ -300,6 +431,21 @@ MISSING means the default is absent from the candidates for empty input."
         (setq pos next)))
     str))
 
+(defun romacs-complete--decorate (rows)
+  "Respect a CAPF's deprecation and kind on visible ROWS only."
+  (let ((kind (plist-get completion-extra-properties :company-kind))
+        (deprecated (plist-get completion-extra-properties :company-deprecated)))
+    (if (not (or kind deprecated)) rows
+      (cl-loop for (name prefix suffix) in rows
+               for label = (and kind (not (string-empty-p name))
+                                (string-empty-p (or suffix "")) (funcall kind name))
+               do (when (and deprecated (funcall deprecated name))
+                    (setq name (copy-sequence name))
+                    (add-face-text-property 0 (length name) '(:strike-through t) nil name))
+               collect (list name prefix (if label (propertize (format " %s" label)
+                                                               'face 'completions-annotations)
+                                           suffix))))))
+
 (defun romacs-complete--affixate (cands)
   "Annotate CANDS using the table's affixes or annotations."
   (if-let* ((aff (romacs-complete--metadata-get 'affixation-function)))
@@ -318,7 +464,7 @@ MISSING means the default is absent from the candidates for empty input."
          (visible (cl-loop for i from start below (min romacs-complete--total (+ start count))
                            collect (romacs-complete--hilit (aref romacs-complete--candidates i))))
          (affixes (romacs-complete--affixate visible)))
-    (list (romacs-complete--metadata-get 'category) group affixes)))
+    (list (romacs-complete--metadata-get 'category) group (romacs-complete--decorate affixes))))
 
 (defun romacs-complete--candidate (&optional hl)
   "Return current candidate string with optional highlighting if HL is non-nil."

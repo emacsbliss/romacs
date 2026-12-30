@@ -3223,7 +3223,9 @@ Also respects the obsolete wrapper hook `completion-in-region-functions'.
 		(funcall completion-in-region-mode--predicate)))
       (completion-in-region-mode -1)))
 
-;; (defalias 'completion-in-region--prech 'completion-in-region--postch)
+(defun completion-in-region-visible-p ()
+  "Whether choices show for the current region, including a passive card."
+  (or (eq (bound-and-true-p romacs-capf--source) (current-buffer)) (minibuffer--completions-visible)))
 
 (defvar completion-in-region-mode nil)  ;Explicit defvar, i.s.o defcustom.
 
@@ -3234,7 +3236,6 @@ Also respects the obsolete wrapper hook `completion-in-region-functions'.
   ;; Prevent definition of a custom-variable since it makes no sense to
   ;; customize this variable.
   :variable completion-in-region-mode
-  ;; (remove-hook 'pre-command-hook #'completion-in-region--prech)
   (remove-hook 'post-command-hook #'completion-in-region--postch)
   (setq minor-mode-overriding-map-alist
         (delq (assq 'completion-in-region-mode minor-mode-overriding-map-alist)
@@ -3242,18 +3243,15 @@ Also respects the obsolete wrapper hook `completion-in-region-functions'.
   (if (null completion-in-region-mode)
       (progn
         (setq completion-in-region--data nil)
-        (unless (equal "*Completions*" (buffer-name (window-buffer)))
+        (unless (or (bound-and-true-p romacs-capf--source) (equal "*Completions*" (buffer-name (window-buffer))))
           (minibuffer-hide-completions)))
-    ;; (add-hook 'pre-command-hook #'completion-in-region--prech)
     (cl-assert completion-in-region-mode-predicate)
-    (setq completion-in-region-mode--predicate
-	  completion-in-region-mode-predicate)
-    (setq-local minibuffer-completion-auto-choose nil)
-    (add-hook 'post-command-hook #'completion-in-region--postch)
-    (let* ((keymap completion-in-region-mode-map)
-           (keymap (minibuffer-visible-completions--maybe-compose-map keymap)))
-      (push `(completion-in-region-mode . ,keymap)
-            minor-mode-overriding-map-alist))))
+    (setq completion-in-region-mode--predicate completion-in-region-mode-predicate)
+    (unless (bound-and-true-p romacs-capf--source)
+      (setq-local minibuffer-completion-auto-choose nil)
+      (add-hook 'post-command-hook #'completion-in-region--postch)
+      (let ((keymap (minibuffer-visible-completions--maybe-compose-map completion-in-region-mode-map)))
+        (push `(completion-in-region-mode . ,keymap) minor-mode-overriding-map-alist)))))
 
 ;; Define-minor-mode added our keymap to minor-mode-map-alist, but we want it
 ;; on minor-mode-overriding-map-alist instead.
@@ -3360,8 +3358,8 @@ The completion method is determined by `completion-at-point-functions'."
               (completion-in-region-mode-predicate
                (lambda ()
                  ;; We're still in the same completion field.
-                 (let ((newstart (car-safe (funcall hookfun))))
-                   (and newstart (= newstart start))))))
+                 (let ((fresh (funcall hookfun)))
+                   (and (car-safe fresh) (= (car fresh) start) (cons 'capf fresh))))))
          (completion-in-region start end collection
                                (plist-get plist :predicate))))
       ;; Maybe completion already happened and the function returned t.
@@ -5411,7 +5409,7 @@ inputs for the prompting command, instead of the default completion table."
             (user-error "No history available"))))
     ;; FIXME: Can we make it work for CRM?
     (let ((completion-in-region-mode-predicate
-           (lambda () (minibuffer--completions-visible))))
+           #'completion-in-region-visible-p))
       (completion-in-region
        (minibuffer--completion-prompt-end) (point-max)
        (completion-table-with-metadata
@@ -5429,7 +5427,7 @@ provided by the prompting command, instead of the completion table."
           minibuffer-default (funcall minibuffer-default-add-function)))
   (let ((completions (ensure-list minibuffer-default))
         (completion-in-region-mode-predicate
-         (lambda () (minibuffer--completions-visible))))
+         #'completion-in-region-visible-p))
     (completion-in-region
      (minibuffer--completion-prompt-end) (point-max)
      (completion-table-with-metadata
