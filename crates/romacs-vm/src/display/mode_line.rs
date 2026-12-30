@@ -11,6 +11,7 @@ pub(super) enum Target { Display, Bar, String, NoProp }
 impl Target { fn is_display(self) -> bool { matches!(self, Target::Display | Target::Bar) } }
 
 const PROJECTED: [&str; 3] = ["local-map", "keymap", "help-echo"];
+const BAR: [&str; 4] = ["romacs-pane-reserve", PROJECTED[0], PROJECTED[1], PROJECTED[2]];
 const BAND: [&str; 4] = ["display", PROJECTED[0], PROJECTED[1], PROJECTED[2]];
 const MAX_FIELD: i64 = 1 << 20;
 
@@ -294,7 +295,7 @@ impl Vm {
         if target.is_display() { self.display_state.stats.bands += 1; }
         let cols = 4 * state.clip.unwrap_or(state.frame_cols);
         let (projected, max_cols): (&'static [&'static str], usize) = match target {
-            Target::Display => (&BAND, cols), Target::Bar => (&PROJECTED, cols),
+            Target::Display => (&BAND, cols), Target::Bar => (&BAR, cols),
             Target::String => (&PROJECTED, usize::MAX), Target::NoProp => (&[], usize::MAX),
         };
         let mut band = Band::new(target, projected, max_cols, self.width_rule()?);

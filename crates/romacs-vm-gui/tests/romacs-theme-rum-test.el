@@ -76,6 +76,8 @@ Org headings use the document scale and accent shared with Markdown."
      ((memq face '(compilation-line-number compilation-column-number xref-line-number))
       `((:foreground . ,(face-foreground 'romacs-ui-row-muted nil t))
         (:inherit . ,(if (eq face 'xref-line-number) 'compilation-line-number 'romacs-ui-row-muted))))
+     ((eq face 'compilation-mode-line-fail)
+      '((:foreground . "#c97054") (:inherit . compilation-error)))
      ((eq face 'org-document-title)
       '((:foreground . "#e8d8b3") (:height . 1.6)
         (:inherit romacs-document-title-size romacs-document-title) (:weight . bold)))

@@ -201,20 +201,19 @@ and a string describing how the process finished.")
     (propertize (format "%d %s%s" n noun (if (= n 1) "" "s")) 'face face)))
 
 (defun compilation--counts ()
-  (string-join
-   (delq nil (list (compilation--count compilation-num-errors-found "error" 'compilation-error)
-                   (compilation--count compilation-num-warnings-found "warning" 'compilation-warning)
-                   (compilation--count compilation-num-infos-found "note" 'romacs-ui-muted)))
-   " · "))
+  (delq nil (list (compilation--count compilation-num-errors-found "error" 'compilation-error)
+                  (compilation--count compilation-num-warnings-found "warning" 'compilation-warning)
+                  (compilation--count compilation-num-infos-found "note" 'romacs-ui-muted))))
 
-(defconst compilation--default-errors '(:eval (compilation--counts)))
+(defconst compilation--default-errors '(:eval (string-join (compilation--counts) " · ")))
 (defvar compilation-mode-line-errors compilation--default-errors)
 (put 'compilation-mode-line-errors 'risky-local-variable t)
 
-(defconst compilation--details
-  '(:eval (let ((text (format-mode-line compilation-mode-line-errors nil nil (current-buffer))))
-            (unless (equal text "") (concat " · " (string-replace "%" "%%" text))))))
-(put 'compilation--details 'risky-local-variable t)
+(defun compilation--status (outcome &optional counts)
+  (if (equal compilation-mode-line-errors compilation--default-errors)
+      (string-join (cons outcome (or counts (compilation--counts))) " · ")
+    (let ((text (format-mode-line compilation-mode-line-errors nil nil (current-buffer))))
+      (if (equal text "") outcome (concat outcome " · " (string-replace "%" "%%" text))))))
 
 ;; If you make any changes to `compilation-error-regexp-alist-alist',
 ;; be sure to run the ERT test in test/lisp/progmodes/compile-tests.el.
@@ -2305,7 +2304,7 @@ Returns the compilation buffer created."
 		 (start-file-process-shell-command
                   (compilation--downcase-mode-name mode-name)
 		  outbuf command))))
-          (setq mode-line-process '((:propertize "running" face compilation-mode-line-run) compilation--details))
+          (setq mode-line-process '(:eval (compilation--status (propertize "running" 'face 'compilation-mode-line-run))))
 
           ;; Allow a new compilation to replace this one without prompting.
           (when compilation-always-kill
@@ -2681,15 +2680,11 @@ commands of Compilation major mode are available.  See
   "Summarize STATE and CODE, respecting a mode's own exit LABEL."
   (cond ((eq state 'signal) "killed")
         ((stringp label) label)
-        (t (let ((result (if (zerop code)
-                             (propertize "success" 'face 'compilation-mode-line-exit)
-                           (propertize "failed" 'face 'compilation-mode-line-fail)))
-                 (counts (and (equal compilation-mode-line-errors compilation--default-errors)
-                              (compilation--counts))))
-             (cond ((null counts) (list result 'compilation--details))
-                   ((equal counts "") result)
-                   ((> compilation-num-errors-found 0) counts)
-                   (t (concat result " · " counts)))))))
+        (t (list :eval (list 'compilation--status
+                             (if (zerop code)
+                                 (propertize "success" 'face 'compilation-mode-line-exit)
+                               (propertize "failed" 'face 'compilation-mode-line-fail))
+                             (list 'quote (compilation--counts)))))))
 
 (defun compilation-handle-exit (process-status exit-status msg)
   "Write MSG in the current buffer and hack its `mode-line-process'."

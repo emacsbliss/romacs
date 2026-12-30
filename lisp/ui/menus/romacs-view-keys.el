@@ -30,21 +30,13 @@ mode inherits the nearest registration unless it sets its own header."
   (seq-some (lambda (mode) (alist-get mode romacs-view-keys--modes))
             (derived-mode-all-parents major-mode)))
 
-(defun romacs-view-keys--room (columns status-width taken)
-  "Room for hints in COLUMNS beside STATUS-WIDTH and TAKEN indicator columns."
-  ;; Match pane_header/cut.rs embedded_name_budget and process_budget.
-  ;; A status reaching half the pane already leaves no hint room below 80.
-  ;; Leave two columns between tab and status, and two before the hints.
-  (max 0 (- columns (max 18 (/ (* columns 48) 100)) (min 40 status-width) taken 4)))
-
 (defun romacs-view-keys--hints (keys room)
-  "Keep the last hint, the menu, as long as it fits in ROOM."
+  "Keep the menu key and fill the rest of ROOM with whole actions."
   (let* ((menu (romacs-key-hints (last keys) 'romacs-ui-muted))
          (gap (propertize " · " 'face 'romacs-ui-muted))
          (limit (and room (- room (string-width menu) (if (equal menu "") 0 3))))
          (actions (romacs-key-hints (butlast keys) 'romacs-ui-muted limit)))
-    (if (and room (> (string-width menu) room)) ""
-      (string-join (delete "" (list actions menu)) gap))))
+    (string-join (delete "" (list actions (propertize menu 'romacs-pane-reserve t))) gap)))
 
 (defvar compilation-locs)
 
@@ -61,22 +53,10 @@ mode inherits the nearest registration unless it sets its own header."
 (defun romacs-view-keys--header ()
   ;; Wdired changes the mode and map in place.
   (when-let* ((keys (romacs-view-keys--current)))
-    (let* ((shared (zerop (window-header-line-height)))
-           (room (if shared
-                     (romacs-view-keys--room
-                      (window-width) (if mode-line-process (string-width (format-mode-line mode-line-process)) 0)
-                      (if (mode-line-window-selected-p)
-                          (+ (string-width (or (bound-and-true-p romacs-pane-header--seg-editing) ""))
-                             ;; Selection icon, spaces and a count like "2L 39c".
-                             (if (region-active-p) 10 0))
-                        0))
-                   (window-width)))
-           ;; A visit's way back stands before the tab.
-           (back (if (and shared (mode-line-window-selected-p)) (string-width (or (bound-and-true-p romacs-pane-header-return) "")) 0))
+    ;; The pane fits embedded hints beside the actual tab and process.
+    (let* ((room (unless (zerop (window-header-line-height)) (window-width)))
            (actions (if (eq (caar keys) 'compile-goto-error) (romacs-view-keys--build keys) keys))
-           (hints (romacs-view-keys--hints actions (- room back))))
-      ;; The menu's key gives way last: the tab shrinks for it.
-      (when (equal hints "") (setq hints (romacs-view-keys--hints (last actions) room)))
+           (hints (romacs-view-keys--hints actions room)))
       (unless (equal hints "")
         (romacs-key-hint-escape-percent hints)))))
 
