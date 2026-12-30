@@ -232,6 +232,10 @@ buffer.  Return non-nil when FRAME was visible."
               ((frame-visible-p (window-frame window))))
     window))
 
+(defun romacs-floater-takes-keys-p (buffer)
+  "Whether BUFFER owns the keys of a visible menu, even under a popup."
+  (and (eq buffer romacs-floater--keys-buffer) (romacs-floater--keys-window)))
+
 (defun romacs-floater--sync-interaction (buffer)
   "Give BUFFER's live floater frame its interaction's parameters now
 \(`romacs-floater-interaction-parameters')."
@@ -291,7 +295,7 @@ BUFFER (by default `romacs-floater-hide') and call ON-EXIT, if given (the
 menu's own layers hide with it); a minibuffer is the menu's only while
 one of its commands reads it (its map set aside): one opened over the
 menu ends it.  Its layer's interaction is `transient' meanwhile."
-  (unless (and (eq buffer romacs-floater--keys-buffer) (romacs-floater--keys-window))
+  (unless (romacs-floater-takes-keys-p buffer)
     (when romacs-floater--keys-exit (funcall romacs-floater--keys-exit))
     (setq romacs-floater--keys-buffer buffer)
     (let ((depth (minibuffer-depth)) (romacs-popup-hints-inhibit t))
@@ -435,7 +439,7 @@ used up (`romacs-floater-spend-click')."
   "Read and run keys for the menu showing BUFFER, which takes them, until it
 ends: for a caller that waits for its answer."
   (unwind-protect
-      (while (and (eq buffer romacs-floater--keys-buffer) (romacs-floater--keys-window))
+      (while (romacs-floater-takes-keys-p buffer)
         (romacs-floater--menu-key (read-key-sequence-vector nil)))
     (when (eq buffer romacs-floater--keys-buffer) (romacs-floater--keys-done))))
 
@@ -458,8 +462,13 @@ and requeue them unrecorded unless Escape dismissed the menu."
     (cond ((not command)
            (romacs-floater--keys-done)
            (setq unread-command-events (nconc (mapcar (lambda (ev) (cons 'no-record ev)) (listify-key-sequence keys)) unread-command-events)))
-          ((eq command #'quit-window) (romacs-floater--keys-done))
-          (t (romacs-floater--menu-run command window (romacs-floater--help-key-p keys map))))))
+          (t (romacs-floater-run-command command window (romacs-floater--help-key-p keys map))))))
+
+(defun romacs-floater-run-command (command window &optional help)
+  "Run COMMAND for the menu in WINDOW, from its keys or a popup over it.
+A global HELP command runs in the workspace with the menu buffer current."
+  (if (eq command #'quit-window) (romacs-floater--keys-done)
+    (romacs-floater--menu-run command window help)))
 
 (defvar romacs-floater--help-buffer nil
   "The menu's buffer while a help command typed in it runs, for the help

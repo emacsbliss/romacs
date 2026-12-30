@@ -6,6 +6,7 @@
 
 (require 'ert)
 (require 'calendar-floater)
+(require 'romacs-mode-menu)
 (require 'org)
 (require 'org-agenda)
 (require 'ox-icalendar)
@@ -243,6 +244,26 @@ and the months either side."
       (should (equal (romacs-calendar-floater-tests--fields stamp "SUMMARY") '("Alice turns 36")))
       (should (equal (romacs-calendar-floater-tests--fields stamp "DTEND;VALUE=DATE") '("20261204")))
       (should (equal (romacs-calendar-floater-tests--fields newline "SUMMARY") '("Line 1\\nLine 2"))))))
+
+(ert-deftest romacs-calendar-floater-menu-keeps-taking-keys ()
+  "Opening the menu returns focus to the workspace, with the day actions still available."
+  (require 'romacs-popup)
+  (romacs-calendar-floater-tests--on (12 3 2026)
+    (save-window-excursion
+      (let ((home (selected-window))
+            (keymap-popup-backend (lambda () (list :show #'ignore :fit #'ignore :hide #'ignore))))
+        (calendar)
+        (set-window-buffer (split-window home) calendar-buffer)
+        (unwind-protect
+            (progn
+              (romacs-popup-take-keys (get-buffer calendar-buffer))
+              (execute-kbd-macro (kbd "?"))
+              (should (eq (selected-window) home))
+              (should (keymap-popup--popup-buffer))
+              (execute-kbd-macro (kbd "C-f"))
+              (should (equal (calendar-cursor-to-date) '(12 4 2026))))
+          (keymap-popup-dismiss)
+          (romacs-floater-dismiss (get-buffer calendar-buffer)))))))
 
 (ert-deftest romacs-calendar-floater-prefix-keys-through-popup ()
   "Prefix bindings (`C-x ]', `C-x [', `g d') run through popup key dispatch;

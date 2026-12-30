@@ -420,6 +420,24 @@ not run, though it would show now."
       (should cancelled)
       (should (equal answer "xy")))))
 
+(ert-deftest keymap-popup-input-open-for-another-window ()
+  "A menu opened in a temporary selection belongs to that view."
+  (keymap-popup-input--with-source
+    (let ((other (split-window)) (map (keymap-popup-input--suffix-map #'forward-char t))
+          (keymap-popup-backend (lambda () (list :show #'ignore :fit #'ignore :hide #'ignore))))
+      (with-temp-buffer
+        (insert "abc")
+        (goto-char (point-min))
+        (set-window-buffer other (current-buffer))
+        (with-current-buffer source
+          (local-set-key "?" (lambda () (interactive)
+                              (with-selected-window other (keymap-popup map))))
+          (execute-kbd-macro (kbd "?"))
+          (should (eq source (window-buffer)))
+          (should (keymap-popup--popup-buffer))
+          (execute-kbd-macro (kbd "a"))
+          (should (= (window-point other) 2)))))))
+
 (ert-deftest keymap-popup-input-closing-a-view-releases-its-keys ()
   "The next a after ? q belongs to the exposed buffer, even for a retained row."
   (dolist (persistent '(t nil))
