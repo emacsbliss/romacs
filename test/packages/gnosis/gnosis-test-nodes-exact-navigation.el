@@ -11,6 +11,28 @@
 
 (require 'gnosis-test-node-selection)
 
+(ert-deftest gnosis-test-nodes-backlink-reveals-first-reference ()
+  "The backlink picker reveals the first actual citation in the source node."
+  (dolist (body '("* Read [[id:dest][first]]"
+                  "* Read\n:PROPERTIES:\n:SEE: [[id:other]] [[id:dest][first]]\n:END:"
+                  "* Read\nText [[id:dest][first]]"))
+    (gnosis-test-node-selection--with-vault
+      (let* ((file (gnosis-test-node-selection--file
+                    "source.org" "source" "Source" nil
+                    (concat "* Parent\n*" body "\nAgain [[id:dest][second]]\n")))
+             (gnosis-nodes-completing-read-func
+              (lambda (_prompt values) (car (all-completions "" values)))))
+        (gnosis-test-node-selection--file "dest.org" "dest" "Destination")
+        (find-file file)
+        (org-fold-hide-drawer-all)
+        (org-fold-hide-sublevels 1)
+        (gnosis-nodes-goto-id "dest")
+        (gnosis-nodes-visit-backlinks)
+        (should (equal buffer-file-name file))
+        (should (looking-at "first"))
+        (should-not (org-invisible-p))
+        (should (eq (key-binding (kbd "C-c C-x B")) #'gnosis-nodes-visit-backlinks))))))
+
 (ert-deftest gnosis-test-nodes-follow-and-return ()
   "Org follows unvisited notes and walks the mark ring in reverse."
   (gnosis-test-node-selection--with-vault
@@ -34,7 +56,6 @@
         (setq last-command this-command)
         (call-interactively this-command)
         (should (equal (list buffer-file-name (point)) (list one start)))))))
-
 
 (ert-deftest gnosis-test-nodes-exact-navigation-public-key ()
   "The public link key reveals node/journal siblings, retaining dirty text."

@@ -99,6 +99,32 @@ Preserve point and restriction; return nil when no heading or root owns an ID."
       (when-let* ((key (romacs-link-destination (org-element-property :raw-link element))))
         (list key)))))
 
+(defun gnosis-org--property-link-position (property key)
+  "Return the first link to KEY inside PROPERTY, preferring its label."
+  (save-excursion
+    (goto-char (org-element-property :begin property))
+    (let ((end (org-element-property :end property)))
+      (catch 'found
+        (while (re-search-forward org-link-bracket-re end t)
+          (when (save-match-data
+                  (equal key (romacs-link-destination
+                              (org-link-unescape (match-string-no-properties 1)))))
+            (throw 'found (or (match-beginning 2) (match-beginning 1)))))))))
+
+(defun gnosis-org-link-position (source key)
+  "Return the first position in node SOURCE linking to index KEY."
+  (let* ((ast (org-element-parse-buffer))
+         (root (gnosis-org--root-id ast)))
+    (org-element-map ast '(link node-property)
+      (lambda (element)
+        (when (and (member key (gnosis-org--element-links element))
+                   (equal source (gnosis-org--enclosing-id element root)))
+          (if (eq (org-element-type element) 'node-property)
+              (gnosis-org--property-link-position element key)
+            (or (org-element-property :contents-begin element)
+                (org-element-property :begin element)))))
+      nil t)))
+
 (defun gnosis-org-collect-id-links (&optional parsed-data)
   "Collect (key . source-id) pairs in PARSED-DATA or the current buffer.
 A property belongs to the node that has it."

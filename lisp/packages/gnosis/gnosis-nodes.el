@@ -571,7 +571,8 @@ At a heading, add TAG to heading tags.  Otherwise, add to #+FILETAGS."
   (interactive)
   (gnosis-nodes-refresh)
   (let* ((id (gnosis-org-get-id))
-	 (source-ids (and id (gnosis-nodes-select 'source 'node-links `(= dest ,(romacs-link-node-key id)) t)))
+         (key (and id (romacs-link-node-key id)))
+         (source-ids (and key (gnosis-nodes-select 'source 'node-links `(= dest ,key) t)))
 	 (rows (when source-ids
                  (gnosis-sqlite-select-batch
                   (gnosis--ensure-db)
@@ -579,7 +580,10 @@ At a heading, add TAG to heading tags.  Otherwise, add to #+FILETAGS."
                   source-ids))))
     (if rows
         (let ((node (gnosis-nodes--read-node "Backlink: " rows t)))
-          (gnosis-nodes-find (cadr node) (nth 2 node) (car node)))
+          (gnosis-nodes-find (cadr node) (nth 2 node) (car node))
+          (when-let* ((pos (gnosis-org-link-position (car node) key)))
+            (goto-char pos)
+            (org-fold-show-context 'link-search)))
       (message "No backlinks found for current node"))))
 
 (defun gnosis-nodes-get-nodes-data (&optional node-ids)
@@ -633,6 +637,7 @@ Refuse unresolved basename ownership before visiting another file."
 
 (defvar-keymap gnosis-nodes-mode-map
   :doc "gnosis-nodes keymap"
+  "C-c C-x B" #'gnosis-nodes-visit-backlinks
   "C-c C-q" #'gnosis-nodes-insert-tags)
 
 (define-minor-mode gnosis-nodes-mode
