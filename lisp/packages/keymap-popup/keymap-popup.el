@@ -127,11 +127,9 @@ keep defaults or change values to customize the popup appearance."
   :group 'keymap-popup)
 
 (defcustom keymap-popup-persistent nil
-  "When non-nil, the popup stays open after every key press.
-All suffix commands execute and refresh the popup in place.
-Only the exit key and \\`C-g' dismiss it.
-Can also be set per-keymap via the `:persistent' keyword in
-`keymap-popup-define' or `keymap-popup-annotate'."
+  "When non-nil, refresh the popup after actions in its source buffer.
+The exit key, C-g or leaving the buffer dismisses it.  Override per
+keymap with `:persistent' in `keymap-popup-define' or `keymap-popup-annotate'."
   :type 'boolean
   :group 'keymap-popup)
 
@@ -2720,27 +2718,29 @@ Use ACTIVE instead of deriving the initial navigation state when non-nil."
         (keymap-popup--set-active buf :exit-function exit-function)))))
 
 (defun keymap-popup--install-persistent-hook (buf)
-  "Install a self-removing refresh hook for BUF's retained actions."
-  (let ((hook-fn (make-symbol "keymap-popup--persistent-refresh")))
+  "Tie BUF's keys to the opening view, even for an undisplayed source."
+  (let ((origin (window-buffer)) (hook-fn (make-symbol "keymap-popup--persistent-refresh")))
     (fset hook-fn
           (lambda ()
             (condition-case err
-                (if (buffer-live-p buf)
-                    (when (and (not (mouse-event-p last-input-event))
-                               (not (eq this-command #'keymap-popup--ignore-mouse))
-                               ;; Do not retry an already captured failure.
-                               (not (and (symbolp this-command)
-                                         (get this-command 'keymap-popup--failure)))
-                               (or (keymap-popup--session-get buf :persistent)
-                                   (keymap-popup--keep-popup-p
-                                    (keymap-popup--active-descriptions buf)
-                                    (key-description (this-command-keys-vector)))))
-                      (keymap-popup--refresh buf))
-                  (remove-hook 'post-command-hook hook-fn))
+                (let ((session (keymap-popup--session-state buf)))
+                  (cond
+                   ((not session) (remove-hook 'post-command-hook hook-fn))
+                   ((or (plist-get session :suspended-depth)
+                        (memq this-command '(nil keymap-popup--mouse keymap-popup--ignore-mouse
+                                             describe-key describe-key-briefly))
+                        (and (symbolp this-command) (get this-command 'keymap-popup--failure))) nil)
+                   ((or (not (eq origin (window-buffer)))
+                        (not (buffer-live-p (plist-get session :source))))
+                    (keymap-popup--cleanup buf))
+                   ((mouse-event-p last-input-event) nil)
+                   ((or (plist-get session :persistent)
+                        (keymap-popup--keep-popup-p
+                         (keymap-popup--active-descriptions buf)
+                         (key-description (this-command-keys-vector))))
+                    (keymap-popup--refresh buf))))
               ((error quit)
-               ;; Qualification and rendering can fail for the first time
-               ;; after an accepted action.  Report without letting Emacs
-               ;; remove the hook, retrying callbacks or reviving a retired BUF.
+               ;; Report a failed refresh without losing the hook or retrying callbacks.
                (message "Popup refresh failed: %S" err)))))
     (keymap-popup--set-session buf :persistent-hook hook-fn)
     (add-hook 'post-command-hook hook-fn)))

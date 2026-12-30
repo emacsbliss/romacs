@@ -420,6 +420,22 @@ not run, though it would show now."
       (should cancelled)
       (should (equal answer "xy")))))
 
+(ert-deftest keymap-popup-input-closing-a-view-releases-its-keys ()
+  "The next a after ? q belongs to the exposed buffer, even for a retained row."
+  (dolist (persistent '(t nil))
+    (keymap-popup-input--with-source
+      (let ((keymap-popup-persistent persistent)
+            (map (define-keymap "q" #'quit-window "a" #'ignore)))
+        (keymap-popup-attach map (list "q" (list "Close view" #'quit-window :stay-open (not persistent))
+                                      "a" '("Action" ignore)) :exit-key "C-g")
+        (with-temp-buffer
+          (pop-to-buffer (current-buffer) '(display-buffer-pop-up-window (inhibit-same-window . t)))
+          (local-set-key "?" (lambda () (interactive) (keymap-popup map)))
+          (execute-kbd-macro (kbd "? q a"))
+          (should (eq source (window-buffer)))
+          (should (equal "a" (buffer-string)))
+          (keymap-popup-input--clean-p))))))
+
 (ert-deftest keymap-popup-input-reading-press-keeps-drawn-entry ()
   "A row whose command reads the minibuffer still sees its row after the
 read; the minibuffer's own commands see none."
