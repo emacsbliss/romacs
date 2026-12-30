@@ -88,7 +88,7 @@ line is indented by."
            ;; A quotation's box moves all its rows in alike, and is no part
            ;; of the mark.
            (org-display--bare-text (buffer-substring (point) (match-end 0))))
-          ((looking-at "[ \t]+") (match-string 0)))))
+          ((looking-at "[ \t]+") (match-string-no-properties 0)))))
 
 (defun org-display--wrap (on)
   "Hang the later rows of a wrapped line under its text when ON.

@@ -583,6 +583,10 @@ prose\nI. Newton\n#+begin_quote\n- inside\n#+end_quote\n#+begin_src sh\n- code\n
       (forward-line 0)
       (should (get-text-property (point) 'romacs-block))
       (should-not (get-text-property 0 'romacs-block (org-display--line-mark)))
+      (search-forward "- indented")
+      (forward-line 0)
+      (should (get-text-property (point) 'romacs-block))
+      (should-not (text-properties-at 0 (org-display--line-mark)))
       ;; A changed line is measured again.
       (goto-char (point-min))
       (search-forward "- bul")
