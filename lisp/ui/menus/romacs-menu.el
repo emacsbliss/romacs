@@ -14,7 +14,7 @@
 
 (declare-function romacs-click-menu-read "romacs-click-menu" (menu position))
 
-(declare-function rmc-help-choice "rmc" (taken when))
+(declare-function rmc-help-choice "rmc-answers" (taken when))
 (declare-function rmc-read-answer "rmc" (prompt choices read))
 
 ;; What the key reader gives a click bound to a keymap.
