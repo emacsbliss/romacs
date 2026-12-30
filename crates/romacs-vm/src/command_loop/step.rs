@@ -15,7 +15,7 @@ use crate::prim::{Fault, Leaf, Next, Protect, ReadCall, Step};
 use crate::{Value, Vm};
 
 /// `romacs--command-loop-step`: one pass of the command loop. Value: the
-/// keys read, or nil at the end of an executing keyboard macro.
+/// keys read, or nil at macro end or when the host consumed a pointer.
 pub(crate) fn command_loop_step(cx: &mut Leaf<'_>) -> Next {
     let vm = cx.vm_mut();
     let id = vm.typing_begin();

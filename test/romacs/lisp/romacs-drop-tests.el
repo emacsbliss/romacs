@@ -91,6 +91,19 @@ does not keep the others from their pane."
 (defvar romacs-drop-tests--asked nil "What `romacs-drop-tests--handler' was asked.")
 (defun romacs-drop-tests--handler (&rest call) (push call romacs-drop-tests--asked) nil)
 
+(ert-deftest romacs-drop-takes-local-images-with-auto-image-file-mode ()
+  "An image's handler still inserts it but must not hide a remote handler."
+  (require 'image-file)
+  (romacs-drop-tests--with '("here.png")
+    (let* ((local (concat dir "here.png")) (remote "/ssh:host:/there.png")
+           (romacs-drop-tests--asked nil) (auto-image-file-mode t)
+           (file-name-handler-alist `((,(image-file-name-regexp) . image-file-handler)
+                                      ("\\`/ssh:" . romacs-drop-tests--handler))))
+      (should (eq (find-file-name-handler local 'insert-file-contents) 'image-file-handler))
+      (should (equal (romacs-drop--sorted-out (list local remote)) (cons (list local) (list remote))))
+      (should (eq (find-file-name-handler remote 'file-remote-p) 'romacs-drop-tests--handler))
+      (should-not romacs-drop-tests--asked))))
+
 (ert-deftest romacs-drop-shows-no-made-up-name-to-a-file-name-handler ()
   "One that is another host's or a quoted one only once its dots are gone
 is refused too: asked about it, its handler would connect."
