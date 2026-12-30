@@ -29,6 +29,96 @@ keymap.  Formatting and geometry are pure functions from state to strings or
 rectangles; imperative shells apply buffer writes and child-frame updates at
 batch boundaries.
 
+* The UI language
+
+One keymap drives a view.  Each item has one row.
+The main keys live in the pane header.  Press =?= for help.
+A module says what it has.  The shared parts show it.
+
+** Views
+
+- The main actions are visible before you open the menu.  Register them
+  with =romacs-view-keys-register= and the menu with =romacs-mode-menu-register=.
+- A key in text follows its binding.  Use =romacs-key-hint= in a sentence
+  and =romacs-key-hints= for a row of actions.
+- A narrow header keeps the way back, a short tab, the outcome and =? keys=.
+  Mark the outcome or menu hint with the =romacs-pane-reserve= text property.
+- As space returns, the tab name comes first, then search, selection and
+  editing state, then counts and finally whole shortcuts or header text.
+- Results appear in words such as “failed · 1 error”.  Colour shows severity.
+  Normal states are quieter than warnings, and warnings differ from errors.
+- Each item takes one line and the row at point has a box.  Derive from
+  =romacs-list-mode= and give =romacs-list-render= rows with stable IDs.
+- Headings and prose have no box.  In existing text, give =romacs-list-select-lines=
+  a function that returns a row ID on results and nil elsewhere.
+- An empty view says so in one line.  Set =romacs-list-empty-function=.
+
+#+begin_src emacs-lisp
+(require 'romacs-list)
+(require 'romacs-mode-menu)
+(defvar-keymap samples-mode-map
+  :parent romacs-list-mode-map
+  "q" #'quit-window "?" #'romacs-mode-menu)
+(keymap-popup-annotate samples-mode-map
+  :description "Samples" :exit-key "C-g"
+  romacs-list-next "Next" romacs-list-previous "Previous" quit-window "Quit")
+(defun samples-draw (&optional _refresh)
+  (romacs-list-render (current-buffer) '((:id "Oak") (:id "Elm"))))
+(define-derived-mode samples-mode romacs-list-mode "Samples"
+  (setq-local romacs-list-redraw-function #'samples-draw
+              romacs-list-line-function
+              (lambda (row width) (romacs-list-cell (plist-get row :id) width))
+              romacs-list-empty-function (lambda () "No samples yet."))
+  (samples-draw))
+(romacs-mode-menu-register 'samples-mode 'samples-mode-map)
+(romacs-view-keys-register 'samples-mode '((romacs-list-next . "next")
+                                          (romacs-list-previous . "previous")))
+(switch-to-buffer (get-buffer-create "*Samples*"))
+(samples-mode)
+#+end_src
+
+** Questions
+
+- Every key that answers is on screen.  Give =read-multiple-choice= a
+  key and a name for each answer, with a description where helpful.
+- The question stands alone when the help table on this page shows every
+  choice.  Otherwise the choices stand named beside or below the question.
+  Only when no named form fits do the keys stand alone.
+- A wrong key shows “✗ not a choice” or just “✗” in place at the prompt.
+- Help hangs beside the innermost prompt without splitting a window.
+  Press =?= for help and again for the next page.
+- Prose wraps to the card's width.  A page never ends inside a choice.
+
+** Lists
+
+- Typing narrows the list in place.  Use =completing-read= for one answer
+  or =completing-read-multiple= for several from the same table.
+- The panel opens on a line boundary where it can.  The prompt stays put
+  as results change and the count stays at the far edge while it fits.
+- “No match” replaces the count only when the search has finished.
+- Each reader hears about a failure once per cause.
+- Names take priority over keys and notes.  Supply notes in the table's
+  =annotation-function= or =affixation-function=.
+- A space before =…= means whole words were left out.  When the end
+  tells names apart, keep it with =romacs-truncate-middle=.
+- The first row in view keeps its heading if both fit.  Set =group-function=.
+- Paging and scrolling reach both ends without skipping rows.
+
+** Cards at point
+
+- Point and focus stay in the text and the line being completed stays
+  clear.  Offer matches with =completion-in-region=.
+- The band means =RET= takes this row.  With no band an ordinary offer
+  leaves Return alone, so a shell still sends its line.
+- A trigger such as the composer's slash asks for an action.  Its card
+  starts with the first action chosen and never lets Return send the
+  draft, even if the choice disappears.  Use =completion-region-offer=.
+- Without a choice, =TAB= takes the first visible row, =C-n= chooses it
+  and =C-p= chooses the row before it, wrapping at the top.
+- The wheel scrolls without making a choice.  A choice disappears with
+  its row and a stale row cannot be taken.
+- Escape or =C-g= closes just the card and leaves the text as typed.
+
 * Vim editing with Evil
 
 The welcome screen offers three editing styles. Click a style or press
@@ -311,11 +401,16 @@ A layer that hosts the minibuffer has it as tall as its rows are drawn, zoomed
 text included, and keeps the pixels =romacs-input-room=, a frame parameter
 =(ABOVE . BELOW)=, free around it.
 
+On opening, the completion palette offers the default and recent choices
+first.  =M-x= then favours commands bound in the current mode's map.
+Direct lists and declared sorts keep their order, jumps follow the document,
+files sort by length then name and other tables sort by name.
+
 ** Unified pane headers (=romacs-pane-header=)
 
 The pane header uses the tab line and replaces the mode line.
 =romacs-pane-header-style= selects =pill= (default), =strip= or =none=.
-For what fits, see [[*A view]].  Set =romacs-pane-header-header-line= globally
+For what fits, see [[*Views]].  Set =romacs-pane-header-header-line= globally
 or =romacs-pane-header= in the buffer to place =header-line-format=.
 
 - =embed= (default) puts the =header-line= segment on the right, keeping
@@ -411,9 +506,9 @@ or =romacs-pane-header= in the buffer to place =header-line-format=.
 1. Use theme roles and measure contrast on the surface that carries the
    text with =romacs-color-legible=, as on =romacs-input-surface= for
    keys and badges (4.5:1) and dim hints (3:1).
-2. Resolve bindings in the active maps with =romacs-key-hint= in prose or
-   =romacs-key-hints= for actions, declaring mode commands with
-   =(interactive nil MODE)= so unbound actions can drop out.
+2. Keys on glass use =romacs-popup-key=, derived from =help-key-binding=.
+   In a hint, =k/x= means either key runs the command.  Declare mode
+   commands with =(interactive nil MODE)=.
 3. Keep root windows still with =romacs-input=, which fits the anchor's
    text rectangle and preserves one editable row on the root frame if
    the anchor becomes too small during a single-line prompt.
@@ -426,63 +521,6 @@ or =romacs-pane-header= in the buffer to place =header-line-format=.
 7. With glass off, =romacs-input-read-string= uses =read-string= and a
    composer uses a square child frame.  In batch the prompt still works
    and the composer keeps its buffer without a frame.
-
-** Choices
-
-*Questions*
-
-- Ask for one of a few answers with =read-multiple-choice=, which shows
-  the answer keys beside their names or just the keys where space runs out.
-- =romacs-popup-key= follows =help-key-binding= on glass, and
-  =romacs-popup--hint-groups= joins bindings for one command as =k/x=.
-- =rmc--refuse= marks a wrong key in place with “✗ not a choice” or just
-  the mark where the words would move the prompt.
-- On a display with layers, =rmc--show-card= wraps the innermost question's
-  help beside its prompt without splitting a window.
-- Press =?= for help and again for the next page (=rmc--card-page=), or
-  use =help-char= when =?= is itself an answer and the help key is free.
-
-*Minibuffer lists*
-
-- Use =completing-read= for a list or =completing-read-multiple= for several
-  answers from one table.
-- On empty input =romacs-complete--order-candidates= puts the default and
-  recent choices first, then for =M-x= local commands before other names.
-- =romacs-complete--opening-order= respects direct lists and declared sorts,
-  keeps jumps in document order, sorts files by length then name and
-  orders other names alphabetically.
-- Supply notes through =annotation-function= or =affixation-function= so
-  =romacs-complete--layout= can give names priority over keys and notes.
-- =romacs-complete--cut= leaves a space before =…= only for omitted words
-  and drops a number that would be cut in two.
-- Use =romacs-truncate-middle= when the end distinguishes one name from another.
-- =romacs-complete--snap-top= holds the top at a line boundary when room
-  permits, and =romacs-complete--placement= fits the rows that remain.
-- =romacs-complete--count-suffix= keeps the count at the far edge while
-  it fits and hides it when =romacs-complete--no-match= says “No match”.
-- Supply a =group-function= to let =romacs-complete--prepare-rows= repeat
-  the first visible group title when there is room above its row.
-- =romacs-complete--page= and =romacs-complete--scroll-by= count headings
-  in the available space so paging and scrolling reach both ends without gaps.
-
-*Cards at point*
-
-- Use =completion-in-region= to offer a card with point and focus in the
-  text and the line being completed clear of the card.
-- Without a choice, =romacs-capf--row= starts at the first visible row for
-  =TAB= and =C-n=, and one row before it for =C-p=.
-- =romacs-capf-mouse-wheel= scrolls without making a choice.
-- The band means =RET= takes that row (=completion-region--keymap=).
-- With an ordinary unchosen offer, =RET= still runs the buffer's command,
-  such as sending a shell line (=romacs-capf--offer-map=).
-- For a trigger such as the composer's slash, =completion-region-offer=
-  chooses the first action and blocks a send even if that choice disappears.
-- For the same input, =romacs-capf--offer= keeps a moved choice by identity
-  or clears it if its row is gone.
-- =completion-region--current= guards against taking a row for stale text,
-  and =romacs-capf-cancel= closes only the card on Escape or =C-g=.
-- Report each failure once per reader and cause, as =romacs-mail-report-error=
-  does until a successful reply clears =romacs-mail-reader-errors=.
 
 ** Selecting and pasting
 
@@ -759,46 +797,6 @@ Gnosis uses =romacs-input-read-string= with a script-specific input method
 and =gnosis--with-bottom-prompt= to keep fallback prompts below the question.
 The agent composer uses =romacs-input-session= for its draft and pill and
 =completion-region-offer= for actions above the input.
-
-* A view
-
-- Bind =?= to =romacs-mode-menu=, register the map with =romacs-mode-menu-register=
-  and put the main actions in the pane header with =romacs-view-keys-register=.
-- Label the menu with =keymap-popup-annotate= and keep header actions whole.
-- The pane header reserves the return hint, a short tab, the outcome and
-  =? keys= before the full name, search, selection and editing indicators,
-  counts and finally shortcuts or header text (=romacs-pane-header-segments=).
-- Mark the outcome or menu hint with the =romacs-pane-reserve= text property
-  so nearby counts and whole actions can give way first.
-- State the result in words like “failed · 1 error” (=compilation--result=)
-  and keep normal status quieter than warnings (=romacs-working-failed= for failures).
-- =romacs-theme--warning= keeps the theme’s yellow for grey errors and aims
-  for amber at least 30 degrees from a coloured error, never green.
-- =romacs-list-mode= gives each item one line and boxes the row at point.
-- In existing text, give =romacs-list-select-lines= a function returning
-  a row ID for a result and nil for a heading or prose.
-- Set =romacs-list-empty-function= to say in one line why the view is empty.
-
-#+begin_src emacs-lisp
-(require 'romacs-list)
-(require 'romacs-mode-menu)
-(defvar-keymap samples-mode-map
-  :parent romacs-list-mode-map "?" #'romacs-mode-menu)
-(keymap-popup-annotate samples-mode-map
-  romacs-list-next "Next" romacs-list-previous "Previous" quit-window "Quit")
-(defun samples-draw (&optional _refresh)
-  (romacs-list-render (current-buffer) '((:id "Oak") (:id "Elm"))))
-(define-derived-mode samples-mode romacs-list-mode "Samples"
-  (setq-local romacs-list-redraw-function #'samples-draw
-              romacs-list-line-function
-              (lambda (row width) (romacs-list-cell (plist-get row :id) width))
-              romacs-list-empty-function (lambda () "No samples yet."))
-  (samples-draw))
-(romacs-mode-menu-register 'samples-mode 'samples-mode-map)
-(romacs-view-keys-register 'samples-mode '((romacs-list-next . "next") (romacs-list-previous . "previous")))
-(switch-to-buffer (get-buffer-create "*Samples*"))
-(samples-mode)
-#+end_src
 
 * In-buffer UI kit (=romacs-ui=)
 

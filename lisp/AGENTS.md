@@ -29,7 +29,7 @@ Keep the root free of .el files. Keep library names stable when moving files.
 
 ## Contracts
 
-- For a new view or reader see “A view” and “Choices” in `doc/ui.org`.
+- For a new view or reader see “The UI language” in `doc/ui.org`.
 - Give public definitions and commands in Romacs Lisp accurate docstrings.
   Declare a function only when its library is not loaded. Name the defining
   library or primitive's Rust file. Put caller guidance beside the better
