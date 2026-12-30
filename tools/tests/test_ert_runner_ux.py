@@ -9,7 +9,8 @@ import signal
 import subprocess
 import sys
 import tempfile
-from threading import Event
+from threading import Event, main_thread
+import time
 import unittest
 from unittest.mock import Mock, patch
 
@@ -126,7 +127,11 @@ ERT-SCOREBOARD {"event":"done"}
         def run(path, *args):
             if args[-1]():
                 return None
-            signal.raise_signal(signal.SIGTERM)
+            # As from outside: only the main thread runs handlers, and a signal to this one leaves it waiting.
+            signal.pthread_kill(main_thread().ident, signal.SIGTERM)
+            deadline = time.monotonic() + 5
+            while not args[-1]() and time.monotonic() < deadline:
+                time.sleep(0.001)
             return result(path, 'incomplete')
         code, out, _ = self.invoke(run, '--jobs', '1', '--json')
         data = json.loads(out)
