@@ -2,12 +2,51 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 ;;; Commentary:
-;; Drive the session's transitions without a display or a running command.
+;; Exercise the owner's transitions and key dispatch without a display.
 
 ;;; Code:
 
 (require 'ert)
 (require 'romacs-complete)
+(let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
+  (require 'completion-region-test-support))
+
+(ert-deftest completion-region-queued-movement ()
+  (pcase-dolist (`(,keys ,name) '(("C-n" "alpha") ("C-n C-n" "alpine") ("C-p" "alpine")))
+    (romacs-capf-tests--with-source
+      (insert "a")
+      (execute-kbd-macro (kbd (concat "C-M-i l " keys " RET")))
+      (should (equal (buffer-string) name)))))
+
+(ert-deftest completion-region-typed-away-choice ()
+  (romacs-capf-tests--with-source
+    (insert "$ a")
+    (setq completion-at-point-functions
+          (list (lambda () (list (+ (line-beginning-position) 2) (point) '("alpha" "alpine" "atom")))))
+    (execute-kbd-macro (kbd "C-M-i C-n l"))
+    (save-excursion (goto-char 1) (insert "output\n"))
+    (call-interactively (key-binding (kbd "RET")))
+    (should (equal (buffer-string) "output\n$ al\n"))))
+
+(ert-deftest completion-region-window-buffer-changed ()
+  (romacs-capf-tests--with-source
+    (insert "a")
+    (execute-kbd-macro (kbd "C-M-i"))
+    (romacs--run-window-change-functions)
+    (should shown)
+    (with-temp-buffer
+      (set-window-buffer nil (current-buffer))
+      (romacs--run-window-change-functions)
+      (should-not shown)
+      (should-not (eq (key-binding (kbd "C-n")) #'romacs-capf-next)))))
+
+(ert-deftest completion-region-unmatched-tab ()
+  (dolist (key '("TAB" "<tab>"))
+    (romacs-capf-tests--with-source
+      (use-local-map (define-keymap "TAB" (lambda () (interactive) (insert " tab"))))
+      (insert "a")
+      (execute-kbd-macro (kbd (concat "C-M-i z " key)))
+      (should (equal (buffer-string) "az tab")))))
 
 (ert-deftest romacs-capf-refit-keeps-side-while-a-row-fits ()
   (let ((romacs-capf--window (selected-window)) romacs-capf--side

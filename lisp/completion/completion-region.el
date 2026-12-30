@@ -78,11 +78,11 @@ REQUESTED means the trigger itself asked to choose the first row."
       (setq romacs-capf--map map)
       (when map (internal-push-keymap map 'overriding-terminal-local-map)))))
 
+(defun romacs-capf--selected-p ()
+  (and (eq (selected-window) romacs-capf--window) (eq (window-buffer) romacs-capf--source)))
+
 (defun romacs-capf--here ()
-  (and (eq (current-buffer) romacs-capf--source)
-       (eq (selected-window) romacs-capf--window)
-       (eq (window-buffer) romacs-capf--source)
-       completion-in-region--data))
+  (and (eq (current-buffer) romacs-capf--source) (romacs-capf--selected-p) completion-in-region--data))
 
 (defun romacs-capf--input ()
   (pcase-let ((`(,start ,end . ,_) completion-in-region--data))
@@ -126,7 +126,7 @@ REQUESTED means the trigger itself asked to choose the first row."
     ('searching '(searching . release))
     ('moved '(retrying . retry))
     ('lost '(lost . dismiss))
-    ('invalid '(stale . close))
+    ((or 'empty 'invalid) '(stale . close))
     ('displayed '(shown . keep))
     ('hidden '(hidden . keep))
     ('post (if (memq phase '(running lost)) (list phase) '(running . check)))
@@ -211,7 +211,7 @@ REQUESTED means the trigger itself asked to choose the first row."
       (pcase (cdr next)
         ('wait (unless (eq romacs-complete-loading 'failed) 'pending))
         ('retry 'stale)
-        ('close (when (or reply completion-region--opening) (message "No match")) nil)
+        ('close (when (or reply completion-region--opening) (message "No match")) 'empty)
         ('expand (completion-region--expand data field answer))
         ('take (romacs-capf--install answer) (completion-region--take data field))
         ('draw (romacs-capf--install answer) (completion-region--draw data field))))))
@@ -250,14 +250,14 @@ REQUESTED means the trigger itself asked to choose the first row."
           ;; The command checks lifetime.  Let redisplay show the edit
           ;; before searching the latest checked table.
           (if (and (eq action 'check) (eq phase 'stale) romacs-capf--frame (not same))
-              (progn (setq romacs-capf--position nil) 'queued)
+              'queued
             (romacs-capf--with-table
               (completion-region--match data completion-region--field (memq phase '(waiting searching)))))))))))
 
 (defun completion-region--finish (data outcome)
   "Commit OUTCOME only to the region that began this step."
   ;; After output took a choice away, the first Return dismisses it.
-  (when (and (eq outcome 'invalid) (memq completion-region--missed '(refresh lost))
+  (when (and (memq outcome '(invalid empty)) (memq completion-region--missed '(refresh lost))
              (eq data (romacs-capf--here)))
     (setq outcome 'lost))
   (let ((next (completion-region--next completion-region--phase outcome completion-region--opening
@@ -277,7 +277,11 @@ REQUESTED means the trigger itself asked to choose the first row."
          ('wait
           (romacs-capf--waiting)
           (unless romacs-capf--frame (completion-region--defer 0.3)))
-         ('schedule (completion-region--defer 0))
+         ('schedule
+          ;; Output before the search must not restore a choice for the old text.
+          (setq romacs-capf--position nil)
+          (with-current-buffer romacs-capf--card (romacs-complete--select -1))
+          (completion-region--defer 0))
          ('retry (completion-region--defer)))
        (when-let* ((hint (plist-get romacs-capf--properties :romacs-hint)))
          (funcall hint (if (and (eq (car next) 'shown) (not completion-region--missed) (romacs-capf--chosen-p))
@@ -327,11 +331,11 @@ REQUESTED means the trigger itself asked to choose the first row."
                            (if (and romacs-capf--frame
                                     (not (buffer-local-value 'romacs-complete--candidates romacs-capf--card)))
                                'searching 'pending))
-                          ((memq result '(hidden queued)) result)
+                          ((memq result '(hidden queued empty)) result)
                           (result 'displayed)
                           (t 'invalid)))))
         (completion-region--finish data outcome))
-      (not (eq outcome 'invalid)))))
+      (if (eq outcome 'empty) (and (eq action 'search) 'empty) (not (eq outcome 'invalid))))))
 
 (defun completion-region--callback (function &rest args)
   (when function
@@ -397,6 +401,7 @@ REQUESTED means the trigger itself asked to choose the first row."
     (funcall change 'minibuffer-setup-hook #'romacs-capf-cancel)
     (funcall change 'pre-command-hook #'romacs-capf--before)
     (funcall change 'window-selection-change-functions #'romacs-capf--selection)
+    (funcall change 'window-buffer-change-functions #'romacs-capf--selection)
     (funcall change 'window-size-change-functions #'romacs-capf--refit)
     (funcall change 'window-configuration-change-hook #'romacs-capf--refit)
     (funcall change 'window-scroll-functions #'romacs-capf--refit)
@@ -442,7 +447,7 @@ REQUESTED means the trigger itself asked to choose the first row."
   (when (eq buffer romacs-capf--source) (romacs-capf-cancel)))
 
 (defun romacs-capf--selection (_frame)
-  (unless (eq (selected-window) romacs-capf--window) (romacs-capf-cancel)))
+  (unless (romacs-capf--selected-p) (romacs-capf-cancel)))
 
 (defun romacs-capf--deleted (frame)
   (when (memq frame (list (window-frame romacs-capf--window) romacs-capf--frame))
@@ -469,11 +474,36 @@ REQUESTED means the trigger itself asked to choose the first row."
                  (not (eq (indirect-function this-command) (indirect-function 'romacs-capf-accept)))))
     (romacs-capf-cancel)))
 
+(defun romacs-capf--unmatched-tab ()
+  "Run the source's TAB if this key would have arrived after the card closed."
+  (when (and (memq last-command-event '(9 tab)) (not completion-in-region-mode))
+    (let ((command (or (key-binding (vector last-command-event)) (key-binding "\t"))))
+      (when (and (commandp command)
+                 (not (eq (indirect-function command) (indirect-function 'romacs-capf-accept))))
+        (setq this-command command)
+        (command-execute command)))))
+
+(defun romacs-capf--command-ready (action)
+  "Finish a queued search before ACTION can use its rows.
+A click belongs to the old rows.  Return after outside output also
+needs its choice restored by name."
+  (when-let* ((data (romacs-capf--here)))
+    (let* ((queued (eq completion-region--phase 'queued))
+           (refresh (and (eq action 'accept) (eq completion-region--missed 'refresh)))
+           (result (when (or queued refresh) (completion-region-step 'timer))))
+      (cond
+       ((and (eq result 'empty) (eq action 'accept)) (romacs-capf--unmatched-tab) nil)
+       ((not (eq data (romacs-capf--here))) nil)
+       ((and queued (eq action 'click)) nil)
+       ((and (romacs-capf--ready) (not (completion-region--notice-p))
+             (or (not refresh) (romacs-capf--chosen-p))) t)
+       (refresh (romacs-capf-cancel) nil)
+       ((eq action 'move) (completion-region--keys completion-region--phase 'missed) nil)))))
+
 (defun romacs-capf-next (&optional n)
   "Choose the next row, moving N rows."
   (interactive "p")
-  (if (or (not (romacs-capf--ready)) (completion-region--notice-p))
-      (completion-region--keys completion-region--phase 'missed)
+  (when (romacs-capf--command-ready 'move)
     (with-current-buffer romacs-capf--card
       (romacs-complete--goto (mod (romacs-capf--row (or n 1)) romacs-complete--total)))
     (setq completion-region--missed nil)
@@ -487,22 +517,14 @@ REQUESTED means the trigger itself asked to choose the first row."
 (defun romacs-capf-accept ()
   "Take the chosen row or, with TAB, the offered row."
   (interactive)
-  (let ((data completion-in-region--data)
-        (refresh (eq completion-region--missed 'refresh)))
-    ;; TAB can arrive before the search.  Finish it for this session
-    ;; only.  Return after outside output also needs its choice restored.
-    (when (or refresh (eq completion-region--phase 'queued)) (completion-region-step 'timer))
-    (when (eq data (romacs-capf--here))
-      (cond ((and (romacs-capf--ready) (or (not refresh) (romacs-capf--chosen-p)))
-             (completion-region-step 'accept))
-            (refresh (romacs-capf-cancel))))))
+  (when (romacs-capf--command-ready 'accept) (completion-region-step 'accept)))
 
 (defun romacs-capf-mouse-press (event)
   "Choose the row pressed by EVENT without leaving the source."
   (declare (completion ignore))
   (interactive "e")
   (with-current-buffer romacs-capf--source
-    (when (and (romacs-capf--ready) (not (completion-region--notice-p))
+    (when (and (romacs-capf--command-ready 'click)
                (with-current-buffer romacs-capf--card (romacs-complete-mouse--hold event)))
       (setq completion-region--missed nil)
       (romacs-capf--refit))))
@@ -511,8 +533,11 @@ REQUESTED means the trigger itself asked to choose the first row."
   "Take the row where EVENT completes a click."
   (declare (completion ignore))
   (interactive "e")
-  (when (with-current-buffer romacs-capf--card (romacs-complete-mouse--choose-p event))
-    (with-current-buffer romacs-capf--source (romacs-capf-accept))))
+  (with-current-buffer romacs-capf--source
+    (if (romacs-capf--command-ready 'click)
+        (when (with-current-buffer romacs-capf--card (romacs-complete-mouse--choose-p event))
+          (completion-region-step 'accept))
+      (romacs-gesture-end romacs-capf--card))))
 
 (defun romacs-capf-mouse-wheel (event)
   "Move through the choices by the wheel distance in EVENT."
@@ -520,7 +545,7 @@ REQUESTED means the trigger itself asked to choose the first row."
   (interactive "e")
   (with-current-buffer romacs-capf--source
     (let ((romacs-complete-scroll-margin 0))
-      (when (and (romacs-capf--ready)
+      (when (and (romacs-capf--command-ready 'wheel)
                  (with-current-buffer romacs-capf--card
                    (romacs-complete--scroll-by (romacs-floater-wheel-lines event)
                                                (count-lines (point-min) (point-max)) t)))
