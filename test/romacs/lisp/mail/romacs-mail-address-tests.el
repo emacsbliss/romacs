@@ -25,6 +25,18 @@
             (romacs-mail-find--people nil "ann")
             (should (= (length notices) 2))))))))
 
+(ert-deftest romacs-mail-address-failure-after-recovery ()
+  (with-temp-buffer
+    (let ((noninteractive nil) notices reply)
+      (cl-letf (((symbol-function 'romacs-mail-request) (lambda (_ _ cb) (setq reply cb)))
+                ((symbol-function 'romacs-mail--notify) (lambda (why &rest _) (push why notices))))
+        (dolist (query '("a" "an" "ann"))
+          (romacs-mail-find--people "from" query)
+          (if (equal query "an")
+              (funcall reply (romacs-agent-rpc-object "addresses" []) nil)
+            (funcall reply nil (romacs-mail--error "unavailable" "Offline"))))
+        (should (equal notices '("Offline" "Offline")))))))
+
 (ert-deftest romacs-mail-address-immediate-connection-failure ()
   (with-temp-buffer
     (let ((romacs-mail--conn nil) (noninteractive nil) notices)

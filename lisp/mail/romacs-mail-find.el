@@ -260,6 +260,7 @@ adds no column to it."
   "Cache RESULT or ERR for ASKED in TABLE.  Refresh MINI only for its own reply."
   (when (and (buffer-live-p mini) (eq table (buffer-local-value 'romacs-mail-find--people mini)))
     (with-current-buffer mini
+      (unless err (setq romacs-mail-reader-errors nil))
       (let ((people (and (not err) (hash-table-p result) (gethash "addresses" result))))
         (puthash asked (if (length> people 0) people (buffer-chars-modified-tick)) table))
       (when (or (car asked) (equal asked romacs-complete-loading))
@@ -286,7 +287,6 @@ adds no column to it."
           (error (funcall reply nil (romacs-mail--error "addresses" (error-message-string err)))))))
     (setq found (gethash asked table))
     (when (vectorp found) (append found nil))))
-
 ;;; The completion table
 
 (defun romacs-mail-find--people-rows (cands names typed)
