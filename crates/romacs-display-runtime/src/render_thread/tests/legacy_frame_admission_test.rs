@@ -9,7 +9,7 @@ fn startup_keeps_bootstrap_geometry_and_applies_server_titles_immediately() {
         let mut app = super::RenderApp::new(render, 800, 600, "bootstrap".into());
         let frame = FrameRef::Frame(7);
         for cmd in [
-            WindowCommand::RealizeFrame {
+            WindowCommand::RealizeFrame { version: Default::default(),
                 frame, width: 640, height: 480, title: "adopted".into(),
                 adopt_primary: true, request: Some(11),
             },

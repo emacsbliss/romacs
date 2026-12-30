@@ -242,7 +242,7 @@ fn two_native_roots_keep_independent_scenes_and_lifetimes() {
     let mut app = make_test_app();
     app.handle_window(WindowCommand::AdoptPrimaryFrame { frame: FrameRef::Frame(1) });
     app.ingest_paint(paint(9, Color::RED).into());
-    app.handle_window(WindowCommand::RealizeFrame {
+    app.handle_window(WindowCommand::RealizeFrame { version: Default::default(),
         frame: FrameRef::Frame(2), title: "other".into(), width: 800, height: 600,
         adopt_primary: false, request: Some(12),
     });
@@ -270,7 +270,7 @@ fn failed_peer_wakes_the_reader_without_closing_the_session() {
     let (producer, render) = ThreadComms::new().split();
     let mut app = RenderApp::new(render, 800, 600, "two surfaces".into());
     app.handle_window(WindowCommand::AdoptPrimaryFrame { frame: FrameRef::Frame(1) });
-    app.handle_window(WindowCommand::RealizeFrame {
+    app.handle_window(WindowCommand::RealizeFrame { version: Default::default(),
         frame: FrameRef::Frame(2), title: "other".into(), width: 800, height: 600,
         adopt_primary: false, request: Some(12),
     });
@@ -294,7 +294,7 @@ fn a_frame_is_told_closed_once_when_its_window_ends_and_never_when_asked_to_clos
     let closed = || producer.facts_rx.try_iter()
         .filter_map(|fact| if let crate::thread_comm::Fact::FrameClosed(frame) = fact { Some(frame) } else { None })
         .collect::<Vec<_>>();
-    let realize = |app: &mut RenderApp, id| app.handle_window(WindowCommand::RealizeFrame {
+    let realize = |app: &mut RenderApp, id| app.handle_window(WindowCommand::RealizeFrame { version: Default::default(),
         frame: FrameRef::Frame(id), title: "window".into(), width: 800, height: 600,
         adopt_primary: id == 1, request: None,
     });
@@ -323,4 +323,24 @@ fn a_frame_is_told_closed_once_when_its_window_ends_and_never_when_asked_to_clos
     unnamed.retire_primary_window();
     assert!(matches!(producer.facts_rx.try_iter().collect::<Vec<_>>()[..],
         [crate::thread_comm::Fact::FrameClosed(crate::paint_host::INITIAL_FRAME)]), "before its adoption");
+}
+
+#[test]
+fn frame_size_adopts_the_unnamed_primary_and_updates_only_the_pending_incarnation() {
+    use crate::thread_comm::SizeVersion;
+    let mut app = make_test_app();
+    let version = SizeVersion { window: 0, stamp: 1 };
+    app.handle_window(WindowCommand::SetFrameSize { frame: 1, version, width: Some(700), height: None });
+    let primary = app.frame_windows.get(1).unwrap();
+    assert_eq!(primary.native_size(), (700, 600));
+    assert_eq!(primary.version, version);
+    app.handle_window(WindowCommand::RealizeFrame { version: SizeVersion { window: 9, stamp: 1 },
+        frame: FrameRef::Frame(2), width: 800, height: 400, title: String::new(), adopt_primary: false, request: Some(9) });
+    app.handle_window(WindowCommand::SetFrameSize { frame: 2, version, width: Some(900), height: None });
+    let next = SizeVersion { window: 9, stamp: 2 };
+    app.handle_window(WindowCommand::SetFrameSize { frame: 2, version: next, width: None, height: Some(500) });
+    let peer = app.frame_windows.get(2).unwrap();
+    assert_eq!(peer.native_size(), (800, 500));
+    assert_eq!(peer.version, next);
+    assert!(matches!(peer.size_report(2), crate::thread_comm::InputEvent::WindowResize { version, emacs_frame_id: 2, .. } if version == next));
 }

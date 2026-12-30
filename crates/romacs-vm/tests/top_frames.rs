@@ -225,7 +225,7 @@ fn handle_switch_frame_selects_the_frame() {
 /// are laid out anew.
 #[test]
 fn a_resize_lays_out_the_frame_it_names() {
-    let mut vm = two_frames(|_, g| vec![(HostEvent::Resize { width: 500, height: 300, scale: 1.0 }, g), (key('x'), 1)]);
+    let mut vm = two_frames(|_, g| vec![(HostEvent::Resize { stamp: 0, width: 500, height: 300, scale: 1.0 }, g), (key('x'), 1)]);
     let before = eval(&mut vm, "(list (frame-native-width F) (frame-native-height F))");
     assert_eq!(eval(&mut vm, "(read-event)"), "120");
     assert_eq!(eval(&mut vm, "(list (frame-native-width G) (frame-native-height G))"), "(500 300)");
@@ -421,7 +421,7 @@ fn queued_input_and_repeat_close_die_with_their_frame() {
 #[test]
 fn a_peer_resize_during_a_read_changes_only_its_own_scale() {
     let mut vm = two_frames(|a, b| vec![
-        (HostEvent::Resize { width: 800, height: 500, scale: 2.0 }, b), (key('z'), a),
+        (HostEvent::Resize { stamp: 0, width: 800, height: 500, scale: 2.0 }, b), (key('z'), a),
     ]);
     assert_eq!(eval(&mut vm, "(read-event)"), "122");
     assert_eq!(eval(&mut vm, "(list (= (romacs-device-scale F) 1) (= (romacs-device-scale G) 2) (eq F (selected-frame)))"), "(t t t)");

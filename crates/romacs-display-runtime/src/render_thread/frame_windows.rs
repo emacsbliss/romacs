@@ -60,6 +60,7 @@ fn request_ime_cursor_area(window: &dyn Window, position: Position, size: Size) 
 /// holding what it is made with) or live ([`FrameLifecycle::Active`]); the
 /// input state the window keeps across that edge lives here, once.
 pub(crate) struct GuiFrameWindowState {
+    pub(super) version: crate::thread_comm::SizeVersion,
     pub(super) lifecycle: FrameLifecycle,
     pub(super) scene: super::state::SceneDraw,
     pub(super) scene_children: Vec<u64>,
@@ -147,6 +148,7 @@ impl GuiFrameWindowState {
             lifecycle: FrameLifecycle::Pending { width, height, scale_factor: 1.0, title },
             scene: super::state::SceneDraw::Drawn,
             scene_children: Vec::new(),
+            version: Default::default(),
             pending_scale_factor: None,
             mouse_hidden_for_typing: false,
             pointer_captured: false,

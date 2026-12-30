@@ -11,6 +11,8 @@ pub struct NativeRoot {
     /// Its native window's size in pixels.
     pub width: u32,
     pub height: u32,
+    /// Last width and height request numbers, independent of the window lifetime.
+    pub asked: [u64; 2],
     /// Whether it has a native window: shown or iconified.
     pub visible: bool,
     /// Whether that window is minimized (`frame-visible-p` says `icon`).
@@ -34,7 +36,7 @@ impl Vm {
     pub fn initial_root_only(&self) -> bool {
         let mut roots = self.frame_list().filter_map(|f| self.frame(f).ok())
             .filter(|f| f.live && f.parent == Value::NIL);
-        roots.next().is_some_and(|f| f.id == 1 && f.visible && !f.iconified) && roots.next().is_none()
+        roots.next().is_some_and(|f| f.id == 1 && f.visible && !f.iconified && f.native.asked == [0; 2]) && roots.next().is_none()
     }
 
     /// The size an existing native root is painted at. Queued events can
@@ -46,6 +48,16 @@ impl Vm {
     /// The size of an existing native root's window, which can be too small
     /// for what it paints.
     pub fn host_size(&self, id: u64) -> Option<(u32, u32)> { self.live_root(id).map(|native| native.host) }
+
+    pub(crate) fn size_stamp(&self, id: u64) -> Option<u64> {
+        self.live_root(id).map(|n| n.asked[0].max(n.asked[1]))
+    }
+
+    /// Scale belongs to the output even when a newer Lisp size is pending.
+    pub fn admit_resize(&mut self, id: u64, scale: f32, stamp: u64) -> bool {
+        self.set_root_scale(id, scale);
+        self.size_stamp(id) == Some(stamp)
+    }
 
     fn live_root(&self, id: u64) -> Option<super::TopGeometry> {
         let root = self.frame(self.frame_of_id(id).ok()?).ok()?;
@@ -74,6 +86,7 @@ impl Vm {
             id: f.id,
             width: f.native.host.0,
             height: f.native.host.1,
+            asked: f.native.asked,
             visible: f.visible || f.iconified,
             iconified: f.iconified,
         }).collect()

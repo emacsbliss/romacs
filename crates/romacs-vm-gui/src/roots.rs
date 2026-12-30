@@ -4,11 +4,13 @@ use crate::fonts::residency;
 use crate::render::{Frame, Paints, Shown, Wait, paint, selected_frame};
 use super::{PaintSender, Vm, diagnostic_line, diagnostics, next_presentation, presentation::Presentation, prompt};
 use romacs_display_runtime::paint_host::INITIAL_FRAME;
+use romacs_display_runtime::thread_comm::SizeVersion;
 use romacs_layout_input::FrameSnapshot;
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc, time::Duration};
 
 #[derive(Default)]
 struct Window {
+    version: SizeVersion,
     opening: Option<crate::Opening>,
     /// Last scene while another frame is selected.
     shown: Option<Shown>,
@@ -61,12 +63,14 @@ impl Roots {
     }
 
     /// A prompt can be the first redisplay after make-frame.
-    pub fn ensure(&mut self, id: u64, width: u32, height: u32, sender: &PaintSender) -> Result<(), String> {
+    pub fn ensure(&mut self, root: &romacs_vm::NativeRoot, sender: &PaintSender) -> Result<(), String> {
+        let id = root.id;
+        let stamp = root.asked[0].max(root.asked[1]);
         if !self.initialized && id == INITIAL_FRAME { return Ok(()); }
         self.bootstrap();
         if let std::collections::btree_map::Entry::Vacant(slot) = self.windows.entry(id) {
-            let ready = sender.realize(id, width, height, "Romacs".into())?;
-            slot.insert(Window { opening: Some(ready), ..Window::default() });
+            let (version, ready) = sender.realize(id, root.width, root.height, "Romacs".into(), Some(stamp))?;
+            slot.insert(Window { version, opening: Some(ready), ..Window::default() });
         }
         Ok(())
     }
@@ -82,9 +86,14 @@ impl Roots {
     }
 
     /// The server received the surface for this window.
-    pub fn opened(&mut self, id: u64) {
+    pub fn opened(&mut self, id: u64, version: SizeVersion) {
         self.initialized = true;
-        self.windows.insert(id, Window::default());
+        self.windows.insert(id, Window { version, ..Window::default() });
+    }
+
+    pub fn incarnation(&self, id: u64) -> Option<u64> {
+        if !self.initialized { return (id == INITIAL_FRAME).then_some(0); }
+        self.windows.get(&id).map(|w| w.version.window)
     }
 
     pub fn independent(&self) -> bool { self.windows.len() > 1 }
@@ -100,7 +109,15 @@ impl Roots {
             }
         }
         for root in roots.iter().filter(|r| r.visible) {
-            self.ensure(root.id, root.width, root.height, sender)?;
+            let stamp = root.asked[0].max(root.asked[1]);
+            self.ensure(root, sender)?;
+            if let Some(window) = self.windows.get_mut(&root.id) && stamp > window.version.stamp {
+                let sent = window.version.stamp;
+                let version = SizeVersion { stamp, ..window.version };
+                sender.set_frame_size(root.id, version, (root.asked[0] > sent).then_some(root.width),
+                    (root.asked[1] > sent).then_some(root.height))?;
+                window.version = version;
+            }
             if let Some(window) = self.windows.get_mut(&root.id) && window.iconified != root.iconified {
                 sender.set_minimized(root.id, root.iconified)?;
                 window.iconified = root.iconified;
@@ -350,16 +367,18 @@ pub(super) fn window_event(
     vm: &mut Vm,
     event: &crate::InputEvent,
     root: u64,
+    host: &RefCell<prompt::Shared>,
 ) -> Result<(), String> {
     use crate::InputEvent;
+    if !host.borrow().current_window(event) { return Ok(()); }
     if matches!(event, InputEvent::WindowFailed { .. }) {
         return vm.window_failed(root);
     }
     if vm.host_size(root).is_none() { return Ok(()); }
     match *event {
         InputEvent::WindowFocus { focused, .. } => vm.focus_root(root, focused),
-        InputEvent::WindowResize { width, height, scale_factor, .. } if width > 0 && height > 0 => {
-            vm.set_root_scale(root, prompt::device_scale(scale_factor));
+        InputEvent::WindowResize { version, width, height, scale_factor, .. } if width > 0 && height > 0
+            && vm.admit_resize(root, prompt::device_scale(scale_factor), version.stamp) => {
             vm.resize_root(root, width, height)
         }
         _ => Ok(()),
@@ -419,7 +438,7 @@ mod tests {
     fn window_warnings() {
         let (tx, ready) = crossbeam_channel::bounded(1);
         let server = prompt::ServerWindow {
-            state: prompt::ServerState::Opening { root: INITIAL_FRAME, ready, watched: true },
+            state: prompt::ServerState::Opening { version: SizeVersion::default(), root: INITIAL_FRAME, ready, watched: true },
             title: "Romacs".into(),
         };
         let mut shared = prompt::Shared { server: Some(server), opening_id: 1, ..prompt::Shared::default() };
@@ -438,7 +457,7 @@ mod tests {
         let (old, cancelled) = crossbeam_channel::bounded(1);
         let (new, ready) = crossbeam_channel::bounded(1);
         shared.roots.closing(cancelled);
-        shared.open_server(INITIAL_FRAME, ready);
+        shared.open_server(INITIAL_FRAME, ready, SizeVersion::default());
         new.send(Ok(())).unwrap();
         assert!(shared.poll_server());
         assert_eq!(shared.roots.closing.len(), 1);
@@ -459,11 +478,11 @@ mod tests {
         }
         fn redisplay(&mut self, _: HostFrame) -> Result<Vec<WindowEnd>, String> { Ok(vec![]) }
         fn peer_scene(&mut self, id: u64) -> PeerScene { self.0.peer_scene(id) }
-        fn redisplay_peer(&mut self, frame: FrameSnapshot, _: Option<String>, accepted: DisplayAcceptance) -> Result<Rc<[WindowEnd]>, String> {
+        fn redisplay_peer(&mut self, _: romacs_vm::NativeRoot, frame: FrameSnapshot, _: Option<String>, accepted: DisplayAcceptance) -> Result<Rc<[WindowEnd]>, String> {
             assert!(self.0.snapshot(frame.id).is_none(), "the second read should reuse the peer");
             let frame = Rc::new(frame);
             let (_, ends) = romacs_layout::LayoutEngine::new()?.layout_frame(&frame, 1, None)?;
-            self.0.opened(frame.id);
+            self.0.opened(frame.id, SizeVersion::default());
             Ok(self.0.prompt_peer(frame, 1, ends, vec![], accepted))
         }
     }
@@ -529,7 +548,7 @@ mod tests {
                          (lookup-key (get-text-property (cdr p) 'local-map (car p)) [mode-line mouse-1]))))").unwrap().display().unwrap();
         let mut engine = romacs_layout::LayoutEngine::new().unwrap();
         let mut roots = Roots::default();
-        roots.opened(root.id);
+        roots.opened(root.id, SizeVersion::default());
         let first = snapshot(&mut vm);
         let (_, ends) = engine.layout_frame(&first, 1, None).unwrap();
         vm.display_apply_layout(&ends).unwrap();
@@ -579,7 +598,7 @@ mod tests {
         let limit = vm.eval_source("(point-max)").unwrap().as_integer().unwrap();
         assert!(painted_end < limit);
         let mut roots = Roots::default();
-        roots.opened(id);
+        roots.opened(id, SizeVersion::default());
         roots.prompt_peer(painted, 1, ends, vec![], vm.display_acceptance().unwrap());
 
         let frame = |vm: &mut Vm| Frame { snapshot: snapshot(vm), selected: None };

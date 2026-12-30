@@ -126,7 +126,7 @@ fn a_scale_only_resize_during_a_read_runs_the_scale_functions() {
   (add-hook 'romacs-device-scale-change-functions (lambda (_ old new) (push (list old new) sc-log))))").unwrap();
     vm.frame_snapshot(800, 600).unwrap();
     vm.set_host_input(Some(Box::new(Script(std::collections::VecDeque::from([
-        HostEvent::Resize { width: 800, height: 600, scale: 2.0 },
+        HostEvent::Resize { stamp: 0, width: 800, height: 600, scale: 2.0 },
         HostEvent::Key(CommandEvent::Character(120)),
     ])))));
     assert_eq!(vm.eval_source("(list (read-event) (romacs-device-scale) sc-log)").unwrap().display().unwrap(), "(120 2.0 ((1.0 2.0)))");

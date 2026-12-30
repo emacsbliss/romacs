@@ -306,3 +306,17 @@ fn a_process_booted_from_source_times_its_collections() {
     let (status, stdout, stderr) = run(env!("CARGO_BIN_EXE_romacs-vm-gui"), &dir, &args, false);
     assert_eq!((status, stdout.as_str()), (Some(0), "(t)"), "{stderr}");
 }
+
+#[test]
+fn frame_setters_resize_before_the_next_split() {
+    let dir = tempfile::tempdir().unwrap();
+    let form = "(progn (set-frame-width nil 140)
+        (let ((right (split-window-right 70)))
+          (prin1 (list (frame-width) (window-total-width) (window-total-width right))))
+        (delete-other-windows) (set-frame-size nil 100 30) (set-frame-height nil 35)
+        (prin1 (list (frame-width) (frame-height))))";
+    let (code, out, err) = run(env!("CARGO_BIN_EXE_romacs-vm-gui"), dir.path(),
+        &["-Q".into(), "--batch".into(), "--eval".into(), form.into()], false);
+    assert_eq!(code, Some(0), "{err}");
+    assert_eq!(out, "(140 70 70)(100 35)");
+}

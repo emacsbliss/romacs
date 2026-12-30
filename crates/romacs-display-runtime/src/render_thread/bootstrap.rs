@@ -133,19 +133,7 @@ impl RenderApp {
         // window was created; apply the next request regardless.
         self.frame_windows.populate_native(frame, self.comms.pixel_policy, native);
         let Some(state) = self.frame_windows.get_mut(frame) else { return };
-        if let FrameLifecycle::Active { native } = &state.lifecycle {
-            // Reconcile native resize/scale changes received while adapter or
-            // device acquisition was pending, including default-inset windows.
-            let (width, height) = native.content_size();
-            let (width, height) =
-                super::state::emacs_pixels_from_window_size(width, height, native.scale_factor);
-            self.comms.send_input(InputEvent::WindowResize {
-                width,
-                height,
-                scale_factor: native.scale_factor,
-                emacs_frame_id: state.render.emacs_frame_id,
-            });
-        }
+        self.comms.send_input(state.size_report(state.render.emacs_frame_id));
         state.render.populate_glyph_atlas(&gpu.device, scale_factor);
     }
 

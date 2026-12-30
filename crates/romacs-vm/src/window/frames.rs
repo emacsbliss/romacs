@@ -155,6 +155,33 @@ impl Windows<'_> {
         Ok(romacs_core::window_geometry::frame_inner_size(width, height, border).unwrap_or_default())
     }
 
+    /// Invert `frame_text_area` only on the requested axes. Child placement
+    /// adds its own chrome, but must also fit in the native extent.
+    pub(crate) fn request_size(&mut self, frame: Value, width: Option<u32>, height: Option<u32>, pretend: bool)
+        -> std::result::Result<Option<crate::threaded::Resize>, Fault> {
+        let f = self.vm.frame(frame).map_err(internal)?;
+        let (id, native) = (f.id, f.native);
+        let [left, right] = self.vm.frame_fringes(frame).map_err(internal)?;
+        let border = 2 * u64::from(f.border);
+        let outer = |n: u32, extra: u64| u32::try_from(u64::from(n).saturating_add(border).saturating_add(extra))
+            .map_err(|_| Fault::Error("Frame size out of range".into()));
+        let w = width.map(|w| outer(w, u64::from(left) + u64::from(right))).transpose()?;
+        if let Some(mut child) = self.child_geometry(frame)? {
+            if let Some(w) = width { child.width = w; }
+            if let Some(h) = height { outer(h, 0)?; child.height = h; }
+            self.set_child_geometry(frame, child)?;
+            return Ok(None);
+        }
+        let h = height.map(|h| outer(h, u64::from(self.vm.tab_bar_lines(frame)) * u64::from(self.vm.window_state.line))).transpose()?;
+        if !pretend {
+            let next = native.asked[0].max(native.asked[1]) + 1;
+            let asked = &mut self.vm.top_geometry_mut(frame).map_err(internal)?.asked;
+            if w.is_some() { asked[0] = next; }
+            if h.is_some() { asked[1] = next; }
+        }
+        Ok(Some((id, w.unwrap_or(native.host.0), h.unwrap_or(native.host.1))))
+    }
+
     /// `FRAME_TEXT_WIDTH` and `FRAME_TEXT_HEIGHT`.
     pub(crate) fn frame_text_area(&mut self, frame: Value) -> std::result::Result<(u32, u32), Fault> {
         let frame = self.decode_live_frame(frame)?;

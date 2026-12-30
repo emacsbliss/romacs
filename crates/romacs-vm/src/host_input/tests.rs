@@ -183,7 +183,7 @@ fn the_waits_lisp_may_collect() {
 /// the frame, then redisplays and goes on waiting.
 #[test]
 fn a_resize_during_the_wait_resizes_and_waits_on() {
-    let mut vm = waiting(vec![HostEvent::Resize { width: 1000, height: 700, scale: 1.0 }, HostEvent::Key(CommandEvent::Character(120))]);
+    let mut vm = waiting(vec![HostEvent::Resize { stamp: 0, width: 1000, height: 700, scale: 1.0 }, HostEvent::Key(CommandEvent::Character(120))]);
     vm.set_gc_stress(0);
     assert_eq!(shown(&mut vm, "(romacs--read-host-event)"), "120");
     let native = vm.top_geometry(vm.selected_top_frame()).unwrap();
@@ -194,7 +194,7 @@ fn a_resize_during_the_wait_resizes_and_waits_on() {
 /// they have their sizes back at the size before.
 #[test]
 fn a_resize_below_the_windows_least_keeps_the_read_and_their_sizes() {
-    let resize = |width, height| HostEvent::Resize { width, height, scale: 1.0 };
+    let resize = |width, height| HostEvent::Resize { stamp: 0, width, height, scale: 1.0 };
     let key = |c| HostEvent::Key(CommandEvent::Character(c));
     let mut vm = waiting(vec![resize(800, 600), key(120), resize(10, 30), key(121), resize(800, 600), key(122)]);
     vm.eval_source("(progn (setq upper (selected-window)) (set-window-new-pixel upper 290) (setq lower (split-window-internal upper 290 nil 0.5)))").unwrap();

@@ -65,6 +65,11 @@ fn close_and_recreate(owner: &dyn ActiveEventLoop, close: WindowEvent) {
         window,
         reply: receive,
     }.into());
+    let version = crate::thread_comm::SizeVersion { window: 0, stamp: 1 };
+    app.handle_window(WindowCommand::SetFrameSize { frame: 0x42, version, width: Some(701), height: None });
+    assert_eq!(app.frame_windows.get(0x42).unwrap().version, version);
+    assert_eq!(app.gpu_startup.as_ref().unwrap().pending.window_id(), stale);
+    assert!(emacs.input_rx.is_empty(), "only activation can confirm the pending window");
     app.window_event(owner, stale, close);
     assert!(
         weak.upgrade().is_none(),
@@ -90,7 +95,7 @@ fn close_and_recreate(owner: &dyn ActiveEventLoop, close: WindowEvent) {
 }
 
 fn recreate(owner: &dyn ActiveEventLoop, app: &mut super::RenderApp, stale: winit::window::WindowId) {
-    app.handle_window(WindowCommand::RealizeFrame {
+    app.handle_window(WindowCommand::RealizeFrame { version: Default::default(),
         frame: FrameRef::Frame(0x43),
         width: 640,
         height: 480,
