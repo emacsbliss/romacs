@@ -420,6 +420,44 @@ not run, though it would show now."
       (should cancelled)
       (should (equal answer "xy")))))
 
+(ert-deftest keymap-popup-input-open-for-another-window ()
+  "A menu opened in a temporary selection belongs to that view."
+  (keymap-popup-input--with-source
+    (let ((other (split-window)) (map (keymap-popup-input--suffix-map #'forward-char t))
+          (keymap-popup-backend (lambda () (list :show #'ignore :fit #'ignore :hide #'ignore))))
+      (with-temp-buffer
+        (insert "abc")
+        (goto-char (point-min))
+        (set-window-buffer other (current-buffer))
+        (with-current-buffer source
+          (local-set-key "?" (lambda () (interactive)
+                              (with-selected-window other (keymap-popup map))))
+          (execute-kbd-macro (kbd "?"))
+          (should (eq source (window-buffer)))
+          (should (keymap-popup--popup-buffer))
+          (execute-kbd-macro (kbd "a"))
+          (should (= (window-point other) 2)))))))
+
+(ert-deftest keymap-popup-input-hidden-source-keeps-its-menu ()
+  "A menu opened from a hidden buffer can run more than one retained action."
+  (keymap-popup-input--with-source
+    (with-temp-buffer
+      (keymap-popup (keymap-popup-input--suffix-map #'ignore nil :stay-open t))
+      (execute-kbd-macro (kbd "a"))
+      (should (keymap-popup--popup-buffer)))))
+
+(ert-deftest keymap-popup-input-follow-same-buffer-in-another-window ()
+  "A persistent menu acts at the new point after switching windows."
+  (keymap-popup-input--with-source
+    (insert "abc")
+    (goto-char (point-min))
+    (let ((other (split-window-right)))
+      (set-window-point other 2)
+      (keymap-popup (keymap-popup-input--suffix-map #'forward-char t))
+      (execute-kbd-macro (kbd "C-x o a"))
+      (should (eq (selected-window) other))
+      (should (= (point) 3)))))
+
 (ert-deftest keymap-popup-input-closing-a-view-releases-its-keys ()
   "The next a after ? q belongs to the exposed buffer, even for a retained row."
   (dolist (persistent '(t nil))
