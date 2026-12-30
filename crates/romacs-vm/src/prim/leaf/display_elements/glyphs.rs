@@ -71,7 +71,7 @@ impl Source<'_, '_> {
             if let Some(how) = how.filter(|_| width > 0) {
                 self.emit(origin.element(Shape::Glyphless { width, c, how }, plain));
             }
-        } else if let Some((glyphs, face)) = self.escape(c) {
+        } else if let Some((glyphs, face)) = self.escape(c, origin) {
             for g in glyphs { self.vector_glyph(origin, g, Some(face), None); }
         } else {
             let whitespace = matches!(c, 0x20 | 0x09) || origin.whitespace_under;
@@ -82,10 +82,12 @@ impl Source<'_, '_> {
 
     /// Control sequences and escapes show in their display table slot's
     /// face or `escape-glyph`. No-break characters can have their own face.
-    fn escape(&mut self, c: u32) -> Option<(Vec<u32>, Value)> {
+    /// A figure space in a string Lisp shows is there to keep it on one row.
+    fn escape(&mut self, c: u32, origin: Origin) -> Option<(Vec<u32>, Value)> {
         let control = (c < 0x20 && c != 0x0a && c != 0x09) || c == 0x7f;
         let category = char::from_u32(c).map(get_general_category);
-        let nobreak = c >= 0x80 && self.look.nobreak != NoBreak::Literal;
+        let chosen = c == 0x2007 && origin.string != Value::NIL;
+        let nobreak = c >= 0x80 && !chosen && self.look.nobreak != NoBreak::Literal;
         let space = nobreak && category == Some(Category::SpaceSeparator);
         let hyphen = nobreak && matches!(c, 0xad | 0x2010 | 0x2011);
         let slot_face = |source: &mut Self, slot| {

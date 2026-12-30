@@ -14,6 +14,15 @@
 (declare-function org-fold-core-next-visibility-change "org-fold-core" (&optional pos limit ignore-hidden-p previous-p))
 (declare-function org-fold-core-folded-p "org-fold-core" (&optional pos spec-or-alias))
 
+(defun romacs-org-viewport-shown (windows)
+  "Return the line ranges WINDOWS show between them, each line in one only."
+  (let (shown)
+    (pcase-dolist (`(,beg . ,end) (sort (mapcan #'romacs-org-viewport-ranges windows) :key #'car))
+      (if (and shown (<= beg (cdar shown)))
+          (setcdr (car shown) (max end (cdar shown)))
+        (push (cons beg end) shown)))
+    shown))
+
 (defun romacs-org-viewport-ranges (window)
   "Return half-open line ranges around WINDOW's visible text.
 Allow eight extra lines on either side.  Skip the interiors of long
@@ -37,7 +46,9 @@ Do not ask redisplay to compute window-end from our own overlays."
                     (push (cons beg (point)) ranges)
                     (setq beg (save-excursion (goto-char resume) (line-beginning-position))))
                   (goto-char resume)
-                  (unless (bolp) (forward-line 1)))
+                  ;; What shows from here ends the fold's own row, be it a
+                  ;; blank line whole.
+                  (forward-line 1))
               (setq rows (1- rows))
               (forward-line 1)))
           (when (< beg (point)) (push (cons beg (point)) ranges)))

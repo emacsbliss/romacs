@@ -33,8 +33,7 @@
 (require 'romacs-truncate)
 (require 'romacs-view-keys)
 
-;; Ensure `keymap-popup' uses Romacs's floating glass panel when `romacs-popup'
-;; is loaded, even if `keymap-popup' loaded earlier before `romacs-popup'.
+;; The popup package may have loaded before the layer backend.
 (when (and (fboundp 'romacs-popup-show)
            (eq (default-value 'keymap-popup-backend)
                #'keymap-popup-backend-side-window))
@@ -44,12 +43,25 @@
   "Universal mode menu and grouped prefix menus."
   :group 'romacs-popup)
 
+(defun romacs-mode-menu--escape (_prompt)
+  "Cancel a displayed prefix on unbound physical Escape, else translate to ESC."
+  (if (and romacs-popup--card
+           (not (member (car romacs-popup--card) '([27] [27 27]))) ; ESC ESC ESC quits
+           (equal (this-single-command-keys) (vconcat (car romacs-popup--card) [escape])))
+      (keyboard-quit)
+    [27]))
+
 (defun romacs-mode-menu--sync-prefix-renderer ()
   "Sync `romacs-popup-prefix-renderer' with `romacs-mode-menu-mode'."
   (setq romacs-popup-prefix-renderer
         (and (bound-and-true-p romacs-mode-menu-mode)
              romacs-mode-menu-prefix-hints
-             #'romacs-mode-menu--render-prefix-panel)))
+             #'romacs-mode-menu--render-prefix-panel))
+  (let ((escape (lookup-key function-key-map [escape])))
+    (cond ((and romacs-popup-prefix-renderer (equal escape [27]))
+           (define-key function-key-map [escape] #'romacs-mode-menu--escape))
+          ((and (not romacs-popup-prefix-renderer) (eq escape #'romacs-mode-menu--escape))
+           (define-key function-key-map [escape] [27])))))
 
 (defcustom romacs-mode-menu-prefix-hints t
   "When non-nil, `romacs-mode-menu-mode' renders prefix hints as grouped menus."
@@ -122,7 +134,9 @@ Using `global-map' preserves modes that bind `C-c' as a direct command
 
 (defconst romacs-mode-menu--ignored-commands
   '(self-insert-command undefined ignore digit-argument negative-argument
-    universal-argument)
+    universal-argument next-line previous-line forward-button backward-button
+    tabulated-list-previous-column tabulated-list-next-column
+    scroll-up-command scroll-down-command beginning-of-buffer end-of-buffer)
   "Commands omitted from automatically grouped fallback menus.")
 
 (defconst romacs-mode-menu--ignored-events
@@ -143,8 +157,7 @@ Using `global-map' preserves modes that bind `C-c' as a direct command
   "Register TARGET as the mode menu for major or minor MODE.
 TARGET is a keymap symbol, a command or zero-argument function returning
 a keymap, or a lazy `(FEATURE . SYMBOL)' pair loaded on first use."
-  (puthash mode target romacs-mode-menu--modes)
-  target)
+  (puthash mode target romacs-mode-menu--modes))
 
 ;;;###autoload
 (defun romacs-mode-menu-register-prefix (prefix target &optional mode)
@@ -152,9 +165,7 @@ a keymap, or a lazy `(FEATURE . SYMBOL)' pair loaded on first use."
 PREFIX is a key string (e.g. \"C-x\") or key vector.  When MODE is
 non-nil, apply to buffers derived from MODE.  TARGET is a keymap symbol,
 function returning a keymap, or a lazy `(FEATURE . SYMBOL)' pair."
-  (let ((key (cons (romacs-mode-menu--normalize-prefix prefix) mode)))
-    (puthash key target romacs-mode-menu--prefixes)
-    target))
+  (puthash (cons (romacs-mode-menu--normalize-prefix prefix) mode) target romacs-mode-menu--prefixes))
 
 (defun romacs-mode-menu--resolve-target (target)
   "Resolve TARGET, loading its feature when it is a `(FEATURE . SYMBOL)' pair."
@@ -162,24 +173,12 @@ function returning a keymap, or a lazy `(FEATURE . SYMBOL)' pair."
       (and (require (car target) nil t) (cdr target))
     target))
 
-(defun romacs-mode-menu--mode-chain (mode)
-  "Return MODE and its `derived-mode-parent' ancestors, most specific first."
-  (let (chain (cur mode) (seen (make-hash-table :test 'eq)))
-    (while (and cur (symbolp cur) (not (gethash cur seen)))
-      (puthash cur t seen)
-      (push cur chain)
-      (setq cur (get cur 'derived-mode-parent)))
-    (nreverse chain)))
-
 ;;; Label helpers
 
 (defun romacs-mode-menu--strip-mode-prefix (words mode)
   "Drop leading WORDS shared with MODE's name, keeping at least one word."
   (let ((mode-words (and mode (split-string (symbol-name mode) "-" t))))
-    (while (and (cdr words) mode-words
-                (or (equal (car words) (car mode-words))
-                    (and (equal (car words) "romacs")
-                         (equal (car mode-words) "romacs"))))
+    (while (and (cdr words) mode-words (equal (car words) (car mode-words)))
       (setq words (cdr words) mode-words (cdr mode-words)))
     (when (and (cdr words) (member (car words) '("romacs" "mode")))
       (setq words (cdr words)))
@@ -209,7 +208,14 @@ function returning a keymap, or a lazy `(FEATURE . SYMBOL)' pair."
     (or (keymap-prompt binding)
         (and-let* ((var (romacs-popup--map-variable binding)))
           (romacs-mode-menu--humanise-name (symbol-name var) mode))
-        "Prefix"))
+        (catch 'many
+          (let (only)
+            (map-keymap (lambda (_ cmd)
+                          (setq cmd (romacs-mode-menu--effective-binding cmd))
+                          (when (commandp cmd)
+                            (when (and only (not (eq only cmd))) (throw 'many "More"))
+                            (setq only cmd))) binding)
+            (or (and only (romacs-mode-menu--binding-label only mode)) "More")))))
    ((functionp binding)
     (let ((doc (ignore-errors (documentation binding t))))
       (if (and doc (not (string-empty-p doc)))
@@ -272,34 +278,48 @@ Returns records (KEY-STR LABEL PREFIX-P BUCKET BINDING)."
      map)
     (nreverse out)))
 
+(defconst romacs-mode-menu--list-labels
+  '((tabulated-list-sort . "Sort by column") (tabulated-list-filter . "Filter rows")
+    (tabulated-list-widen-current-column . "Widen column")
+    (tabulated-list-narrow-current-column . "Narrow column")
+    (revert-buffer . "Refresh") (quit-window . "Close") (describe-mode . "Describe mode")))
+
+(defun romacs-mode-menu--group-entries (entries)
+  "Group aliases by command, keeping the real key for dispatch."
+  (let (out)
+    (dolist (group (seq-group-by (lambda (entry) (nth 4 entry)) entries))
+      (let* ((keys (mapcar #'car (cdr group)))
+             (item (cadr group))
+             (label (alist-get (car group) romacs-mode-menu--list-labels)))
+        (setcar item (keymap-popup-alias-key keys))
+        (when label (setf (nth 1 item) label (nth 3 item) 'list))
+        (push item out)))
+    (nreverse out)))
+
 (defun romacs-mode-menu--bucket-specs (entries bucket title)
   "Build `keymap-popup-attach' specs for BUCKET entries under TITLE."
-  (let ((items (seq-filter (lambda (e) (eq (nth 3 e) bucket)) entries)))
-    (when items
-      (cons :group
-            (cons title
-                  (mapcan (lambda (e)
-                            (if (nth 2 e)
-                                (list (nth 0 e) (list (nth 1 e) :keymap (nth 4 e)))
-                              (list (nth 0 e) (list (nth 1 e) (nth 4 e)))))
-                          items))))))
+  (when-let* ((items (seq-filter (lambda (e) (eq (nth 3 e) bucket)) entries)))
+    (append (list :group title)
+            (cl-loop for (key label prefix _ binding) in items
+                     collect key collect (if prefix (list label :keymap binding) (list label binding))))))
 
 (defun romacs-mode-menu--fallback-keymap (&optional map)
   "Build a grouped menu from MAP or the current buffer's local map."
   (let* ((local (or map (current-local-map) (current-global-map)))
-         (entries (romacs-mode-menu--collect-entries local))
+         (entries (romacs-mode-menu--group-entries (romacs-mode-menu--collect-entries local)))
          (specs (append (romacs-mode-menu--bucket-specs entries 'actions "Actions")
                         (romacs-mode-menu--bucket-specs entries 'mode "Mode (C-c)")
                         (romacs-mode-menu--bucket-specs entries 'keys "Keys")
-                        (romacs-mode-menu--bucket-specs entries 'submenus "Submenus")))
+                        (romacs-mode-menu--bucket-specs entries 'submenus "Submenus")
+                        (romacs-mode-menu--bucket-specs entries 'list "List")))
          (map (make-sparse-keymap))
-         (name (if (stringp mode-name) mode-name (format-mode-line mode-name)))
-         (title (string-trim (substring-no-properties name))))
+         (name (if (derived-mode-p 'special-mode) (string-trim (buffer-name) "[ *]+" "[ *]+") mode-name))
+         (title (string-trim (if (stringp name) (substring-no-properties name) (format-mode-line name)))))
     (set-keymap-parent map local)
     (when specs
       (keymap-popup-attach map specs
                            :description (if (string-empty-p title) "Mode Menu" title)
-                           :exit-key "C-g"))
+                           :exit-key "C-g" :flow t))
     (and specs map)))
 
 (defun romacs-mode-menu--registered-minor ()
@@ -314,7 +334,7 @@ Returns records (KEY-STR LABEL PREFIX-P BUCKET BINDING)."
 
 (defun romacs-mode-menu--registered-major ()
   "Return the registered menu target for `major-mode' or an ancestor, or nil."
-  (cl-loop for mode in (romacs-mode-menu--mode-chain major-mode)
+  (cl-loop for mode in (derived-mode-all-parents major-mode)
            for target = (gethash mode romacs-mode-menu--modes)
            when target return target))
 
@@ -383,7 +403,7 @@ Checks registered mode-specific prefix menus, live annotated keymaps at
 PREFIX, registered global prefix menus, and the current mode's menu."
   (let ((vec (romacs-mode-menu--normalize-prefix prefix)))
     (or
-     (cl-loop for mode in (romacs-mode-menu--mode-chain major-mode)
+     (cl-loop for mode in (derived-mode-all-parents major-mode)
               for target = (gethash (cons vec mode) romacs-mode-menu--prefixes)
               for map = (and target (romacs-mode-menu--target-keymap target))
               when (romacs-mode-menu--local-annotated-p map)
@@ -436,8 +456,9 @@ is enabled."
 (defun romacs-mode-menu--render-entry-line (key label prefix-p key-width)
   "Format one prefix menu line with right-aligned KEY, LABEL, PREFIX-P, KEY-WIDTH."
   (let* ((shown (keymap-popup--display-key key))
-         (kw (max key-width (string-width shown)))
-         (lead (make-string (- kw (string-width shown)) ?\s))
+         (width (keymap-popup--key-width shown))
+         (kw (max key-width width))
+         (lead (make-string (- kw width) ?\s))
          (key-str (concat lead (propertize shown 'face 'keymap-popup-key)
                           (propertize "  " 'romacs-grid-align (+ 4 kw))))
          (text (if prefix-p
@@ -449,7 +470,7 @@ is enabled."
   "Render WINNERS from `romacs-popup--card-entries' as a titled block."
   (when winners
     (let* ((kw (seq-reduce (lambda (w e)
-                             (max w (string-width (keymap-popup--display-key (car e)))))
+                             (max w (keymap-popup--key-width (keymap-popup--display-key (car e)))))
                            winners 0))
            (header (propertize title 'face 'keymap-popup-group-header))
            (lines (mapcar
@@ -607,8 +628,7 @@ live replacements for any curated entry shadowed by a different command."
                        (if (and title (not (string-empty-p title)))
                            (concat "  " (propertize title 'face 'keymap-popup-title))
                          "")))
-         (hint (concat (propertize (substitute-command-keys "\\[keyboard-quit]")
-                                   'face 'keymap-popup-key)
+         (hint (concat (propertize (key-description [27]) 'face 'keymap-popup-key)
                        "  " (propertize "Dismiss" 'face 'romacs-popup-also)))
          (width (max body-width (+ (string-width left) 7 (string-width hint))))
          (gap (propertize (make-string (max 2 (- width (string-width left) (string-width hint))) ?\s)
@@ -715,6 +735,9 @@ live replacements for any curated entry shadowed by a different command."
                 (bash-ts-mode . (romacs-menus-editing . romacs-menus-sh-map))
                 (romacs-browser-mode . (romacs-browser-mode . romacs-browser-mode-map))
                 (image-mode . (romacs-menus-tools . image-mode-map))
+                (proced-mode . (romacs-menus-views . romacs-menus-views-proced))
+                (bookmark-bmenu-mode . (romacs-menus-views . romacs-menus-views-bookmarks))
+                (flymake-project-diagnostics-mode . (romacs-menus-views . romacs-menus-views-problems))
                 (dired-mode . (romacs-menus-tools . romacs-menus-dired-map))
                 (ibuffer-mode . (romacs-menus-tools . romacs-menus-ibuffer-map))
                 (diff-mode . (romacs-menus-tools . romacs-menus-diff-map))
@@ -731,6 +754,15 @@ live replacements for any curated entry shadowed by a different command."
 
 (setq romacs-view-keys-menu '((romacs-mode-menu . "keys")))
 
+(romacs-view-keys-register 'tabulated-list-mode '((tabulated-list-filter . "filter") (tabulated-list-sort . "sort")))
+(romacs-view-keys-register 'ibuffer-mode '((ibuffer-visit-buffer . "open") (ibuffer-mark-forward . "mark")))
+(romacs-view-keys-register 'proced-mode '((proced-mark . "mark") (proced-send-signal . "signal")
+                                         (proced-filter-interactive . "filter")) 'proced-help)
+(romacs-view-keys-register 'bookmark-bmenu-mode '((bookmark-bmenu-this-window . "open")
+                                                 (bookmark-bmenu-search . "search")
+                                                 (bookmark-bmenu-rename . "rename")))
+(romacs-view-keys-register 'flymake-project-diagnostics-mode
+                           '((flymake-goto-diagnostic . "open") (flymake-show-diagnostic . "preview")))
 (romacs-view-keys-register
  'dired-mode '((dired-find-file . "open") (dired-mark . "mark")
                (dired-do-rename . "rename") (dired-do-copy . "copy"))

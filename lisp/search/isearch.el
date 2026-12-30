@@ -256,10 +256,6 @@ If you use `add-function' to modify this variable, you can use the
 `isearch-message-prefix' advice property to specify the prefix string
 displayed in the search message.")
 
-(defvar isearch-text-conversion-style nil
-  "Value of `text-conversion-style' before Isearch mode
-was enabled in this buffer.")
-
 ;; Search ring.
 
 (defvar search-ring nil
@@ -1244,8 +1240,6 @@ active region is added to the search string."
 ;;			     isearch-forward-regexp isearch-backward-regexp)
 ;;  "List of commands for which isearch-mode does not recursive-edit.")
 
-(declare-function set-text-conversion-style "textconv.c")
-
 (defun isearch-mode (forward &optional regexp op-fun recursive-edit regexp-function)
   "Start Isearch minor mode.
 It is called by the function `isearch-forward' and other related functions.
@@ -1376,13 +1370,6 @@ used to set the value of `isearch-regexp-function'."
                                         last-event-device)
                           'keyboard))))
     (frame-toggle-on-screen-keyboard (selected-frame) nil))
-
-  ;; Disable text conversion so that isearch can behave correctly.
-
-  (when (fboundp 'set-text-conversion-style)
-    (setq isearch-text-conversion-style
-          text-conversion-style)
-    (set-text-conversion-style nil))
 
   ;; isearch-mode can be made modal (in the sense of not returning to
   ;; the calling function until searching is completed) by entering
@@ -1522,10 +1509,6 @@ If NOPUSH is non-nil, we don't push the string on the search ring."
         (setq-local tool-bar-map isearch-tool-bar-old-map)
         (setq isearch-tool-bar-old-map nil))
     (kill-local-variable 'tool-bar-map))
-
-  ;; Restore the previous text conversion style.
-  (when (fboundp 'set-text-conversion-style)
-    (set-text-conversion-style isearch-text-conversion-style))
 
   (force-mode-line-update)
 
@@ -3919,7 +3902,10 @@ Optional third argument, if t, means if fail just return nil (no error).
 		    ;; It makes sense to append to the open
 		    ;; overlays list only if we know that this is
 		    ;; t.
-		    (setq crt-overlays (append ov-list crt-overlays)))))
+		    ;; Another overlay may end or start under the match, and
+		    ;; an overlay opened twice forgets it was invisible.
+		    (setq crt-overlays
+			  (seq-union ov-list crt-overlays #'eq)))))
 	    (goto-char (next-overlay-change (point)))))
 	;; See if invisibility reaches up thru END.
 	(if (>= (point) end)

@@ -33,6 +33,20 @@
 (declare-function keymap-popup-previous-page "keymap-popup" ())
 (declare-function keymap-popup--prefix-argument "keymap-popup" ())
 
+(defun keymap-popup-alias-key (keys)
+  "Return one binding from KEYS that shows all its aliases in the popup.
+Only the label changes.  The underlying map keeps every binding."
+  (let ((sorted (sort (copy-sequence keys) #'string-lessp)))
+    (if (cdr sorted)
+        (propertize (car sorted) 'keymap-popup-aliases (string-join sorted " "))
+      (car sorted))))
+
+(defun keymap-popup--key-width (key)
+  "Columns painted by KEY, including arrows wider than a cell."
+  (if (and (display-graphic-p) (string-match-p "[^[:ascii:]]" key))
+      (ceiling (string-pixel-width key) (max 1 (frame-char-width)))
+    (string-width key)))
+
 (defun keymap-popup--key-events (key)
   "Return native keymap events for key string KEY, or nil for nil.
 Expand Meta characters using `meta-prefix-char', as `define-key' does."
