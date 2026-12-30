@@ -577,9 +577,7 @@ needs its choice restored by name."
   (with-current-buffer romacs-capf--card
     (use-local-map romacs-capf--mouse-map)
     (setq-local romacs-layer-choice t
-                face-remapping-alist (append '((shadow romacs-complete-note)
-                                               (romacs-complete-multiline romacs-complete-note))
-                                             (romacs-complete--row-faces nil))
+                face-remapping-alist (cons '(shadow romacs-complete-note) (romacs-complete--row-faces nil))
                 truncate-lines t cursor-type nil mode-line-format nil
                 header-line-format nil tab-line-format nil buffer-undo-list t))
   (let ((completion-in-region-mode-predicate (or completion-in-region-mode-predicate #'always)))
