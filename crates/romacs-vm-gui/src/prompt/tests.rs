@@ -567,7 +567,7 @@ fn special_events_are_not_pending_input() {
 #[test]
 fn window_resize_is_not_pending_input() {
     let mut shared = Shared::default();
-    shared.pending.push_back(InputEvent::WindowResize { version: Default::default(),
+    shared.pending.push_back(InputEvent::WindowResize { version: SizeVersion::default(),
         width: 1280, height: 800,
         scale_factor: 1.0,
         emacs_frame_id: 0,
@@ -689,7 +689,7 @@ fn discard_pending_drops_user_input_and_keeps_system_events() {
         action: PointerAction::Button { button: 1, pressed: true, travel: 0, modifiers: 0 },
     });
     shared.pending.push_back(cc);
-    shared.pending.push_back(InputEvent::WindowResize { version: Default::default(), width: 800, height: 600, scale_factor: 1.0, emacs_frame_id: 1 });
+    shared.pending.push_back(InputEvent::WindowResize { version: SizeVersion::default(), width: 800, height: 600, scale_factor: 1.0, emacs_frame_id: 1 });
     sender.send(click).unwrap();
     sender.send(InputEvent::WindowFocus { focused: true, emacs_frame_id: 1 }).unwrap();
     let cut = cutoff.discard_now();
@@ -730,7 +730,7 @@ fn next_event_records_and_clears_event_frame() {
     shared.borrow_mut().pending.extend([
         tracked_key,
         InputEvent::WindowFocus { focused: true, emacs_frame_id: 3 },
-        InputEvent::WindowResize { version: Default::default(), width: 640, height: 480, scale_factor: 2.0, emacs_frame_id: 4 },
+        InputEvent::WindowResize { version: SizeVersion::default(), width: 640, height: 480, scale_factor: 2.0, emacs_frame_id: 4 },
         InputEvent::Model { id: 1, event: romacs_display_protocol::model::ModelEvent::Readiness { current: true, rev: 1, req: 0 } },
         InputEvent::Key { key: FrontendKey::Character('b'), modifiers: 0, pressed: true, emacs_frame_id: 0 },
         InputEvent::WindowClose { emacs_frame_id: 5 },

@@ -375,6 +375,20 @@ fn frame_size_limits_logical_creation_before_and_after_device_acquisition() {
 }
 
 #[test]
+fn frame_size_budgets_creation_for_the_largest_available_scale() {
+    use super::state::max_monitor_scale;
+    let policy = super::PixelPolicy::Logical;
+    for (scales, width) in [
+        (&[1.0, 1.5][..], 5_461),
+        (&[0.75, 0.5], 10_922),
+        (&[], 8_192),
+    ] {
+        let scale = max_monitor_scale(scales.iter().copied());
+        assert_eq!(policy.creation_size(12_000, 500, scale, 8_192), policy.window_size(width, 500));
+    }
+}
+
+#[test]
 fn frame_size_survives_fractional_wayland_rounding() {
     use winit::dpi::{LogicalSize, PhysicalSize, Size};
     for (width, scale, limit, logical, physical) in [

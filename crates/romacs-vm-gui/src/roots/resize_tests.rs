@@ -39,7 +39,7 @@ fn arranged(vm: &mut Vm, form: &str) -> u64 {
 
 /// ROOT's native window is WIDTH by HEIGHT, and it is drawn at what it is by then.
 fn resized(vm: &mut Vm, root: u64, (width, height): (u32, u32)) {
-    let event = InputEvent::WindowResize { version: Default::default(), width, height, scale_factor: 1.0, emacs_frame_id: root };
+    let event = InputEvent::WindowResize { version: super::SizeVersion::default(), width, height, scale_factor: 1.0, emacs_frame_id: root };
     let mut host = crate::prompt::Shared::default();
     host.roots.opened(root, super::SizeVersion::default());
     super::window_event(vm, &event, root, &RefCell::new(host)).unwrap();
