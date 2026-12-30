@@ -225,8 +225,8 @@ separator says it (`romacs-agent-log--doing')."
             (romacs-agent-own-turn session) own))
     ;; Numbered requests count at their echo, even when displayed later.
     (unless (plist-get event :request) (romacs-agent--handover-record session 'input own))
-    (setf (romacs-agent-state session) 'running
-          (romacs-agent-activity session) nil
+    (romacs-agent--set-run-state session 'running)
+    (setf (romacs-agent-activity session) nil
           (romacs-agent-turn-start session) (plist-get event :time)
           (romacs-agent-input-seq session) (plist-get transition :seq))
     (unless own
@@ -241,8 +241,8 @@ separator says it (`romacs-agent-log--doing')."
 when its parent has it already."
   (let ((seq (plist-get completed :seq)))
     (romacs-agent--handover-record session 'end (plist-get completed :cut))
-    (setf (romacs-agent-state session) 'idle
-          (romacs-agent-activity session) nil
+    (romacs-agent--set-run-state session 'idle)
+    (setf (romacs-agent-activity session) nil
           (romacs-agent-reply session) (plist-get completed :reply)
           (romacs-agent-failed session) (plist-get completed :failed)
           (romacs-agent-limited session) (plist-get completed :limited)
@@ -314,7 +314,7 @@ through, a refusal of that login is kept no more
     (when (or (not opens)
               (plist-get driver :spoken) (plist-get driver :worked)
               (romacs-agent-interrupted session))
-      (setf (romacs-agent-state session) 'running)
+      (romacs-agent--set-run-state session 'running)
       (when opens (romacs-agent--apply-driver-state session '(:turn-open t))))
     (when (and native (not (equal native before)))
       ;; Replayed, its segments are kept now and its manifest once caught up.
@@ -375,7 +375,7 @@ A new run can be the first evidence that the earlier supervisor died."
     (setf (romacs-agent-interrupted session) t))
   (romacs-agent--clear-approvals session)
   (when (eq (romacs-agent-state session) 'waiting-approval)
-    (setf (romacs-agent-state session) 'starting))
+    (romacs-agent--set-run-state session 'starting))
   (when-let* ((harness (plist-get event :harness))) (setf (romacs-agent-harness session) harness))
   (setf (romacs-agent-driver session) nil
         (romacs-agent-renewing session) nil
@@ -392,7 +392,7 @@ A new run can be the first evidence that the earlier supervisor died."
         (when (and romacs-agent--auto-answer-function (romacs-agent--live-p session))
           (run-at-time 0 nil romacs-agent--auto-answer-function session id))
       (romacs-agent--add-ask session id event)
-      (setf (romacs-agent-state session) 'waiting-approval))))
+      (romacs-agent--set-run-state session 'waiting-approval))))
 
 (defun romacs-agent--apply-answered-event (session id)
   "Remove request ID from SESSION's pending user answers."
@@ -400,9 +400,9 @@ A new run can be the first evidence that the earlier supervisor died."
     (romacs-agent--set-asks session remaining)
     (romacs-agent--set-questions session (remove id (romacs-agent-questions session)))
     (when (eq (romacs-agent-state session) 'waiting-approval)
-      (setf (romacs-agent-state session)
-            (romacs-agent--attached-state remaining (romacs-agent-input-seq session) (romacs-agent-completed-seq session)
-                                          (plist-get (romacs-agent-driver-state session) :turn-open))))))
+      (romacs-agent--set-run-state
+       session (romacs-agent--attached-state remaining (romacs-agent-input-seq session) (romacs-agent-completed-seq session)
+                                             (plist-get (romacs-agent-driver-state session) :turn-open))))))
 
 (defun romacs-agent--finish-selection-resume (session)
   "Clear SESSION's wait for the replacement host, leaving later selections alone."
@@ -414,8 +414,8 @@ A new run can be the first evidence that the earlier supervisor died."
   "Record the failure to launch SESSION from EVENT."
   (romacs-agent--finish-selection-resume session)
   (let ((new (romacs-agent--take-launch-end session event)))
-    (setf (romacs-agent-state session) 'unstarted (romacs-agent-failed session) t
-          (romacs-agent-reply session) (plist-get event :text))
+    (romacs-agent--set-run-state session 'unstarted)
+    (setf (romacs-agent-failed session) t (romacs-agent-reply session) (plist-get event :text))
     (when new (romacs-agent--note-end session))))
 
 (defun romacs-agent--apply-exit-event (session event)
@@ -438,7 +438,7 @@ A new run can be the first evidence that the earlier supervisor died."
             (romacs-agent-reply session) (if (plist-get event :stopped) (plist-get event :status) failure)
             (romacs-agent-done-seq session) (plist-get transition :seq))
       (romacs-agent--note-end session)))
-  (setf (romacs-agent-state session) (romacs-agent--ended-state session)))
+  (romacs-agent--set-run-state session (romacs-agent--ended-state session)))
 
 (defun romacs-agent--apply-mode-refused (session event)
   "Clear a refused plan or permission mode from SESSION's options when live."

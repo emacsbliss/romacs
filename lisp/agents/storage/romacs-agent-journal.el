@@ -540,13 +540,17 @@ Return `(:meta HASH :records LIST)' for a ring host, or nil otherwise."
         (when (process-live-p process) (delete-process process)))
       (romacs-agent--ring-snapshot (romacs-agent--ring-reply (apply #'concat (nreverse chunks)))))))
 
+(defun romacs-agent--set-run-state (session state)
+  "Set SESSION's run state to STATE."
+  (setf (romacs-agent-state session) state))
+
 (defun romacs-agent--apply-handshake (session patch)
   "Fold PATCH and reflect turns the harness starts without a local input."
   (when (or (plist-get patch :api-error) (plist-get patch :refused))
     (romacs-agent--handover-record session 'refusal))
   (romacs-agent--apply-driver-state session patch)
   (when (and (plist-get patch :turn-open) (eq (romacs-agent-state session) 'idle))
-    (setf (romacs-agent-state session) 'running)))
+    (romacs-agent--set-run-state session 'running)))
 
 (defun romacs-agent--apply-ring-attached (session process record)
   "Apply the host status attached RECORD carries to SESSION: a ring's, or

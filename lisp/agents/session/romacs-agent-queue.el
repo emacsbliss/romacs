@@ -438,7 +438,7 @@ first).  One timer for however many records come meanwhile."
                                              (romacs-agent-completed-seq session)
                                              (plist-get (romacs-agent-driver-state session) :turn-open)))
            (became-idle (and (eq after 'idle) (not (eq before after)))))
-      (when became-idle (setf (romacs-agent-state session) 'idle))
+      (when became-idle (romacs-agent--set-run-state session 'idle))
       (unwind-protect (romacs-agent--dispatch session)
         ;; The reply to startup and the first queued send share one view update.
         (when (and became-idle (eq (romacs-agent-state session) 'idle))
