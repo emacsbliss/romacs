@@ -64,14 +64,18 @@ theme or the user gives `org-block' a background of its own."
   (format "%-7s" (capitalize name)))
 
 (defun org-presentation-blocks--filetags (hash value)
-  "Present a note's tags, from VALUE of the line at HASH, as words apart."
+  "Present a note's tags as a row like its author's.
+They start at VALUE, in the line at HASH."
   (save-excursion
     (goto-char value)
-    (put-text-property value (pos-eol) 'face 'org-document-info)
+    (put-text-property hash (pos-eol) 'face 'org-document-info-keyword)
     (skip-chars-forward ":")
     (org-presentation-blocks--delimiter hash (point) (org-presentation-blocks--row "tags"))
-    (while (search-forward ":" (pos-eol) t)
-      (org-presentation-blocks--delimiter (1- (point)) (point) (if (looking-at-p "[ \t]*$") "" " ")))))
+    (let ((tag (point)))
+      (while (search-forward ":" (pos-eol) t)
+        (put-text-property tag (1- (point)) 'face 'org-document-info)
+        (setq tag (point))
+        (org-presentation-blocks--delimiter (1- tag) tag (if (looking-at-p "[ \t]*$") "" " · "))))))
 
 (defun org-presentation-blocks--fontify (type beg head-end lang body close)
   (save-excursion

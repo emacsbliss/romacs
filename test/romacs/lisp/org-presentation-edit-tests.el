@@ -409,8 +409,9 @@ that leaves Org takes none of the base's prefixes along."
                            concat (or (get-text-property (point) 'display) (buffer-substring-no-properties (point) next))
                            do (goto-char next))))
               (point-to (line) (goto-char (point-min)) (forward-line line) (org-presentation-blocks--reveal)))
-      (should (equal (shown) "Tags   garden raised_beds "))
+      (should (equal (shown) "Tags   garden · raised_beds "))
       (should (eq (get-text-property (+ (string-search "garden" (buffer-string)) 1) 'face) 'org-document-info))
+      (should (eq (get-text-property (pos-bol 2) 'face) 'org-document-info-keyword))
       (point-to 1)
       (should (equal (shown) "#+FILETAGS: :garden:raised_beds: "))
       ;; What is typed there is shown as it is, and as tags once left.
@@ -420,9 +421,9 @@ that leaves Org takes none of the base's prefixes along."
       (font-lock-ensure)
       (should (equal (shown) "#+FILETAGS: :garden:raised_beds:new:"))
       (point-to 2)
-      (should (equal (shown) "Tags   garden raised_beds new"))
-      (search-forward "showall")
-      (should (org-display-items--has-face-p (1- (point)) 'org-presentation-items-secondary)))))
+      (should (equal (shown) "Tags   garden · raised_beds · new"))
+      ;; And the line that says how it opens is no louder than those labels.
+      (should-not (text-property-not-all (point) (pos-eol) 'face 'org-document-info-keyword)))))
 
 (ert-deftest org-presentation-edit-release-while-narrowed ()
   (org-presentation-edit-tests--with

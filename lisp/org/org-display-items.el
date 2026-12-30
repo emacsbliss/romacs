@@ -289,6 +289,14 @@ gets a warning surface.  Other custom faces keep a neutral surface."
                (org-display-items--display pos (point) org-display-items--rule-display))
       (add-face-text-property pos (point) 'romacs-ui-rule))))
 
+(defun org-display-items--startup (beg end)
+  "Give the line BEG..END the face of a note's labels if it is `#+startup:'."
+  (save-excursion
+    (goto-char beg)
+    (when (let ((case-fold-search t)) (looking-at-p "#\\+startup:"))
+      (put-text-property beg end 'face 'org-document-info-keyword)
+      t)))
+
 (defun org-display-items--metadata (wbeg wend)
   "Style a metadata keyword line at point within WBEG..WEND."
   (when (looking-at org-display-items--metadata-re)
@@ -296,10 +304,10 @@ gets a warning surface.  Other custom faces keep a neutral surface."
            (kend (match-end 1))
            (vbeg (match-beginning 2))
            (vend (match-end 2)))
-      (when (and (< kbeg kend) (org-display-items--has-face-p kbeg 'org-meta-line))
+      (when (and (< kbeg kend) (org-display-items--has-face-p kbeg 'org-meta-line)
+                 (not (org-display-items--startup kbeg vend)))
         (let* ((keyword (buffer-substring-no-properties kbeg kend))
                (attr-p (string-prefix-p "#+attr_" keyword t))
-               (quiet-p (or attr-p (string-equal-ignore-case keyword "#+startup:")))
                (ks (max kbeg wbeg))
                (ke (min kend wend))
                (vs (max vbeg wbeg))
@@ -316,7 +324,7 @@ gets a warning surface.  Other custom faces keep a neutral surface."
                kbeg kend (upcase (substring keyword 7 -1)))))
           (when (and (< vs ve) (eq (org-display-items--face vs) 'org-meta-line))
             (org-display-items--add-face
-             vs ve (if quiet-p 'org-presentation-items-secondary 'default))))))))
+             vs ve (if attr-p 'org-presentation-items-secondary 'default))))))))
 
 (defun org-display-items--fontify-lines (lbeg lend wbeg wend)
   "Apply line-anchored item styling in LBEG..LEND clipped to WBEG..WEND."
