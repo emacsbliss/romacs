@@ -8,7 +8,7 @@
 ;;; Code:
 
 (require 'keymap-popup)
-(require 'romacs-key-hint)
+(require 'romacs-view-keys)
 
 (defun romacs-menus-views--map (title groups)
   (let ((map (make-sparse-keymap)) (local (current-local-map)) specs)
@@ -19,7 +19,8 @@
                      (seq-filter #'romacs-key-hint-typed-p (where-is-internal cmd (list local))))))
         (if (cdr keys)
             (progn
-              (push (keymap-popup-alias-key (mapcar #'key-description keys)) specs)
+              (push (keymap-popup-alias-key (mapcar #'key-description keys)
+                                            (romacs-view-keys-binding cmd)) specs)
               (push (list label cmd) specs))
           (push cmd specs)
           (push label specs))))

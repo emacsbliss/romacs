@@ -65,7 +65,7 @@
         (keymap-popup map))
       (with-current-buffer (keymap-popup--popup-buffer)
         (should (string-match-p "First +Second" (buffer-string)))
-        (should (string-search "ESC  Dismiss" (buffer-string)))))))
+        (should (string-search "C-g  cancel" (buffer-string)))))))
 
 (ert-deftest keymap-popup-input-native-prefix-control ()
   (keymap-popup-input--with-source

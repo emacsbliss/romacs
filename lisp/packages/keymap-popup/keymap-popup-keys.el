@@ -37,8 +37,9 @@
   "Return the display width of KEY, ranking named keys first."
   (if (member key '("RET" "SPC" "DEL" "TAB")) 0 (string-width key)))
 
-(defun keymap-popup-alias-key (keys)
+(defun keymap-popup-alias-key (keys &optional preferred)
   "Show up to two of KEYS requiring the fewest keystrokes.
+Lead with PREFERRED when among them.
 Only the label changes.  The underlying map keeps every binding."
   (if (not (cdr keys)) (car keys)
     (let* ((strokes (lambda (key) (cl-count ?\s key)))
@@ -48,6 +49,8 @@ Only the label changes.  The underlying map keeps every binding."
                                  (let ((x (keymap-popup--alias-width a))
                                        (y (keymap-popup--alias-width b)))
                                    (if (= x y) (string-lessp a b) (< x y)))))))
+      (when (member preferred sorted)
+        (setq sorted (cons preferred (delete preferred sorted))))
       (if (or (null (cdr sorted)) (seq-some (lambda (key) (string-suffix-p "/" key)) (seq-take sorted 2)))
           (car sorted)
         (propertize (car sorted) 'keymap-popup-aliases (seq-take sorted 2))))))
@@ -85,6 +88,12 @@ Expand Meta characters using `meta-prefix-char', as `define-key' does."
   "Return non-nil when key strings A and B name the same native events."
   (and (stringp a) (stringp b)
        (equal (keymap-popup--key-events a) (keymap-popup--key-events b))))
+
+(defun keymap-popup-exit-hint (key &optional back)
+  "Label KEY with `cancel' or, when BACK returns to the parent menu, `back'."
+  (concat (propertize key 'face 'keymap-popup-key) "  "
+          (propertize (if back "back" "cancel")
+                      'face (if (facep 'romacs-popup-also) 'romacs-popup-also 'shadow))))
 
 ;; Romacs: Escape leaves every floating surface (doc/ui.org).  Unbound here it
 ;; would be read as ESC, the prefix of the Meta keys.
