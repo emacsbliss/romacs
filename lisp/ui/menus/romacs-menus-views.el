@@ -35,19 +35,19 @@
     commands))
 
 (defun romacs-menus-views--prefix (commands all local)
-  "Return the prefix in LOCAL that most of COMMANDS share, or nil.
-A menu takes its prefix whole: no other key of ALL the commands is under it."
-  (let ((counts (make-hash-table :test 'equal)) (taken (make-hash-table :test 'equal)) (most 1) best)
+  "Return the key in LOCAL, a vector, that most of COMMANDS are right under.
+It opens a menu, which takes all that is under it: nothing else of ALL the
+commands is there.  Return nil if no key is so.  A menu cannot open at two."
+  (let ((counts (make-hash-table)) (taken (make-hash-table)) (most 1) best)
     (dolist (command all)
       (dolist (key (romacs-menus-views--keys command local))
-        (dotimes (n (length key))
-          (unless (and (= n (1- (length key))) (memq command commands))
-            (puthash (seq-subseq key 0 n) t taken)))))
-    (dolist (command commands best)
-      (dolist (prefix (seq-uniq (mapcar (lambda (key) (seq-subseq key 0 -1))
-                                        (romacs-menus-views--keys command local))))
-        (when (and (length> prefix 0) (not (gethash prefix taken)) (> (cl-incf (gethash prefix counts 0)) most))
-          (setq most (gethash prefix counts) best prefix))))))
+        (unless (or (length= key 1) (and (length= key 2) (memq command commands)))
+          (puthash (aref key 0) t taken))))
+    (dolist (command commands (and best (vector best)))
+      (dolist (first (seq-uniq (cl-loop for key in (romacs-menus-views--keys command local)
+                                        when (length= key 2) collect (aref key 0))))
+        (when (and (not (gethash first taken)) (> (cl-incf (gethash first counts 0)) most))
+          (setq most (gethash first counts) best first))))))
 
 (defun romacs-menus-views--under (groups prefix local)
   "Split GROUPS into those of the commands under PREFIX in LOCAL and the rest."
@@ -61,9 +61,8 @@ A menu takes its prefix whole: no other key of ALL the commands is under it."
 
 (defun romacs-menus-views--submenu (label groups all local)
   "Return the rows of LABEL, whose GROUPS LOCAL binds under a prefix.
-Commands the user bound under another prefix have a menu there.  One alone
-at its key, or under a prefix that others of ALL the menu's commands are
-deeper in, has a row of its own."
+Commands the user bound under another prefix have a menu there, where
+`romacs-menus-views--prefix' finds one.  The others have rows of their own."
   (if-let* ((commands (romacs-menus-views--commands groups))
             (prefix (romacs-menus-views--prefix commands all local)))
       (pcase-let ((`(,under . ,rest) (romacs-menus-views--under groups prefix local)))

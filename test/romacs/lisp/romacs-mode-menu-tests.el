@@ -70,7 +70,8 @@
                                :description "My menu" :exit-key "C-q")
           (load library nil t)
           (should (equal (funcall title) "My menu"))
-          (should (equal (keymap-popup--meta (symbol-value map) 'exit-key) "C-q")))
+          (should (equal (keymap-popup--meta (symbol-value map) 'exit-key) "C-q"))
+          (should (equal (romacs-mode-menu-test--rows (symbol-value map)) '(ignore))))
       (keymap-popup-attach (symbol-value map) nil)
       (load library nil t))
     (should (equal (funcall title) ours))))
@@ -92,7 +93,7 @@
       (with-temp-buffer
         (insert-file-contents file)
         (ert-info (file)
-          (should-not (re-search-forward "^ *(keymap-popup-\\(annotate\\|define\\|attach\\) [a-z-]+-map\\_>" nil t)))))))
+          (should-not (re-search-forward "^ *(keymap-popup-\\(annotate\\|define\\|attach\\)[ \n]+[a-z-]+-map\\_>" nil t)))))))
 
 (ert-deftest romacs-mode-menu-registered-prefix-wins-over-ours ()
   "Whether it is registered before ours load or after ours were shown."
@@ -290,9 +291,10 @@
                  '((("C-c n") ("/" . 9) ("C-c n" . "Filter: Name"))
                    (("Z") ("/" . 9) ("Z" . "Filter: Name"))
                    (("C-c n" "C-c d") ("/" . 8) ("C-c" . 2))
-                   ;; One menu at `C-c' would hide what is at `C-c z'.
+                   ;; A menu at `C-c' would hide what is at `C-c z', and none opens there.
                    (("C-c n" "C-c d" "C-c z a" "C-c z k") ("/" . 6) ("C-c n" . "Filter: Name")
-                    ("C-c d" . "Filter: Description") ("C-c z" . 2))
+                    ("C-c d" . "Filter: Description") ("C-c z a" . "Filter: Archive") ("C-c z k" . "Filter: Keyword"))
+                   (("C-c z n" "C-c z d") ("/" . 8) ("C-c z n" . "Filter: Name") ("C-c z d" . "Filter: Description"))
                    (("C-c n" "C-c d" "C-c z a") ("/" . 7) ("C-c n" . "Filter: Name") ("C-c z a" . "Filter: Archive"))))
     (with-temp-buffer
       (package-menu-mode)
