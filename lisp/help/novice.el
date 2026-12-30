@@ -50,32 +50,24 @@ Lines that are indented, items or in columns stay as they are."
         (setq joins prose)))
     (string-join (nreverse lines) "\n")))
 
-(defun disabled-command--help (cmd keys)
-  "What a question about the disabled CMD, invoked by KEYS, explains.
-What KEYS, unless they name CMD, ran comes first, then why CMD is disabled
-or the first paragraph of its documentation."
+(defun disabled-command--help (cmd)
+  "What a question about the disabled CMD explains: what CMD does, the first
+paragraph of its documentation, then why it is disabled."
   (concat
-   (unless (string-prefix-p "M-x" (key-description keys))
-     (substitute-command-keys (format "\\`%s' runs %s.\n\n" (key-description keys) cmd)))
-   (if (stringp (get cmd 'disabled))
-       (disabled-command--prose (get cmd 'disabled))
-     (concat
-      "It is disabled because it often confuses new users.\n\n"
-      (disabled-command--prose
-       (car (split-string (or (ignore-errors (documentation cmd)) "Not documented.") "\n\n")))))))
+   (disabled-command--prose
+    (car (split-string (or (ignore-errors (documentation cmd)) "It has no documentation.") "\n\n")))
+   "\n\n"
+   (if (stringp (get cmd 'disabled)) (disabled-command--prose (string-trim (get cmd 'disabled)))
+     "It is disabled because it often confuses new users.")))
 
 ;; It is ok here to assume that this-command is a symbol
 ;; because we won't get called otherwise.
 ;;;###autoload
-(defun disabled-command-function (&optional cmd keys)
+(defun disabled-command-function (&optional cmd _keys)
   (let* ((cmd (or cmd this-command))
-         (keys (or keys (this-command-keys)))
-         (help-string (disabled-command--help cmd keys))
+         (help-string (disabled-command--help cmd))
          (char (car (read-multiple-choice (format "%s is disabled. Use it?" cmd)
-                                          '((?n "no" "Leave it disabled")
-                                            (?y "always" "Enable it, and never ask again")
-                                            (?\s "once" "Use it now, and leave it disabled")
-                                            (?! "all this session" "Use it, and enable every command"))
+                                          '((?n "no") (?y "always") (?\s "once") (?! "enable all this session"))
                                           help-string
                                           "*Disabled Command*"))))
     (pcase char

@@ -86,6 +86,77 @@
     (dolist (keys '(("/" "s") ("C-/" "C-_") ("C-c /" "C-c ]") ("RET" "C-/")))
       (should (equal (keymap-popup--display-key (keymap-popup-alias-key keys)) (car keys))))))
 
+(ert-deftest romacs-mode-menu-leads-with-the-header-key ()
+  (require 'proced)
+  (with-temp-buffer
+    (proced-mode)
+    (use-local-map (copy-keymap (current-local-map)))
+    (dolist (key '("m" "z"))
+      (unless (equal key "m")
+        (keymap-unset (current-local-map) "m")
+        (keymap-set (current-local-map) key #'proced-mark))
+      (should (string-search (concat key " mark") (romacs-view-keys--header)))
+      (dolist (map (list (romacs-mode-menu--target-keymap (romacs-mode-menu--registered-major))
+                         (romacs-mode-menu--fallback-keymap)))
+        (let* ((rows (keymap-popup--collect-descriptions map))
+               (text (keymap-popup--render (keymap-popup--resolve-descriptions rows map))))
+          (should (string-search (concat key " / d  Mark") text)))))))
+
+(ert-deftest romacs-mode-menu-prefix-quit-in-minibuffer ()
+  (with-temp-buffer
+    (use-local-map minibuffer-local-map)
+    (should (string-search "C-g  cancel" (romacs-mode-menu--prefix-header [24] nil 40)))))
+
+(ert-deftest romacs-mode-menu-prefix-shows-live-quit-key ()
+  (with-temp-buffer
+    (use-local-map (define-keymap "<f8>" #'keyboard-quit))
+    (should (string-search "C-g  cancel" (romacs-mode-menu--prefix-header [24] nil 40)))
+    (local-set-key (kbd "C-x C-g") #'forward-char)
+    (should (string-search "<f8>  cancel" (romacs-mode-menu--prefix-header [24] nil 40)))
+    (local-set-key (kbd "C-g") #'ignore)
+    (should (string-search "C-g  cancel" (romacs-mode-menu--prefix-header [3] nil 40)))
+    (local-set-key (kbd "C-x C-g") #'ignore)
+    (should (string-search "C-g  cancel" (romacs-mode-menu--prefix-header [24] nil 40)))))
+
+(ert-deftest romacs-mode-menu-prefix-escape-if-quit-occupied ()
+  (with-temp-buffer
+    (use-local-map (define-keymap "C-x C-g" #'forward-char))
+    (should (string-search "ESC  cancel" (romacs-mode-menu--prefix-header [24] nil 40)))))
+
+(ert-deftest romacs-mode-menu-cancel-only-the-displayed-key ()
+  (with-temp-buffer
+    (use-local-map minibuffer-local-map)
+    (let ((romacs-popup--card (list [24 52]))
+          (romacs-mode-menu-prefix-hints t)
+          (last-command-event ?\C-g)
+          (this-command nil))
+      (romacs-mode-menu--prefix-quit)
+      (should (eq this-command 'keyboard-quit))
+      (setq this-command nil last-command-event 'f11)
+      (romacs-mode-menu--prefix-quit)
+      (should-not this-command)
+      (use-local-map (define-keymap "C-x 4 C-g" #'forward-char "<f8>" #'keyboard-quit))
+      (setq this-command 'forward-char last-command-event ?\C-g)
+      (romacs-mode-menu--prefix-quit)
+      (should (eq this-command 'forward-char))
+      (setq this-command nil last-command-event 'f8)
+      (romacs-mode-menu--prefix-quit)
+      (should (eq this-command 'keyboard-quit)))))
+
+(ert-deftest romacs-mode-menu-prefix-cancel-deactivates-region ()
+  (with-temp-buffer
+    (let ((transient-mark-mode t)
+          (romacs-popup--card (list [24]))
+          (romacs-mode-menu-prefix-hints t)
+          (last-command-event ?\C-g)
+          (this-command nil))
+      (insert "selected")
+      (push-mark (point-min) t t)
+      (should (region-active-p))
+      (romacs-mode-menu--prefix-quit)
+      (condition-case nil (call-interactively this-command) (quit nil))
+      (should-not (region-active-p)))))
+
 (ert-deftest romacs-mode-menu-bookmark-aliases ()
   "Keep the shortest aliases on screen and every binding on the map."
   (require 'bookmark)
@@ -277,7 +348,7 @@
     (should (= (length pages) 1))
     (should-not (string-search "C-h more" text))
     (should-not (string-search "C-h next" text))
-    (should (string-search "Dismiss" text))))
+    (should (string-search "C-g  cancel" text))))
 
 (ert-deftest romacs-mode-menu-restores-raw-global-menu-item-filter ()
   (let ((was-on romacs-mode-menu-mode)

@@ -30,6 +30,12 @@ mode inherits the nearest registration unless it sets its own header."
   (seq-some (lambda (mode) (alist-get mode romacs-view-keys--modes))
             (derived-mode-all-parents major-mode)))
 
+(defun romacs-view-keys-binding (command)
+  "Return the key description for COMMAND if advertised in this view's header."
+  (when-let* ((entry (assq command (romacs-view-keys--current)))
+              (key (romacs-key-hint-key command)))
+    (key-description key)))
+
 (defun romacs-view-keys--hints (keys room)
   "Keep the menu key and fill the rest of ROOM with whole actions."
   (let* ((menu (romacs-key-hints (last keys) 'romacs-ui-muted))

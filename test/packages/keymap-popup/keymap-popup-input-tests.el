@@ -65,7 +65,7 @@
         (keymap-popup map))
       (with-current-buffer (keymap-popup--popup-buffer)
         (should (string-match-p "First +Second" (buffer-string)))
-        (should (string-search "ESC  Dismiss" (buffer-string)))))))
+        (should (string-search "C-g  cancel" (buffer-string)))))))
 
 (ert-deftest keymap-popup-input-short-room-has-no-blank-line-above-the-footer ()
   "In a room of few rows that line is one more key's."
