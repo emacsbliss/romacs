@@ -272,7 +272,7 @@
                     (save-window-excursion
                       (delete-other-windows)
                       (split-window-right 40)
-                      (should (eq romacs-pane-header t))
+                      (should (eq romacs-pane-header 'embed))
                       (should (string-search hint (romacs--pane-header-text))))
                     (call-interactively (key-binding key)))
                   (should (eq review (window-buffer)))

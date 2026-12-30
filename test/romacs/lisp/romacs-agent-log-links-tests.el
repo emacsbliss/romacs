@@ -38,6 +38,7 @@
 (ert-deftest romacs-agent-log-links-restore-only-exact-records ()
   (require 'romacs-agent-test-state)
   (require 'romacs-agent-test-stored)
+  (require 'romacs-agent-composer)
   (romacs-agent-test-with-store
     (let ((romacs-agent--sessions (make-hash-table :test #'equal))
           (check (romacs-link-operation "agent" :check))
@@ -66,6 +67,17 @@
                    (romacs-markdown-open-link (concat "agent:" id))
                    (should (equal id (romacs-agent-id romacs-agent-log--session)))
                    (should (eq harness (romacs-agent-harness romacs-agent-log--session)))
+                   (let ((chat (current-buffer)))
+                     (romacs-link-copy)
+                     (with-temp-buffer
+                       (romacs-agent-composer-mode)
+                       (setq romacs-agent-composer--chat chat)
+                       (yank)
+                       (should (equal (buffer-string) (format "[Saved](agent:%s)" id)))
+                       (should (equal (car (romacs-link-here)) (concat "agent:" id)))
+                       (goto-char 2)
+                       (romacs-markdown-follow-link)
+                       (should (eq chat (current-buffer)))))
                    (kill-buffer)))))))
 
 (ert-deftest romacs-agent-log-links-preview-never-stats-remote-target ()

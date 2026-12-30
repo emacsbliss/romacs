@@ -476,6 +476,37 @@ A file is none of that: a part is asked for by `library--linked-part'."
                     ((string-prefix-p "./" text) (concat path (substring text 2)))
                     (t text)))))))
 
+(declare-function documents-current-page "documents" ())
+(defvar-local library-selected-item-function nil "Return the item this Library view shows.")
+
+(defun library--citation (id fields)
+  "Cite ID at FIELDS, or the whole item if empty."
+  (concat "library:" id (unless (string-empty-p fields) "::") fields))
+
+(defun library-open-existing-catalog ()
+  "Open the catalog for an explicit lookup if it already exists."
+  (when (library--available-p) (library--database)))
+
+(defun library-link-here ()
+  "Cite the selected item or the page being read, without keeping it."
+  (let* ((reading (and buffer-file-name (derived-mode-p 'documents-mode)))
+         (item (if reading
+                   (and (equal (car library--connection) library-database) (sqlitep (cdr library--connection))
+                        (library-item (or (car library--item) buffer-file-name)))
+                 (and library-selected-item-function (funcall library-selected-item-function))))
+         ;; Folder parts open in the media player, never at a document page.
+         (id (unless (and reading item (directory-name-p (plist-get item :path)))
+               (plist-get item :id)))
+         (page (and reading id (documents-current-page))))
+    (when id
+      (cons (library--citation id (if page (format "page=%d" page)
+                                    (library--fields (plist-get item :place) (plist-get item :path))))
+            (concat (plist-get item :title) (and page (format ", p. %d" page)))))))
+
+(defun library-keep-link (link)
+  "Keep the item cited by LINK when its ID leaves the Library."
+  (library--id (library-link-id (string-remove-prefix "library:" link))))
+
 (defun library-link (&optional id-or-path whole)
   "An Org link to where the item ID-OR-PATH was left, or to the WHOLE item.
 Without ID-OR-PATH it is to where the current buffer is in its item."
@@ -484,7 +515,7 @@ Without ID-OR-PATH it is to where the current buffer is in its item."
   (pcase-let* ((id (library--id (or id-or-path (car library--item)))) ((map :path :title :place) (library-item id))
                (place (if id-or-path place (library-scan-swap (library--place path) library-scan-mark path)))
                (fields (if whole "" (library--fields place path))))
-    (org-link-make-string (concat "library:" id (if (equal fields "") "" "::") fields) title)))
+    (org-link-make-string (library--citation id fields) title)))
 
 (defun library-link-title (path)
   "Return the catalog title of citation PATH."

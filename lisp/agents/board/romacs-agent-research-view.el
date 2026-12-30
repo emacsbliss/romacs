@@ -7,6 +7,8 @@
 
 ;;; Code:
 
+(autoload 'romacs-link-copy "romacs-link-commands" nil t)
+(autoload 'romacs-link-backlinks "romacs-link-commands" nil t)
 (require 'subr-x)
 (require 'romacs-agent-research)
 (require 'romacs-agent-research-org)
@@ -56,6 +58,18 @@
              (replace-regexp-in-string "[\n\r]+" " " (plist-get item :excerpt))
              'romacs-research-id id))))
 
+(defun romacs-agent-research-link-here ()
+  "Cite the displayed entry or the result row containing point."
+  (when (derived-mode-p 'romacs-agent-research-mode)
+    (let* ((page romacs-agent-research-view--page)
+           (id (get-text-property (pos-bol) 'romacs-research-id))
+           (item (if (plist-get page :id) page
+                   (seq-find (lambda (row) (equal (plist-get row :id) id))
+                             (plist-get page :items)))))
+      (when item
+        (cons (concat "research:" (plist-get item :id))
+              (truncate-string-to-width (or (plist-get item :excerpt) (plist-get item :text) "") 80 nil nil "…"))))))
+
 (defun romacs-agent-research-view--entry (page)
   (let ((harness (plist-get page :harness))
         (session (plist-get page :session))
@@ -83,7 +97,8 @@
                         '((romacs-agent-research-amend . "amend"))))
               '((romacs-agent-research-filter . "search")
                 (romacs-agent-research-history . "history")
-                (romacs-agent-research-add . "add"))))))
+                (romacs-agent-research-add . "add"))))
+          '((romacs-link-copy . "copy link") (romacs-link-backlinks . "backlinks"))))
 
 (defun romacs-agent-research-view--header ()
   "The wait or the failure, if any, and the page's keys that fit after it."

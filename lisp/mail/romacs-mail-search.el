@@ -354,7 +354,7 @@ an index that replaces this one gives its thread's number to another."
           :tags (plist-get meta :tags)
           :all #'romacs-mail-search--all
           :with-message (lambda (fn) (romacs-mail-search--with-last-message fn (plist-get meta :thread)))
-          :stash (list :id thread :from (plist-get meta :authors) :subject (plist-get meta :subject)
+          :stash (list :name (plist-get meta :thread) :id thread :from (plist-get meta :authors) :subject (plist-get meta :subject)
                        :tags (plist-get meta :tags) :query (romacs-mail-search--query)))))
 
 (defun romacs-mail-search-show-thread ()

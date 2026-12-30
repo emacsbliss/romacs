@@ -21,6 +21,8 @@
 
 ;;; Code:
 
+(autoload 'romacs-link-copy "romacs-link-commands" nil t)
+(autoload 'romacs-link-backlinks "romacs-link-commands" nil t)
 (require 'cl-lib)
 (require 'keymap-popup)
 (require 'documents-store)
@@ -588,15 +590,15 @@ The text selected on PAGE, else the view's top when it shows PAGE."
     (cond (rect (nth 1 rect))
           ((and (eql page (car place)) (numberp (cdr place)) (> (cdr place) 0)) (cdr place)))))
 
-(defun documents-citation (&optional page)
-  "A link to PAGE, the one shown if nil: (LINK . DESCRIPTION).
+(defun documents-citation (&optional page cached)
+  "Link to PAGE (default current).  If CACHED, use only a known title.
 The link points down the page at the selection on it, or at the view's
 top (`documents-cited-y'): docview:FILE::PAGE++Y."
   (let* ((page (or page (documents-current-page)))
          (y (documents-cited-y page)))
     (cons (format "docview:%s::%d%s" (abbreviate-file-name buffer-file-name) page
                   (if y (format "++%d" (round y)) ""))
-          (format "%s, p. %d" (documents--title) page))))
+          (format "%s, p. %d" (if cached (plist-get (documents-shown) :title) (documents--title)) page))))
 
 (declare-function org-link-store-props "ol" (&rest plist))
 (declare-function org-link-set-parameters "ol" (type &rest parameters))
@@ -663,6 +665,7 @@ A document no longer at FILE opens where it was opened since
   "M-w" #'documents-copy "w" #'documents-copy "v" #'documents-page-text "f" #'documents-follow-link
   "m" #'documents-point-to-register "'" #'jump-to-register
   "<remap> <point-to-register>" #'documents-point-to-register
+  "C-x M-l" #'romacs-link-copy "C-x M-b" #'romacs-link-backlinks
   "C-g" #'documents-quit-or-cancel "C-c C-l" #'org-store-link
   "<remap> <save-buffer>" #'documents-save-copy "<remap> <write-file>" #'documents-save-copy
   "<down-mouse-1>" #'ignore "<mouse-1>" #'ignore "<drag-mouse-1>" #'ignore "<double-mouse-1>" #'ignore)
@@ -671,9 +674,7 @@ A document no longer at FILE opens where it was opened since
   :description "Document"
   :exit-key "C-g"
   :group "Pages"
-  documents-next-page "Next page"
-  documents-previous-page "Previous page"
-  documents-goto-page "Go to page"
+  documents-next-page "Next page" documents-previous-page "Previous page" documents-goto-page "Go to page"
   documents-back "Back"
   documents-forward "Forward"
   imenu "Outline"
@@ -684,9 +685,8 @@ A document no longer at FILE opens where it was opened since
   documents-fit-page "Fit page"
   documents-toggle-invert "Invert colors"
   :group "Search and links"
-  documents-search "Find text"
-  documents-search-again "Next match"
-  documents-search-back "Search backward"
+  documents-search "Find text" documents-search-again "Next match" documents-search-back "Search backward"
+  romacs-link-copy "Copy link" romacs-link-backlinks "Backlinks"
   documents-follow-link "Follow link"
   documents-copy "Copy text"
   :group "Notes"
