@@ -102,6 +102,19 @@
 (defun romacs-theme-test--attribute (faces face attribute)
   (plist-get (cdr (car (car (cdr (assq face faces))))) attribute))
 
+(ert-deftest romacs-theme-warning-stays-apart-from-error ()
+  ;; Matte Black's yellow is red.  Its terminal yellow must stay that way.
+  (let* ((palette (append '((yellow "#b91c1c") (red "#d35f5f") (green "#ffc107")) romacs-theme-test-dark))
+         (resolved (romacs-theme-resolve palette))
+         (warning (alist-get 'warning resolved)))
+    (should (equal (alist-get 'ansi-3 resolved) "#b91c1c"))
+    (should (equal warning (alist-get 'fl-warning resolved)))
+    (dolist (role '(error success))
+      (let ((gap (abs (- (nth 2 (romacs-color--lch warning))
+                         (nth 2 (romacs-color--lch (alist-get role resolved)))))))
+        (should (>= (min gap (- (* 2 float-pi) gap)) (/ float-pi 6)))))
+    (should (equal (alist-get 'warning (romacs-theme-resolve (cons '(warning red) palette))) "#d35f5f"))))
+
 (ert-deftest romacs-theme-text-reads-on-every-background-it-shows-on ()
   (dolist (palette (list romacs-theme-test-dark romacs-theme-test-light))
     (let* ((resolved (romacs-theme-resolve palette)) (faces (romacs-theme-faces resolved))

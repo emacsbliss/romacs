@@ -68,27 +68,17 @@
 (defconst romacs-agent-limits-warn-at 0.75
   "The use from which a window's bar warns.")
 
-(defun romacs-agent-limits--apart-p (a b)
-  "Whether colours A and B, #rrggbb, are told apart by hue: 30 degrees."
-  (let* ((la (romacs-color-oklab a)) (lb (romacs-color-oklab b))
-         (turn (abs (- (atan (nth 2 la) (nth 1 la)) (atan (nth 2 lb) (nth 1 lb))))))
-    (>= (min turn (- (* 2 float-pi) turn)) (/ float-pi 6))))
-
 (defun romacs-agent-limits--levels ()
-  "Each bar face, its colour and the face it falls back on: room, nearly
-used and used up are the theme's success,
-warning and error, but where one's hue is too near the next one's, the
-working thread's running colour for room and its waiting colour for
-nearly used (romacs-working.el chooses those apart by hue)."
+  "Each bar face, its colour and the face it falls back on.
+Use the running colour for room if success resembles warning or error."
   (let* ((colour (lambda (face) (romacs-color-hex (face-foreground face nil t))))
          (full (funcall colour 'error))
          (warn (funcall colour 'warning))
-         (warn (if (and warn full (romacs-agent-limits--apart-p warn full)) warn (funcall colour 'romacs-working-waiting)))
          (ok (funcall colour 'success))
-         (ok (if (and ok warn (romacs-agent-limits--apart-p ok warn) (or (null full) (romacs-agent-limits--apart-p ok full)))
+         (ok (if (and ok warn (romacs-color-hues-apart-p ok warn) (or (null full) (romacs-color-hues-apart-p ok full)))
                  ok
                (funcall colour 'romacs-working-running))))
-    (list (list 'romacs-agent-limits-ok ok 'success) (list 'romacs-agent-limits-warn warn 'warning)
+    (list (list 'romacs-agent-limits-ok ok 'success)
           (list 'romacs-agent-limits-full full 'error) (list 'romacs-agent-limits-track (funcall colour 'shadow) 'shadow)
           (list 'romacs-agent-limits-refused full 'error))))
 
