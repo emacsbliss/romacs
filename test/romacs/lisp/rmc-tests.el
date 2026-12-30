@@ -774,6 +774,22 @@ The card is back as its own question is read on, however the other ended."
       (define-key map [f9] nil))
     (should (equal (reverse said) '(t nil t)))))
 
+;; Red when the redraw of a refused question takes the screen from one asked over it.
+(ert-deftest rmc-refused-question-leaves-the-screen-to-the-next ()
+  (let ((read-char-choice-use-read-key t) (map (current-global-map)) (question (symbol-function 'romacs-layer-question)) shown)
+    (define-key map [f9] (lambda () (interactive) (read-multiple-choice "Inner?" rmc-tests--choices)))
+    (unwind-protect
+        (cl-letf (((symbol-function 'romacs-layer-question)
+                   (lambda (text)
+                     (funcall question text)
+                     (when (and text (not shown) (string-prefix-p "Inner?" text))
+                       (setq shown 'drawn)
+                       (run-hooks 'text-scale-mode-hook)
+                       (setq shown (substring-no-properties romacs-layer--question 0 6))))))
+          (should (equal (caar (rmc-tests--ask [?z ?\C-r f9 ?a ?\C-\M-c ?n] "Which?" rmc-tests--choices)) ?n)))
+      (define-key map [f9] nil))
+    (should (equal shown "Inner?"))))
+
 (ert-deftest rmc-return-is-no-answer ()
   "Where nothing takes nil for an answer, Return and \\`C-j' are refused."
   (dolist (key '(?\r ?\n))
