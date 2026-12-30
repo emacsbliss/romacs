@@ -20,6 +20,13 @@ drawn as they are raised, acted on here.")
 editor's life: a `defvar', so a reload of this file keeps the one every
 view already holds.")
 
+(defvar-local romacs-agent-link-function nil
+  "Function returning this view's local session citation.")
+
+(defun romacs-agent-link-here ()
+  "Cite this view's recorded local conversation."
+  (when romacs-agent-link-function (funcall romacs-agent-link-function)))
+
 (cl-defgeneric romacs-agent-log-source-fill (source session)
   "Draw SESSION's last turns in the current chat, from SOURCE: at once, or
 as they come.")

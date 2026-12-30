@@ -38,6 +38,7 @@
 ;;; Code:
 
 (require 'button)
+(require 'gnosis-card)
 (require 'gnosis)
 (require 'gnosis-db)
 (require 'gnosis-scheduler)
@@ -49,6 +50,7 @@
 (require 'gnosis-nodes)
 (require 'gnosis-links)
 (require 'keymap-popup)
+(require 'gnosis-link-view)
 
 (autoload 'gnosis-review-agent-eval "gnosis-agent-eval")
 (autoload 'gnosis-leech-display "gnosis-leech")
@@ -791,57 +793,16 @@ SUCCESS controls the face used when overriding a previous display."
                      (overlay-put gnosis-review--status 'owner gnosis-review--setup-owner)))))
       (funcall validate))))
 
-;;; Link view mode
+;;; Review sources
 
 (defun gnosis-get-linked-nodes (id)
   "Return the title of linked node(s) for thema ID."
-  (let ((links (gnosis-select 'dest 'thema-links `(= source ,id) t)))
+  (let ((links (gnosis-linked-node-ids (list id))))
     (when links
       (mapcar #'car
 	      (gnosis-sqlite-select-batch (gnosis--ensure-db)
 					  "SELECT title FROM nodes WHERE id IN (%s)"
 					  links)))))
-
-(declare-function gnosis-lecture-sources "gnosis-lecture" (text))
-(declare-function gnosis-lecture-open "gnosis-lecture" (path &optional argument validate))
-(declare-function gnosis-lecture-open-item "gnosis-lecture" (id fields validate))
-
-(defvar gnosis-link-view--entry nil
-  "Entry occurrence consumed by the next source-view initialization.")
-
-(defvar-local gnosis-link-view--owner nil
-  "Source-view occurrence with buffer, prior header and installed header.")
-
-(defun gnosis-link-view--restore-header ()
-  "Retire the current source-view occurrence and restore its owned header."
-  (let ((owner gnosis-link-view--owner))
-    (setq gnosis-link-view--owner nil)
-    (when (and owner (eq header-line-format (nth 3 owner)))
-      (if (nth 1 owner)
-          (setq-local header-line-format (nth 2 owner))
-        (kill-local-variable 'header-line-format)))))
-
-(defun gnosis-link-view--cleanup (owner)
-  "Disable only the source-view occurrence identified by OWNER."
-  (when (buffer-live-p (car owner))
-    (with-current-buffer (car owner)
-      (when (eq owner gnosis-link-view--owner)
-        (gnosis-link-view-mode -1)))))
-
-(defun gnosis-link-view--sources (id)
-  "Return external sources cited in the question or explanation of thema ID."
-  (require 'gnosis-lecture)
-  (gnosis-lecture-sources
-   (concat (gnosis-get 'keimenon 'themata `(= id ,id)) "\n"
-           (gnosis-get 'parathema 'extras `(= id ,id)))))
-
-(defun gnosis-link-view--visit (target validate)
-  "Visit source TARGET: a lecture path, a library citation or a node ID.
-Pass VALIDATE to the document navigation."
-  (pcase target
-    (`(lecture . ,path) (gnosis-lecture-open path nil validate))
-    (`(library ,id ,fields) (gnosis-lecture-open-item id fields validate))
-    (_ (gnosis-nodes-goto-id target))))
 
 (defun gnosis-view-linked-node (id &optional validate)
   "Visit linked nodes or external lecture sources for thema ID.
@@ -849,16 +810,7 @@ When there is one source, visit it directly; otherwise ask with completion.
 A cited library source is offered at its page, not again as a node.
 When non-nil, call VALIDATE before and after navigation callbacks."
   (when validate (funcall validate))
-  (let* ((cited (gnosis-link-view--sources id))
-         (items (cl-loop for (_label . target) in cited
-                         when (eq (car-safe target) 'library) collect (cadr target)))
-         (ids (seq-difference (gnosis-select 'dest 'thema-links `(= source ,id) t) items))
-         (sources (delete-dups
-                   (append (and ids (gnosis-study-topic-candidates ids)) cited)))
-         (labels (mapcar #'car sources))
-         (candidates (if (= (length labels) (length (delete-dups labels))) sources
-                       (cl-loop for (label . target) in sources for index from 1
-                                collect (cons (format "[%d] %s" index label) target)))))
+  (let ((candidates (gnosis-study-sources id)))
     (unless candidates (user-error "No indexed source for this thema"))
     (let ((node (if (null (cdr candidates))
                     (cdar candidates)
@@ -869,7 +821,7 @@ When non-nil, call VALIDATE before and after navigation callbacks."
       (when validate (funcall validate))
       (window-configuration-to-register :gnosis-link-view)
       (when validate (funcall validate))
-      (gnosis-link-view--visit node validate)
+      (gnosis-study-visit-source node validate)
       (when validate (funcall validate))
       (let* ((entry (list (current-buffer)))
              (gnosis-link-view--entry entry)
@@ -881,34 +833,6 @@ When non-nil, call VALIDATE before and after navigation callbacks."
               (setq complete t)
               entry)
           (unless complete (gnosis-link-view--cleanup entry)))))))
-
-(defun gnosis-link-view--exit ()
-  "Exit link view mode."
-  (interactive nil gnosis-link-view-mode)
-  (gnosis-link-view-mode -1)
-  (jump-to-register :gnosis-link-view)
-  (exit-recursive-edit))
-
-(defvar-keymap gnosis-link-view-mode-map
-  :doc "Keymap for `gnosis-link-view-mode'."
-  "C-c C-c" #'gnosis-link-view--exit)
-
-(define-minor-mode gnosis-link-view-mode "Gnosis Link View."
-  :interactive nil
-  :lighter " Gnosis Link View"
-  :keymap gnosis-link-view-mode-map
-  (if gnosis-link-view-mode
-      (let ((owner (or gnosis-link-view--entry (list (current-buffer)))))
-        ;; Nested mode hooks must create their own occurrence.
-        (setq gnosis-link-view--entry nil)
-        (gnosis-link-view--restore-header)
-        (setcdr owner
-                (list (local-variable-p 'header-line-format) header-line-format
-                      (substitute-command-keys
-                       " Return to review with: \\[gnosis-link-view--exit]")))
-        (setq gnosis-link-view--owner owner)
-        (setq-local header-line-format (nth 3 owner)))
-    (gnosis-link-view--restore-header)))
 
 ;;; Due/scheduling
 
@@ -3520,20 +3444,16 @@ Return unchanged (SUCCESS . RESULT) after source navigation."
                        (with-current-buffer origin
 			 (gnosis-review--check-result-content thema result)))))
       (funcall validate)
-      (if (or (gnosis-get-linked-nodes thema)
-              (gnosis-link-view--sources thema))
-          (condition-case err
-              (save-window-excursion
-                (let ((entry (gnosis-view-linked-node thema validate)))
-                  (unwind-protect
-                      (progn
-                        (funcall validate)
-                        (gnosis-review--wait-for-edit origin (current-buffer) t validate))
-                    (gnosis-link-view--cleanup entry))))
-            ((gnosis-lecture-error user-error quit)
-             (message "%s" (error-message-string err))))
-	(message "No linked nodes for thema: %d" thema)
-	(sleep-for 0.5))
+      (condition-case err
+          (save-window-excursion
+            (let ((entry (gnosis-view-linked-node thema validate)))
+              (unwind-protect
+                  (progn
+                    (funcall validate)
+                    (gnosis-review--wait-for-edit origin (current-buffer) t validate))
+                (gnosis-link-view--cleanup entry))))
+        ((gnosis-lecture-error user-error quit)
+         (message "%s" (error-message-string err))))
       (funcall validate)
       (cons success result))))
 
@@ -3710,12 +3630,10 @@ Discard the unaccepted pending RESULT for ID.  Void the prior event through
 
 (defvar-keymap gnosis-review-feedback-mode-map
   :doc "Keymap for post-answer review input."
-  "n" #'gnosis-review-feedback-next
-  "o" #'gnosis-review-feedback-override
-  "u" #'gnosis-review-feedback-undo
-  "q" #'gnosis-review-feedback-quit
-  "e" #'gnosis-review-feedback-edit
-  "v" #'gnosis-review-feedback-source
+  "C-x M-l" #'romacs-link-copy "C-x M-b" #'romacs-link-backlinks
+  "n" #'gnosis-review-feedback-next "o" #'gnosis-review-feedback-override
+  "u" #'gnosis-review-feedback-undo "q" #'gnosis-review-feedback-quit
+  "e" #'gnosis-review-feedback-edit "v" #'gnosis-review-feedback-source
   "f" #'gnosis-review-feedback-flag
   "F" #'gnosis-review-feedback-color-flag
   "b" #'gnosis-review-feedback-bury
@@ -3742,6 +3660,7 @@ Discard the unaccepted pending RESULT for ID.  Void the prior event through
   gnosis-review-feedback-edit ("Edit" :if #'gnosis-review--collection-action-p)
   gnosis-review-feedback-source "View source"
   gnosis-leech-request-rework ("Ask tutor to rework" :if #'gnosis-leech-feedback-p)
+  :group "Links" romacs-link-copy "Copy link" romacs-link-backlinks "Backlinks"
   :group "Manage"
   gnosis-review-feedback-flag ("Flag needs_work" :if #'gnosis-review--collection-action-p)
   gnosis-review-feedback-color-flag ("Colour flag" :if #'gnosis-review--collection-action-p)

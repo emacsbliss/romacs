@@ -179,7 +179,7 @@ Content with [[id:other-node][a link]].
         (dolist (failure '(parse insert))
           (with-temp-file file
             (insert ":PROPERTIES:\n:ID: root\n:END:\n"
-                    (if (eq failure 'parse) "" "#+title: New\n")))
+                    (if (eq failure 'parse) "" "#+title: New\n* Added\n:PROPERTIES:\n:ID: new\n:END:\n")))
           (when (eq failure 'insert)
             (gnosis-sqlite-execute
              gnosis-db
@@ -215,26 +215,28 @@ Content with [[id:other-node][a link]].
       (should (equal '(("source" "root"))
                      (gnosis-select '* 'node-links))))))
 
-(ert-deftest gnosis-test-nodes-force-sync-rolls-back-journal-failure ()
-  "Keep both indexes when a forced rebuild encounters an invalid journal."
+(ert-deftest gnosis-test-nodes-force-sync-isolates-journal-failure ()
+  "A bad journal retains its rows alongside new notes and titleless daily headings."
   (gnosis-test-with-db
     (let ((gnosis-nodes-dir gnosis-dir)
-          (gnosis-journal-dir (expand-file-name "journal" gnosis-dir)))
+          (gnosis-journal-dir (expand-file-name "journal" gnosis-dir))
+          (gnosis-journal-file "journal.org"))
       (make-directory gnosis-journal-dir t)
       (gnosis-test-nodes--create-file
        gnosis-dir "node.org"
        ":PROPERTIES:\n:ID: node\n:END:\n#+title: Replacement\n")
       (gnosis-test-nodes--create-file
-       gnosis-journal-dir "journal.org" "Missing title\n")
+       gnosis-journal-dir "journal.org" "* 2026-12-30\n:PROPERTIES:\n:ID: day\n:END:\n")
+      (gnosis-test-nodes--create-file
+       gnosis-journal-dir "bad.org" ":PROPERTIES:\n:ID: entry\n:END:\nMissing title\n")
       (gnosis--insert-into
-       'nodes '(["node" "node.org" "Old" 0 nil "0" "hash"]))
-      (gnosis--insert-into
-       'journal '(["entry" "journal.org" "Old journal" 0 nil "0" "hash"]))
-      (let ((before (mapcar (lambda (table) (gnosis-select '* table))
-                           '(nodes journal))))
-        (should-error (gnosis-nodes-db-sync t))
-        (should (equal before (mapcar (lambda (table) (gnosis-select '* table))
-                                     '(nodes journal))))))))
+       'journal '(["entry" "bad.org" "Old journal" 0 nil "0" "hash"]))
+      (let* ((before (gnosis-select '* 'journal))
+             (report (gnosis-nodes-db-sync t)))
+        (should (assoc "bad.org" (plist-get report :problems)))
+        (should (equal before (gnosis-select '* 'journal '(= file "bad.org"))))
+        (should (equal "2026-12-30" (gnosis-get 'title 'journal '(= id "day"))))
+        (should (equal "Replacement" (gnosis-get 'title 'nodes '(= id "node"))))))))
 
 (provide 'gnosis-test-nodes)
 

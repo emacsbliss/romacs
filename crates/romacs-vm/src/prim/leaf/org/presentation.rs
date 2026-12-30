@@ -13,7 +13,6 @@ use crate::prim::{Fault, Leaf};
 pub(super) enum MappedSpan {
     Block { name: Vec<u8>, lang: Option<Vec<u8>>, pos: [i64; 5] },
     Info { key: Vec<u8>, pos: [i64; 2] },
-    Properties { pos: [i64; 3] },
 }
 
 /// Map `spans` from one chunk, skipping any a previous chunk reported:
@@ -42,17 +41,14 @@ pub(super) fn collect_spans(
                 key: sub_slice(slice, base, key).to_ascii_lowercase(),
                 pos: [at(*hash), at(*value)],
             },
-            PresentationSpan::Properties { open, line_end } => MappedSpan::Properties {
-                pos: [at(open.start), at(open.end), at(*line_end)],
-            },
         });
     }
 }
 
 impl Leaf<'_> {
     /// Cons the records for `spans` in order:
-    /// `(:block TYPE BEG HEAD-END LANG BODY CLOSE END)`,
-    /// `(:info KEY HASH VALUE)` and `(:properties BEG END LINE-END)`.
+    /// `(:block TYPE BEG HEAD-END LANG BODY CLOSE END)` and
+    /// `(:info KEY HASH VALUE)`.
     pub(super) fn org_presentation_records(&mut self, spans: Vec<MappedSpan>) -> R<Value> {
         let mut list = Value::NIL;
         for (idx, span) in spans.into_iter().rev().enumerate() {
@@ -72,11 +68,6 @@ impl Leaf<'_> {
                     let key = self.make_string(key, true);
                     let [hash, value] = int_values(pos)?;
                     self.list(&[kind, key, hash, value])
-                }
-                MappedSpan::Properties { pos } => {
-                    let kind = self.intern(":properties");
-                    let [beg, end, line_end] = int_values(pos)?;
-                    self.list(&[kind, beg, end, line_end])
                 }
             };
             list = self.cons(record, list);

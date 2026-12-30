@@ -361,10 +361,15 @@ Names must be in lower case.")
 (defconst org-list-end-re "^[ \t]*\n[ \t]*\n"
   "Regex matching the end of a plain list.")
 
-(defconst org-list-full-item-re
+(defconst org-list-item-mark-re
   (concat "^[ \t]*\\(\\(?:[-+*]\\|\\(?:[0-9]+\\|[A-Za-z]\\)[.)]\\)\\(?:[ \t]+\\|$\\)\\)"
 	  "\\(?:\\[@\\(?:start:\\)?\\([0-9]+\\|[A-Za-z]\\)\\][ \t]*\\)?"
-	  "\\(?:\\(\\[[ X-]\\]\\)\\(?:[ \t]+\\|$\\)\\)?"
+	  "\\(?:\\(\\[[ X-]\\]\\)\\(?:[ \t]+\\|$\\)\\)?")
+  "Matches what stands before a list item's text, however long that is.
+Its groups are the first three of `org-list-full-item-re'.")
+
+(defconst org-list-full-item-re
+  (concat org-list-item-mark-re
 	  "\\(?:\\(.*\\)[ \t]+::\\(?:[ \t]+\\|$\\)\\)?")
   "Matches a list item and puts everything into groups:
 group 1: bullet

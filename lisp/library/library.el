@@ -18,6 +18,7 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'library-query)
 (require 'bookmark)
 (require 'isolate)
 (require 'library-parts)
@@ -25,9 +26,7 @@
 (require 'library-store)
 (require 'url-util)
 (declare-function romacs-media-tell-again "romacs-media" ())
-(declare-function org-link-set-parameters "ol" (type &rest parameters))
 (declare-function org-link-make-string "ol" (link &optional description))
-(declare-function org-export-data "ox" (data info))
 
 (defcustom library-save-interval 30
   "Seconds between saves of the places of items being read."
@@ -442,10 +441,6 @@ For the hook of a mode whose files are items however they are opened."
 (defconst library--unlinked '(handler parts part parts-count duration pages front-context-string rear-context-string)
   "What of a place no link says: what to run, how far it is, and its text.")
 
-(defconst library--fields-regexp
-  (let ((field "[a-z-]+=\\(?:[^%&]\\|%[[:xdigit:]]\\{2\\}\\)*")) (format "\\`%s\\(?:&%s\\)*\\'" field field))
-  "What the fields of a well formed link match, case and all.")
-
 (defun library--fields (place path)
   "What of PLACE in the item at PATH a link holds: its short fields."
   (mapconcat (pcase-lambda (`(,field . ,value))
@@ -481,6 +476,37 @@ A file is none of that: a part is asked for by `library--linked-part'."
                     ((string-prefix-p "./" text) (concat path (substring text 2)))
                     (t text)))))))
 
+(declare-function documents-current-page "documents" ())
+(defvar-local library-selected-item-function nil "Return the item this Library view shows.")
+
+(defun library--citation (id fields)
+  "Cite ID at FIELDS, or the whole item if empty."
+  (concat "library:" id (unless (string-empty-p fields) "::") fields))
+
+(defun library-open-existing-catalog ()
+  "Open the catalog for an explicit lookup if it already exists."
+  (when (library--available-p) (library--database)))
+
+(defun library-link-here ()
+  "Cite the selected item or the page being read, without keeping it."
+  (let* ((reading (and buffer-file-name (derived-mode-p 'documents-mode)))
+         (item (if reading
+                   (and (equal (car library--connection) library-database) (sqlitep (cdr library--connection))
+                        (library-item (or (car library--item) buffer-file-name)))
+                 (and library-selected-item-function (funcall library-selected-item-function))))
+         ;; Folder parts open in the media player, never at a document page.
+         (id (unless (and reading item (directory-name-p (plist-get item :path)))
+               (plist-get item :id)))
+         (page (and reading id (documents-current-page))))
+    (when id
+      (cons (library--citation id (if page (format "page=%d" page)
+                                    (library--fields (plist-get item :place) (plist-get item :path))))
+            (concat (plist-get item :title) (and page (format ", p. %d" page)))))))
+
+(defun library-keep-link (link)
+  "Keep the item cited by LINK when its ID leaves the Library."
+  (library--id (library-link-id (string-remove-prefix "library:" link))))
+
 (defun library-link (&optional id-or-path whole)
   "An Org link to where the item ID-OR-PATH was left, or to the WHOLE item.
 Without ID-OR-PATH it is to where the current buffer is in its item."
@@ -489,13 +515,17 @@ Without ID-OR-PATH it is to where the current buffer is in its item."
   (pcase-let* ((id (library--id (or id-or-path (car library--item)))) ((map :path :title :place) (library-item id))
                (place (if id-or-path place (library-scan-swap (library--place path) library-scan-mark path)))
                (fields (if whole "" (library--fields place path))))
-    (org-link-make-string (concat "library:" id (if (equal fields "") "" "::") fields) title)))
+    (org-link-make-string (library--citation id fields) title)))
 
-(defun library-link-parts (link)
-  "What LINK, the part of a link after library:, names: (ID . FIELDS), or nil.
-FIELDS is nil when it names no place.  An empty id or place is no link."
-  (when (string-match "\\`\\([^:]+\\)\\(?:::\\([^:]+\\)\\)?\\'" link)
-    (cons (match-string 1 link) (match-string 2 link))))
+(defun library-link-title (path)
+  "Return the catalog title of citation PATH."
+  (when-let* ((id (library-link-id path)))
+    (plist-get (car (library--items "WHERE id = ?" id)) :title)))
+
+(defun library-link-check (path)
+  "Check citation PATH in the catalog without accessing the item."
+  (when-let* ((id (library-link-id path)) ((library--available-p)))
+    (if (library--select "SELECT 1 FROM items WHERE id = ?" id) 'found 'missing)))
 
 (defun library-link-target (link)
   "What LINK, the part of a link after library:, leads to: (ITEM . FIELDS).
@@ -505,8 +535,8 @@ FIELDS are the link's own, ((NAME . TEXT)...) in its order, all strings: where
 ITEM was left is in its :place alone, and what TEXT means is for who shows
 it.  One that is not well formed is a user error, looked up or not.  This
 opens, reads and keeps nothing."
-  (pcase-let ((`(,id . ,fields) (library-link-parts link)) (case-fold-search nil))
-    (unless (and id (not (string-match-p "[\n\r]" link)) (or (null fields) (string-match-p library--fields-regexp fields)))
+  (pcase-let ((`(,id . ,fields) (library-link-parts link t)))
+    (unless id
       (user-error "Not a link to an item of the Library: %s" link))
     (when-let* ((item (car (library--items "WHERE id = ?" id))))
       (cons item (library--read-fields (or fields ""))))))
@@ -517,17 +547,6 @@ opens, reads and keeps nothing."
   (pcase (library-link-parts link)
     (`(,id . ,fields) (library-open id fields))
     (_ (user-error "Not a link to an item of the Library: %s" link))))
-
-;;;###autoload
-(defun library--export (link description _backend info)
-  "What an exported LINK reads: DESCRIPTION, else the item's title.
-INFO is what the exporter goes by."
-  (or description
-      (when-let* ((title (plist-get (and-let* ((parts (library-link-parts link))) (library-item (car parts))) :title))) (org-export-data title info))))
-
-;;;###autoload
-(with-eval-after-load 'ol
-  (org-link-set-parameters "library" :follow #'library-follow :export #'library--export))
 
 (provide 'library)
 ;;; library.el ends here

@@ -105,7 +105,7 @@ Idle timers run in no batch session by themselves."
 (defun library-ui-tests--selected ()
   "The title of the selected item, as its copied link has it."
   (library-ui-tests--keys "c")
-  (and (string-match "\\]\\[\\(.*\\)\\]\\]" (car kill-ring)) (match-string 1 (car kill-ring))))
+  (with-temp-buffer (org-mode) (yank) (goto-char (point-min)) (and (looking-at org-link-bracket-re) (match-string 2))))
 
 (defun library-ui-tests--result-count ()
   "What the screen says of how many results there are, as (N . MORE)."
@@ -1522,7 +1522,7 @@ ends with what can go."
                           `(:title "Tagged" :type book
                             :tags ,(cl-loop for i to 30 collect (format "topic-%02d" i)))
                           '(:title "Linked" :id "linked" :type book)))
-        (let ((lines (library-ui-preview-lines item width '((library-ui-cite . "cite")) t)))
+        (let ((lines (library-ui-preview-lines item width '((romacs-link-copy . "cite")) t)))
           (should (equal (cons (plist-get item :title) (length lines))
                          (cons (plist-get item :title) library-ui-preview-whole)))
           (should-not (string-search "\n" (string-join lines)))

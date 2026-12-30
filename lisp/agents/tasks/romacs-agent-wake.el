@@ -197,6 +197,8 @@ end is its task's."
   (when-let* ((end (gethash coordinator romacs-agent-tools--held))
               ((not (gethash (romacs-agent-id coordinator) romacs-agent-tools--pending)))
               ((not (memq (romacs-agent-state coordinator) '(starting running waiting-approval))))
+              ;; Nor a later turn of its own going on under another harness.
+              ((not (romacs-agent--partial-ends-p coordinator)))
               ((not (romacs-agent-tools--delegates-working-p (romacs-agent-summary-held coordinator))))
               (parent (romacs-agent-load-session (plist-get (romacs-agent-options coordinator) :parent)))
               ((eq end (gethash coordinator romacs-agent-tools--held)))

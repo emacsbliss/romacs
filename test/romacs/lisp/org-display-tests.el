@@ -104,13 +104,14 @@ Tables are fitted to the windows showing their buffer."
     (should (= (length (org-display-tests--own hook)) 1))))
 
 (ert-deftest org-display-adds-no-minor-modes ()
-  "A presented buffer runs the same minor modes as a plain one."
+  "A presented buffer runs a plain one's minor modes, and wraps lines by the
+mode for that."
   (let ((modes (lambda (on)
                  (let ((org-presentation on))
                    (org-display-tests--in-org
                      (should (eq (and org-display--active t) on))
                      (sort (copy-sequence local-minor-modes) #'string<))))))
-    (should (equal (funcall modes nil) (funcall modes t)))))
+    (should (equal (append (funcall modes nil) '(visual-wrap-prefix-mode)) (funcall modes t)))))
 
 (ert-deftest org-display-installs-only-when-the-option-is-on ()
   "Off, a new Org buffer stays plain; on, `org-mode' presents it."
@@ -200,11 +201,11 @@ Tables are fitted to the windows showing their buffer."
       (search-forward "Showcase")
       (should-not (invisible-p (match-beginning 0)))
       (should-not (get-text-property (match-beginning 0) 'display))
-      (dolist (step '((point-max . "") (1 . nil)))
+      (dolist (step '((point-max . "") (1 . (raise 0.0))))
         (goto-char (if (eq (car step) 'point-max) (point-max) (car step)))
         (run-hooks 'post-command-hook)
         (should-not (invisible-p 1))
-        (should (equal (get-text-property 1 'display) (cdr step))))
+        (should (equal (get-char-property 1 'display) (cdr step))))
       (should-not (org-display-tests--chrome 'title))
       (should-not (assq 'org-document-title face-remapping-alist))
       (should-not (assq 'org-level-1 face-remapping-alist))
@@ -551,6 +552,50 @@ back as Org's own rebuild makes it."
       (should-not romacs-org-table--editing)
       (should (org-display-tests--tables)))))
 
+;;;; Wrapped lines
+
+(defun org-display-tests--hang (text)
+  "How many columns the later rows of the line with TEXT stand in, or nil."
+  (font-lock-ensure)
+  (jit-lock-fontify-now (point-min) (point-max))
+  (goto-char (point-min))
+  (search-forward text)
+  (pcase (get-text-property (pos-bol) 'wrap-prefix)
+    ((and (pred stringp) prefix) (string-width prefix))
+    (`(space :align-to (+ (,columns) . ,_)) columns)
+    (prefix prefix)))
+
+(ert-deftest org-display-hangs-a-wrapped-line-under-its-text ()
+  "Its later rows start where its words do, whatever is drawn before them."
+  (let ((org-presentation t) (org-startup-folded 'nofold)
+        (lines '(("Heading" . 2) ("Deep" . 2) ("bullet" . 2) ("nested" . 4) ("box" . 2) ("tenth" . 4)
+                 ("term" . 2) ("inside" . 2) ("moved" . 3) ("prose") ("I. Newton") ("code" space :width 2) ("indented" . 2)))
+        (note "* Heading\n*** Deep\n- bullet\n  - nested\n- [ ] box\n10. tenth\n- term :: means\n   moved\n
+prose\nI. Newton\n#+begin_quote\n- inside\n#+end_quote\n#+begin_src sh\n- code\n#+end_src\n  #+begin_src sh\n  - indented\n  #+end_src\n"))
+    (org-display-tests--shown
+      (insert note)
+      (org-mode)
+      (pcase-dolist (`(,text . ,columns) lines)
+        (should (equal (cons text (org-display-tests--hang text)) (cons text columns))))
+      ;; The box a quotation's rows stand in is not measured with the bullet.
+      (goto-char (point-min))
+      (search-forward "- inside")
+      (forward-line 0)
+      (should (get-text-property (point) 'romacs-block))
+      (should-not (get-text-property 0 'romacs-block (org-display--line-mark)))
+      (search-forward "- indented")
+      (forward-line 0)
+      (should (get-text-property (point) 'romacs-block))
+      (should-not (text-properties-at 0 (org-display--line-mark)))
+      ;; A changed line is measured again.
+      (goto-char (point-min))
+      (search-forward "- bul")
+      (replace-match "  - bul")
+      (should (equal (org-display-tests--hang "bullet") 4))
+      (org-display-tests--present nil)
+      (should-not (org-display-tests--hang "bullet"))
+      (should (equal (org-display-tests--hang "code") '(space :width 2))))))
+
 ;;;; Headings, blocks and prose
 
 (ert-deftest org-display-scroll-bounds-chrome-and-tables ()
@@ -660,9 +705,26 @@ back as Org's own rebuild makes it."
         (should (cl-some (lambda (ov) (= (overlay-start ov) next))
                          (org-display-tests--chrome)))
         (should (cl-some (lambda (ov) (let ((str (overlay-get ov 'display)))
-                                        (and (stringp str) (string-match-p "512 lines" str))))
+                                        (and (stringp str) (string-match-p "512\N{FIGURE SPACE}lines" str))))
                          (org-display-tests--chrome)))
         (should (org-display-tests--tables))))))
+
+(ert-deftest org-display-marks-every-folded-heading-shown ()
+  "A fold takes one row, whether or not a blank line parts it from the next.
+Each heading in the window has its marker, and its count on that row."
+  (dolist (body '("body\n" "body\n\n"))
+    (let ((org-presentation t) (org-startup-folded 'content))
+      (org-display-tests--shown
+        (dotimes (i 64) (insert (format "* Heading %d\n%s" i body)))
+        (goto-char 1)
+        (org-mode)
+        (dotimes (_ (window-body-height))
+          (should (looking-at-p "\\* Heading"))
+          (let ((marks (overlays-in (point) (pos-eol))))
+            (should (cl-some (lambda (ov) (= (overlay-start ov) (point))) marks))
+            (should (cl-some (lambda (ov) (string-match-p "\\+[12]\N{FIGURE SPACE}lines?" (format "%s" (overlay-get ov 'display))))
+                             marks)))
+          (outline-next-heading))))))
 
 (ert-deftest org-display-reentering-org-removes-old-overlays ()
   "Re-entering Org must not leave the previous decoration behind."
@@ -803,10 +865,10 @@ back as Org's own rebuild makes it."
       (dolist (pos '(1 16 24 1))
         (goto-char pos)
         (run-hooks 'post-command-hook)
-        (should-not (get-text-property pos 'display))
+        (should-not (stringp (get-char-property pos 'display)))
         (when (= pos 16)
-          (should (equal (get-text-property 1 'display) ""))
-          (should (equal (get-text-property 24 'display) " ")))
+          (should (equal (get-char-property 1 'display) ""))
+          (should (equal (get-char-property 24 'display) " ")))
         (should-not (text-property-not-all 1 (point-max) 'invisible nil)))
       (should org-display--active)
       (org-display-tests--present nil)

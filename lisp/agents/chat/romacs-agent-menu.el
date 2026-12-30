@@ -14,6 +14,7 @@
 (require 'cl-lib)
 (require 'subr-x)
 (require 'romacs-agent-session)
+(require 'romacs-link-commands)
 (require 'romacs-agent-selection)
 (require 'romacs-agent-glyphs)
 (require 'keymap-popup)
@@ -662,6 +663,9 @@ the session, the view."
   "r" ("Resume" romacs-agent-chat-resume :inapt-if #'romacs-agent-log--running-p)
   "x" ("Stop" romacs-agent-chat-stop)
   "s" ("Settle and close" romacs-agent-chat-settle)
+  :group "Links"
+  "C-x M-l" ("Copy link" romacs-link-copy)
+  "C-x M-b" ("Backlinks" romacs-link-backlinks)
   :group "View"
   "T" (#'romacs-agent-menu--thinking-label romacs-agent-log-toggle-thinking)
   "L" (#'romacs-agent-menu--links-label romacs-markdown-toggle-link-display)

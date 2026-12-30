@@ -397,7 +397,11 @@ views asked for, `known' the looks for new sessions, `drawn' row draws,
     (should (equal (plist-get (romacs-list-row) :id) "live1"))
     (romacs-agent-board-store-tests--after-paint)
     (should (= (window-start) (point-min)))
-    (should (equal (plist-get (romacs-list-row) :id) "s00"))))
+    (should (equal (plist-get (romacs-list-row) :id) "s00"))
+    (require 'romacs-link-commands)
+  (require 'ol)
+    (romacs-link-copy)
+    (should (equal (caar org-stored-links) "agent:s00"))))
 
 (ert-deftest romacs-agent-board-store-typing-while-the-store-is-read-ends-with-its-own-rows ()
   (romacs-agent-board-store-tests--with

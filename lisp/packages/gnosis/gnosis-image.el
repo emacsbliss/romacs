@@ -28,7 +28,7 @@
 (declare-function gnosis-add-thema--dispatch "gnosis")
 (declare-function gnosis-db-new-family-key "gnosis-db")
 (declare-function gnosis-db-set-family "gnosis-db")
-(declare-function gnosis-extract-id-links "gnosis-links")
+(declare-function gnosis-extract-id-links "gnosis-org" (input &optional start))
 (declare-function gnosis-get-tags--unique "gnosis-tags")
 (declare-function gnosis-tags--check-org "gnosis-tags")
 (declare-function gnosis-export-parse-themata "gnosis-export-import")

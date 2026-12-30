@@ -23,6 +23,22 @@
 (require 'cl-lib)
 (require 'subr-x)
 
+(defconst library--fields-regexp
+  (let ((field "[a-z-]+=\\(?:[^%&]\\|%[[:xdigit:]]\\{2\\}\\)*")) (format "\\`%s\\(?:&%s\\)*\\'" field field))
+  "What the fields of a well formed link match, case and all.")
+
+(defun library-link-parts (path &optional strict)
+  "Split PATH into (ID . FIELDS), or nil if incomplete.
+With STRICT, reject malformed fields.  Following a link uses what it can."
+  (when (string-match "\\`\\([^:\n\r]+\\)\\(?:::\\([^:\n\r]+\\)\\)?\\'" path)
+    (let ((case-fold-search nil) (fields (match-string 2 path)))
+      (when (or (not strict) (not fields) (string-match-p library--fields-regexp fields))
+        (cons (match-string 1 path) fields)))))
+
+(defun library-link-id (path)
+  "Return the item ID of Library PATH."
+  (car (library-link-parts path t)))
+
 (defcustom library-types
   '((book :label "Book" :plural "Books" :icon library-book)
     (paper :label "Paper" :plural "Papers" :icon library-paper :names ("article"))

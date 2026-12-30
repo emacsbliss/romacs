@@ -306,7 +306,7 @@ ROWS, and call ON-READY."
       (pcase-let ((`(,txt . ,trunc) (romacs-agent-mail--read-file-text path max-chars)))
         (puthash "text" txt obj)
         (puthash "text_truncated" (if trunc t :false) obj)))
-    obj))
+    (romacs-agent-mail--linked obj)))
 
 (defun romacs-agent-mail--attachment (arguments)
   "Extract an attachment from a message, optionally copying and returning text."
@@ -334,7 +334,7 @@ ROWS, and call ON-READY."
                (let ((path (or (gethash "path" pres) (error "Daemon returned no part path"))))
                  (funcall resolve
                           (romacs-agent-mail--attachment-result
-                           message att path save-to inc-text max-chars))))
+                           (gethash "mail" msg) att path save-to inc-text max-chars))))
              reject)))
         reject)))))
 

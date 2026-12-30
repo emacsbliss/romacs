@@ -13,6 +13,7 @@
 
 ;;; Code:
 
+(require 'romacs-link-commands)
 (require 'cl-lib)
 (require 'org)
 (require 'org-element)
@@ -20,7 +21,7 @@
 (require 'gnosis-db)
 (require 'gnosis-sqlite)
 (require 'gnosis-nodes-index)
-(declare-function gnosis-journal--goto-live-id "gnosis-journal")
+(declare-function gnosis-journal-live-id-file "gnosis-journal")
 (defvar gnosis-journal-file)
 (defvar gnosis-journal-templates)
 
@@ -404,7 +405,7 @@ over TITLE and never creates a new node."
          (directory (or directory gnosis-nodes-dir))
          ;; The note can have moved since the caller or the prompt read FILE.
          (now (and id file (gnosis-nodes-path id))))
-    (cond (now (gnosis-nodes--visit id now))
+    (cond (now (gnosis-nodes-visit id now))
           ((and id (not file)) (user-error "No indexed file for node %s" id))
           ((null file)
            (gnosis-nodes--create-file
@@ -567,20 +568,9 @@ At a heading, add TAG to heading tags.  Otherwise, add to #+FILETAGS."
 
 ;;;###autoload
 (defun gnosis-nodes-visit-backlinks ()
-  "Visit backlinks for current node."
+  "Visit a note or card linking here."
   (interactive)
-  (gnosis-nodes-refresh)
-  (let* ((id (gnosis-org-get-id))
-	 (source-ids (gnosis-nodes-select 'source 'node-links `(= dest ,id) t))
-	 (rows (when source-ids
-                 (gnosis-sqlite-select-batch
-                  (gnosis--ensure-db)
-                  "SELECT id, title, file, tags FROM nodes WHERE id IN (%s)"
-                  source-ids))))
-    (if rows
-        (let ((node (gnosis-nodes--read-node "Backlink: " rows t)))
-          (gnosis-nodes-find (cadr node) (nth 2 node) (car node)))
-      (message "No backlinks found for current node"))))
+  (romacs-link-backlinks))
 
 (defun gnosis-nodes-get-nodes-data (&optional node-ids)
   "Fetch node data for NODE-IDS or all nodes if not specified.
@@ -591,7 +581,7 @@ Returns a list of (ID TITLE BACKLINK-COUNT) for each node."
                   (gnosis-nodes-select '[id title] 'nodes)))
          (backlinks (if node-ids
                         (gnosis-nodes-select '[dest source] 'node-links
-                                             `(in dest ,(vconcat node-ids)))
+                                             `(in dest ,(vconcat (mapcar #'romacs-link-node-key node-ids))))
                       (gnosis-nodes-select '[dest source] 'node-links)))
          (backlinks-count-hash (let ((hash (make-hash-table :test 'equal)))
                                  (dolist (link backlinks hash)
@@ -602,29 +592,24 @@ Returns a list of (ID TITLE BACKLINK-COUNT) for each node."
     (mapcar (lambda (node)
               (let ((id (nth 0 node))
                     (title (nth 1 node)))
-                (list id title (or (gethash id backlinks-count-hash) 0))))
+                (list id title (or (gethash (romacs-link-node-key id) backlinks-count-hash) 0))))
             nodes)))
 
 ;;; Navigation
 
-(defun gnosis-nodes--get-id-at-point ()
-  "Return the Org ID link at point, if any."
-  (let* ((element (org-element-context))
-         (id-link
-          (when (and (eq (org-element-type element) 'link)
-                     (string= (org-element-property :type element)
-                              "id"))
-            (org-element-property :path element))))
-    id-link))
-
-(defun gnosis-nodes--visit (id file)
+(defun gnosis-nodes-visit (id file)
   "Visit node or journal entry ID in FILE, widened, in `gnosis-nodes-mode'."
   (let ((org-id-track-globally nil))
     (unless (gnosis-nodes--journal-indexed-file-p file)
       (gnosis-nodes--check-node-ownership file))
     (find-file file)
     (widen)
-    (org-id-goto id)
+    (goto-char (or (org-find-entry-with-id id)
+                   (user-error "No ID %s in %s" id file)))
+    (org-fold-show-context)
+    (when-let* (((org-before-first-heading-p))
+                (title (romacs-link-note-title-position)))
+      (goto-char title))
     (gnosis-nodes-mode 1)))
 
 (defun gnosis-nodes-goto-id (&optional id)
@@ -633,19 +618,16 @@ Enable `gnosis-nodes-mode' and widen a resolved node or journal destination.
 If file or id are not found, use `org-open-at-point' without changing modes.
 Refuse unresolved basename ownership before visiting another file."
   (interactive)
-  (let* ((id (or id (gnosis-nodes--get-id-at-point)))
-         (file (and id (gnosis-nodes-path id)))
-         (org-id-track-globally nil))
-    (cond (file (gnosis-nodes--visit id file))
-          ((and id (progn (require 'gnosis-journal)
-                          (gnosis-journal--goto-live-id id))))
-          (t (org-open-at-point)))))
+  (if-let* ((file (and id (or (gnosis-nodes-path id)
+                              (and (featurep 'gnosis-journal) (gnosis-journal-live-id-file id))))))
+      (gnosis-nodes-visit id file)
+    (org-open-at-point)))
 
 ;;; Minor mode
 
 (defvar-keymap gnosis-nodes-mode-map
   :doc "gnosis-nodes keymap"
-  "C-c C-o" #'gnosis-nodes-goto-id
+  "C-c C-x B" #'gnosis-nodes-visit-backlinks
   "C-c C-q" #'gnosis-nodes-insert-tags)
 
 (define-minor-mode gnosis-nodes-mode

@@ -18,7 +18,6 @@
 (require 'isolate)
 (require 'documents)
 (require 'gnosis-image)
-(require 'gnosis-links)
 (require 'gnosis-org)
 (require 'ol)
 (require 'org-element)
@@ -26,6 +25,8 @@
 
 (declare-function gnosis--draft-check-owner "gnosis" ())
 (declare-function gnosis-export-parse-themata "gnosis-export-import" (&optional separator))
+(declare-function library-link-parts "library-query" (path &optional strict))
+(declare-function library-link-title "library" (path))
 (declare-function library-item "library-store" (id-or-path))
 (declare-function library-id "library-store" (path))
 (declare-function library-open "library" (id-or-path &optional fields then))
@@ -95,14 +96,11 @@ For PREVIEW use the catalog ID without asking the Library to keep FILE."
   (require 'library)
   (when-let* ((item (library-item (expand-file-name file)))
               (id (plist-get item :id)))
-    (catch 'cited
-      (dolist (thema themata)
-        (let ((text (nth 5 thema)) (start 0))
-          (while (and text (string-match gnosis-links--id-link-regexp text start))
-            (setq start (match-end 0))
-            (when (equal id (gnosis-links--matched-item text))
-              (library-id (plist-get item :path))
-              (throw 'cited nil))))))))
+    (when (seq-some (lambda (thema)
+                      (member (romacs-link-key "library" id)
+                              (gnosis-extract-id-links (nth 5 thema))))
+                    themata)
+      (library-id (plist-get item :path)))))
 
 (defun gnosis-lecture--docview-target (path)
   "Decode a docview or pdfview link PATH as (FILE PAGE)."
@@ -118,17 +116,8 @@ For PREVIEW use the catalog ID without asking the Library to keep FILE."
       (list (expand-file-name raw) page))))
 
 (defun gnosis-lecture--target (path)
-  "Decode lecture or docview link PATH as (FILE PAGE), nil for raster pages."
-  (cond
-   ((string-match "\\`\\(?:docview\\|pdfview\\):\\(.+\\)\\'" path)
-    (gnosis-lecture--docview-target (match-string 1 path)))
-   ((string-match "\\`\\([0-9]+\\):\\(.+\\)\\'" path)
-    (let ((page (string-to-number (match-string 1 path)))
-          (file (decode-coding-string (url-unhex-string (match-string 2 path)) 'utf-8)))
-      (unless (and (file-name-absolute-p file) (not (file-remote-p file)))
-        (user-error "Lecture source must be an absolute local file"))
-      (list file (and (> page 0) page))))
-   (t (user-error "Malformed lecture source link"))))
+  "Decode lecture PATH as (FILE PAGE), nil for raster pages."
+  (or (romacs-link-lecture path) (user-error "Malformed lecture source link")))
 
 (defun gnosis-lecture--check-page (file page)
   "Require physical PAGE to exist in local document FILE."
@@ -178,6 +167,16 @@ Return the PNG path, fitting its longest edge within
             (gnosis-lecture--picture file page narrow output)))))
     output))
 
+(defvar-local gnosis-lecture--original nil
+  "Original file of a visited lecture.")
+
+(defun gnosis-lecture-here ()
+  "Cite a visited lecture at its current page or its original image."
+  (when (and buffer-file-name (equal buffer-file-name gnosis-lecture--original))
+    (let ((page (and (derived-mode-p 'documents-mode) (documents-current-page))))
+      (cons (concat "gnosis-lecture:" (gnosis-lecture--path buffer-file-name page))
+            (concat (file-name-nondirectory buffer-file-name) (and page (format ", p. %d" page)))))))
+
 (defun gnosis-lecture-open (path &optional _argument validate)
   "Open original lecture or document link PATH at its physical page.
 Missing external originals are media errors; managed illustrations remain
@@ -200,9 +199,8 @@ documents.  Call optional VALIDATE through navigation before changing the page."
             ((derived-mode-p 'documents-mode) (documents-goto-page page))
             (t (signal 'gnosis-lecture-error
                        '("Document source requires the document viewer or pdf-tools")))))
-    (when validate (funcall validate))))
-
-(org-link-set-parameters "gnosis-lecture" :follow #'gnosis-lecture-open)
+    (when validate (funcall validate))
+    (setq gnosis-lecture--original buffer-file-name)))
 
 (defun gnosis-lecture-open-item (id fields validate)
   "Visit Library ID at FIELDS for a review guarded by VALIDATE.
@@ -231,43 +229,63 @@ Yield until the source can own the return key.  Cancel on quit or stale review."
         (with-current-buffer origin
           (dolist (hook hooks) (remove-hook hook cancel t)))))))
 
-(defun gnosis-lecture--source-candidate (type path)
-  "Return a source completion candidate for Org link TYPE and PATH, or nil."
-  (if-let* ((target (gnosis-org-library-link type path)))
-      (pcase-let* ((`(,id . ,fields) target)
-                   (title (or (plist-get (library-item id) :title) id)))
-        (list (concat "Source: " title (and fields (concat " · " fields)))
-              'library id fields))
-    (gnosis-lecture--path-candidate type path)))
+(defun gnosis-lecture--source-candidate (link)
+  "Return a source choice retaining the authored place of LINK."
+  (pcase (romacs-link-split link)
+    (`("library" . ,path)
+     (when-let* ((parts (library-link-parts path t))
+                 (id (car parts)) (title (or (org-string-nw-p (library-link-title path)) id)))
+       (list (concat "Source: " title (and (cdr parts) (concat " · " (cdr parts))))
+             'library id (cdr parts))))
+    (`("gnosis-model" . ,path)
+     (when (romacs-link-model path) (cons (concat "Model: " path) (cons 'model path))))
+    (`(,(and type (or "gnosis-lecture" "docview" "pdfview")) . ,path)
+     (if (equal type "gnosis-lecture")
+         (when-let* ((target (romacs-link-lecture path)))
+           (gnosis-lecture--choice target path))
+       (when-let* ((target (ignore-errors (gnosis-lecture--docview-target path))))
+         (gnosis-lecture--choice target nil))))
+    (`(,type . ,path)
+     (when (and (not (equal type "id")) (romacs-link-operation type :open))
+       (let ((title (romacs-link-operation type :title)))
+         (list (or (and title (org-string-nw-p (funcall title path))) link) 'link type path))))))
 
-(defun gnosis-lecture--path-candidate (type path)
-  "Return a lecture candidate for path-based Org link TYPE and PATH, or nil."
-  (let ((target (pcase type
-                  ("gnosis-lecture" (gnosis-lecture--target path))
-                  ((or "docview" "pdfview")
-                   (condition-case nil (gnosis-lecture--docview-target path)
-                     (user-error nil)))
-                  ("fuzzy"
-                   (when (string-match "\\`\\(?:docview\\|pdfview\\):\\(.+\\)\\'" path)
-                     (condition-case nil (gnosis-lecture--docview-target (match-string 1 path))
-                       (user-error nil)))))))
-    (when target
-      (pcase-let ((`(,file ,page) target))
-        (cons (format "Lecture: %s%s" file
-                      (if page (format " (page %d)" page) ""))
-              (cons 'lecture (gnosis-lecture--path file page)))))))
+(defun gnosis-lecture--choice (target path)
+  "Label TARGET, keeping PATH for navigation."
+  (pcase-let ((`(,file ,page) target))
+    (cons (format "Lecture: %s%s" file (if page (format " (page %d)" page) ""))
+          (cons 'lecture (or path (gnosis-lecture--path file page))))))
+
+(declare-function gnosis-linked-node-ids "gnosis-links" (themata))
+(declare-function gnosis-study-topic-candidates "gnosis-study" (&optional ids))
+(declare-function gnosis-nodes-goto-id "gnosis-nodes" (&optional id))
+
+(defun gnosis-study-sources (id &optional notes-only)
+  "Return sources for thema ID, omitting external links if NOTES-ONLY."
+  (let* ((text (unless notes-only
+                 (concat (gnosis-get 'keimenon 'themata `(= id ,id)) "\n"
+                         (gnosis-get 'parathema 'extras `(= id ,id)))))
+         (ids (gnosis-linked-node-ids (list id)))
+         (sources (delete-dups (append (and ids (gnosis-study-topic-candidates ids))
+                                      (and text (gnosis-lecture-sources text)))))
+         (labels (mapcar #'car sources)))
+    (if (= (length labels) (length (delete-dups labels))) sources
+      (cl-loop for (label . target) in sources for index from 1
+               collect (cons (format "[%d] %s" index label) target)))))
+
+(defun gnosis-study-visit-source (target validate)
+  "Visit source TARGET at its authored place.
+Pass VALIDATE to the document navigation."
+  (pcase target
+    (`(link ,type ,path) (funcall (romacs-link-operation type :open) path))
+    (`(model . ,path) (funcall (romacs-link-operation "gnosis-model" :open) path))
+    (`(lecture . ,path) (gnosis-lecture-open path nil validate))
+    (`(library ,id ,fields) (gnosis-lecture-open-item id fields validate))
+    (_ (gnosis-nodes-goto-id target))))
 
 (defun gnosis-lecture-sources (text)
-  "Return source completion candidates from authored TEXT.
-Recognize `library:', `gnosis-lecture:', `docview:', and `pdfview:'
-Org links."
-  (with-temp-buffer
-    (insert (or text ""))
-    (org-mode)
-    (org-element-map (org-element-parse-buffer) 'link
-      (lambda (link)
-        (gnosis-lecture--source-candidate (org-element-property :type link)
-                                          (org-element-property :path link))))))
+  "Return external source choices from authored TEXT."
+  (delq nil (mapcar #'gnosis-lecture--source-candidate (gnosis-org-bracket-links text))))
 
 (defun gnosis-lecture--document-buffer-p (buffer)
   "Return non-nil when BUFFER is a live `documents-mode' buffer on a local file."

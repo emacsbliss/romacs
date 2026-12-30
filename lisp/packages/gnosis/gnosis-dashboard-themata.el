@@ -27,6 +27,7 @@
 ;;; Code:
 
 (require 'gnosis-dashboard-rows)
+(require 'gnosis-card)
 
 (defun gnosis-dashboard-edit-thema ()
   "Edit the thema at point in the current database-owned view."
@@ -154,6 +155,9 @@ With prefix arg, prompt for count.  Default 0 (never reviewed)."
   "l" ("Filter current" gnosis-dashboard-filter-themata)
   "n" ("Filter new/low reviews" gnosis-dashboard-filter-themata-by-reviews)
   "RET" ("Edit at point" gnosis-dashboard-edit-thema)
+  :group "Links"
+  "C-x M-l" ("Copy link" romacs-link-copy)
+  "C-x M-b" ("Backlinks" romacs-link-backlinks)
   :group "Edit"
   "e" ("Edit thema" gnosis-dashboard-edit-thema :stay-open t)
   "a" ("Add thema" gnosis-add-thema :stay-open t)

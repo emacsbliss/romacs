@@ -547,17 +547,7 @@ When MODE is one of those symbols, set it directly."
              (romacs-agent-display (current-buffer)))))
         (t (user-error "Nothing to open here"))))
 
-(defun romacs-agent-log--follow-conversation (dest)
-  "Open a `conversation://ID' link inside Romacs if ID names a known session."
-  (when (string-prefix-p "conversation://" dest)
-    (let* ((id (substring dest (length "conversation://")))
-           (session (or (romacs-agent-get id)
-                        (user-error "Unknown conversation: %s" id))))
-      (romacs-agent-show session)
-      t)))
-
 (setq romacs-agent-log--open-command 'romacs-agent-log-open)
-(add-hook 'romacs-markdown-follow-link-functions #'romacs-agent-log--follow-conversation)
 
 (defun romacs-agent-log--prose-code-at (pos)
   "The fenced code block holding POS in a subagent's message, read as
@@ -744,7 +734,12 @@ On the transcript's text:
   (setq-local romacs-agent-log--thinking-display romacs-agent-log-thinking-display
               romacs-agent-log--thinking-applied nil
               buffer-display-table romacs-agent-log--display-table)
-  (setq-local scroll-conservatively 101 header-line-format "" switch-to-buffer-preserve-window-point nil)
+  (setq-local romacs-agent-link-function
+              (lambda ()
+                (when (and (eq romacs-agent-log--source romacs-agent-log-local) romacs-agent-log--session)
+                  (cons (concat "agent:" (romacs-agent-id romacs-agent-log--session))
+                        (romacs-agent-title romacs-agent-log--session))))
+              scroll-conservatively 101 header-line-format "" switch-to-buffer-preserve-window-point nil)
   (romacs-agent-log-faces-set-prose)
   (setq-local desktop-save-buffer #'romacs-agent-log--desktop-save)
   (setq-local warm-restart-unsaved-data-function #'romacs-agent-log--draft-saved)

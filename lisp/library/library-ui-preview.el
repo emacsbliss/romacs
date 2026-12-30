@@ -243,15 +243,16 @@ but for the gap under it.  No line is lower than one of text."
                                                     (romacs-layer-anchor . ,window)))))
         (set-frame-size frame width height t)))))
 
-(defun library-ui-preview-float (lines window)
-  "Show LINES, `library-ui-preview-lines'', in a layer at the foot of WINDOW,
+(defun library-ui-preview-float (lines window item)
+  "Show ITEM's LINES in a layer at the foot of WINDOW,
 on the card and in the place there that they have under a few rows."
   (unless (buffer-live-p library-ui-preview--layer)
     (setq library-ui-preview--layer (generate-new-buffer " *library-preview*")))
   (let ((zoom (romacs-ui-zoom)))
     ;; Its lines are as high as the screen's.
     (with-current-buffer library-ui-preview--layer
-      (setq-local line-spacing library-ui--spacing)
+      (setq-local line-spacing library-ui--spacing
+                  library-selected-item-function (lambda () item))
       (unless (= zoom (romacs-ui-zoom)) (text-scale-set zoom))))
   (with-current-buffer library-ui-preview--layer
     (let ((inhibit-read-only t))

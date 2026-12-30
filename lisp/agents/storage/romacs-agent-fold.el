@@ -630,7 +630,7 @@ Attach a newly restored session if its supervisor listens."
   (or (gethash id romacs-agent--sessions)
       (when-let* ((dir (romacs-agent--recorded-dir id))
                   ((require 'romacs-agent-session))
-                  (session (romacs-agent--load dir)))
+                  (session (romacs-agent--load dir id)))
         (romacs-agent--attach-listening session)
         session)))
 

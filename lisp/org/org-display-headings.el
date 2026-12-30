@@ -23,6 +23,7 @@
 (require 'romacs-ui-faces)
 (require 'romacs-org-motion)
 
+(declare-function org-display--unmark "org-display" (mark beg end &optional string))
 (declare-function org-entry-is-done-p "org" ())
 (declare-function org-romacs-engine--active-p "org-romacs-engine" ())
 (declare-function romacs-org--headlines "org.rs" (&optional beg end filter-str max-count mode config))
@@ -211,36 +212,69 @@ A section other than the last lights up."
         romacs-org-chrome--active-l1-end (and section (copy-marker (cdr section) t))))
 
 (defun romacs-org-chrome--folded-last-base (pos eol)
-  "Visible display string of the last character POS..EOL before a fold."
+  "Visible display string of the last character, POS..EOL, a count follows."
   (let ((prev-disp (get-text-property pos 'display)))
     (cond ((stringp prev-disp) (copy-sequence prev-disp))
           ;; Leave unpropertized so it inherits the heading's face once (no double height).
           (t (buffer-substring-no-properties pos eol)))))
 
-(defun romacs-org-chrome--style-folded-tail (eol _level hidden-lines)
-  "Attach a compact folded line-count pill before Org's fold boundary at EOL."
-  (when (and hidden-lines (> hidden-lines 0))
-    (let* ((pos (1- eol)) (base (romacs-org-chrome--folded-last-base pos eol))
-           (badge (concat "  " (propertize (format " +%s " (romacs-counted hidden-lines "line")) 'face 'romacs-org-chrome-fold-badge))))
-      (romacs-org-chrome--overlay pos eol 'heading 15 'display (concat base badge)))))
+(defun romacs-org-chrome--shown-end (text eol)
+  "Where the last character shown from TEXT to EOL that is no space ends.
+It is EOL where there is none."
+  (save-excursion
+    (goto-char eol)
+    (while (and (> (point) text)
+                (or (< (skip-chars-backward " \t" text) 0)
+                    (and (invisible-p (1- (point)))
+                         (goto-char (previous-single-char-property-change (point) 'invisible nil text))))))
+    (if (> (point) text) (point) eol)))
 
-(defun romacs-org-chrome--space-overlay (beg end width-px)
-  "Create a heading spacer overlay covering BEG..END of WIDTH-PX pixels."
-  (romacs-org-chrome--overlay beg end 'heading 12 'display (list 'space :width (list width-px))))
+(defun romacs-org-chrome--style-folded-tail (text eol hidden-lines)
+  "Attach a compact folded line-count pill to the heading's TEXT up to EOL.
+It goes on the last character shown that is no space: rows break wherever
+one is, and all that is shown for a space counts as one."
+  (when (and hidden-lines (> hidden-lines 0))
+    ;; What is hidden of it is known once it has been fontified.
+    (unless (get-text-property (1- eol) 'fontified) (font-lock-ensure text eol))
+    (let* ((end (romacs-org-chrome--shown-end text eol))
+           (pos (1- end)) (base (romacs-org-chrome--folded-last-base pos end))
+           ;; No row ends at a figure space: the pill moves to the next one whole.
+           (count (subst-char-in-string ?\s ?\N{FIGURE SPACE} (format " +%s " (romacs-counted hidden-lines "line"))))
+           ;; A link's underline is not the count's.
+           (badge (concat (propertize "  " 'face '(:underline nil))
+                          (propertize count 'face '((:underline nil) romacs-org-chrome-fold-badge)))))
+      (romacs-org-chrome--overlay pos end 'heading 15 'display (concat base badge)))))
+
+(defconst romacs-org-chrome--marker-widths '(20 . 10)
+  "The pixels of a heading's marker, and of the space from it to the title.")
+
+(defun romacs-org-chrome--title-indent ()
+  "The space as wide as what is shown before a heading's title."
+  (if (display-graphic-p)
+      `(space :width (,(+ (car romacs-org-chrome--marker-widths) (cdr romacs-org-chrome--marker-widths))))
+    '(space :width 2)))
+
+(defun org-display-headings-mark (stars)
+  "STARS, a heading's with the space after them, as wide as it is shown."
+  (cond ((not romacs-org-chrome-headings) stars)
+        ((display-graphic-p) (propertize stars 'display (romacs-org-chrome--title-indent)))
+        (t (romacs-org-chrome-heading-marker (1- (length stars)) nil nil nil))))
 
 (defun romacs-org-chrome--apply-heading-marker (bol stars-end level folded active)
   "Apply a fixed-slot GPU SDF node so all heading titles share one left x."
   (let* ((face (romacs-org-chrome--level-face level)) (graphic (display-graphic-p))
+         (width (car romacs-org-chrome--marker-widths))
          (star-only (max (1+ bol) (1- stars-end)))
          (ov (romacs-org-chrome--overlay bol (if graphic star-only stars-end) 'heading 12)))
     (if (not graphic)
         (overlay-put ov 'display (romacs-org-chrome-heading-marker level folded active nil))
       (overlay-put ov 'display
                    (pcase level
-                     (1 (romacs-org-chrome--tree-node (cond (folded 'ring) (active 'match) (t 'filled)) face 20 (if folded 16 14)))
-                     (2 (romacs-org-chrome--tree-node 'ring face 20 8))
-                     (_ (romacs-org-chrome--tree-node (if folded 'ring 'filled) face 20 (if (= level 3) 6 4)))))
-      (romacs-org-chrome--space-overlay star-only stars-end 10))))
+                     (1 (romacs-org-chrome--tree-node (cond (folded 'ring) (active 'match) (t 'filled)) face width (if folded 16 14)))
+                     (2 (romacs-org-chrome--tree-node 'ring face width 8))
+                     (_ (romacs-org-chrome--tree-node (if folded 'ring 'filled) face width (if (= level 3) 6 4)))))
+      (romacs-org-chrome--overlay star-only stars-end 'heading 12
+                                  'display `(space :width (,(cdr romacs-org-chrome--marker-widths)))))))
 
 (defun romacs-org-chrome--style-heading (bol stars-end eol level active-bol)
   "Style heading BOL through EOL at LEVEL, marking ACTIVE-BOL and folded tails."
@@ -248,7 +282,7 @@ A section other than the last lights up."
          (active (and (= level 1) active-bol (= bol active-bol))))
     (romacs-org-chrome--apply-heading-marker bol stars-end level folded active)
     (when (and folded (> eol stars-end))
-      (romacs-org-chrome--style-folded-tail eol level (romacs-org-chrome--hidden-line-count bol level)))
+      (romacs-org-chrome--style-folded-tail stars-end eol (romacs-org-chrome--hidden-line-count bol level)))
     folded))
 
 (defun romacs-org-chrome--clear-headings ()
@@ -309,18 +343,45 @@ Ask the native index when it can answer, else scan by regexp."
       (when (and extra-pos (not (eql extra-pos prev)) (not (eql extra-pos new-bol)))
         (romacs-org-chrome--refresh-heading-at extra-pos new-bol)))))
 
-(defun romacs-org-chrome--decorate (windows active &optional from to)
-  "Style headings shown by WINDOWS, highlighting ACTIVE, optionally in FROM..TO."
-  (let ((seen (make-hash-table :test #'eql)))
-    (dolist (window windows)
-      (pcase-dolist (`(,beg . ,end) (romacs-org-viewport-ranges window))
-        (setq beg (max beg (or from beg)) end (min end (or to end)))
-        (when (< beg end)
-          (pcase-dolist (`(,bol ,stars-end ,eol ,level) (romacs-org-chrome--headings-in beg end))
-            (unless (gethash bol seen)
-              (puthash bol t seen)
-              (when from (remove-overlays bol eol 'romacs-org-chrome 'heading))
-              (romacs-org-chrome--style-heading bol stars-end eol level active))))))))
+(defvar-keymap romacs-org-chrome-drawer-map
+  :doc "Keys on the mark of a folded properties drawer."
+  "<mouse-1>" #'romacs-org-chrome-open-drawer)
+
+(defun romacs-org-chrome-open-drawer (event)
+  "Open the folded drawer EVENT clicked on."
+  (interactive "@e")
+  (posn-set-point (event-start event))
+  (org-fold-hide-drawer-toggle 'off))
+
+(defun romacs-org-chrome--label-drawer (bol eol)
+  "Show the line BOL..EOL, a folded drawer's first, as a quiet mark.
+It starts where the words of the heading above do.  Folds are this
+buffer's own, and so is this."
+  (let ((label (romacs-org-chrome--overlay
+                bol eol 'heading 12 'display (propertize "…" 'face 'romacs-ui-muted)
+                'keymap romacs-org-chrome-drawer-map 'mouse-face 'highlight)))
+    ;; That mode moves the whole line in, now or once it gets to it.
+    (unless (or (bound-and-true-p org-indent-mode) (org-before-first-heading-p))
+      (overlay-put label 'before-string (propertize " " 'display (romacs-org-chrome--title-indent))))))
+
+(defun romacs-org-chrome--label-drawers (ranges)
+  "Mark the folded properties drawers in RANGES, not those in a fold."
+  (let ((case-fold-search t))
+    (pcase-dolist (`(,beg . ,end) ranges)
+      (goto-char beg)
+      (while (re-search-forward "^[ \t]*:PROPERTIES:[ \t]*$" end t)
+        (when (and (org-invisible-p (point) t) (not (org-invisible-p (pos-bol)))
+                   (org-at-property-drawer-p))
+          (romacs-org-chrome--label-drawer (pos-bol) (pos-eol)))))))
+
+(defun romacs-org-chrome--decorate (ranges active &optional from to)
+  "Style the headings in RANGES, highlighting ACTIVE, optionally in FROM..TO."
+  (pcase-dolist (`(,beg . ,end) ranges)
+    (setq beg (max beg (or from beg)) end (min end (or to end)))
+    (when (< beg end)
+      (pcase-dolist (`(,bol ,stars-end ,eol ,level) (romacs-org-chrome--headings-in beg end))
+        (when from (remove-overlays bol eol 'romacs-org-chrome 'heading))
+        (romacs-org-chrome--style-heading bol stars-end eol level active)))))
 
 (defun romacs-org-chrome-refresh-headings ()
   "Rebuild heading overlays in the views showing the current buffer."
@@ -328,9 +389,11 @@ Ask the native index when it can answer, else scan by regexp."
   (let ((windows (get-buffer-window-list nil nil t)))
     (when (and windows romacs-org-chrome-headings)
       (org-with-wide-buffer
-       (let ((section (romacs-org-chrome--l1-section)))
+       (let ((section (romacs-org-chrome--l1-section))
+             (shown (romacs-org-viewport-shown windows)))
          (romacs-org-chrome--cache-active-l1 section)
-         (romacs-org-chrome--decorate windows (car section)))))))
+         (romacs-org-chrome--decorate shown (car section))
+         (romacs-org-chrome--label-drawers shown))))))
 
 ;;;; Study polish: dimmed emphasis markers, done-item dimming & pathway arrows
 
@@ -394,7 +457,8 @@ Ask the native index when it can answer, else scan by regexp."
     (unless (or (text-property-not-all beg end 'display nil)
                 (romacs-org-chrome--in-code-or-table-p beg))
       (when-let* ((glyph (cdr (assoc (match-string-no-properties 1) romacs-org-chrome--arrow-table))))
-        (put-text-property beg end 'display (propertize glyph 'face 'romacs-org-chrome-arrow)))))
+        (setq glyph (propertize glyph 'face 'romacs-org-chrome-arrow))
+        (add-text-properties beg end (list 'display glyph 'org-display-headings glyph)))))
   nil)
 
 (defun org-display-headings--fontify (beg end)
@@ -416,16 +480,7 @@ Dim emphasis markers and checked items and prettify prose arrows, once."
 
 (defun org-display-headings--clear (beg end)
   "Remove the prose arrow glyphs `org-display-headings--fontify' put in BEG..END."
-  (save-excursion
-    (with-silent-modifications
-      (let ((pos beg))
-        (while (< pos end)
-          (let ((next (next-single-property-change pos 'display nil end))
-                (disp (get-text-property pos 'display)))
-            (when (and (stringp disp) (> (length disp) 0)
-                       (eq (get-text-property 0 'face disp) 'romacs-org-chrome-arrow))
-              (remove-text-properties pos next '(display nil)))
-            (setq pos next)))))))
+  (with-silent-modifications (org-display--unmark 'org-display-headings beg end)))
 
 (defun romacs-org-chrome--close-emphasis ()
   "Drop the visibility overrides without touching shared or refontified text."
@@ -514,7 +569,7 @@ Inserted text between them need not have been fontified yet."
            (goto-char bol)
            (when (looking-at "^\\(\\*+\\) ")
              (romacs-org-chrome--decorate
-              (get-buffer-window-list nil nil t) active bol
+              (romacs-org-viewport-shown (get-buffer-window-list nil nil t)) active bol
               (romacs-org-chrome--subtree-end bol (- (match-end 1) (match-beginning 1)))))))
       (romacs-org-chrome-refresh-headings)))
   (when (and (org-display-headings--active-p) (memq state '(children subtree)))
@@ -632,6 +687,7 @@ Org may share one display table among buffers, so hide it in a private copy."
   '((clone-indirect-buffer-hook org-display-headings--setup 90)
     (org-cycle-hook romacs-org-chrome--on-cycle 90)
     (romacs-org-viewport-change-hook romacs-org-chrome-refresh-headings nil)
+    (org-indent-mode-hook romacs-org-chrome-refresh-headings nil)
     (org-after-todo-state-change-hook romacs-org-chrome--on-todo-change nil)
     (org-checkbox-statistics-hook romacs-org-chrome--on-checkbox nil)
     (post-command-hook romacs-org-chrome--post-command nil)

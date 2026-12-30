@@ -60,6 +60,9 @@ size; else its type's icon."
   "STRING with each plain space a no-break space drawn as a plain one: a
 chip is one word.  Word wrap classes an element by the text under it,
 so a tray's line breaks between chips, never inside one."
+  ;; Preserve text properties and store NBSP as a character, not a raw byte.
+  (unless (multibyte-string-p string)
+    (setq string (concat (string-to-multibyte "") string)))
   (dotimes (at (length string))
     (when (and (eq (aref string at) ?\s) (not (get-text-property at 'display string)))
       (aset string at ?\u00a0)

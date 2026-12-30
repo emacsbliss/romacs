@@ -383,3 +383,53 @@ fn motion_rechecks_the_destination_line_for_prefixes() {
     assert_eq!(h.eval("(progn (vertical-motion '(10 . 1)) (point))"), "5");
     assert_eq!(h.eval("(progn (goto-char 1) (vertical-motion 2) (point))"), (paint.rows[2].start + 1).to_string());
 }
+
+/// The later rows of a wrapped heading or item of a note start where its
+/// first word does, to the pixel, whatever is drawn before that. A folded
+/// heading's count is on one row, also when the heading ends in a space.
+#[test]
+fn an_org_notes_rows_start_under_its_words_and_keep_a_fold_count_whole() {
+    let mut h = windowed();
+    h.eval("(progn (require 'org) (require 'org-display) (setq org-presentation t org-startup-truncated nil noninteractive nil) (setq-default word-wrap t) (delete-other-windows))");
+    let words = "word ".repeat(30);
+    for mark in ["* ", "*** ", "- ", "  + ", "- [ ] ", "10. ", "   "] {
+        h.eval(&format!("(progn (erase-buffer) (insert \"{mark}{words}\\nend\\n\") (org-mode) (goto-char (point-max)) (set-window-start nil 1) (jit-lock-fontify-now))"));
+        let paint = h.paint();
+        let starts: Vec<f32> = paint.rows.iter().take(3).map(|row| {
+            let glyphs = paint.glyphs.iter().filter(|g| g.0 == 'w' && g.5 == GlyphRowRole::Text && (row.y..row.y + row.height).contains(&g.2));
+            glyphs.map(|g| g.1).fold(f32::INFINITY, f32::min)
+        }).collect();
+        assert!(starts[0] > 0.0 && starts.iter().all(|x| (x - starts[0]).abs() < 1.0), "{mark:?}: {starts:?}");
+    }
+    let column = h.eval("(window-body-width)").parse::<usize>().unwrap();
+    for end in ["", " ", " \\t"] {
+        for title in column / 2..column {
+            h.eval(&format!("(progn (erase-buffer) (insert \"* \" (make-string {title} ?x) \"{end}\\n\" (make-string 42 ?\\n) \"* Next\\n\") (org-mode) (org-cycle-content) (goto-char 1) (set-window-start nil 1) (redisplay))"));
+            let rows = text_rows(&h.paint());
+            assert!(rows.iter().any(|row| row.contains("+42\u{2007}lines")), "{title} {end:?}: {rows:?}");
+        }
+    }
+}
+
+#[test]
+fn an_org_note_shows_the_line_at_point_as_text_and_counts_after_hidden_marks() {
+    let mut h = windowed();
+    h.eval("(progn (require 'org) (require 'org-display) (setq org-presentation t org-startup-truncated nil noninteractive nil) (delete-other-windows))");
+    let figure = '\u{2007}';
+    for (title, shown) in [
+        ("Read", "Read"), ("Read ", "Read"), ("[[https://x.org][Read]]", "Read"), ("[[https://x.org][Read]] ", "Read"),
+        ("*Read*", "Read"), ("Read :tag:", "Read :tag:"),
+    ] {
+        h.eval(&format!("(progn (erase-buffer) (insert \"* {title}\\none\\ntwo\\n* Next\\n\") (org-mode) (org-cycle-content) (goto-char (point-max)) (set-window-start nil 1) (redisplay))"));
+        let rows = text_rows(&h.paint());
+        assert!(rows[0].trim_end().ends_with(&format!("{shown}  {figure}+2{figure}lines")), "{title:?}: {rows:?}");
+    }
+    h.eval("(progn (erase-buffer) (insert \"#+filetags: :one:two:\\n#+begin_example\\ncode\\n#+end_example\\n\\nend\\n\") (org-mode))");
+    let tags = format!("Tags   one {} two", '\u{b7}');
+    for (line, text, shown) in [(6, tags.as_str(), "code"), (1, "#+filetags: :one:two:", "code"), (4, tags.as_str(), "#+end_example")] {
+        h.eval(&format!("(progn (goto-char 1) (forward-line {}) (run-hooks 'post-command-hook) (redisplay))", line - 1));
+        let rows: Vec<String> = text_rows(&h.paint()).iter().map(|row| row.trim_end().to_owned()).collect();
+        assert_eq!(rows[0], text, "{rows:?}");
+        assert_eq!(rows.iter().rfind(|row| ["code", "#+end_example"].contains(&row.trim())).map(|row| row.trim()), Some(shown), "{rows:?}");
+    }
+}

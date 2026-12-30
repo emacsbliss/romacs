@@ -15,7 +15,18 @@
 
 (require 'cl-lib)
 (require 'org-element)
+(require 'romacs-link)
 (require 'subr-x)
+
+(defun gnosis-org-plain (text)
+  "Return Org TEXT as one plain line, keeping link descriptions."
+  (if (not (stringp text)) ""
+    (let ((s (substring-no-properties text)))
+      (setq s (replace-regexp-in-string "\\[\\[[^]]*\\]\\[\\([^]]*\\)\\]\\]" "\\1" s t))
+      (setq s (replace-regexp-in-string
+               "\\[\\[\\(?:id:\\|gnosis-image:\\)[^]]*\\]\\]" "" s t t))
+      (setq s (replace-regexp-in-string "\\[\\[\\([^]]*\\)\\]\\]" "\\1" s t))
+      (string-trim (replace-regexp-in-string "[ \t\r\n]+" " " s)))))
 
 (defun gnosis-org-adjust-title (input)
   "Strip org link markup from INPUT, keeping only link descriptions.
@@ -60,39 +71,80 @@ Preserve point and restriction; return nil when no heading or root owns an ID."
       (setq parent (org-element-property :parent parent)))
     (or found root-id)))
 
-(declare-function library-link-parts "library" (link))
+(defconst gnosis-org--citation
+  (rx-to-string
+   `(seq "[["
+         (or (seq "id:" (group (+ (not (any "[]\\:" space)))))
+             (group (or ,@(mapcar #'car romacs-link-types)) ":"
+                    (+ (or (not (any "[]\\")) (seq "\\" anything)))))
+         "]" (opt "[" (+? anything) "]") "]"))
+  "Group one is an already bare ID.  Group two needs decoding.")
 
-(defun gnosis-org-library-link (type path)
-  "Return the Library target of an Org link with TYPE and PATH, if valid.
-Before registration Org represents Library links as fuzzy links."
-  (when-let* ((link (cond ((equal type "library") path)
-                          ((and (equal type "fuzzy") (string-prefix-p "library:" path))
-                           (string-remove-prefix "library:" path)))))
-    (require 'library)
-    (library-link-parts link)))
+(defun gnosis-org--raw-link (raw)
+  "Decode wrapped and escaped RAW bracket targets as Org does."
+  (when (string-search "\n" raw)
+    (setq raw (replace-regexp-in-string "[ \t]*\n[ \t]*" " " raw)))
+  (if (string-search "\\" raw) (org-link-unescape raw) raw))
 
-(defun gnosis-org--link-target-id (link)
-  "Return the node ID or Library item ID targeted by LINK."
-  (let ((type (org-element-property :type link))
-        (path (org-element-property :path link)))
-    (if (equal type "id") path (car (gnosis-org-library-link type path)))))
+(defun gnosis-org-bracket-links (text &optional start indexed)
+  "Read bracket links in TEXT from START, or just their keys if INDEXED."
+  (let ((regexp (if indexed gnosis-org--citation org-link-bracket-re))
+        (case-fold-search t) links)
+    (while (and text (string-match regexp text start))
+      (setq start (match-end 0))
+      (if (and indexed (match-beginning 1))
+          (push (match-string-no-properties 1 text) links)
+        (let ((raw (gnosis-org--raw-link (match-string-no-properties (if indexed 2 1) text))))
+          (when-let* ((link (if indexed (romacs-link-destination raw) raw)))
+            (push link links)))))
+    (nreverse links)))
 
-;; Org keeps the value of a property as text, so links in it are parsed here.
+(defun gnosis-extract-id-links (input &optional start)
+  "Return indexed keys of bracket links in INPUT from START."
+  (gnosis-org-bracket-links input start t))
+
 (defun gnosis-org--element-links (element)
-  "Return ELEMENT if it is a link, or the bracket links of a property."
-  (if (eq (org-element-type element) 'link) (list element)
-    (let ((value (org-element-property :value element)))
-      (when (and value (string-search "[[" value))
-        (org-element-map (org-element-parse-secondary-string value '(link)) 'link
-          (lambda (link)
-            (when (eq (org-element-property :format link) 'bracket) link)))))))
+  "Return indexed destinations of a link or property ELEMENT."
+  (if (eq (org-element-type element) 'node-property)
+      (gnosis-extract-id-links (org-element-property :value element))
+    (when (or (eq (org-element-property :format element) 'bracket)
+              (equal (org-element-property :type element) "id"))
+      (when-let* ((key (romacs-link-destination (org-element-property :raw-link element))))
+        (list key)))))
+
+(defun gnosis-org--property-link-position (property key)
+  "Return the first link to KEY inside PROPERTY, preferring its label."
+  (gnosis-org-bracket-position key (org-element-property :begin property)
+                               (org-element-property :end property)))
+
+(defun gnosis-org-bracket-position (key begin end)
+  "Return (START . LABEL) for the first bracket citation of KEY from BEGIN to END."
+  (save-excursion
+    (goto-char begin)
+    (catch 'found
+      (while (re-search-forward org-link-bracket-re end t)
+        (when (save-match-data
+                (member (romacs-link-destination (gnosis-org--raw-link (match-string-no-properties 1)))
+                        (ensure-list key)))
+          (throw 'found (cons (match-beginning 0) (or (match-beginning 2) (match-beginning 1)))))))))
+
+(defun gnosis-org-link-position (source key)
+  "Return (START . LABEL) of the first link in SOURCE to index KEY."
+  (let* ((ast (org-element-parse-buffer))
+         (root (gnosis-org--root-id ast)))
+    (org-element-map ast '(link node-property)
+      (lambda (element)
+        (when (and (seq-intersection (ensure-list key) (gnosis-org--element-links element) #'equal)
+                   (equal source (gnosis-org--enclosing-id element root)))
+          (if (eq (org-element-type element) 'node-property)
+              (gnosis-org--property-link-position element key)
+            (let ((start (org-element-property :begin element)))
+              (cons start (or (org-element-property :contents-begin element) start))))))
+      nil t)))
 
 (defun gnosis-org-collect-id-links (&optional parsed-data)
-  "Collect ID links as (target-id . source-id) pairs from PARSED-DATA.
-Parse the current buffer when PARSED-DATA is nil.  Each source is the
-nearest enclosing ID at the link's beginning.  A `library' link
-counts as a link to its library source's ID, and a bracket link in a
-property as one from the node that has the property."
+  "Collect (key . source-id) pairs in PARSED-DATA or the current buffer.
+A property belongs to the node that has it."
   (let* ((ast (or parsed-data (org-element-parse-buffer)))
          (narrowed (buffer-narrowed-p))
          (root-id (unless narrowed (gnosis-org--root-id ast))))
@@ -101,8 +153,7 @@ property as one from the node that has the property."
        #'append
        (org-element-map ast '(link node-property)
          (lambda (element)
-           (when-let* ((targets (delq nil (mapcar #'gnosis-org--link-target-id
-                                                  (gnosis-org--element-links element))))
+           (when-let* ((targets (gnosis-org--element-links element))
                        (source-id
                         (if narrowed
                             (progn
@@ -183,11 +234,13 @@ PARENT-TAGS are the inherited tags from ancestors."
                   headline parent-id parent-title combined-tags))))
            nil nil 'headline)))
 
-(defun gnosis-org-buffer-data (&optional data)
+(defun gnosis-org-buffer-data (&optional data journal)
   "Parse DATA in current buffer for topics & headlines.
-Extracts their ID, tags, and links."
+A JOURNAL without a file ID takes its titles from headings alone."
   (let* ((parsed-data (or data (org-element-parse-buffer)))
-         (topic-info (gnosis-org-get-data--topic parsed-data))
+         (topic-info (if (and journal (not (gnosis-org--root-id parsed-data)))
+                         (list nil (gnosis-org-get-filetags parsed-data))
+                       (gnosis-org-get-data--topic parsed-data)))
          (topic-title (nth 0 topic-info))
          (topic-tags (nth 1 topic-info))
          (topic-id (nth 2 topic-info))
@@ -253,8 +306,8 @@ When NODE-IDS is non-nil, return only IDs in that list."
               (push id matches))))
         (nreverse matches)))))
 
-(defun gnosis-org-get-buffer-info ()
-  "Parse current buffer for node data, links, and content hash.
+(defun gnosis-org-get-buffer-info (&optional journal)
+  "Parse current buffer for node data, links, and hash, or JOURNAL entries.
 The buffer must already be in `org-mode' or contain raw org text.
 Returns file data whose last two elements are the link list and
 the SHA1 hash of the buffer content."
@@ -264,8 +317,8 @@ the SHA1 hash of the buffer content."
         (delay-mode-hooks (org-mode)))
       (setq-local org-element-use-cache nil))
     (let* ((parsed-data (org-element-parse-buffer))
-           (data (gnosis-org-buffer-data parsed-data))
-           (links (gnosis-org-collect-id-links parsed-data)))
+           (data (gnosis-org-buffer-data parsed-data journal))
+           (links (unless journal (gnosis-org-collect-id-links parsed-data))))
       (append data (list links hash)))))
 
 (defconst gnosis-org--buffer-options-re

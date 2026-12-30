@@ -44,6 +44,7 @@
 (require 'seq)
 (require 'subr-x)
 (require 'gnosis-db)
+(require 'romacs-link)
 (require 'gnosis-fsrs)
 (require 'gnosis-sqlite)
 
@@ -286,15 +287,14 @@ disk, fall back to same-file `node_links' parent edges or a file root."
       (let ((nl (gnosis-exam--node-level level)))
         (when (> nl 0)
           (or (caar (sort
-                     (cl-loop for (pid plevel) in
-                              (gnosis-sqlite-select
-                               db "SELECT n.id, n.level
-                                     FROM node_links l
-                                     JOIN nodes n ON n.id = l.dest
-                                    WHERE l.source = ? AND n.file = ?"
-                               (list nid file))
+                     (cl-loop with links = (mapcar #'car (gnosis-sqlite-select
+                                                         db "SELECT dest FROM node_links WHERE source = ?"
+                                                         (list nid)))
+                              for (pid plevel) in (gnosis-sqlite-select
+                                                  db "SELECT id, level FROM nodes WHERE file = ?"
+                                                  (list file))
                               for pl = (gnosis-exam--node-level plevel)
-                              when (< pl nl)
+                              when (and (< pl nl) (member (romacs-link-node-key pid) links))
                               collect (list pid pl))
                      (lambda (a b)
                        (or (> (nth 1 a) (nth 1 b))
@@ -351,12 +351,11 @@ disk, fall back to same-file `node_links' parent edges or a file root."
          (raw-links
           (if (and struct (not (eq struct :none)))
               (gethash nid (plist-get struct :links))
-            (mapcar #'car
-                    (gnosis-sqlite-select
-                     db "SELECT dest FROM node_links WHERE source = ?"
-                     (list nid)))))
+            (mapcar #'car (gnosis-sqlite-select
+                           db "SELECT dest FROM node_links WHERE source = ?"
+                           (list nid)))))
          (linked (cl-remove-if (lambda (dest) (gethash dest ancestors))
-                               raw-links)))
+                               (delq nil (mapcar #'romacs-link-node-id raw-links)))))
     (append children linked)))
 
 (defun gnosis-exam--single-subtree (db root cache)
@@ -532,10 +531,11 @@ Take the most demanding of all future exams in scope."
                                     (progn
                                       (unless links-loaded
                                         (setq links-loaded t
-                                              links (mapcar #'car
-                                                            (gnosis-sqlite-select
-                                                             db "SELECT dest FROM thema_links WHERE source = ?"
-                                                             (list thema-id)))))
+                                              links (delq nil (mapcar
+                                                               (lambda (row) (romacs-link-node-id (car row)))
+                                                               (gnosis-sqlite-select db
+                                                                "SELECT dest FROM thema_links WHERE source = ?"
+                                                                (list thema-id))))))
                                       (and links
                                            (seq-intersection
                                             links (gnosis-exam-subtree-nodes db exam-nodes)))))
@@ -579,7 +579,7 @@ Rows are (ID REPS DUE-DAY STABILITY LAST-REVIEW-DAY)."
                            (mapcar #'car
                                    (gnosis-sqlite-select-batch
                                     db "SELECT source FROM thema_links WHERE dest IN (%s)"
-                                    subtree))))))
+                                    (mapcar #'romacs-link-node-key subtree)))))))
         (when linked
           (let ((rows (gnosis-sqlite-select-batch
                        db (concat "SELECT s.thema_id, s.reps, s.due_day, s.stability, s.last_review_day

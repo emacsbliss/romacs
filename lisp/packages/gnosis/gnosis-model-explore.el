@@ -20,7 +20,9 @@
 
 ;;; Code:
 
+(require 'romacs-link-commands)
 (require 'color)
+(require 'romacs-link)
 (require 'gnosis-model)
 (require 'romacs-key-hint)
 
@@ -120,6 +122,7 @@ or nil for every mesh in the bone colour."
     (gnosis-model-explore-fade . "fade") (gnosis-model-explore-undo . "undo")
     (gnosis-model-explore-show-all . "show all") (gnosis-model-explore-palette . "colours")
     (gnosis-model-explore-save-find . "find card") (gnosis-model-explore-save-name . "name card")
+    (romacs-link-copy . "copy link") (romacs-link-backlinks . "backlinks")
     (gnosis-model-explore-author . "author targets") (gnosis-model-explore-quit . "quit"))
   "Commands the explorer header names, most useful first, with their labels.")
 
@@ -127,6 +130,18 @@ or nil for every mesh in the bone colour."
   "Return the explorer's header line: its state, then the key hints that fit."
   (romacs-key-hints-after (gnosis-model-explore--header) gnosis-model-explore--hints
                           'gnosis-model-explore-hint))
+
+(defun gnosis-model-link-here ()
+  "Return this scene's link, preserving a single highlighted target."
+  (when-let* ((state gnosis-model-explore--state)
+              (resource (plist-get state :resource)))
+    (let* ((scene (plist-get state :scene))
+           (targets (plist-get state :highlight))
+           (single (and (not (cdr targets)) (car targets))))
+      (cons (concat "gnosis-model:" resource (and single (concat "#" single)))
+            (cond (single (alist-get 'label (gnosis-model-target scene single)))
+                  ((length= (alist-get 'objects scene) 1) (alist-get 'label (car (alist-get 'objects scene))))
+                  (t "Model"))))))
 
 (defvar-keymap gnosis-model-explore-mode-map
   :doc "Keys of a Gnosis model explorer, over the camera keys."
@@ -189,6 +204,15 @@ selected window's buffer."
         buffer)
     (let ((display-buffer-overriding-action '(display-buffer-same-window)))
       (gnosis-model-open path view (gnosis-model--canvas-size)))))
+
+(defun gnosis-model-follow (path)
+  "Open model PATH with its authored highlight."
+  (pcase (romacs-link-model path)
+    (`(,resource . ,target)
+     (let ((id (gnosis-model-explore-open resource :highlight (and target (list target)))))
+       (set-buffer (gnosis-model-explore--buffer id))
+       id))
+    (_ (user-error "Invalid gnosis-model link"))))
 
 (cl-defun gnosis-model-explore-open (resource &key view (labels t) highlight beside)
   "Open an explorer of managed scene RESOURCE; return its viewer id.

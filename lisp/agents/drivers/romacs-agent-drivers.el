@@ -158,8 +158,11 @@ instances) is derived again when it changes.")
       with nil when it no longer applies.  Only public summaries are text.
       `done' ends a turn: :error, :text, :reason, :limit (refused at
       its usage limit) and :failure `authentication' (its account's
-      sign-in refused, `romacs-agent-sign-in-refuse').  :keep-asks retains
-      requests outside the prompt after its own withdrawals.
+      sign-in refused, `romacs-agent-sign-in-refuse') or `cyber' (stopped
+      by a cybersecurity filter, `romacs-agent-cyber-fallbacks').
+      :keep-asks retains requests outside the prompt after its own
+      withdrawals.  A `status' event's :switched, (FROM . TO), is a change
+      of model the harness made itself.
       `record-state' applies private bookkeeping (:state PLIST of
       :reply, :message, :streamed, :compacting, :incoming or :resume-at).
       A tool
