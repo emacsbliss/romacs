@@ -25,7 +25,8 @@
 ;; and heights are relative to the default face's; an unspecified weight,
 ;; slant or width is normal.
 (defconst romacs-theme-test-rum-divergences
-  '(bookmark-menu-bookmark flymake-error flymake-note flymake-note-echo flymake-warning
+  '(bookmark-menu-bookmark compilation-mode-line-exit compilation-mode-line-run
+    flymake-error flymake-note flymake-note-echo flymake-warning
     flymake-warning-echo flyspell-incorrect font-lock-comment-delimiter-face mode-line-active
     package-mark-delete-line package-mark-install-line package-mode-line-installed
     package-mode-line-new package-name package-status-avail-obso package-status-available
@@ -44,7 +45,8 @@ glyphs derived from the interface's error, warning and info colours by
 `romacs-ui-faces' (ledger/divergences LISP-ELISP-FLYMAKE); a package's
 name, status and mark in the interface's own tones, and names in
 bookmarks and xref in bold alone, as code's colours are some themes'
-error red.")
+error red.  Running and successful builds use muted text so only errors
+and warnings call for attention in the header.")
 
 (defun romacs-theme-test--normalise (attributes default)
   (let ((base (plist-get default :height)) out)
