@@ -592,8 +592,8 @@ flag or undo."
     (should (>= (nth 2 fitted) 35))))
 
 (ert-deftest org-table-display-breaks-no-word-it-has-room-for ()
-  "A column is as wide as its longest word when all of them fit, and else as
-wide as it would be without that."
+  "Columns are as wide as without their words, unless that would break one and
+all of them fit.  Then none is narrower than its longest."
   (let ((prose "sow it thin and then move the best of it out in May"))
     (org-table-display-tests--with (format "| Strawberries | %s | %s |\n" prose prose)
       (split-window nil 40 'right)
@@ -609,17 +609,15 @@ wide as it would be without that."
            (loose (romacs-org-table-solve-widths natural typical budget))
            (widths (romacs-org-table-solve-widths natural typical budget words)))
       (ert-info ((format "%S" (list natural typical words budget)))
-        (if (> (+ (apply #'+ words) (romacs-org-table--overhead ncols)) budget)
+        (if (or (cl-every #'<= words loose)
+                (> (+ (apply #'+ words) (romacs-org-table--overhead ncols)) budget))
             (should (equal widths loose))
           (should (= (apply #'+ widths) (apply #'+ loose)))
           (should (cl-every #'<= words widths))
-          (should (cl-every #'<= widths natural))
-          ;; What is over makes the tallest cell lower, never higher.
-          (when (cl-every #'<= words loose)
-            (cl-flet ((tallest (widths) (apply #'max (cl-mapcar #'ceiling natural widths))))
-              (should (<= (tallest widths) (tallest loose))))))))
-    (should (equal (romacs-org-table-solve-widths '(4 20 90) '(4 20 90) (+ 74 (romacs-org-table--overhead 3)) '(4 8 9))
-                   '(4 20 50)))))
+          (should (cl-every #'<= widths natural))))))
+  ;; What is over goes to the longer cells.
+  (should (equal (romacs-org-table-solve-widths '(24 120 60) '(24 120 60) (+ 60 (romacs-org-table--overhead 3)) '(24 5 5))
+                 '(24 24 12))))
 
 (ert-deftest org-table-display-formats-inline-and-wraps-preserving-faces ()
   "Cells hide emphasis markers, prettify arrows, and keep faces when wrapped."

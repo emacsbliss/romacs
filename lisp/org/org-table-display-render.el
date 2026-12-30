@@ -299,16 +299,18 @@ room for that too, and else its longest word, in WORDS, whole."
 
 (defun romacs-org-table-solve-widths (natural typical budget &optional words)
   "Compute column widths fitting BUDGET from NATURAL and TYPICAL widths.
-WORDS are the widths of the columns' longest words: where BUDGET has room
-for all of them no word is broken, and the tallest cells get what is over.
-Otherwise columns that fit their natural width keep it; overflowing columns
-share remaining space weighted by their typical and max widths."
+Columns that fit their natural width keep it; overflowing columns share
+remaining space weighted by their typical and max widths.  WORDS are the
+widths of the columns' longest words: where that would break one and BUDGET
+has room for them all, each is whole, and the tallest cells get what is over."
   (let* ((ncols (length natural))
          (avail (max ncols (- budget (romacs-org-table--overhead ncols)))))
     (if (<= (apply #'+ natural) avail) (copy-sequence natural)
-      (if-let* ((floors (and words (romacs-org-table--floors natural words avail))))
-          (romacs-org-table--fit-tallest natural floors avail)
-        (romacs-org-table--share-widths natural typical avail)))))
+      (let ((shared (romacs-org-table--share-widths natural typical avail)))
+        (if-let* (((not (cl-every #'<= words shared)))
+                  (floors (romacs-org-table--floors natural words avail)))
+            (romacs-org-table--fit-tallest natural floors avail)
+          shared)))))
 
 (defun romacs-org-table--simple-token-p (token len full-w)
   "Non-nil when TOKEN's display width is strictly additive per character."
