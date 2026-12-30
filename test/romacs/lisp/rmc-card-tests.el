@@ -62,5 +62,18 @@
         (insert (make-string 80 ?x))
         (should (> (car (rmc--prompt-room)) 80))))))
 
+;; Red when the cut joins the start of one line to the end of another, which
+;; reads as a line that was never there.
+(ert-deftest rmc-tall-question-is-cut-between-lines ()
+  (let* ((lines (cl-loop for i from 1 to 14 collect (format "  at step%d (file%d.js:%d)" i (* 7 i) (* 31 i))))
+         (question (concat "Provider error:\n" (string-join lines "\n") "\nRetry?")))
+    (cl-loop for rows from 4 to 12
+             for said = (split-string (rmc--question question '((?y "yes") (?n "no")) (list 60 rows)) "\n")
+             do (should (<= (length said) rows))
+             do (should (member "…" said))
+             do (dolist (line said) (should (or (member line lines) (string-match-p "\\`\\(?:Provider error:\\'\\|…\\'\\|Retry\\? \\)" line)))))
+    ;; One long line still keeps both its ends.
+    (should (string-match-p "\\`File proj[^\n]*…x*[ \n]open\\? " (rmc--question (concat "File proj" (make-string 90 ?x) " open?") '((?y "yes")) '(30 2))))))
+
 (provide 'rmc-card-tests)
 ;;; rmc-card-tests.el ends here
