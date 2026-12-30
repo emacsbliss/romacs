@@ -81,9 +81,9 @@ impl RenderApp {
         let Some(state) = self.frame_windows.get_mut(frame) else { return };
         if state.version.window != version.window { return; }
         state.version = version;
-        let scale = state.scale_factor();
+        let scale = state.pending_scale_factor.unwrap_or_else(|| state.scale_factor());
         let limit = self.comms.pixel_policy.surface_limit(self.gpu.as_ref());
-        let physical = |n| px::extent64((f64::from(n) * scale).round()).clamp(1, limit);
+        let physical = |n| super::state::physical_axis(n, scale, limit);
         let window = match &mut state.lifecycle {
             FrameLifecycle::Pending { width: w, height: h, .. } => {
                 // During daemon startup the primary may already exist.

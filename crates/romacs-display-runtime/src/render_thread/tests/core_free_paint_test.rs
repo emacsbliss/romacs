@@ -359,8 +359,35 @@ fn frame_size_bounds_the_initial_and_pending_x11_window_in_physical_pixels() {
         let (w, h) = app.frame_windows.get(id).unwrap().native_size();
         let pixels = PixelPolicy::Physical;
         let limit = pixels.surface_limit(None);
-        let size = pixels.creation_size(w, h, None).to_physical::<u32>(2.0);
+        let size = pixels.creation_size(w, h, 2.0, limit).to_physical::<u32>(2.0);
         assert!(u16::try_from(size.width).is_ok() && u16::try_from(size.height).is_ok());
         assert_eq!((size.width, size.height), if id == 1 { (limit, 600) } else { (900, limit) });
+    }
+}
+
+#[test]
+fn frame_size_limits_logical_creation_before_and_after_device_acquisition() {
+    let policy = super::PixelPolicy::Logical;
+    for limit in [policy.surface_limit(None), 16_384] {
+        let size = policy.creation_size(65_536, 500, 2.0, limit).to_physical::<u32>(2.0);
+        assert_eq!((size.width, size.height), (limit, 1000));
+    }
+}
+
+#[test]
+fn frame_size_survives_fractional_wayland_rounding() {
+    use winit::dpi::PhysicalSize;
+    let requested = super::state::physical_axis(11_000, 1.5, 16_384);
+    let actual = PhysicalSize::new(requested, 750).to_logical::<u32>(1.5).to_physical::<u32>(1.5);
+    assert_eq!((actual.width, actual.height), (16_383, 750));
+}
+
+#[test]
+fn frame_size_bounds_compositor_feedback_without_reviving_a_suspended_surface() {
+    use winit::dpi::PhysicalSize;
+    for size in [PhysicalSize::new(16_385, 750), PhysicalSize::new(0, 32_768)] {
+        let actual = super::state::surface_size(size, 16_384);
+        assert_eq!(actual.width, size.width.min(16_384));
+        assert_eq!(actual.height, size.height.min(16_384));
     }
 }

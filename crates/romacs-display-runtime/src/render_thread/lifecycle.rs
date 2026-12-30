@@ -53,7 +53,8 @@ impl RenderApp {
         let Some(primary) = self.frame_windows.primary_window_mut() else { return };
         let FrameLifecycle::Pending { width, height, scale_factor, title } = &mut primary.lifecycle else { return };
         tracing::info!("Render thread creating primary window: emacs_pixels={width}x{height} title={title:?}");
-        let size = self.comms.pixel_policy.creation_size(*width, *height, None);
+        let policy = self.comms.pixel_policy;
+        let size = policy.creation_size(*width, *height, policy.creation_scale(event_loop), policy.surface_limit(None));
         let window = match create_native_window(size, event_loop, title, self.comms.maximize_primary) {
             Ok(window) => window,
             Err(error) => {

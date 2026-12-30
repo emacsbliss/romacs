@@ -3062,6 +3062,110 @@ PARENT in order to resize WINDOW."
        ;; Don't get larger than 1 or smaller than 0.
        (min 1.0 (max (- 1.0 sum) 0.0))))))
 
+(defun window--resize-level (events amount)
+  "Find the common remaining shortfall after distributing AMOUNT pixels.
+Each child joins at its shortfall in pixels and leaves once it reaches
+its capacity.  EVENTS pairs those levels with +1 and -1 respectively."
+  (let ((count 0) (level 0))
+    (catch 'done
+      (dolist (event (sort events (lambda (a b) (> (car a) (car b)))))
+        (let ((cost (* count (- level (car event)))))
+          (when (and (> count 0) (>= cost amount))
+            (throw 'done (- level (/ (float amount) count))))
+          (setq amount (- amount cost)
+                level (car event)
+                count (+ count (cdr event)))))
+      level)))
+
+(defun window--resize-priority (window horizontal total direction)
+  "How far WINDOW falls short of its normal share in DIRECTION."
+  (* direction (- (window-normal-size window horizontal)
+                  (/ (float (window-new-pixel window)) total))))
+
+(defun window--resize-steps (child amount direction)
+  "Apply AMOUNT pixels in DIRECTION to CHILD, a (window . capacity) pair."
+  (set-window-new-pixel (car child) (* direction amount) t)
+  (setcdr child (- (cdr child) amount))
+  (when (and (< direction 0) (zerop (cdr child)))
+    (set-window-new-normal (car child) 'skip)))
+
+(defun window--resize-bulk (children amount horizontal total direction step)
+  "Take whole steps common to every ordering of the final ties.
+Return the pixels left to distribute one STEP at a time."
+  (let (events)
+    (dolist (child children)
+      (let ((gap (* total (window--resize-priority
+                           (car child) horizontal total direction))))
+        (push (cons gap 1) events)
+        (push (cons (- gap (cdr child)) -1) events)))
+    (let ((level (window--resize-level events amount)))
+      (dolist (child children)
+        ;; Leave a full step of slack for rounding, partial final steps
+        ;; and the tie order.  At most two steps per child remain.
+        (let* ((gap (* total (window--resize-priority
+                              (car child) horizontal total direction)))
+               (take (min (cdr child) (* step (1- (floor (- gap level) step))))))
+          (when (> take 0)
+            (window--resize-steps child take direction)
+            (setq amount (- amount take))))))
+    amount))
+
+(defun window--resize-distribute (children delta horizontal total step)
+  "Divide DELTA among CHILDREN, breaking ties from right to left."
+  (let ((direction (if (< delta 0) -1 1))
+        (amount (abs delta)))
+    (when (> amount (* 2 step (length children)))
+      (setq amount (window--resize-bulk
+                    children amount horizontal total direction step)))
+    (catch 'short
+      (while (> amount 0)
+        (let (best priority)
+          (dolist (child children)
+            (when (> (cdr child) 0)
+              (let ((p (window--resize-priority
+                        (car child) horizontal total direction)))
+                (when (or (not best) (> p priority))
+                  (setq best child priority p)))))
+          (unless best (throw 'short nil))
+          (let ((take (min amount step (cdr best))))
+            (window--resize-steps best take direction)
+            (setq amount (- amount take)))))
+      t)))
+
+(defun window--resize-shares (parent delta horizontal ignore trail edge total step)
+  "Resize eligible children of PARENT proportionally, then their subtrees."
+  (let ((sub (window-child parent)) children)
+    (while sub
+      (unless (window--resize-child-windows-skip-p sub)
+        (if (window-size-fixed-p sub horizontal ignore)
+            (set-window-new-normal sub 'ignore)
+          (let ((capacity (if (> delta 0) delta
+                            (window-min-delta sub horizontal ignore trail t nil t))))
+            (when (> capacity 0)
+              (push (cons sub capacity) children)))))
+      (setq sub (window-right sub)))
+    (when (window--resize-distribute children delta horizontal total step)
+      (setq sub (window-last-child parent))
+      (while sub
+        (unless (eq (window-new-normal sub) 'ignore)
+          (let ((change (- (window-new-pixel sub) (window-size sub horizontal t))))
+            (when (or trail (/= change 0))
+              (window--resize-this-window sub change horizontal ignore nil trail edge))))
+        (setq sub (window-left sub))))))
+
+(defun window--resize-adjacent (parent horizontal trail edge)
+  "Return the child of PARENT next to EDGE on the requested side."
+  (when (and edge (memq trail '(before after)))
+    (let ((sub (window-child parent)))
+      (while (and (window-right sub)
+                  (if (eq trail 'before)
+                      (not (window--resize-child-windows-skip-p (window-right sub)))
+                    (window--resize-child-windows-skip-p sub)))
+        (setq sub (window-right sub)))
+      (when (= edge (+ (if horizontal (window-pixel-left sub) (window-pixel-top sub))
+                       (if (eq trail 'before) (window-size sub horizontal t) 0)))
+        sub))))
+
 (defun window--resize-child-windows (parent delta &optional horizontal window ignore trail edge char-size)
   "Resize child windows of window PARENT vertically by DELTA pixels.
 PARENT must be a vertically combined internal window.
@@ -3089,36 +3193,11 @@ If CHAR-SIZE is nil, this means to use the value of
 
 Return the symbol `normalized' if new normal sizes have been
 already set by this routine."
-  (let* ((first (window-child parent))
-	 (last (window-last-child parent))
-	 (parent-total (+ (window-size parent horizontal t)
-			  delta))
-	 (char-size (or char-size
-			(and window-resize-pixelwise 1)
-			(frame-char-size window horizontal)))
-	 sub best-window best-value best-delta)
-
-    (if (and edge (memq trail '(before after))
-	     (progn
-	       (setq sub first)
-	       (while (and (window-right sub)
-			   (or (and (eq trail 'before)
-				    (not (window--resize-child-windows-skip-p
-					  (window-right sub))))
-			       (and (eq trail 'after)
-				    (window--resize-child-windows-skip-p sub))))
-		 (setq sub (window-right sub)))
-	       sub)
-	     (if horizontal
-		 (if (eq trail 'before)
-		     (= (+ (window-pixel-left sub) (window-pixel-width sub))
-			edge)
-		   (= (window-pixel-left sub) edge))
-	       (if (eq trail 'before)
-		   (= (+ (window-pixel-top sub) (window-pixel-height sub))
-		      edge)
-		 (= (window-pixel-top sub) edge)))
-	     (window-sizable-p sub delta horizontal ignore t))
+  (let ((parent-total (+ (window-size parent horizontal t) delta))
+        (char-size (or char-size (and window-resize-pixelwise 1)
+                       (frame-char-size window horizontal)))
+        (sub (window--resize-adjacent parent horizontal trail edge)))
+    (if (and sub (window-sizable-p sub delta horizontal ignore t))
 	;; Resize only windows adjacent to EDGE.
 	(progn
 	  (window--resize-this-window
@@ -3137,114 +3216,9 @@ already set by this routine."
 	  ;; Return 'normalized to notify `window--resize-siblings' that
 	  ;; normal sizes have been already set.
 	  'normalized)
-      ;; Resize all windows proportionally.
-      (setq sub last)
-      (while sub
-	(cond
-	 ((or (window--resize-child-windows-skip-p sub)
-	      ;; Ignore windows to skip and fixed-size child windows -
-	      ;; in the latter case make it a window to skip.
-	      (and (window-size-fixed-p sub horizontal ignore)
-		   (set-window-new-normal sub 'ignore))))
-	 ((< delta 0)
-	  ;; When shrinking store the number of lines/cols we can get
-	  ;; from this window here together with the total/normal size
-	  ;; factor.
-	  (set-window-new-normal
-	   sub
-	   (cons
-	    ;; We used to call this with NODOWN t, "fixed" 2011-05-11.
-	    (window-min-delta sub horizontal ignore trail t nil t)
-	    (- (/ (float (window-size sub horizontal t))
-		  parent-total)
-	       (window-normal-size sub horizontal)))))
-	 ((> delta 0)
-	  ;; When enlarging store the total/normal size factor only
-	  (set-window-new-normal
-	   sub
-	   (- (/ (float (window-size sub horizontal t))
-		 parent-total)
-	      (window-normal-size sub horizontal)))))
-
-	(setq sub (window-left sub)))
-
-      (cond
-       ((< delta 0)
-	;; Shrink windows by delta.
-	(setq best-window t)
-	(while (and best-window (not (zerop delta)))
-	  (setq sub last)
-	  (setq best-window nil)
-	  (setq best-value nil)
-	  (while sub
-	    (when (and (consp (window-new-normal sub))
-		       (not (<= (car (window-new-normal sub)) 0))
-		       (or (not best-value)
-			   (> (cdr (window-new-normal sub)) best-value)))
-	      (setq best-window sub)
-	      (setq best-value (cdr (window-new-normal sub))))
-
-	    (setq sub (window-left sub)))
-
-	  (when best-window
-	    (setq best-delta (min (car (window-new-normal best-window))
-				  char-size (- delta)))
-	    (setq delta (+ delta best-delta))
-	    (set-window-new-pixel best-window (- best-delta) t)
-	    (set-window-new-normal
-	     best-window
-	     (if (= (car (window-new-normal best-window)) best-delta)
-		 'skip	    ; We can't shrink best-window any further.
-	       (cons (- (car (window-new-normal best-window)) best-delta)
-		     (- (/ (float (window-new-pixel best-window))
-			   parent-total)
-			(window-normal-size best-window horizontal))))))))
-       ((> delta 0)
-	;; Enlarge windows by delta.
-	(setq best-window t)
-	(while (and best-window (not (zerop delta)))
-	  (setq sub last)
-	  (setq best-window nil)
-	  (setq best-value nil)
-	  (while sub
-	    (when (and (numberp (window-new-normal sub))
-		       (or (not best-value)
-		           (< (window-new-normal sub) best-value)))
-	      (setq best-window sub)
-	      (setq best-value (window-new-normal sub)))
-
-	    (setq sub (window-left sub)))
-
-	  (when best-window
-	    (setq best-delta (min delta char-size))
-	    (setq delta (- delta best-delta))
-	    (set-window-new-pixel best-window best-delta t)
-	    (set-window-new-normal
-	     best-window
-	     (- (/ (float (window-new-pixel best-window))
-		   parent-total)
-		(window-normal-size best-window horizontal)))))))
-
-      (when best-window
-	(setq sub last)
-	(while sub
-	  (when (or (consp (window-new-normal sub))
-		    (numberp (window-new-normal sub)))
-	    ;; Reset new normal size fields so `window-resize-apply'
-	    ;; won't use them to apply new sizes.
-	    (set-window-new-normal sub))
-
-	  (unless (eq (window-new-normal sub) 'ignore)
-	    ;; Resize this window's child windows (back-engineering
-	    ;; delta from sub's old and new total sizes).
-	    (let ((delta (- (window-new-pixel sub)
-			    (window-size sub horizontal t))))
-	      (unless (and (zerop delta) (not trail))
-		;; For the TRAIL non-nil case we have to resize SUB
-		;; recursively even if it's size does not change.
-		(window--resize-this-window
-		 sub delta horizontal ignore nil trail edge))))
-	  (setq sub (window-left sub)))))))
+      (unless (zerop delta)
+        (window--resize-shares parent delta horizontal ignore trail edge
+                               parent-total char-size)))))
 
 (defun window--resize-siblings (window delta &optional horizontal ignore trail edge char-size)
   "Resize other windows when WINDOW is resized vertically by DELTA pixels.

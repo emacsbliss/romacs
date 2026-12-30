@@ -204,7 +204,8 @@ impl GuiFrameWindowState {
         if let Some(scale_factor) = self.pending_scale_factor.take() {
             self.set_scale_factor(scale_factor);
         }
-        let SurfaceState::Drawable(surface) = self.observe_surface_size(width, height) else {
+        let size = super::state::surface_size(PhysicalSize::new(width, height), device.limits().max_texture_dimension_2d);
+        let SurfaceState::Drawable(surface) = self.observe_surface_size(size.width, size.height) else {
             return;
         };
         if let FrameLifecycle::Active { native } = &mut self.lifecycle {

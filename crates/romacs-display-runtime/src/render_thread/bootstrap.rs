@@ -173,7 +173,8 @@ impl RenderApp {
         else {
             return;
         };
-        let size = self.comms.pixel_policy.creation_size(*width, *height, Some(gpu));
+        let policy = self.comms.pixel_policy;
+        let size = policy.creation_size(*width, *height, policy.creation_scale(event_loop), policy.surface_limit(Some(gpu)));
         let made = super::lifecycle::create_native_window(size, event_loop, title, false)
             .and_then(|window| native_window_on(gpu, self.comms.pixel_policy, window));
         match made {
@@ -306,6 +307,7 @@ fn configure_surface(
     device: &wgpu::Device,
     size: winit::dpi::PhysicalSize<u32>,
 ) -> Result<wgpu::SurfaceConfiguration, String> {
+    let size = super::state::surface_size(size, device.limits().max_texture_dimension_2d);
     let caps = surface.get_capabilities(adapter);
     let backend = adapter.get_info().backend;
     let (format, alpha_mode, live_size) = surface_settings(&caps, backend, size)?;

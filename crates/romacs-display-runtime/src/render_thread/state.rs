@@ -22,9 +22,17 @@ impl super::PixelPolicy {
         }
     }
 
-    pub(super) fn creation_size(self, width: u32, height: u32, gpu: Option<&RenderGpuContext>) -> Size {
-        let limit = self.surface_limit(gpu);
-        self.window_size(width.clamp(1, limit), height.clamp(1, limit))
+    /// The compositor may choose any output for a newly created window.
+    pub(super) fn creation_scale(self, event_loop: &dyn winit::event_loop::ActiveEventLoop) -> f64 {
+        match self {
+            Self::Physical => 1.0,
+            Self::Logical => event_loop.available_monitors().map(|m| m.scale_factor()).fold(1.0, f64::max),
+        }
+    }
+
+    pub(super) fn creation_size(self, width: u32, height: u32, scale: f64, limit: u32) -> Size {
+        let scale = self.effective_scale(scale);
+        self.window_size(bounded_axis(width, scale, limit), bounded_axis(height, scale, limit))
     }
 
     pub(super) fn window_size(self, width: u32, height: u32) -> Size {
@@ -33,6 +41,22 @@ impl super::PixelPolicy {
             Self::Physical => Size::Physical(PhysicalSize::new(width, height)),
         }
     }
+}
+
+/// Limit whole editor pixels before winit rounds through logical coordinates.
+/// Capping the physical result instead can round up again at fractional scales.
+fn bounded_axis(n: u32, scale: f64, limit: u32) -> u32 {
+    n.clamp(1, px::extent64(f64::from(limit) / scale.max(1.0)).max(1))
+}
+
+pub(super) fn physical_axis(n: u32, scale: f64, limit: u32) -> u32 {
+    let logical = bounded_axis(n, scale, limit);
+    px::extent64((f64::from(logical) * scale).round()).clamp(1, limit)
+}
+
+/// The compositor can exceed a request. Keep zero axes for suspension.
+pub(super) fn surface_size(size: PhysicalSize<u32>, limit: u32) -> PhysicalSize<u32> {
+    PhysicalSize::new(size.width.min(limit), size.height.min(limit))
 }
 
 pub(super) fn emacs_pixels_from_window_size(
