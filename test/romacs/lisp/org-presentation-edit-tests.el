@@ -103,7 +103,6 @@
         (dotimes (_ 3)
           (should (equal (marks) '(t)))
           (split-window nil nil t)
-          (romacs-org-table-refresh)
           (romacs-org-chrome-refresh-headings))
         ;; `org-indent-mode' moves the line itself, some time after it is on.
         (unwind-protect
