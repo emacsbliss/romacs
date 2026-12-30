@@ -164,7 +164,7 @@ ERT-SCOREBOARD {"event":"done"}
         argv = ['--binary', sys.executable, '--store', str(self.home), '--file', str(self.files[0]), '--json']
         for sig, status, code in ((None, 'timeout', 1), (signal.SIGTERM, 'incomplete', 143)):
             stopped = Event()
-            def stop(command, env, home, log, timeout, interrupted):
+            def stop(command, env, home, log, timeout, interrupted, warnings=None):
                 log.write_text(output)
                 stopped.set()
             stdout = io.StringIO()
@@ -333,6 +333,23 @@ os.write(1, b"101 100\\n\\xff\\n" if '-eo' in sys.argv else b"{tagged} child \\x
         self.assertIn('cannot scan environment', stderr.getvalue())
         self.assertIn('non-zero', stderr.getvalue())
         self.assertIn('101', stderr.getvalue())
+
+    def test_json_preserves_incomplete_reason_and_cleanup_warnings(self):
+        unmapped = ert.ROOT / 'lisp/unmapped-demo.el'
+        suite = ert.ROOT / 'test/demo-tests.el'
+        skipped = dict(ert.NOTHING, path=suite, status='skip', reason=None, elapsed=0.1,
+                       selected=2, started=2, completed=2, skipped=2, local=False,
+                       warnings=['host 99 cleanup: ps scan failed'])
+        stdout, stderr = io.StringIO(), io.StringIO()
+        args = type('Args', (), {'json': True, 'module_files': {}})()
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            code = ert.summarize([skipped], {unmapped: set()}, 0.0, args, [suite])
+        self.assertEqual(code, 2)
+        payload = json.loads(stdout.getvalue())
+        self.assertEqual(payload['verdict'], 'incomplete')
+        self.assertIn('no related suites for lisp/unmapped-demo.el', payload['reason'])
+        self.assertIn('All selected tests skipped', payload['reason'])
+        self.assertEqual(payload['warnings'], ['host 99 cleanup: ps scan failed'])
 
     def test_timed_out_ps_preserves_detached_children_from_earlier_polls(self):
         process = Mock(pid=100, returncode=0)

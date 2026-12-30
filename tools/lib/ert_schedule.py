@@ -88,7 +88,7 @@ class ChildWatch:
 
 def end_tree(process: subprocess.Popen, tag: str = '', watch: ChildWatch | None = None) -> list[str]:
     """Terminate PROCESS's group and separate sessions, returning cleanup warnings.
-    Without Linux's subreaper a detached child clearing ROMACS_ERT_RUN can escape if the host exits before a poll.
+    Without Linux's subreaper, a detached child that clears ROMACS_ERT_RUN before any poll can escape.
     """
     watch = watch or ChildWatch()
     watch.poll(process.pid)

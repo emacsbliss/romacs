@@ -389,7 +389,7 @@ def wait_host(process, timeout, interrupted, watch=None):
     return None
 
 
-def run_host(command, env, home, log, timeout, interrupted):
+def run_host(command, env, home, log, timeout, interrupted, warnings=None):
     """Launch in a private HOME with output on disk. Linux's subreaper
     also collects descendants that start their own sessions."""
     if interrupted():
@@ -410,7 +410,10 @@ def run_host(command, env, home, log, timeout, interrupted):
     finally:
         if watch:
             for warning in ert_schedule.end_tree(process, tag, watch):
-                print(f'ERT WARNING: host {process.pid} cleanup: {warning}', file=sys.stderr, flush=True)
+                note = f'host {process.pid} cleanup: {warning}'
+                if warnings is not None:
+                    warnings.append(note)
+                print(f'ERT WARNING: {note}', file=sys.stderr, flush=True)
         elif process.returncode is None:
             process.terminate()
             process.wait()
@@ -474,7 +477,8 @@ def host_suite(path, selector, inventory, binary, timeout, load_paths, store, wo
         command = [str(binary), *world, '-Q', '--batch']
         command += load_switches(load_paths + [path.parent])
         started = time.monotonic()
-        status = run_host(command + ['-l', str(script)], env, home, home / 'output', timeout, interrupted)
+        warnings = []
+        status = run_host(command + ['-l', str(script)], env, home, home / 'output', timeout, interrupted, warnings)
         if status is NOT_STARTED:
             return None
         output = (home / 'output').read_text(encoding='utf-8', errors='replace')
@@ -488,6 +492,8 @@ def host_suite(path, selector, inventory, binary, timeout, load_paths, store, wo
         if not finished and (said := storage_fault(path, output, home)):
             places = [home.parent, runtime_dir, *([store] if store else [])]
             result = dict(NOTHING, status='incomplete', reason=storage_reason(said, places))
+        if warnings:
+            result['warnings'] = warnings
     return dict(result, path=path, output=output, elapsed=time.monotonic() - started)
 
 
@@ -726,19 +732,26 @@ def missing_coverage(results, coverage):
     return {path for path, suites in coverage.items() if suites and suites.isdisjoint(ran)}
 
 
-def summary_exit(results, coverage, counts):
+def summary_exit(results, coverage, counts, notes=None):
     if any(r['status'] not in SUCCESS and not r.get('log_error') for r in results):
         return 1
     if counts['incomplete']:
         return 2
-    uncovered = missing_coverage(results, coverage)
-    for path in sorted(uncovered):
-        print(f'ERT incomplete: no related test bodies completed for {shown(path)}', file=sys.stderr)
+    add = (notes.append if notes is not None else lambda _msg: None)
+    uncovered = sorted(missing_coverage(results, coverage))
+    for path in uncovered:
+        note = f'no related test bodies completed for {shown(path)}'
+        print(f'ERT incomplete: {note}', file=sys.stderr)
+        add(note)
+    unmapped = sorted(p for p, suites in coverage.items() if not suites)
+    if unmapped:
+        add(f'no related suites for {", ".join(str(shown(p)) for p in unmapped)}')
     if counts['selected'] == counts['skipped']:
-        reason = 'All selected tests skipped' if counts['selected'] else 'No tests selected'
-        print(f'ERT incomplete: {reason}; no test bodies completed', file=sys.stderr)
+        note = f"{'All selected tests skipped' if counts['selected'] else 'No tests selected'}; no test bodies completed"
+        print(f'ERT incomplete: {note}', file=sys.stderr)
+        add(note)
         return 2
-    return 2 if uncovered or not all(coverage.values()) else 0
+    return 2 if uncovered or unmapped else 0
 
 
 def summarize(results, coverage, started, args=None, files=None, caught=None, fault=None):
@@ -747,11 +760,13 @@ def summarize(results, coverage, started, args=None, files=None, caught=None, fa
     counts = {key: sum(r[key] for r in results) for key in NOTHING}
     for key, status in (('failing_files', 'fail'), ('timeouts', 'timeout'), ('incomplete', 'incomplete')):
         counts[key] = sum(r['status'] == status for r in results)
-    code = 128 + caught if caught else 2 if fault else summary_exit(results, coverage, counts)
+    notes = []
+    code = 128 + caught if caught else 2 if fault else summary_exit(results, coverage, counts, notes)
+    reason = fault or ('; '.join(notes) if notes else None)
     elapsed = time.monotonic() - started
     slow = sorted(((*test, r['path']) for r in results for test in r.get('slow', ())), reverse=True)
     if getattr(args, 'json', False):
-        print(json.dumps(json_summary(results, files, counts, elapsed, slow, code, fault, shown,
+        print(json.dumps(json_summary(results, files, counts, elapsed, slow, code, reason, shown,
                                       getattr(args, 'module_files', {}))))
     elif not caught and not fault:
         for cpu, name, path in slow:

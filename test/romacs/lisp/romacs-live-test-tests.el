@@ -334,6 +334,8 @@ When NO-ALLOW-MISSING is non-nil, omit `--allow-missing-modules' (Batch 1)."
             (should (eq (gethash "passed" json) t))
             (should (= (gethash "exit" json) 0))
             (should (equal (gethash "verdict" json) "passed"))
+            (should (equal (append (gethash "missingModules" json) nil) '("none")))
+            (should (string-match-p "no suites for none" (gethash "summary" json)))
             (with-current-buffer "*romacs-live-tests*"
               (should (= (line-number-at-pos) 2))
               (should (string-match-p "^none   no suites" (buffer-string)))

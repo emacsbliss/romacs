@@ -112,8 +112,9 @@ def json_summary(results, files, counts, elapsed, slow, code, fault, shown, modu
     verdict = {0: 'passed', 1: 'failed', 2: 'incomplete'}.get(code, 'interrupted')
     if code == 2 and not fault:
         fault = next((r['reason'] for r in results if r.get('log_error')), None)
+    warnings = [w for r in results for w in r.get('warnings', ())]
     return dict(verdict=verdict, exit=code, partial=bool(verdict == 'interrupted' or unstarted),
-                reason=fault, counts=counts, elapsed=elapsed,
+                reason=fault, warnings=warnings, counts=counts, elapsed=elapsed,
                 selected_files=len(files), completed_files=len(rows), files=rows, failures=failures,
                 unstarted_files=unstarted,
                 module_files=module_files,

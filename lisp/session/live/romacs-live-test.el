@@ -339,25 +339,62 @@
        (not (plist-get run :cancelled))
        (not (plist-get run :finished))))
 
+(defvar romacs-live-test--cancel-grace 15.0
+  "Seconds to wait after SIGTERM before escalating to SIGKILL on cancel.")
+
+(defun romacs-live-test--kill-buffers (buffers)
+  "Kill each live buffer in BUFFERS."
+  (dolist (buf buffers)
+    (when (buffer-live-p buf)
+      (when-let* ((p (get-buffer-process buf))) (when (process-live-p p) (delete-process p)))
+      (kill-buffer buf))))
+
 (defun romacs-live-test--drop-buffers (run)
   "Release buffers and detach head marker owned by RUN."
   (when-let* ((head (plist-get run :head))) (set-marker head nil))
-  (dolist (key '(:stdout-buf :stderr-buf))
-    (when-let* ((buf (plist-get run key)))
-      (setf (plist-get run key) nil)
-      (when (buffer-live-p buf)
-        (when-let* ((p (get-buffer-process buf))) (when (process-live-p p) (delete-process p)))
-        (kill-buffer buf)))))
+  (let (bufs)
+    (dolist (key '(:stdout-buf :stderr-buf))
+      (when-let* ((buf (plist-get run key)))
+        (setf (plist-get run key) nil)
+        (push buf bufs)))
+    (romacs-live-test--kill-buffers bufs)))
+
+(defun romacs-live-test--stop-process (proc buffers)
+  "Send SIGTERM to PROC, escalate after grace, and kill BUFFERS."
+  (if (not (and proc (process-live-p proc)))
+      (romacs-live-test--kill-buffers buffers)
+    (let (timer)
+      (set-process-filter proc nil)
+      (set-process-sentinel
+       proc (lambda (p _event)
+              (unless (process-live-p p)
+                (when (timerp timer) (cancel-timer timer) (setq timer nil))
+                (romacs-live-test--kill-buffers buffers))))
+      (setq timer (run-at-time romacs-live-test--cancel-grace nil
+                               (lambda ()
+                                 (setq timer nil)
+                                 (when (process-live-p proc) (delete-process proc))
+                                 (romacs-live-test--kill-buffers buffers))))
+      (condition-case nil
+          (signal-process proc 'SIGTERM)
+        (error
+         (when (timerp timer) (cancel-timer timer) (setq timer nil))
+         (when (process-live-p proc) (delete-process proc))
+         (romacs-live-test--kill-buffers buffers))))))
 
 (defun romacs-live-test--cancel (run)
-  "Cancel RUN idempotently: stop process, block continuation, clear reservation."
+  "Cancel RUN idempotently: stop gracefully, block continuation, clear state."
   (unless (or (plist-get run :cancelled) (plist-get run :finished))
     (setf (plist-get run :cancelled) t (plist-get run :pending) nil)
     (when (eq romacs-live-test--run run) (setq romacs-live-test--run nil))
-    (when-let* ((p (plist-get run :process)))
+    (when-let* ((head (plist-get run :head))) (set-marker head nil))
+    (let ((proc (plist-get run :process)) bufs)
       (setf (plist-get run :process) nil)
-      (when (process-live-p p) (delete-process p)))
-    (romacs-live-test--drop-buffers run)))
+      (dolist (key '(:stdout-buf :stderr-buf))
+        (when-let* ((buf (plist-get run key)))
+          (setf (plist-get run key) nil)
+          (push buf bufs)))
+      (romacs-live-test--stop-process proc bufs))))
 
 (defun romacs-live-test--complete (run result)
   "Finish RUN once with RESULT only if RUN is still the active owning run."
@@ -481,9 +518,11 @@
     (if (eq (plist-get result :mode) 'modern)
         (let ((failing (cl-count-if-not (lambda (f) (memq (plist-get f :status) '(pass skip empty))) files))
               (reason (plist-get result :reason)) (unstarted (length (plist-get result :unstarted-files)))
-              (missing (plist-get result :no-suites)))
+              (missing (plist-get result :no-suites)) (empty-mods (plist-get result :missing-modules)))
           (cond (missing (format "No suite ran for %s" (string-join missing ", ")))
-                ((plist-get result :passed) (format "%d suite files passed in %s" (length files) time))
+                ((plist-get result :passed)
+                 (format "%d suite files passed in %s%s" (length files) time
+                         (if empty-mods (format "; no suites for %s" (string-join empty-mods ", ")) "")))
                 ((equal (plist-get result :verdict) "failed")
                  (format "%d of %d suite files failed in %s%s%s" failing (length files) time
                          (if (> unstarted 0) (format " (%d unstarted)" unstarted) "")
@@ -500,9 +539,15 @@
 
 (defun romacs-live-test--show-result (result)
   "Show RESULT on a card of its own under the suite cards."
-  (let ((passed (romacs-live-test-passed-p result)))
+  (let* ((passed (romacs-live-test-passed-p result))
+         (warnings (plist-get result :warnings))
+         (body (if warnings
+                   (concat (romacs-live-test-summary result) "\n"
+                           (mapconcat (lambda (w) (propertize (concat "⚠ " w) 'face 'romacs-live-test-dim))
+                                      warnings "\n"))
+                 (romacs-live-test-summary result))))
     (romacs-live-test--append
-     (romacs-ui-card (romacs-live-test-summary result)
+     (romacs-ui-card body
                      :head (romacs-ui-card-head "Result" :state (if passed "✓ passed" "✗ failed")
                                                 :state-tone (if passed 'success 'error))) 'apart)))
 
