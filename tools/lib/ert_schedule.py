@@ -5,11 +5,81 @@ import json
 import math
 import os
 from pathlib import Path
+import signal
+import subprocess
 import tempfile
 from threading import Event
+import time
 from typing import Callable
 
 SUCCESS = ('pass', 'skip', 'empty')
+
+
+def descendants(root: int) -> list[int]:
+    """Live descendant PIDs of ROOT via POSIX ps (covers separate sessions on macOS)."""
+    try:
+        out = subprocess.check_output(['ps', '-eo', 'pid=,ppid='], text=True, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    children: dict[int, list[int]] = {}
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
+            children.setdefault(int(parts[1]), []).append(int(parts[0]))
+    found, stack = [], [root]
+    while stack:
+        for child in children.get(stack.pop(), ()):
+            found.append(child)
+            stack.append(child)
+    return found
+
+
+def tagged(tag: str) -> list[int]:
+    """PIDs carrying ROMACS_ERT_RUN=TAG via BSD/procps ps ewwx (catches reparented orphans)."""
+    try:
+        out = subprocess.check_output(['ps', 'ewwx'], text=True, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    marker, me, found = f'ROMACS_ERT_RUN={tag}', os.getpid(), []
+    for line in out.splitlines():
+        if marker in line:
+            head = line.split(None, 1)[0]
+            if head.isdigit() and (pid := int(head)) != me:
+                found.append(pid)
+    return found
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def end_tree(process: subprocess.Popen, tag: str = '') -> None:
+    """Terminate PROCESS's group and any separate-session descendants on non-Linux hosts."""
+    seen = descendants(process.pid) + (tagged(tag) if tag else [])
+    with suppress(ProcessLookupError, PermissionError):
+        os.killpg(process.pid, signal.SIGKILL)
+    if process.returncode is None:
+        seen.extend(descendants(process.pid))
+        with suppress(ProcessLookupError, PermissionError):
+            process.kill()
+        process.wait()
+    if tag:
+        seen.extend(tagged(tag))
+    targets = list(dict.fromkeys(reversed(seen)))
+    for pid in targets:
+        with suppress(ProcessLookupError, PermissionError):
+            os.kill(pid, signal.SIGKILL)
+    deadline = time.monotonic() + 1.0
+    while targets and time.monotonic() < deadline:
+        targets = [pid for pid in targets if _alive(pid)]
+        if targets:
+            time.sleep(0.01)
 
 
 def default_jobs() -> int:
@@ -82,3 +152,28 @@ def dispatch(jobs: int, files: list[Path], order: list[int], run: Callable,
                 results[pending[future]] = result
                 report(result)
     return [result for result in results if result is not None]
+
+
+def json_summary(results, args, files, counts, elapsed, slow, code, caught, fault,
+                 shown, nothing, prefix):
+    completed = {r['path'] for r in results}
+    unstarted = [str(shown(p)) for p in files if p not in completed]
+    rows, failures = [], []
+    for result in results:
+        path = str(shown(result['path']))
+        row = dict(file=path, counts={k: result[k] for k in nothing})
+        row.update({k: result[k] for k in ('status', 'reason', 'elapsed', 'log') if k in result})
+        if result['status'] not in SUCCESS and 'log' not in row:
+            tail = '\n'.join(l for l in result.get('output', '').split('\n') if not l.startswith(prefix)).strip()
+            if tail:
+                row['output'] = tail[-4000:]
+        rows.append(row)
+        failures.extend(dict(file=path, **item) for item in result.get('failures', ()))
+    verdict = {0: 'passed', 1: 'failed', 2: 'incomplete'}.get(code, 'interrupted')
+    if code == 2 and not fault:
+        fault = next((r['reason'] for r in results if r.get('log_error')), None)
+    return dict(verdict=verdict, exit=code, partial=bool(caught or unstarted), reason=fault, counts=counts, elapsed=elapsed,
+                selected_files=len(files), completed_files=len(rows), files=rows, failures=failures,
+                unstarted_files=unstarted,
+                module_files=getattr(args, 'module_files', {}),
+                slow=[dict(file=str(shown(p)), test=name, cpu=cpu) for cpu, name, p in slow])

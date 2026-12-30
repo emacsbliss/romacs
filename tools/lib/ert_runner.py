@@ -22,6 +22,7 @@ import sys
 import tempfile
 import time
 import tomllib
+import uuid
 
 from ert_report import PREFIX, EmptySelection, ReportError, outcome_counts, parse_report, unexpected
 from built_host import HOST
@@ -392,24 +393,23 @@ def run_host(command, env, home, log, timeout, interrupted):
     also collects descendants that start their own sessions."""
     if interrupted():
         return NOT_STARTED
-    linux = sys.platform == 'linux'
+    linux, tag = sys.platform == 'linux', ''
     if linux:
         command = [sys.executable, '-I', str(REAPER), *command]
         env = dict(env, REAPER_PARENT=str(os.getpid()))
+    else:
+        tag = uuid.uuid4().hex
+        env = dict(env, ROMACS_ERT_RUN=tag)
     with log.open('wb') as sink:
         process = subprocess.Popen(command, stdout=sink, stderr=subprocess.STDOUT, env=env,
                                    cwd=home, start_new_session=True)
     try:
         return wait_host(process, timeout, interrupted)
     finally:
-        if process.returncode is None:
-            if linux:
-                process.terminate()
-            else:
-                try:
-                    os.killpg(process.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
+        if not linux:
+            ert_schedule.end_tree(process, tag)
+        elif process.returncode is None:
+            process.terminate()
             process.wait()
 
 
@@ -580,8 +580,11 @@ def run_suites(args, files, binary, load_paths, runtime_dir, scratch, prepared, 
     fail_fast = getattr(args, 'fail_fast', False)
 
     def run(path):
-        result = run_suite(path, selector, inventory, binary, args.timeout, load_paths, store,
-                           world, runtime_dir, args.compiled, interrupted)
+        try:
+            result = run_suite(path, selector, inventory, binary, args.timeout, load_paths, store,
+                               world, runtime_dir, args.compiled, interrupted)
+        except OSError as error:
+            return dict(NOTHING, status='incomplete', reason=str(error), path=path, output='', elapsed=0.0)
         if result is not None and args.logs:
             save_log(result, args.logs)
         return result
@@ -732,26 +735,6 @@ def summary_exit(results, coverage, counts):
     return 2 if uncovered or not all(coverage.values()) else 0
 
 
-def json_summary(results, args, files, counts, elapsed, slow, code, caught, fault):
-    completed = {r['path'] for r in results}
-    unstarted = [str(shown(p)) for p in files if p not in completed]
-    rows, failures = [], []
-    for result in results:
-        path = str(shown(result['path']))
-        row = dict(file=path, counts={k: result[k] for k in NOTHING})
-        row.update({k: result[k] for k in ('status', 'reason', 'elapsed', 'log') if k in result})
-        rows.append(row)
-        failures.extend(dict(file=path, **item) for item in result.get('failures', ()))
-    verdict = {0: 'passed', 1: 'failed', 2: 'incomplete'}.get(code, 'interrupted')
-    if code == 2 and not fault:
-        fault = next((r['reason'] for r in results if r.get('log_error')), None)
-    return dict(verdict=verdict, exit=code, partial=bool(caught or unstarted), reason=fault, counts=counts, elapsed=elapsed,
-                selected_files=len(files), completed_files=len(rows), files=rows, failures=failures,
-                unstarted_files=unstarted,
-                module_files=getattr(args, 'module_files', {}),
-                slow=[dict(file=str(shown(p)), test=name, cpu=cpu) for cpu, name, p in slow])
-
-
 def summarize(results, coverage, started, args=None, files=None, caught=None, fault=None):
     if fault:
         print(f'ERT incomplete: {fault}', file=sys.stderr)
@@ -762,7 +745,8 @@ def summarize(results, coverage, started, args=None, files=None, caught=None, fa
     elapsed = time.monotonic() - started
     slow = sorted(((*test, r['path']) for r in results for test in r.get('slow', ())), reverse=True)
     if getattr(args, 'json', False):
-        print(json.dumps(json_summary(results, args, files, counts, elapsed, slow, code, caught, fault)))
+        print(json.dumps(ert_schedule.json_summary(results, args, files, counts, elapsed, slow, code,
+                                                   caught, fault, shown, NOTHING, PREFIX)))
     elif not caught and not fault:
         for cpu, name, path in slow:
             print(f'ERT slow: {cpu:.1f}s CPU {name} ({shown(path)})')

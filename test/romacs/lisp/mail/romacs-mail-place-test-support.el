@@ -146,13 +146,53 @@ Then what is at point goes, if any is.  Return whether it was said."
       (execute-kbd-macro (vector `(mouse-1 (,window ,at (0 . 0) 0 nil ,at)))))
     (should (eq window (selected-window)))))
 
-(defun romacs-mail-place-tests--extract-ids (texts)
-  "Extract unique short mail IDs from serialized RPC TEXTS."
-  (delete-dups
-   (mapcan (lambda (text)
-             (cl-loop with at = 0 while (string-match "\\([a-z0-9]+\\)@example.org~" text at)
-                      do (setq at (match-end 0)) collect (match-string 1 text)))
-           texts)))
+(defvar romacs-mail-place-test--active-state nil
+  "In-process fixture state while inside `romacs-mail-place-test--run-fast'.")
+
+(defun romacs-mail-place-tests--resolve-full-name (full state)
+  "Validate FULL canonical mail name and return its short ID.
+When STATE is non-nil, require an exact match against STATE's fixture names."
+  (if state
+      (let* ((msgs (mapcar (lambda (m) (cons (romacs-mail-place-test--name (cadr m)) (cadr m))) (plist-get state :msgs)))
+             (rows (mapcar (lambda (r) (cons (romacs-mail-place-test--name (cadr r)) (cadr r))) (plist-get state :rows)))
+             (hit (or (assoc full msgs) (assoc full rows))))
+        (unless hit (error "Unknown mail name in command target: %S" full))
+        (cdr hit))
+    (unless (and (stringp full)
+                 (string-match "\\`\\([a-z0-9]+\\)@example\\.org~[0-9a-f]\\{32\\}\\'" full))
+      (error "Malformed canonical mail name in command target: %S" full))
+    (match-string 1 full)))
+
+(defun romacs-mail-place-tests--resolve-canonical (expr)
+  "Parse canonical `id:'/`thread:' EXPR outside fast mode, checking stamps."
+  (unless (and (stringp expr) (not (string-empty-p expr)))
+    (error "Missing canonical tag `change' expression: %S" expr))
+  (let (found)
+    (dolist (term (split-string expr " or " t))
+      (unless (string-match "\\`\\(?:id\\|thread\\):\"\\([^\"]+\\)\"\\'" term)
+        (error "Unexpected tag target expression: %S" expr))
+      (push (romacs-mail-place-tests--resolve-full-name (match-string 1 term) nil) found))
+    (nreverse found)))
+
+(defun romacs-mail-place-tests--named-ids (named)
+  "Validate captured RPCs and replies in NAMED and return unique short mail IDs."
+  (let ((state romacs-mail-place-test--active-state))
+    (delete-dups
+     (mapcan
+      (lambda (entry)
+        (pcase entry
+          (`("tags" . ,_) nil)
+          (`(reply . ,full) (list (romacs-mail-place-tests--resolve-full-name full state)))
+          (`("tag" . ,params)
+           (let ((expr (gethash "change" params)))
+             (if state (romacs-mail-place-test--resolve-target expr state)
+               (romacs-mail-place-tests--resolve-canonical expr))))
+          (`(,(or "show" "tree") . ,params)
+           (let ((target (or (gethash "thread" params) (gethash "message" params) (gethash "mail" params))))
+             (mapcar (lambda (full) (romacs-mail-place-tests--resolve-full-name full state))
+                     (if (vectorp target) (append target nil) (list target)))))
+          (_ (error "Unexpected command RPC in --act: %S" entry))))
+      (reverse named)))))
 
 (defun romacs-mail-place-tests--act (command window)
   "Do COMMAND by key in WINDOW as it is, and undo what it did here.
@@ -164,12 +204,12 @@ or the mails it named to the daemon or a reply."
       (setq romacs-mail-point--seen (copy-hash-table seen))
       (unwind-protect
           (save-window-excursion
-            (cl-letf (((symbol-function 'romacs-mail-request) (lambda (_ params &rest _) (push (json-serialize params) named)))
-                      ((symbol-function 'romacs-mail-reply) (lambda (mail &rest _) (push (romacs-mail-name mail) named)))
+            (cl-letf (((symbol-function 'romacs-mail-request) (lambda (method params &rest _) (push (cons method params) named)))
+                      ((symbol-function 'romacs-mail-reply) (lambda (mail &rest _) (push (cons 'reply (romacs-mail-name mail)) named)))
                       ((symbol-function 'romacs-mail-read-tags) (lambda (&rest _) '("held"))))
               (select-window window)
               (let ((said (romacs-mail-place-tests--type "<f8>")))
-                (cond ((null said) (romacs-mail-place-tests--extract-ids named))
+                (cond ((null said) (romacs-mail-place-tests--named-ids named))
                       ((string-search "another mail" said) (should-not named) 'asked)
                       ((string-search "has no answer" said) (should-not named) 'refused)
                       (t (should (string-search "No message" said)) (should-not named) nil)))))
@@ -495,7 +535,8 @@ SPEC is (ID SHORT SUBJ PARENT DEPTH BODY TAGS)."
          (state (list :rows rows :msgs (copy-sequence (or specs (romacs-mail-place-test--default-specs)))
                       :dbs (list db) :conn conn :next-id 0 :rpcs nil :held nil :holding nil
                       :swapped nil :defer nil :deferred nil))
-         (romacs-mail--conn conn) (romacs-mail-thread-view 'flat))
+         (romacs-mail--conn conn) (romacs-mail-thread-view 'flat)
+         (romacs-mail-place-test--active-state state))
     (unwind-protect
         (save-window-excursion
           (delete-other-windows)

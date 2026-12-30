@@ -248,16 +248,63 @@ ERT-SCOREBOARD {"event":"done"}
             self.assertEqual(ert.arguments([])[1].jobs, 3)
             self.assertEqual(ert.arguments(['--jobs', '2'])[1].jobs, 2)
 
-    def test_darwin_runs_directly_and_stops_the_session_on_timeout(self):
+    def test_later_suite_oserror_preserves_earlier_json_failures(self):
+        self.files = self.files[:2]
+        def run(path, *_):
+            if path == self.files[0]:
+                return dict(result(path, 'fail'), failures=[dict(test='bad', outcome='failed', reason='oops')])
+            raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), str(path))
+        code, out, _ = self.invoke(run, '--jobs', '1', '--json')
+        data = json.loads(out)
+        self.assertEqual((code, data['completed_files'], data['unstarted_files']), (1, 2, []))
+        self.assertEqual([r['status'] for r in data['files']], ['fail', 'incomplete'])
+        self.assertEqual(data['failures'], [dict(file=str(self.files[0]), test='bad', outcome='failed', reason='oops')])
+        self.assertIn(os.strerror(errno.ENOENT), data['files'][1]['reason'])
+
+    def test_json_without_logs_keeps_bounded_output_tail_on_crash(self):
+        host = self.home / 'crash-host'
+        host.write_text(f'#!{sys.executable}\nimport sys\n'
+                        f'if "--world-build" not in sys.argv:\n'
+                        f'    print("fatal startup boom")\nsys.exit(2)\n')
+        host.chmod(0o700)
+        data = self.cli('--binary', host)
+        self.assertEqual(data['exit'], 1)
+        row, = data['files']
+        self.assertEqual(row['status'], 'incomplete')
+        self.assertIn('fatal startup boom', row['output'])
+
+    def test_darwin_cleans_up_separate_session_and_normal_exit_children(self):
         log = self.home / 'output'
-        def host(form, timeout):
-            return ert.run_host([sys.executable, '-c', form], os.environ, self.home, log, timeout, lambda: False)
-        with (patch.object(sys, 'platform', 'darwin'), patch.object(ert, 'REAPER', self.home / 'missing'),
-              patch.object(os, 'killpg', wraps=os.killpg) as stop):
+        pidfile = self.home / 'child.pid'
+        def host(form, timeout, interrupted=lambda: False):
+            return ert.run_host([sys.executable, '-c', form], os.environ, self.home, log, timeout, interrupted)
+        child_script = 'import time; time.sleep(30)'
+        spawn_detached_hang = (
+            f'import pathlib, signal, subprocess, sys; '
+            f'p = subprocess.Popen([sys.executable, "-c", {child_script!r}], start_new_session=True); '
+            f'pathlib.Path({str(pidfile)!r}).write_text(str(p.pid)); signal.pause()')
+        spawn_detached_exit = (
+            f'import pathlib, subprocess, sys; '
+            f'p = subprocess.Popen([sys.executable, "-c", {child_script!r}], start_new_session=True); '
+            f'pathlib.Path({str(pidfile)!r}).write_text(str(p.pid))')
+        spawn_same_pg_exit = (
+            f'import pathlib, subprocess, sys; '
+            f'p = subprocess.Popen([sys.executable, "-c", {child_script!r}]); '
+            f'pathlib.Path({str(pidfile)!r}).write_text(str(p.pid))')
+        pids = []
+        with (patch.object(sys, 'platform', 'darwin'), patch.object(ert, 'REAPER', self.home / 'missing')):
             self.assertEqual(host('import os; print(os.getpid() == os.getsid(0))', 10), 0)
             self.assertEqual(log.read_text().strip(), 'True')
-            self.assertIsNone(host('import signal; signal.pause()', 0))
-            stop.assert_called_once()
+            pidfile.unlink(missing_ok=True)
+            self.assertIsNone(host(spawn_detached_hang, 10, lambda: pidfile.exists()))
+            pids.append(int(pidfile.read_text()))
+            for script in (spawn_detached_exit, spawn_same_pg_exit):
+                pidfile.unlink(missing_ok=True)
+                self.assertEqual(host(script, 10), 0)
+                pids.append(int(pidfile.read_text()))
+        for pid in pids:
+            with self.assertRaises(ProcessLookupError):
+                os.kill(pid, 0)
 
 
 if __name__ == '__main__':
