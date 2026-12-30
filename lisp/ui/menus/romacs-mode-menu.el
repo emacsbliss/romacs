@@ -784,17 +784,6 @@ live replacements for any curated entry shadowed by a different command."
 (romacs-view-keys-register
  'debugger-mode '((debugger-continue . "continue") (debugger-step-through . "step")
                   (debugger-eval-expression . "eval") (backtrace-toggle-locals . "locals")))
-(romacs-view-keys-register
- 'romacs-services-mode '((romacs-services-connect . "connect") (romacs-services-close . "close")
-                         (romacs-services-restart . "restart")))
-(romacs-view-keys-register
- 'romacs-term-attention-mode '((romacs-term-attention-visit . "visit")
-                               (romacs-term-attention-refresh . "refresh")
-                               (romacs-term-attention-kill . "kill")))
-(romacs-view-keys-register
- 'romacs-agent-limits-mode '((romacs-agent-limits-refresh . "check now")
-                             (romacs-agent-limits-open . "sessions")
-                             (romacs-agent-limits-start . "start")))
 
 (provide 'romacs-mode-menu)
 ;;; romacs-mode-menu.el ends here
