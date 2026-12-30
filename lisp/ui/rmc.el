@@ -93,10 +93,15 @@ SAY, as in `rmc--card', is called when the room of the question changes too."
                      (rmc--show-card buffer help (rmc--help-key choices) keep turn)))
                  (setq aside nil)))
          (draw (lambda () (if (funcall stands) (rmc--draw-card buffer) (funcall keep 'full)) (when refused (funcall refuse 'same))))
-         (hide (lambda () (when (funcall stands) (setq aside t) (rmc--hide-card buffer))))
-         (end (progn (rmc--make-way) (if (rmc--card-p) (rmc--follow-question draw hide) #'ignore))))
+         (hide (lambda (&optional how)
+                 (if (eq how 'back) (funcall keep 'full)
+                   (when (funcall stands) (setq aside t) (rmc--hide-card buffer))
+                   (when (eq how 'under) (funcall say 'alone)))))
+         (outer (car rmc--asking))
+         (end (progn (when outer (funcall outer 'under)) (if (rmc--card-p) (rmc--follow-question draw hide) #'ignore))))
     (unwind-protect (funcall ask show)
       (funcall end)
+      (when outer (funcall outer 'back))
       (when (buffer-live-p buffer)
         ;; Answered: nothing says the question again.
         (with-current-buffer buffer (setq rmc--card nil))
@@ -328,7 +333,7 @@ stands with DOTS where it was cut."
          (last (funcall left end (concat (car (last (split-string (substring question 0 to) "\n"))) end)
                         (not (cdr below)) (concat dots end))))
     (string-join (append (butlast above) (and first (list first))
-                         (and (member first (list nil start)) (member last (list nil end)) (list dots))
+                         (and (member first (list nil start)) (member last (list nil end)) (list (propertize dots 'face 'shadow)))
                          (and last (list last)) (cdr below))
                  "\n")))
 
@@ -341,6 +346,14 @@ stands with DOTS where it was cut."
            (rmc--cut-over-lines question from to dots columns)
          (concat (substring question 0 from) dots (substring question to)))))
     (_ question)))
+
+(defun rmc--dress (question)
+  "Give QUESTION its faces: its first and last lines ask, those between tell."
+  (let ((above (string-search "\n" question)) (below (string-match-p "[^\n]*\\'" question)))
+    (when (and above (< (1+ above) below))
+      (add-face-text-property (1+ above) below '(:inherit default :weight normal) t question))
+    (dolist (part `((0 . ,(or above (length question))) (,below . ,(length question))))
+      (add-face-text-property (car part) (cdr part) 'minibuffer-prompt t question))))
 
 (defun rmc--question (prompt choices &optional room how)
   "PROMPT, the keys and names of CHOICES and the key of the help, if any.
@@ -356,7 +369,7 @@ say: `alone' no key, `named' all but the help's, `keys' those without names, or
                            question))
                (lay (lambda (question how)
                       (pcase-let ((`(,named . ,keys) (rmc--ways choices how))) (rmc--lay-out question named keys columns rows)))))
-    (add-face-text-property 0 (length question) 'minibuffer-prompt t question)
+    (rmc--dress question)
     (if (not columns)
         (concat question " " (propertize " " 'cursor t) (car (rmc--item-rows (caar (rmc--ways choices how)) most-positive-fixnum)))
       (let* ((cut (lambda (width) (rmc--cut question width columns)))

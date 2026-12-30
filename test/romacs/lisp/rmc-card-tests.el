@@ -78,5 +78,27 @@
     ;; One long line still keeps both its ends.
     (should (string-match-p "\\`File proj.*…x*[ \n]?\\(?:open\\?\\)?" (car (said (concat "File proj" (make-string 90 ?x) " open?") 30 2))))))
 
+;; Red when a question waits without its keys after one asked over it has ended.
+(ert-deftest rmc-question-has-its-keys-back-after-another ()
+  (let ((choices '((?y "yes") (?n "no"))) said)
+    (cl-letf (((symbol-function 'rmc--card-p) #'always))
+      (cl-flet ((ask (name inner)
+                  (rmc--with-help name choices nil nil (lambda (how &rest _) (push (list name how) said) nil) (lambda (_) (funcall inner)))))
+        (dolist (inner (list #'ignore (lambda () (signal 'quit nil))))
+          (setq said nil)
+          (condition-case nil (ask "Outer?" (lambda () (ask "Inner?" inner))) (quit nil))
+          (should (equal (seq-filter (lambda (at) (equal (car at) "Outer?")) (reverse said)) '(("Outer?" alone) ("Outer?" full)))))))
+    (should-not rmc--asking)))
+
+;; Red when a trace is as heavy as the question, or its first line is not.
+(ert-deftest rmc-tall-question-stresses-what-it-asks ()
+  (cl-flet ((faces (text) (let ((question (copy-sequence text)))
+                            (rmc--dress question)
+                            (mapcar (lambda (line) (get-text-property 0 'face line)) (split-string question "\n")))))
+    (should (equal (faces "Sure?") '(minibuffer-prompt)))
+    (should (equal (faces "Delete a\nand b?") '(minibuffer-prompt minibuffer-prompt)))
+    (should (equal (faces "Error:\n one\n two\nRetry?")
+                   '(minibuffer-prompt (:inherit default :weight normal) (:inherit default :weight normal) minibuffer-prompt)))))
+
 (provide 'rmc-card-tests)
 ;;; rmc-card-tests.el ends here

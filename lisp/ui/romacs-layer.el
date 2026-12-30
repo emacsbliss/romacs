@@ -459,7 +459,7 @@ as `romacs-layer-toast' took it.")
       (romacs-layer-wrap-words))
     buffer))
 
-(defcustom romacs-layer-toast-min-columns 16
+(defcustom romacs-layer-toast-min-columns 30
   "Fewest text columns a toast in the selected window has; a narrower
 window's toasts stack in the frame's corner."
   :type 'natnum)
