@@ -264,7 +264,7 @@ adds no column to it."
         (puthash asked (if (length> people 0) people (buffer-chars-modified-tick)) table))
       (when (or (car asked) (equal asked romacs-complete-loading))
         (unless (car asked) (setq-local romacs-complete-loading (and err 'failed)))
-        (when err (romacs-mail-report-error err))
+        (when err (romacs-mail-report-error err table))
         (when (fboundp 'romacs-complete-refresh) (romacs-complete-refresh mini))))))
 
 (defun romacs-mail-find-forget-people ()
@@ -279,7 +279,8 @@ adds no column to it."
     (unless field (setq-local romacs-complete-loading (unless ready asked)))
     (unless (or ready (eq found 'wait))
       (puthash asked 'wait table)
-      (let ((reply (apply-partially #'romacs-mail-find--people-reply (current-buffer) table asked))
+      (let ((romacs-mail-error-reader table)
+            (reply (apply-partially #'romacs-mail-find--people-reply (current-buffer) table asked))
             (params (apply #'romacs-agent-rpc-object "text" text "limit" 30 (and field (list "field" field)))))
         (condition-case err (romacs-mail-request "addresses" params reply)
           (error (funcall reply nil (romacs-mail--error "addresses" (error-message-string err)))))))

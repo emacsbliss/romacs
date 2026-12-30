@@ -7,7 +7,7 @@
 (require 'romacs-fzf)
 
 (ert-deftest romacs-mail-address-one-daemon-failure ()
-  (dolist (failure '(disconnect upgrade offline))
+  (dolist (failure '(disconnect upgrade outdated offline))
     (with-temp-buffer
       (let ((romacs-mail--conn (romacs-mail--conn-make)) (noninteractive nil)
             (romacs-mail--was-connected nil) notices)
@@ -17,8 +17,21 @@
           (pcase failure
             ('disconnect (romacs-mail--teardown romacs-mail--conn nil))
             ('upgrade (romacs-mail--handle-early romacs-mail--conn "upgrading" nil))
+            ('outdated (romacs-mail--refuse romacs-mail--conn "outdated" "Restart"))
             ('offline (romacs-mail--give-up romacs-mail--conn "Offline")))
-          (should (= (length notices) 1)))))))
+          (should (= (length notices) 1))
+          (when (memq failure '(upgrade outdated))
+            (romacs-mail-find-forget-people)
+            (romacs-mail-find--people nil "ann")
+            (should (= (length notices) 2))))))))
+
+(ert-deftest romacs-mail-address-immediate-connection-failure ()
+  (with-temp-buffer
+    (let ((romacs-mail--conn nil) (noninteractive nil) notices)
+      (cl-letf (((symbol-function 'romacs-mail-ensure-runtime-dirs) (lambda () (error "Not private")))
+                ((symbol-function 'romacs-mail--notify) (lambda (why &rest _) (push why notices))))
+        (dolist (prefix '("" "a" "an" "ann")) (romacs-mail-find--people "from" prefix))
+        (should (equal notices '("Not private")))))))
 
 (ert-deftest romacs-mail-address-never-filters-the-empty-query ()
   (save-window-excursion

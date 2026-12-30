@@ -118,6 +118,16 @@
       (should (equal sent "a"))
       (should-not completion-in-region-mode))))
 
+(ert-deftest romacs-capf-return-after-point-moves ()
+  (romacs-capf-tests--with-source
+    (insert "al")
+    (require 'romacs-fzf)
+    (setq completion-styles '(fzf))
+    (setq completion-at-point-functions
+          (list (lambda () (list 1 (point-max) '("alpha" "alarm" "album")))))
+    (execute-kbd-macro (kbd "C-M-i C-n C-b RET"))
+    (should (equal (buffer-string) "a\nl"))))
+
 (ert-deftest romacs-capf-stale-row ()
   (romacs-capf-tests--with-source
     (insert "a")

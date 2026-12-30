@@ -40,11 +40,16 @@ source command, including while matching or waiting for the table."
    (t romacs-capf--offer-map)))
 
 (defvar romacs-capf--map nil)
-(defvar completion-region--movement nil)
+(defvar completion-region--missed nil)
 
-(defun completion-region--keys (phase movement)
-  (let ((map (completion-region--keymap phase movement)))
-    (setq completion-region--movement movement)
+(defun romacs-capf--chosen-p ()
+  "A new listing starts at -1, with no row chosen."
+  (>= (buffer-local-value 'romacs-complete--index romacs-capf--card) 0))
+
+(defun completion-region--keys (phase &optional missed)
+  (let* ((chosen (and (eq phase 'shown) (not missed) (romacs-capf--chosen-p)))
+         (map (completion-region--keymap phase (if chosen 'chosen missed))))
+    (setq completion-region--missed missed)
     (unless (eq map romacs-capf--map)
       (when romacs-capf--map (internal-pop-keymap romacs-capf--map 'overriding-terminal-local-map))
       (setq romacs-capf--map map)
@@ -125,9 +130,11 @@ source command, including while matching or waiting for the table."
             ((eq completion-region--phase 'stale) (completion-region--defer))))))
 
 (defun completion-region--changed (beg end _)
+  ;; A command can edit just outside the field, e.g. delete its leading space.
+  (when completion-region--command (setq completion-region--missed nil))
   (when (and (>= end (car completion-in-region--data)) (<= beg (cadr completion-in-region--data))
              (not (equal (car completion-region--field) (car (romacs-capf--input)))))
-    (completion-region--keys completion-region--phase nil)
+    (completion-region--keys 'stale)
     (setq completion-region--opening nil completion-region--field nil)
     (unless (memq completion-region--phase '(running searching)) (setq completion-region--phase 'stale)))
   (unless (or completion-region--command (eq completion-region--phase 'running))
@@ -185,7 +192,7 @@ source command, including while matching or waiting for the table."
       ('close (romacs-capf-cancel))
       ((or 'release 'keep 'wait 'retry)
        (setq completion-region--phase (car next))
-       (completion-region--keys (car next) completion-region--movement)
+       (completion-region--keys (car next) completion-region--missed)
        ;; A reply may offer a sole match but must never edit on its own.
        (unless (eq (cdr next) 'retry) (setq completion-region--opening nil))
        (pcase (cdr next)
@@ -345,7 +352,7 @@ source command, including while matching or waiting for the table."
     (with-current-buffer romacs-capf--card
       (romacs-complete--goto
        (mod (+ (max 0 romacs-complete--index) n) romacs-complete--total)))
-    (completion-region--keys 'shown 'chosen)
+    (setq completion-region--missed nil)
     (romacs-capf--refit)))
 
 (defun romacs-capf-previous (n)
@@ -356,7 +363,10 @@ source command, including while matching or waiting for the table."
 (defun romacs-capf-accept ()
   "Take the chosen row or, with TAB, the offered row."
   (interactive)
-  (when (romacs-capf--ready) (completion-region-step 'accept)))
+  (when (and (romacs-capf--ready)
+             (or (not (memq last-command-event '(13 return)))
+                 (romacs-capf--chosen-p)))
+    (completion-region-step 'accept)))
 
 (defun romacs-capf-mouse-press (event)
   "Choose the row pressed by EVENT without leaving the source."
@@ -364,7 +374,7 @@ source command, including while matching or waiting for the table."
   (interactive "e")
   (with-current-buffer romacs-capf--source
     (when (and (romacs-capf--ready) (with-current-buffer romacs-capf--card (romacs-complete-mouse--hold event)))
-      (completion-region--keys 'shown 'chosen)
+      (setq completion-region--missed nil)
       (romacs-capf--refit))))
 
 (defun romacs-capf-mouse-choose (event)

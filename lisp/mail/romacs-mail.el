@@ -392,12 +392,18 @@ It is beside the index and, unlike the outbox, outlasts the login."
   "The `kind' of ERR, a request's error, or nil."
   (and (hash-table-p err) (hash-table-p (gethash "data" err)) (gethash "kind" (gethash "data" err))))
 
-(defun romacs-mail-report-error (err)
-  "Report ERR once, even when several requests share the failure."
-  (unless (gethash 'reported err)
-    (puthash 'reported t err)
-    (if noninteractive (message "%s" (romacs-mail-error-text err))
-      (romacs-mail--notify (romacs-mail-error-text err) 'error))))
+(defvar romacs-mail-error-reader nil
+  "The current reader's lookup table, also used during connection setup.")
+
+(defun romacs-mail-report-error (err &optional reader)
+  "Tell each READER once per cause, including errors already announced."
+  (let* ((reader (or reader romacs-mail-error-reader))
+         (cause (list 'failure (romacs-mail-error-kind err) (romacs-mail-error-text err)))
+         (heard (or (gethash 'reported err) (and reader (gethash cause reader)))))
+    (when reader (puthash cause t reader))
+    (unless heard
+      (if noninteractive (message "%s" (romacs-mail-error-text err))
+        (romacs-mail--notify (romacs-mail-error-text err) 'error)))))
 
 (defun romacs-mail--fail-callbacks (callbacks err)
   "Invoke every callback in CALLBACKS with nil and ERR."
@@ -484,7 +490,9 @@ process this one starts and does not keep.  Nil: its directory is not private."
     (let ((queued (mapcar #'caddr (romacs-mail--take-queued conn))))
       (setq romacs-mail--conn nil)
       (let ((err (romacs-mail--error "unavailable" why)))
+        (setf (romacs-mail--conn-refused conn) err)
         (romacs-mail-report-error err)
+        (puthash 'reported t err)
         (romacs-mail--fail-callbacks queued err)))))
 
 (defun romacs-mail--open-socket (conn)
@@ -567,7 +575,8 @@ an error of kind `withdrawn'."
     (cond
      ((not (eq conn romacs-mail--conn))
       (romacs-mail--fail-callbacks
-       (list callback) (romacs-mail--error "unavailable" "Mail daemon disconnected")))
+       (list callback) (or (romacs-mail--conn-refused conn)
+                           (romacs-mail--error "unavailable" "Mail daemon disconnected"))))
      ((romacs-mail-connected-p) (romacs-mail--dispatch-request conn method params callback admit))
      ((romacs-mail--conn-refused conn)
       (when callback (funcall callback nil (romacs-mail--conn-refused conn)))
@@ -626,8 +635,11 @@ A daemon that cannot take that is asked for nothing."
 (defun romacs-mail--refuse (conn kind why &optional announced)
   "Answer requests on CONN with WHY of KIND, already shown if ANNOUNCED."
   (let ((err (romacs-mail--error kind why)))
-    (when announced (puthash 'reported t err))
     (setf (romacs-mail--conn-refused conn) err)
+    ;; Only readers waiting now heard the announcement.
+    (when announced
+      (setq err (copy-hash-table err))
+      (puthash 'reported t err))
     (setq romacs-mail--was-connected t) ; Views read once it is ready or replaced.
     (romacs-mail--fail-callbacks (mapcar #'caddr (romacs-mail--take-queued conn)) err)))
 
