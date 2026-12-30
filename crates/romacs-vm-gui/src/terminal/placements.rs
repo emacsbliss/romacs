@@ -305,7 +305,6 @@ impl Screen {
 
     /// Follow a width change that kept KEPT columns of each row that did not
     /// wrap. Tiles past them stay with such a row, for when it is wide again.
-    /// Every row is read again, so what text shows does not follow.
     pub(super) fn reflow(&mut self, rows: &[ReflowedRow], kept: usize, rasters: &mut Rasters) {
         if self.cells.is_empty() || rows.is_empty() {
             return;
@@ -332,7 +331,7 @@ impl Screen {
     }
 
     fn restore(&mut self, at: Location, tile: Tile) {
-        if let Some((_, area)) = self.placements.get_mut(&tile.serial).filter(|(placed, _)| placed.is_direct()) {
+        if let Some((_, area)) = self.placements.get_mut(&tile.serial) {
             area.add(at);
             self.newest_direct = self.newest_direct.max(at.0);
             self.cells.insert(at, tile);
