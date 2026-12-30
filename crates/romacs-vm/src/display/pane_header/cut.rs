@@ -1,6 +1,6 @@
 //! A pane header's text measured and cut in columns under the buffer's
 //! width rule (a wide character two, an icon in a private-use area one):
-//! a buffer's name cut in its middle or, a special one's, at its end, a
+//! a buffer's name cut in its middle, its extension kept when it fits, a
 //! status at its end, each with one `…` of its columns; a header line
 //! after its last whole segment that fits.
 use super::render::PieceOut;
@@ -35,47 +35,43 @@ fn fitting_tail(text: &str, room: usize, rule: Option<&WidthRule>) -> usize {
 /// environment that makes `…` wide.
 fn ellipsis(rule: Option<&WidthRule>) -> usize { char_columns('…', rule) }
 
-/// NAME cut in its middle to WIDTH columns under RULE, an ellipsis where
-/// it was cut; too narrow for one, its head alone.
+/// Keep both ends of a name. As in the completion panel, divide the
+/// stem around the ellipsis if its extension leaves room for both ends.
 pub(super) fn middle_cut<'a>(name: &'a str, width: usize, rule: Option<&WidthRule>) -> Cow<'a, str> {
     let ell = ellipsis(rule);
     if text_columns(name, rule) <= width { return Cow::Borrowed(name); }
     if width <= ell { return Cow::Borrowed(&name[..fitting(name, width, rule)]); }
     let room = width - ell;
-    let (head, tail) = (fitting(name, room - room / 2, rule), fitting_tail(name, room / 2, rule));
-    Cow::Owned(format!("{}…{}", &name[..head], &name[tail.max(head)..]))
-}
-
-/// NAME cut at its end to WIDTH columns under RULE (`word_cut`, back to a
-/// blank that keeps 78% of the room), an ellipsis after it: a special
-/// buffer's prose name keeps its readable start without dropping its tail
-/// identifier when a tight space snap would lose too much.
-pub(super) fn end_cut<'a>(name: &'a str, width: usize, rule: Option<&WidthRule>) -> Cow<'a, str> {
-    match ellipsis_cut(name, width, rule, 78) {
-        (cut, true) => Cow::Owned(format!("{}…", &name[..cut])),
-        (cut, false) => Cow::Borrowed(&name[..cut]),
-    }
+    let extension = name.rsplit_once('.')
+        .filter(|(stem, ext)| !stem.is_empty() && !stem.ends_with('/') && !ext.contains(['/', ' ']))
+        .map_or(0, |(_, ext)| 1 + text_columns(ext, rule));
+    let stem = if extension + 2 <= room { room - extension } else { room };
+    let head = stem.div_ceil(2);
+    let (left, right) = (fitting(name, head, rule), fitting_tail(name, room - head, rule));
+    // A second cut can reach the first ellipsis if the extension no longer fits.
+    let prefix = name[..left].split('…').next().unwrap_or_default();
+    Cow::Owned(format!("{prefix}…{}", &name[right..]))
 }
 
 /// Where TEXT is cut to fit ROOM columns under RULE before an ellipsis:
 /// after its longest prefix that fits, back to the blank before a word it
-/// would split where that keeps KEEP percent of ROOM, and before any
+/// would split where that keeps 55 percent of ROOM, and before any
 /// blank or `·`, `:`, `-` or `,` it would leave dangling.
-fn word_cut(text: &str, room: usize, rule: Option<&WidthRule>, keep: usize) -> usize {
+fn word_cut(text: &str, room: usize, rule: Option<&WidthRule>) -> usize {
     let gap = |c: char| matches!(c, ' ' | '·' | ':' | '-' | ',');
     let mut cut = fitting(text, room, rule);
     let split = text[cut..].chars().next().is_some_and(|c| !gap(c)) && text[..cut].chars().next_back().is_some_and(|c| !gap(c));
-    if split && let Some(blank) = text[..cut].rfind(' ') && text_columns(&text[..blank], rule) * 100 >= room * keep { cut = blank; }
+    if split && let Some(blank) = text[..cut].rfind(' ') && text_columns(&text[..blank], rule) * 100 >= room * 55 { cut = blank; }
     text[..cut].trim_end_matches(gap).len()
 }
 
 /// Where TEXT is cut to WIDTH columns under RULE, and whether an ellipsis
 /// follows: none where it fits, or where WIDTH holds no more than one.
-pub(super) fn ellipsis_cut(text: &str, width: usize, rule: Option<&WidthRule>, keep: usize) -> (usize, bool) {
+pub(super) fn ellipsis_cut(text: &str, width: usize, rule: Option<&WidthRule>) -> (usize, bool) {
     let ell = ellipsis(rule);
     if text_columns(text, rule) <= width { return (text.len(), false); }
     if width <= ell { return (fitting(text, width, rule), false); }
-    (word_cut(text, width - ell, rule, keep), true)
+    (word_cut(text, width - ell, rule), true)
 }
 
 /// Where TEXT, a header line of segments parted by two blanks or ` · `,
@@ -93,7 +89,7 @@ pub(super) fn segment_cut(text: &str, room: usize, rule: Option<&WidthRule>) -> 
         let whole = text[..at].trim_end_matches([' ', '·']);
         if !whole.trim_start().is_empty() { return (whole.len(), false); }
     }
-    let (cut, ell) = ellipsis_cut(text, room, rule, 55);
+    let (cut, ell) = ellipsis_cut(text, room, rule);
     if text_columns(text[..cut].trim_start(), rule) < 4 { (0, false) } else { (cut, ell) }
 }
 
@@ -281,8 +277,7 @@ fn fit_tab(p: &mut PieceOut, room: usize, rule: Option<&WidthRule>) {
     let Some(range) = name else { p.cap(room, None, rule); return };
     let fixed = text_columns(&p.text[..range.start], rule) + text_columns(&p.text[range.end..], rule);
     let text = &p.text[range.clone()];
-    let cut = if text.starts_with('*') || text.contains(' ') { end_cut } else { middle_cut };
-    match cut(text, room.saturating_sub(fixed), rule) {
+    match middle_cut(text, room.saturating_sub(fixed), rule) {
         Cow::Owned(short) => splice(p, range.start, range.end, &short),
         Cow::Borrowed(prefix) => splice(p, range.start + prefix.len(), range.end, ""),
     }
@@ -359,7 +354,7 @@ pub(super) fn embedded_name_budget(columns: usize, overhead: usize, name: usize,
 
 #[cfg(test)]
 mod tests {
-    use super::{ClickPiece, PieceOut, fit, kept_pieces, Widths, budget, embedded_name_budget, end_cut, middle_cut, segment_cut, word_cut};
+    use super::{ClickPiece, PieceOut, fit, kept_pieces, Widths, budget, embedded_name_budget, fit_tab, middle_cut, segment_cut, word_cut};
 
     fn piece(name: &str, text: &str, rank: Option<i64>, mark: Option<&str>) -> PieceOut {
         let mut p = PieceOut::new(Some(name.into()), rank);
@@ -438,6 +433,10 @@ mod tests {
         assert_eq!(middle_cut("abcdefghijkl", 7, None), "abc…jkl");
         assert_eq!(middle_cut("abcdefghijkl", 8, None), "abcd…jkl");
         assert_eq!(middle_cut("abc", 1, None), "a");
+        assert_eq!(middle_cut("chapter notes.tex", 10, None), "cha…es.tex");
+        assert_eq!(middle_cut("chapter notes.tex", 7, None), "c…s.tex");
+        assert_eq!(middle_cut("chapter notes.tex", 6, None), "cha…ex");
+        assert_eq!(middle_cut("c…s.tex", 6, None), "c…ex");
     }
 
     /// A header line is cut at a gap, its trailing blanks and `·` dropped,
@@ -445,24 +444,23 @@ mod tests {
     #[test]
     fn a_cut_header_line_ends_cleanly() {
         let text = "✦ gemini-4-neon · high  bypass  39%  24s";
-        let cut = |room| &text[..word_cut(text, room, None, 55)];
+        let cut = |room| &text[..word_cut(text, room, None)];
         assert_eq!(cut(38), "✦ gemini-4-neon · high  bypass  39%");
         assert_eq!(cut(22), "✦ gemini-4-neon · high");
         assert_eq!(cut(20), "✦ gemini-4-neon", "no word split, no `·` left");
         assert_eq!(cut(13), "✦ gemini-4-ne", "a long word cut in its middle");
-        assert_eq!(&"a-branch-name-with-no-gaps"[..word_cut("a-branch-name-with-no-gaps", 9, None, 55)], "a-branch", "no dangling `-`");
+        assert_eq!(&"a-branch-name-with-no-gaps"[..word_cut("a-branch-name-with-no-gaps", 9, None)], "a-branch", "no dangling `-`");
     }
 
-    /// A special buffer's prose name keeps its readable start, cut back to
-    /// a blank that keeps 78% of the room, preserving identifiers after `: `.
     #[test]
-    fn a_prose_name_is_cut_at_its_end() {
-        assert_eq!(end_cut("*agent: Romacs Status Bar*", 21, None), "*agent: Romacs Statu…");
-        assert_eq!(end_cut("*agent: Romacs Status Bar*", 17, None), "*agent: Romacs…");
-        assert_eq!(end_cut("*agent: Romacs Status Bar*", 26, None), "*agent: Romacs Status Bar*");
-        assert_eq!(end_cut("*vc-status: romacs*", 17, None), "*vc-status: roma…");
-        assert_eq!(end_cut("*Compilation: cargo test*", 20, None), "*Compilation: cargo…");
-        assert_eq!(end_cut("*abc*", 1, None), "*");
+    fn a_narrower_tab_keeps_the_worktree_and_marks() {
+        for suffix in ["alpha", "bravo"] {
+            let name = format!("*Log: project/worktrees/{suffix}*");
+            let mut tab = piece("tab", &format!(" {name} • "), None, None);
+            tab.clicks = vec![ClickPiece::Plain(1), ClickPiece::BufferName(name.len()), ClickPiece::Plain(5)];
+            fit_tab(&mut tab, 17, None);
+            assert_eq!(tab.text, format!(" *Log: …{suffix}* • "));
+        }
     }
 
     /// A header line drops its last whole segments, no `…`; a first
