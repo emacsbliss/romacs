@@ -116,6 +116,49 @@
       (should-not (memq #'completion-in-region--postch post-command-hook))
       (should-not (memq #'romacs-capf--before pre-command-hook)))))
 
+(ert-deftest romacs-capf-killed-source ()
+  (romacs-capf-tests--with-source
+    ;; Temporary buffers suppress kill hooks.  No command follows this kill.
+    (let ((source (generate-new-buffer " *capf source*")))
+      (unwind-protect
+          (progn
+            (switch-to-buffer source)
+            (insert "a")
+            (completion-in-region 1 2 '("alpha" "atom"))
+            (should shown)
+            (kill-buffer source)
+            (should-not completion-in-region-mode)
+            (should-not shown))
+        (when (buffer-live-p source) (kill-buffer source))))))
+
+(ert-deftest romacs-capf-timer-prompt ()
+  (romacs-capf-tests--with-source
+    (insert "a")
+    (let ((minibuffer-setup-hook minibuffer-setup-hook) cleared)
+      (execute-kbd-macro (kbd "C-M-i"))
+      (should shown)
+      (add-hook 'minibuffer-setup-hook
+                (lambda () (setq cleared (not (or shown completion-in-region-mode)))) 90)
+      (let ((timer (run-at-time 60 nil (lambda () (read-from-minibuffer "Name: "))))
+            (executing-kbd-macro t)
+            (unread-command-events (list ?\r)))
+        (unwind-protect (timer-event-handler timer) (cancel-timer timer)))
+      (should cleared)
+      (should-not romacs-capf--source))))
+
+(ert-deftest romacs-capf-refit-keeps-side-while-a-row-fits ()
+  (let ((romacs-capf--window (selected-window)) romacs-capf--side
+        (line (frame-char-height)) (border (romacs-popup-padding 'card)) bottom)
+    (cl-letf (((symbol-function 'romacs-capf--bounds) (lambda () (list 20 500 bottom)))
+              ((symbol-function 'romacs-chrome-top) (lambda (&rest _) 0))
+              ((symbol-function 'romacs-chrome-bottom) (lambda (&rest _) 600)))
+      (setq bottom (- 600 (* 2 border) line) romacs-capf--side 'below)
+      (should (= (nth 3 (romacs-capf--room)) 1))
+      (should (eq romacs-capf--side 'below))
+      (setq bottom (1+ bottom))
+      (should (romacs-capf--room))
+      (should (eq romacs-capf--side 'above)))))
+
 (ert-deftest romacs-capf-region-lifetime ()
   (romacs-capf-tests--with-source
     (let* ((valid t) (completion-in-region-mode-predicate (lambda () valid)))

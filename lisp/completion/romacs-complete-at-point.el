@@ -64,7 +64,8 @@
                  (above (- top (romacs-chrome-top root)))
                  (below (- (romacs-chrome-bottom root (romacs--minibuffer-host)) bottom))
                  (columns (min 54 (car (romacs-popup-room 'card)))))
-      (unless romacs-capf--side
+      (unless (and romacs-capf--side
+                   (>= (if (eq romacs-capf--side 'below) below above) (+ (* 2 border) line)))
         (setq romacs-capf--side (if (or (>= below (+ (* 2 border) (* line romacs-complete-count)))
                                         (>= below above)) 'below 'above)))
       (let* ((down (eq romacs-capf--side 'below))
