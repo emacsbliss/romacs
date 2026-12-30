@@ -247,14 +247,16 @@ Each is as `romacs-layer--box' has it."
     (or (and host (frame-visible-p host) host) (and romacs-layer--question t)
         (and card (buffer-local-value 'romacs-layer-choice (window-buffer (frame-root-window card)))))))
 
-(defun romacs-layer--toast-obstacles (toast root)
-  "The prompt and, for passive TOAST, the cards showing choices on ROOT."
+(defun romacs-layer--toast-obstacles (toast root question)
+  "The boxes TOAST keeps off on ROOT, from the top down: the prompt and, for a
+passive one, QUESTION, that toast's frame, and the cards showing choices."
   (let* ((asked (romacs-layer--asked root))
          (cards (unless (romacs-layer--question-p toast)
                   (seq-filter (lambda (frame)
                                 (and (eq (frame-parent frame) root) (eq (frame-parameter frame 'romacs-popup-kind) 'card)
                                      (or asked (romacs-layer--asked root frame)))) (visible-frame-list)))))
-    (mapcar #'romacs-layer--box (if (framep asked) (cons asked cards) cards))))
+    (when (and question (not (romacs-layer--question-p toast))) (push question cards))
+    (sort (mapcar #'romacs-layer--box (if (framep asked) (cons asked cards) cards)) :key #'cadr)))
 
 (provide 'romacs-layer-text)
 ;;; romacs-layer-text.el ends here

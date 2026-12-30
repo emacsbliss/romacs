@@ -1111,7 +1111,7 @@ That is, remove a non kept file from the recent list."
 ;;
 (declare-function romacs-key-hint-key "romacs-key-hint" (command))
 (declare-function romacs-key-hint-description "romacs-key-hint" (key))
-(declare-function romacs-view-keys-after "romacs-view-keys" (prefix keys))
+(declare-function romacs-view-keys-after "romacs-view-keys" (prefix keys &optional all))
 (declare-function romacs-icons-for-file "romacs-icons" (file))
 
 (defface recentf-directory '((t :inherit romacs-ui-row-muted))
