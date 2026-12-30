@@ -577,6 +577,7 @@ fn full_table_prunes_at_most_once_per_parse_or_release() {
         h.send(&line);
     }
     let before = lock(&h.tap.shared).images.place_prunes();
+    assert_eq!(before, 0, "a table that is not over its limit");
     let more = |base: usize| -> String {
         let mut batch = String::new();
         for k in 0..10 {

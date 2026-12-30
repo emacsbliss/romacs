@@ -40,13 +40,36 @@ fn many_placements_do_not_slow_the_next_one() {
     }
 }
 
-/// Making room comes a quarter of the table at a time.
+/// With all of the table visible, the walk for more to end finds nothing, so
+/// a pass makes it once.
 #[test]
 fn a_full_table_costs_each_placement_what_it_ends() {
     let mut h = terminal();
+    h.dimensions(80, 900);
     h.send(UPLOAD);
     let full = u32::try_from(MAX_CELLS).unwrap();
     let room = cost(&mut h, full, &placed(0..full));
-    let none = cost(&mut h, full / 2, &placed(full..full / 2 * 3));
-    assert!(none < room * 2, "{room} instructions with room, then {none}");
+    let [short, long] = [full..full + STEPS, full + STEPS..full + 3 * STEPS].map(|names| cost(&mut h, 1, &placed(names)));
+    let more = long.saturating_sub(short) / u64::from(STEPS);
+    assert!(more < room * 2, "{room} instructions with room, then {more}");
+}
+
+/// A picture takes the cells of one other or of a thousand placements. Beside
+/// its own cells, ending those is little, and the other 64,000 cost nothing.
+#[test]
+fn making_room_among_many_placements_costs_what_ends() {
+    let picture = "\x1b_Gq=2,a=p,i=7,c=80,r=13\x1b\\";
+    let count = |h: &Harness| lock(&h.tap.shared).images.placed();
+    let evicting = |older: &str| {
+        let mut h = terminal();
+        h.send(&format!("{UPLOAD}{older}"));
+        let before = count(&h);
+        // A pass for each. The first of them ends a quarter of the table.
+        let spent: u64 = (0..48).map(|_| cost(&mut h, 1, picture)).sum();
+        (before, before + 48 - count(&h), spent / 48)
+    };
+    let few = evicting(&picture.repeat(63));
+    let many = evicting(&placed(0..u32::try_from(MAX_CELLS).unwrap()));
+    assert_eq!([(few.0, few.1), (many.0, many.1)], [(63, 51), (65_536, 50_496)], "placements before and ended");
+    assert!(many.2 < few.2 * 3, "{} instructions a picture among few, then {}", few.2, many.2);
 }

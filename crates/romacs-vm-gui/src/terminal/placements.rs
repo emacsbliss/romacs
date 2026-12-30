@@ -84,6 +84,11 @@ impl Screen {
         self.cells.last_key_value().map_or(0, |(&(row, _), _)| row)
     }
 
+    #[cfg(all(test, target_os = "linux"))]
+    pub(super) fn placed(&self) -> usize {
+        self.placements.len()
+    }
+
     /// The next younger placement than SERIAL.
     pub(super) fn after(&self, serial: u64) -> Option<u64> {
         self.placements.range(serial + 1..).next().map(|(&serial, _)| serial)

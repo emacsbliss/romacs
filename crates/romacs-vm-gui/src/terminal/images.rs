@@ -125,6 +125,11 @@ impl Images {
         self.rasters.used()
     }
 
+    #[cfg(all(test, target_os = "linux"))]
+    pub(super) fn placed(&self) -> usize {
+        self.screens.iter().map(Screen::placed).sum()
+    }
+
     pub(super) fn newest_rows(&self) -> [u64; 2] {
         self.screens.each_ref().map(Screen::newest_row)
     }
@@ -140,7 +145,7 @@ impl Images {
     }
 
     /// Obey one command. PRUNE says whether this pass may still compare a full
-    /// table with the grid, and the first comparison clears it.
+    /// table with the grid. The first time clears it.
     pub(super) fn execute(&mut self, bytes: &[u8], view: View<'_>, now: Instant, prune: &mut bool) -> Outcome {
         self.expire(now, false);
         self.draft.take_if(|draft| draft.epoch != view.epoch);
@@ -286,15 +291,17 @@ impl Images {
     /// Bring everything back under its limit. The newest is the last to go and
     /// fits alone, so it stays. The session gets every line after a picture
     /// that goes once more, so once one has to, others nobody sees go too,
-    /// down to three quarters.
+    /// down to three quarters. Both walks are for the first time in a pass,
+    /// which is sent as a whole.
     fn make_room(&mut self, target: usize, view: &View<'_>, prune: &mut bool) {
         if !self.over(target, 4).any() {
             return;
         }
-        if std::mem::replace(prune, false) {
+        let first = std::mem::replace(prune, false);
+        if first {
             self.prune_lost_rows(view);
         }
-        if self.evict(target, 4, |_, _| false) {
+        if self.evict(target, 4, |_, _| false) && first {
             let grids = if target == 1 { [view.other, view.grid] } else { [view.grid, view.other] };
             let seen = [0, 1].map(|screen| self.screens[screen].in_rows(visible_rows(grids[screen])));
             self.evict(target, 3, |screen, serial| seen[screen].contains(&serial));
