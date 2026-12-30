@@ -1147,7 +1147,6 @@ Never reuse an existing buffer named *Gnosis Edit*, even if unmodified."
   "C-c C-l" #'gnosis-lecture-attach
   "C-c C-x" #'gnosis-lecture-cancel
   "C-c C-q" #'gnosis-tags-prompt
-  "C-c C-o" #'gnosis-nodes-goto-id
   "C-c C-k" #'gnosis-edit-quit)
 
 (define-derived-mode gnosis-edit-mode org-mode "Gnosis Org"

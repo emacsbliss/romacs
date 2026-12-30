@@ -404,7 +404,7 @@ over TITLE and never creates a new node."
          (directory (or directory gnosis-nodes-dir))
          ;; The note can have moved since the caller or the prompt read FILE.
          (now (and id file (gnosis-nodes-path id))))
-    (cond (now (gnosis-nodes--visit id now))
+    (cond (now (gnosis-nodes-visit id now))
           ((and id (not file)) (user-error "No indexed file for node %s" id))
           ((null file)
            (gnosis-nodes--create-file
@@ -607,17 +607,7 @@ Returns a list of (ID TITLE BACKLINK-COUNT) for each node."
 
 ;;; Navigation
 
-(defun gnosis-nodes--get-id-at-point ()
-  "Return the Org ID link at point, if any."
-  (let* ((element (org-element-context))
-         (id-link
-          (when (and (eq (org-element-type element) 'link)
-                     (string= (org-element-property :type element)
-                              "id"))
-            (org-element-property :path element))))
-    id-link))
-
-(defun gnosis-nodes--visit (id file)
+(defun gnosis-nodes-visit (id file)
   "Visit node or journal entry ID in FILE, widened, in `gnosis-nodes-mode'."
   (let ((org-id-track-globally nil))
     (unless (gnosis-nodes--journal-indexed-file-p file)
@@ -633,10 +623,8 @@ Enable `gnosis-nodes-mode' and widen a resolved node or journal destination.
 If file or id are not found, use `org-open-at-point' without changing modes.
 Refuse unresolved basename ownership before visiting another file."
   (interactive)
-  (let* ((id (or id (gnosis-nodes--get-id-at-point)))
-         (file (and id (gnosis-nodes-path id)))
-         (org-id-track-globally nil))
-    (cond (file (gnosis-nodes--visit id file))
+  (let ((file (and id (gnosis-nodes-path id))))
+    (cond (file (gnosis-nodes-visit id file))
           ((and id (progn (require 'gnosis-journal)
                           (gnosis-journal--goto-live-id id))))
           (t (org-open-at-point)))))
@@ -645,7 +633,6 @@ Refuse unresolved basename ownership before visiting another file."
 
 (defvar-keymap gnosis-nodes-mode-map
   :doc "gnosis-nodes keymap"
-  "C-c C-o" #'gnosis-nodes-goto-id
   "C-c C-q" #'gnosis-nodes-insert-tags)
 
 (define-minor-mode gnosis-nodes-mode

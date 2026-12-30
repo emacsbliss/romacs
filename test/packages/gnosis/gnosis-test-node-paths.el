@@ -71,7 +71,7 @@
         (gnosis-nodes-goto-id (cdr entry))
         (should (equal buffer-file-name (car entry)))
         (should (equal (org-id-get) (cdr entry)))
-        (should (eq (key-binding (kbd "C-c C-o")) #'gnosis-nodes-goto-id)))
+        (should (eq (key-binding (kbd "C-c C-o")) #'org-open-at-point)))
       (let ((bytes (mapcar #'gnosis-test-node-paths--bytes (list a b j))))
         (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
           (call-interactively #'gnosis-nodes-db-force-sync))

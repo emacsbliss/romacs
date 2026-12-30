@@ -11,6 +11,31 @@
 
 (require 'gnosis-test-node-selection)
 
+(ert-deftest gnosis-test-nodes-follow-and-return ()
+  "Org follows unvisited notes and walks the mark ring in reverse."
+  (gnosis-test-node-selection--with-vault
+    (let ((org-return-follows-link t)
+          (one (gnosis-test-node-selection--file "one.org" "one" "One" nil "[[id:two]]"))
+          (two (gnosis-test-node-selection--file "two.org" "two" "Two" nil "[[id:end]]"))
+          (end (gnosis-test-node-selection--file "end.org" "end" "End"))
+          last-command this-command)
+      (find-file one)
+      (search-forward "id:two")
+      (let ((start (point)))
+        (call-interactively (key-binding (kbd "RET")))
+        (should (equal buffer-file-name two))
+        (search-forward "id:end")
+        (let ((middle (point)))
+          (call-interactively (key-binding (kbd "C-c C-o")))
+          (should (equal buffer-file-name end))
+          (setq this-command (key-binding (kbd "C-c &")))
+          (call-interactively this-command)
+          (should (equal (list buffer-file-name (point)) (list two middle))))
+        (setq last-command this-command)
+        (call-interactively this-command)
+        (should (equal (list buffer-file-name (point)) (list one start)))))))
+
+
 (ert-deftest gnosis-test-nodes-exact-navigation-public-key ()
   "The public link key reveals node/journal siblings, retaining dirty text."
   (dolist (journal '(nil t))
@@ -46,7 +71,7 @@
                     (point (point))
                     (restriction (cons (point-min) (point-max))))
                 (when same (set-buffer destination))
-                (should (eq (key-binding (kbd "C-c C-o")) #'gnosis-nodes-goto-id))
+                (should (eq (key-binding (kbd "C-c C-o")) #'org-open-at-point))
                 (call-interactively (key-binding (kbd "C-c C-o")))
                 (should (eq (current-buffer) destination))
                 (should (equal (org-id-get) "two"))
