@@ -25,6 +25,7 @@ macro_rules! bundled {
 /// The grammars, by GNU's language name.
 pub const BUNDLED: &[Bundled] = bundled! {
     "bash" tree_sitter_bash::LANGUAGE, "https://github.com/tree-sitter/tree-sitter-bash" "487734f87fd87118028a65a4599352fa99c9cde8";
+    "blood" fcg_tree_sitter_blood::LANGUAGE, "https://github.com/anomalyco/tree-sitter-blood" "53868306130cb4039580b2d12bf9d57684f93ab8";
     "c" tree_sitter_c::LANGUAGE, "https://github.com/tree-sitter/tree-sitter-c" "3aa2995549d5d8b26928e8d3fa2770fd4327414e";
     "cpp" tree_sitter_cpp::LANGUAGE, "https://github.com/tree-sitter/tree-sitter-cpp" "f41b4f66a42100be405f96bdc4ebc4a61095d3e8";
     "css" tree_sitter_css::LANGUAGE, "https://github.com/tree-sitter/tree-sitter-css" "6a442a3cf461b0ce275339e5afa178693484c927";
@@ -35,6 +36,7 @@ pub const BUNDLED: &[Bundled] = bundled! {
     "jsdoc" tree_sitter_jsdoc::LANGUAGE, "https://github.com/tree-sitter/tree-sitter-jsdoc" "b253abf68a73217b7a52c0ec254f4b6a7bb86665";
     "json" tree_sitter_json::LANGUAGE, "https://github.com/tree-sitter/tree-sitter-json" "4d770d31f732d50d3ec373865822fbe659e47c75";
     "kotlin" kotlin::LANGUAGE, "https://github.com/tree-sitter-grammars/tree-sitter-kotlin" "77dd60ea0a9003ce062c9728a513ffe1aaff8c82";
+    "nix" tree_sitter_nix::LANGUAGE, "https://github.com/nix-community/tree-sitter-nix" "ea1d87f7996be1329ef6555dcacfa63a69bd55c6";
     "python" tree_sitter_python::LANGUAGE, "https://github.com/tree-sitter/tree-sitter-python" "bffb65a8cfe4e46290331dfef0dbf0ef3679de11";
     "rust" tree_sitter_rust::LANGUAGE, "https://github.com/tree-sitter/tree-sitter-rust" "18b0515fca567f5a10aee9978c6d2640e878671a";
     "toml" tree_sitter_toml_ng::LANGUAGE, "https://github.com/tree-sitter-grammars/tree-sitter-toml" "64b56832c2cffe41758f28e05c756a3a98d16f41";
