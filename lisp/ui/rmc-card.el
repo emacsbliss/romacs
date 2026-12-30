@@ -216,14 +216,16 @@ full.  The card says it whole where it is cut."
           (setq stands (rmc--place-card buffer at pages (mod page (length pages)))))
       (unless stands (rmc--hide-card buffer)))))
 
+(defconst rmc--prose-most 80 "The most columns of a line that is read, not scanned.")
+
 (defun rmc--help-rows (help question columns)
   "The rows of HELP, as in `rmc--card', by a QUESTION with room for that many
 columns.  A line has COLUMNS, but one with the property `rmc-prose' no more
-than the question and the other rows need."
+than the question and the other rows need, nor than `rmc--prose-most'."
   (let* ((rows (mapcar (lambda (line)
                          (if (and (length> line 0) (get-text-property 0 'rmc-prose line)) line (rmc--card-rows (list line) columns)))
                        (rmc--help-lines help columns)))
-         (present (min columns (max question (rmc--widest (apply #'append (seq-filter #'listp rows)))))))
+         (present (min columns rmc--prose-most (max question (rmc--widest (apply #'append (seq-filter #'listp rows)))))))
     (mapcan (lambda (rows) (if (stringp rows) (rmc--card-rows (list rows) present) rows)) rows)))
 
 (defun rmc--widest (rows)
