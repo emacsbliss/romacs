@@ -21,23 +21,52 @@ A name that reads as such codes is given as its own, so no two are one."
   (when (and (eq (car-safe condition) 'void-function)
              (not (memq 'void-function (if (listp type) type (list type)))))
     (push (ert-scoreboard--name (cadr condition)) ert-scoreboard--void-functions)))
-(defun ert-scoreboard--emit (value)
-  (message "ERT-SCOREBOARD %s" (decode-coding-string (json-serialize value) 'utf-8 t)))
+(defun ert-scoreboard--bounded (text limit)
+  "Take at most LIMIT bytes of TEXT without splitting a character."
+  (if (<= (string-bytes text) limit) text
+    (with-temp-buffer
+      (insert (substring-no-properties text 0 (min limit (length text))))
+      (buffer-substring-no-properties (point-min) (byte-to-position (1+ limit))))))
+(defun ert-scoreboard--diagnostics (result)
+  "Return optional details of an unexpected RESULT, even without frames."
+  (when (ert-test-result-with-condition-p result)
+    (let* ((report (or (ert-test-result-with-condition-report result)
+                       (ert-report-condition (ert-test-result-with-condition-condition result))))
+           (frames (ert-report-frames (ert-test-result-with-condition-backtrace result)))
+           (trace (when frames (ert--batch-backtrace (seq-take frames 12))))
+           (condition (ert-scoreboard--bounded report 2048))
+           (backtrace (when trace (ert-scoreboard--bounded trace 4096))))
+      (append (list :condition condition)
+              (when backtrace (list :backtrace backtrace))
+              (when (or (length> frames 12) (not (eq report condition)) (not (eq trace backtrace)))
+                (list :truncated t))))))
+(defun ert-scoreboard--json (value)
+  (decode-coding-string (json-serialize value) 'utf-8 t))
+(defun ert-scoreboard--emit (value &optional details)
+  (let ((json (when details
+                (condition-case nil
+                    (ert-scoreboard--json (append value details))
+                  ((error quit) nil)))))
+    (message "ERT-SCOREBOARD %s" (or json (ert-scoreboard--json value)))))
 (defun ert-scoreboard--result (test result)
-  (ert-scoreboard--emit
-   (nconc
-    (when ert-scoreboard--suite-file
-      (list :defined_here (if (equal (ert-test-file-name test) ert-scoreboard--suite-file)
-                              t :false)
-            :cpu (- (ert-scoreboard--cpu) ert-scoreboard--cpu-start)))
-    (list :event "result" :test (ert-scoreboard--name (ert-test-name test))
-          :outcome (cond ((ert-test-passed-p result) "passed")
-                         ((ert-test-skipped-p result) "skipped")
-                         ((ert-test-quit-p result) "quit")
-                         ((ert-test-failed-p result) "failed")
-                         (t "unknown"))
-          :as_expected (if (ert-test-result-expected-p test result) t :false)
-          :vacuous_void_function (vconcat (reverse ert-scoreboard--void-functions))))))
+  (let ((expected (ert-test-result-expected-p test result)))
+    (ert-scoreboard--emit
+     (nconc
+      (when ert-scoreboard--suite-file
+        (list :defined_here (if (equal (ert-test-file-name test) ert-scoreboard--suite-file)
+                                t :false)
+              :cpu (- (ert-scoreboard--cpu) ert-scoreboard--cpu-start)))
+      (list :event "result" :test (ert-scoreboard--name (ert-test-name test))
+            :outcome (cond ((ert-test-passed-p result) "passed")
+                           ((ert-test-skipped-p result) "skipped")
+                           ((ert-test-quit-p result) "quit")
+                           ((ert-test-failed-p result) "failed")
+                           (t "unknown"))
+            :as_expected (if expected t :false)
+            :vacuous_void_function (vconcat (reverse ert-scoreboard--void-functions))))
+     (unless (or expected (ert-test-skipped-p result))
+       (condition-case nil (ert-scoreboard--diagnostics result)
+         ((error quit) nil))))))
 (defun ert-scoreboard--observe (original selector listener &rest args)
   (if ert-scoreboard--observing
       (apply original selector listener args)

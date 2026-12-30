@@ -1,8 +1,11 @@
 """The ERT report parser; runnable without the Rust runner."""
 import inspect
 import json
+import os
 import pathlib
+import subprocess
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'lib'))
@@ -84,6 +87,8 @@ class Parser(unittest.TestCase):
                 self.assertEqual(self.rejects(prefix + bad)['results'], {})
         text = prefix + event('result', test='bad', **row) + event('started', test='next')
         self.assertEqual(self.rejects(text, -9)['results'], {'bad': row})
+        malformed = event('result', test='next', outcome='failed', as_expected=False, truncated='false')
+        self.assertEqual(self.rejects(text + malformed, 1)['results'], {'bad': row})
 
     def test_zero_registered_is_not_success(self):
         self.rejects(report([]))
@@ -171,6 +176,58 @@ class Parser(unittest.TestCase):
         self.rejects(event('done') + report())
         self.rejects(report() + 'Ran 1 tests, 1 results as expected, 0 unexpected (date, 0.1 sec)\n')
         self.rejects(report().replace('Ran 1', 'Aborted: Ran 1'))
+
+
+@unittest.skipUnless(os.environ.get('ROMACS_TEST_BINARY'), 'needs a prebuilt Romacs host')
+class NativeReporter(unittest.TestCase):
+    def failures(self, source):
+        root = pathlib.Path(__file__).resolve().parents[2]
+        with tempfile.TemporaryDirectory() as temp:
+            suite = pathlib.Path(temp) / 'failures.el'
+            suite.write_text(source, encoding='utf-8')
+            run = subprocess.run([sys.executable, '-IB', 'tools/test', 'ert', '--file', suite,
+                                  '--selector', 't', '--json'], cwd=root, capture_output=True,
+                                 encoding='utf-8', timeout=120)
+        self.assertEqual(run.returncode, 1, run.stderr)
+        data = json.loads(run.stdout)
+        self.assertEqual(data['files'][0]['status'], 'fail', data)
+        return {item['test']: item for item in data['failures']}
+
+    def test_json_preserves_nested_diff_and_bounds_unicode_and_frames(self):
+        failures = self.failures("""
+(setq ert-batch-backtrace-right-margin nil)
+(defun fixture-inner (value) (should (equal value '(a ("other")))))
+(defun fixture-outer () (fixture-inner '(a ("actual"))))
+(ert-deftest nested () (fixture-outer))
+(ert-deftest unexpected-pass () :expected-result :failed (should t))
+(defun fixture-deep (n text)
+  (if (zerop n) (error "%s" text) (fixture-deep (1- n) text)))
+(ert-deftest deep () (fixture-deep 15 "short"))
+(ert-deftest huge () (fixture-deep 1 (make-string 3000 ?🙂)))
+""")
+        self.assertEqual(failures['unexpected-pass']['outcome'], 'passed')
+        self.assertIn('element 1, element 0', failures['nested']['condition'])
+        self.assertIn('fixture-inner', failures['nested']['backtrace'])
+        self.assertFalse(failures['nested'].get('truncated'))
+        self.assertEqual(len(failures['deep']['backtrace'].splitlines()), 12)
+        self.assertTrue(failures['deep']['truncated'])
+        huge = failures['huge']
+        self.assertTrue(huge['truncated'])
+        self.assertIn('🙂', huge['condition'])
+        self.assertLessEqual(len(huge['condition'].encode()), 2048)
+        self.assertLessEqual(len(huge['backtrace'].encode()), 4096)
+        self.assertNotIn('\ufffd', huge['condition'] + huge['backtrace'])
+
+    def test_formatter_and_encoding_errors_leave_an_ordinary_failure(self):
+        for fault in ['(error "broken formatter")', '(list :condition (unibyte-string 255))']:
+            with self.subTest(fault=fault):
+                failures = self.failures(f"""
+(ert-deftest broken ()
+  (fset 'ert-scoreboard--diagnostics (lambda (_) {fault}))
+  (should nil))
+""")
+                self.assertEqual(failures['broken']['outcome'], 'failed')
+                self.assertNotIn('condition', failures['broken'])
 
 
 if __name__ == '__main__':

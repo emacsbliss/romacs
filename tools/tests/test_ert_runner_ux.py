@@ -11,7 +11,7 @@ import sys
 import tempfile
 from threading import Event
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools/lib'))
@@ -178,6 +178,7 @@ ERT-SCOREBOARD {"event":"done"}
                 self.assertEqual(row['counts'], counts)
                 self.assertEqual({key: data['counts'][key] for key in counts}, counts)
                 self.assertEqual(data['failures'][0]['condition'], 'oops')
+                self.assertEqual(data['failures'][0]['backtrace'], 'frame')
 
     def test_setup_path_errors_are_json(self):
         for option in ('--logs', '--store'):
@@ -222,6 +223,21 @@ ERT-SCOREBOARD {"event":"done"}
         code, out, err = self.invoke(run, *flags, '--module', 'missing', modules=True)
         self.assertEqual((code, json.loads(out)['exit']), (2, 2))
         self.assertIn('missing', err)
+
+    def test_allow_missing_modules_keeps_inventory_even_when_none_run(self):
+        module = 'gnosis-agent-romacs'
+        flags = ['--json', '--allow-missing-modules', '--module', 'missing']
+        run = Mock(side_effect=lambda path, *_: result(path))
+        code, out, err = self.invoke(run, *flags, '--module', module, modules=True)
+        data = json.loads(out)
+        self.assertEqual((code, data['completed_files']), (0, 1), err)
+        run.assert_called_once()
+        self.assertEqual(data['module_files'], {'missing': [], module: [data['files'][0]['file']]})
+        code, out, _ = self.invoke(run, *flags, '--module', 'absent', modules=True)
+        data = json.loads(out)
+        self.assertEqual((code, data['exit'], data['selected_files']), (2, 2, 0))
+        self.assertEqual(data['module_files'], {'missing': [], 'absent': []})
+        run.assert_called_once()
 
     def test_cache_uses_only_whole_successes_and_survives_bad_storage(self):
         self.cache.write_bytes(b'\xff')
@@ -272,6 +288,57 @@ ERT-SCOREBOARD {"event":"done"}
         row, = data['files']
         self.assertEqual(row['status'], 'incomplete')
         self.assertIn('fatal startup boom', row['output'])
+
+    def test_tag_scan_survives_non_utf8_environment_bytes(self):
+        ps = self.home / 'ps'
+        pid = os.getpid() + 1
+        ps.write_text(f'#!{sys.executable}\nimport os\nos.write(1, b"{pid} child \\xff ROMACS_ERT_RUN=fixture\\n")')
+        ps.chmod(0o700)
+        with patch.dict(os.environ, PATH=str(self.home)):
+            self.assertEqual(schedule.tagged('fixture'), [pid])
+
+    def test_darwin_cleanup_warns_without_losing_host_status(self):
+        process = Mock(pid=100, returncode=1)
+        process.wait.side_effect = [subprocess.TimeoutExpired('host', 0.2), 1]
+
+        def ps(command, **kwargs):
+            if command[1] == 'ewwx':
+                raise OSError('cannot scan environment')
+            if process.wait.call_count == 1:
+                return '101 100\n'
+            raise subprocess.CalledProcessError(1, command)
+
+        stderr = io.StringIO()
+        with (patch.object(sys, 'platform', 'darwin'),
+              patch.object(subprocess, 'Popen', return_value=process), patch.object(os, 'killpg'),
+              patch.object(os, 'kill'), patch.object(subprocess, 'check_output', ps),
+              patch.object(schedule, 'time') as clock, redirect_stderr(stderr)):
+            clock.monotonic.side_effect = [0, 2]
+            self.assertEqual(ert.run_host(['host'], {}, self.home, self.home / 'output', 10, lambda: False), 1)
+        self.assertIn('ps', stderr.getvalue())
+        self.assertIn('cannot scan environment', stderr.getvalue())
+        self.assertIn('non-zero', stderr.getvalue())
+        self.assertIn('101', stderr.getvalue())
+
+    def test_timed_out_ps_preserves_detached_children_from_earlier_polls(self):
+        process = Mock(pid=100, returncode=0)
+        watch = schedule.ChildWatch()
+        scans = iter(['101 100\n', '101 1\n'])
+
+        def ps(command, **kwargs):
+            timeout = kwargs.get('timeout')
+            self.assertTrue(timeout and 0 < timeout <= 2, command)
+            if output := next(scans, None):
+                return output
+            raise subprocess.TimeoutExpired(command, timeout)
+
+        with (patch.object(subprocess, 'check_output', ps), patch.object(os, 'killpg'),
+              patch.object(os, 'kill', side_effect=ProcessLookupError) as kill):
+            for _ in range(3):
+                watch.poll(process.pid)
+            warnings = schedule.end_tree(process, 'test', watch)
+        kill.assert_any_call(101, signal.SIGKILL)
+        self.assertTrue(any('timed out' in w for w in warnings), warnings)
 
     def test_darwin_cleans_up_separate_session_and_normal_exit_children(self):
         log = self.home / 'output'
