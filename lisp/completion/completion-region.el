@@ -384,7 +384,7 @@ for a retry, or whether the user caused a failure or opened a search."
       ;; retaining the undo position for a failed package edit.
       (let ((source (current-buffer)) (undo (unless (eq buffer-undo-list t) (prepare-change-group))) done)
         (setq completion-region--opening nil completion-region--field nil)
-        (atomic-change-group (completion--replace start stop result))
+        (atomic-file-change-group (completion--replace start stop result))
         (unwind-protect
             (progn
               ;; A file question can close the card during a successful edit.

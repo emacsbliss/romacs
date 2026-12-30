@@ -215,8 +215,8 @@ Return if so, else signal `file-supersession'."
       (?y)
       (?r
        ;; Ask for confirmation if buffer modified
-       (revert-buffer nil (not (buffer-modified-p)))
-       (signal 'file-supersession (list "File reverted" filename)))
+       (let ((reverted (revert-buffer nil (not (buffer-modified-p)))))
+         (signal 'file-supersession (list (if reverted "File reverted" "File changed on disk") filename))))
       ;; Whatever ended the question without an answer said yes to nothing.
       (_ (signal 'file-supersession (list "File changed on disk" filename))))
     (message

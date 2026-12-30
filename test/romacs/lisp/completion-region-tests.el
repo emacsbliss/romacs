@@ -49,6 +49,94 @@
           (kill-buffer source)
           (delete-file file))))))
 
+(defun completion-region-tests--edit-key (kind)
+  "Prepare KIND for the prefix ‘a’ and return its acceptance key."
+  (goto-char (point-max))
+  (setq-local completion-at-point-functions
+              (list (lambda () (list 1 (point) '("alpha-beta" "another-answer")))))
+  (cond
+   ((eq kind 'card)
+    (execute-kbd-macro (kbd "C-M-i"))
+    (should completion-in-region-mode)
+    (kbd "TAB"))
+   ((eq kind 'eglot)
+    (require 'eglot)
+    (use-local-map (make-sparse-keymap))
+    (local-set-key [f7] (lambda ()
+                          (interactive)
+                          (eglot--apply-text-edits
+                           [(:range (:start (:line 0 :character 0) :end (:line 0 :character 1))
+                             :newText "alpha")] nil t)))
+    [f7])
+   (t
+    (require 'completion-preview)
+    (use-local-map (make-sparse-keymap))
+    (local-set-key (kbd "M-f") #'completion-preview-insert-word)
+    (local-set-key (kbd "C-M-f") #'completion-preview-insert-sexp)
+    (completion-preview-mode 1)
+    (completion-preview--update)
+    (should completion-preview-active-mode)
+    (completion-preview--inhibit-update)
+    (pcase kind ('word (kbd "M-f")) ('sexp (kbd "C-M-f")) (_ (kbd "TAB"))))))
+
+(defun completion-region-tests--first-edit (kind lock answer output)
+  "Complete in a file with LOCK or changed on disk, typing ANSWER after OUTPUT."
+  (romacs-capf-tests--with-source
+    (let* ((file (make-temp-file "first-edit" nil ".txt" "a"))
+           (source (find-file-noselect file))
+           (create-lockfiles (not (eq lock 'off)))
+           (link (make-lock-file-name file))
+           (read-char-choice-use-read-key nil) (use-short-answers t)
+           (add-output (lambda ()
+                         (with-current-buffer source
+                           (let ((inhibit-modification-hooks t))
+                             (save-excursion (goto-char 1) (insert "OUT"))))))
+           (asked 0) failure)
+      (unwind-protect
+          (progn
+            (switch-to-buffer source)
+            (should-not (eq buffer-undo-list t))
+            (let ((key (completion-region-tests--edit-key kind)))
+              (if (eq lock 'foreign) (make-symbolic-link "other@host.invalid.123" link)
+                (with-temp-file file (insert "changed on disk")))
+              (let ((noninteractive nil)
+                    (minibuffer-setup-hook
+                     (cons (lambda ()
+                             (cl-incf asked)
+                             (when (and output (= asked 1)) (timer-event-handler (run-at-time 0 nil add-output))))
+                           minibuffer-setup-hook)))
+                (condition-case err
+                    (execute-kbd-macro (vconcat key answer))
+                  ((file-error quit) (setq failure err)))))
+            (should (= asked (if (equal answer "rn") 2 1)))
+            (when (equal answer "rn") (should-not (equal (cadr failure) "File reverted")))
+            (if output
+                (should (equal (buffer-string) "OUTa"))
+              (should-not failure)
+              (should (string-prefix-p "alpha" (buffer-string)))
+              (when (memq kind '(word sexp whole))
+                (execute-kbd-macro (kbd "C-/"))
+                (should (equal (buffer-string) "a"))
+                (should-not (buffer-modified-p)))))
+        (with-current-buffer source (set-buffer-modified-p nil))
+        (kill-buffer source)
+        (when (file-symlink-p link) (delete-file link))
+        (delete-file file)))))
+
+(ert-deftest completion-region-first-edit-output ()
+  (dolist (kind '(card word sexp whole eglot))
+    (dolist (lock '(off on foreign))
+      (dolist (answer (if (eq lock 'foreign) '("s" "p" "q" "\C-g") '("y" "n" "rn" "\C-g")))
+        (ert-info ((format "%s %s %S" kind lock answer))
+          (completion-region-tests--first-edit kind lock answer t))))))
+
+(ert-deftest completion-region-first-edit-accepted ()
+  (dolist (kind '(card word sexp whole eglot))
+    (dolist (lock '(off on foreign))
+      (dolist (answer (if (eq lock 'foreign) '("s" "p") '("y")))
+        (ert-info ((format "%s %s %s" kind lock answer))
+          (completion-region-tests--first-edit kind lock answer nil))))))
+
 (defun completion-region-tests--eglot-wait (wait)
   (require 'eglot)
   (romacs-capf-tests--with-source

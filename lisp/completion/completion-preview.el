@@ -695,7 +695,7 @@ Beyond moving point, FUN should not modify the current buffer."
     (let ((deactivate-mark nil) rollback)
       (catch 'abort-atomic-change
         (unwind-protect
-            (atomic-change-group
+            (atomic-file-change-group
               (let ((change-group (prepare-change-group)))
                 (save-excursion
                   (goto-char end)

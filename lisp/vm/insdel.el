@@ -25,6 +25,19 @@ buffer more like the file, not less."
   (let ((buffer-file-name nil))
     (apply function args)))
 
+(defvar romacs--change-locked nil
+  "Buffer whose first edit was checked before opening its change group.")
+
+(defmacro atomic-file-change-group (&rest body)
+  "Like `atomic-change-group', but ask about the file before starting.
+An edit by another command during the question must survive a refusal."
+  (declare (indent 0) (debug t))
+  `(let ((romacs--change-locked
+          (unless inhibit-modification-hooks
+            (romacs--change-lock)
+            (current-buffer))))
+     (atomic-change-group ,@body)))
+
 (defun romacs--change-lock ()
   "Lock the current buffer's visited file before a change, as
 prepare_to_modify_buffer_1 does on its first change.  An indirect
@@ -33,7 +46,8 @@ of a modified buffer whose base has a local `warm-restart-lock-pending'
 \(lisp/session/restart/warm-restart.el), until a lock-file returns:
 a refusal refuses this edit and the next one asks again."
   (let ((base (or (buffer-base-buffer) (current-buffer))))
-    (if (and (or (not (buffer-modified-p)) (local-variable-p 'warm-restart-lock-pending base))
+    (if (and (not (eq romacs--change-locked (current-buffer)))
+             (or (not (buffer-modified-p)) (local-variable-p 'warm-restart-lock-pending base))
              (buffer-local-value 'buffer-file-truename base)
              (buffer-local-value 'buffer-file-name base))
         (progn
