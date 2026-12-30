@@ -373,13 +373,14 @@ mark and them, in one piece, until the help turns."
     (define-key map [f10] (lambda () (interactive) (setq rmc-tests--card-columns 27)))
     (define-key map [f11] (lambda () (interactive) (insert "draft")))
     (define-key map [f12] (lambda () (interactive) (delete-minibuffer-contents)))
+    (define-key map [f5] (lambda () (interactive) (let ((read-char-choice-use-read-key t)) (read-multiple-choice "Sure?" '((?y "yes")))))) ; Its card is put away meanwhile.
     (unwind-protect
         (cl-flet ((ask (columns keys)
                     (setq said nil)
                     (cl-letf (((symbol-function 'romacs-popup-room) (lambda (_) (cons columns 30))))
                       (let ((rmc-tests--rows 2)) (rmc-tests--ask keys "Which?" '((?a "all") (?n "none")) "1\n2\n3")))
                     (reverse said)))
-          (pcase (ask 28 [?? ?z f9 f10 ?z f9 ?n])
+          (pcase (ask 28 [?? ?z f5 ?y f9 f10 ?z f9 ?n])
             (`((,wide . ,foot) (,narrow . ,none))
              (should-not (string-search "\u2717" wide)) (should (string-search "not a choice" foot))
              (should (equal narrow (concat wide " " (romacs-icon 'agent-failed)))) (should (equal none ""))))
@@ -388,7 +389,7 @@ mark and them, in one piece, until the help turns."
             (`((,_ . ,foot) (,alone . ,none))
              (should (string-search "not a choice" foot))
              (should (string-suffix-p "not a choice" alone)) (should (equal none "")))))
-      (dolist (key '([f9] [f10] [f11] [f12])) (define-key map key nil)))))
+      (dolist (key '([f5] [f9] [f10] [f11] [f12])) (define-key map key nil)))))
 
 (ert-deftest rmc-card-page-ends-between-choices ()
   "A choice and what it does are on one page, and no row is left out."
@@ -792,8 +793,7 @@ The card is back as its own question is read on, however the other ended."
 
 (ert-deftest rmc-return-is-no-answer ()
   "Where nothing takes nil for an answer, Return and \\`C-j' are refused."
-  (dolist (key '(?\r ?\n))
-    (should (equal (car (car (rmc-tests--ask (vector key ?n) "Kill it?" '((?y "yes") (?n "no"))))) ?n)))
+  (dolist (key '(?\r ?\n)) (should (equal (caar (rmc-tests--ask (vector key ?n) "Kill it?" '((?y "yes") (?n "no")))) ?n)))
   (should (equal (caar (rmc-tests--ask [?\r] "Kill it?" '((?\r "yes") (?n "no")))) ?\r)))
 
 (provide 'rmc-tests)
