@@ -383,3 +383,30 @@ fn motion_rechecks_the_destination_line_for_prefixes() {
     assert_eq!(h.eval("(progn (vertical-motion '(10 . 1)) (point))"), "5");
     assert_eq!(h.eval("(progn (goto-char 1) (vertical-motion 2) (point))"), (paint.rows[2].start + 1).to_string());
 }
+
+/// The later rows of a wrapped heading or item of a note start where its
+/// first word does, to the pixel, whatever is drawn before that. A folded
+/// heading's count is on one row, also when the heading ends in a space.
+#[test]
+fn an_org_notes_rows_start_under_its_words_and_keep_a_fold_count_whole() {
+    let mut h = windowed();
+    h.eval("(progn (require 'org) (require 'org-display) (setq org-presentation t org-startup-truncated nil noninteractive nil) (setq-default word-wrap t) (delete-other-windows))");
+    let words = "word ".repeat(30);
+    for mark in ["* ", "*** ", "- ", "  + ", "- [ ] ", "10. ", "   "] {
+        h.eval(&format!("(progn (erase-buffer) (insert \"{mark}{words}\\nend\\n\") (org-mode) (goto-char (point-max)) (set-window-start nil 1) (jit-lock-fontify-now))"));
+        let paint = h.paint();
+        let starts: Vec<f32> = paint.rows.iter().take(3).map(|row| {
+            let glyphs = paint.glyphs.iter().filter(|g| g.0 == 'w' && g.5 == GlyphRowRole::Text && (row.y..row.y + row.height).contains(&g.2));
+            glyphs.map(|g| g.1).fold(f32::INFINITY, f32::min)
+        }).collect();
+        assert!(starts[0] > 0.0 && starts.iter().all(|x| (x - starts[0]).abs() < 1.0), "{mark:?}: {starts:?}");
+    }
+    let column = h.eval("(window-body-width)").parse::<usize>().unwrap();
+    for end in ["", " ", " \\t"] {
+        for title in column / 2..column {
+            h.eval(&format!("(progn (erase-buffer) (insert \"* \" (make-string {title} ?x) \"{end}\\n\" (make-string 42 ?\\n) \"* Next\\n\") (org-mode) (org-cycle-content) (goto-char 1) (set-window-start nil 1) (redisplay))"));
+            let rows = text_rows(&h.paint());
+            assert!(rows.iter().any(|row| row.contains("+42\u{2007}lines")), "{title} {end:?}: {rows:?}");
+        }
+    }
+}

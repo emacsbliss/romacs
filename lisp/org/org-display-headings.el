@@ -211,20 +211,24 @@ A section other than the last lights up."
         romacs-org-chrome--active-l1-end (and section (copy-marker (cdr section) t))))
 
 (defun romacs-org-chrome--folded-last-base (pos eol)
-  "Visible display string of the last character POS..EOL before a fold."
+  "Visible display string of the last character, POS..EOL, a count follows."
   (let ((prev-disp (get-text-property pos 'display)))
     (cond ((stringp prev-disp) (copy-sequence prev-disp))
           ;; Leave unpropertized so it inherits the heading's face once (no double height).
           (t (buffer-substring-no-properties pos eol)))))
 
-(defun romacs-org-chrome--style-folded-tail (eol _level hidden-lines)
-  "Attach a compact folded line-count pill before Org's fold boundary at EOL."
+(defun romacs-org-chrome--style-folded-tail (text eol hidden-lines)
+  "Attach a compact folded line-count pill to the heading's TEXT up to EOL.
+It goes on the last character that is no space: rows break wherever one is
+shown, and all that is shown for a space counts as one."
   (when (and hidden-lines (> hidden-lines 0))
-    (let* ((pos (1- eol)) (base (romacs-org-chrome--folded-last-base pos eol))
+    (let* ((end (save-excursion (goto-char eol) (skip-chars-backward " \t" text)
+                                (if (> (point) text) (point) eol)))
+           (pos (1- end)) (base (romacs-org-chrome--folded-last-base pos end))
            ;; No row ends at a figure space: the pill moves to the next one whole.
            (count (subst-char-in-string ?\s ?\N{FIGURE SPACE} (format " +%s " (romacs-counted hidden-lines "line"))))
            (badge (concat "  " (propertize count 'face 'romacs-org-chrome-fold-badge))))
-      (romacs-org-chrome--overlay pos eol 'heading 15 'display (concat base badge)))))
+      (romacs-org-chrome--overlay pos end 'heading 15 'display (concat base badge)))))
 
 (defconst romacs-org-chrome--marker-widths '(20 . 10)
   "The pixels of a heading's marker, and of the space from it to the title.")
@@ -259,7 +263,7 @@ A section other than the last lights up."
          (active (and (= level 1) active-bol (= bol active-bol))))
     (romacs-org-chrome--apply-heading-marker bol stars-end level folded active)
     (when (and folded (> eol stars-end))
-      (romacs-org-chrome--style-folded-tail eol level (romacs-org-chrome--hidden-line-count bol level)))
+      (romacs-org-chrome--style-folded-tail stars-end eol (romacs-org-chrome--hidden-line-count bol level)))
     folded))
 
 (defun romacs-org-chrome--clear-headings ()
