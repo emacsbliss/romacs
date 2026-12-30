@@ -40,12 +40,17 @@
   "A pair (PHASE . CHOICE).  CHOICE is the last chosen name or action row,
 `missed' for a refused movement or lost choice, or nil for ordinary text.")
 
-(defun completion-region--key (state event)
-  "Decide EVENT using only the last choice the user saw."
+(defun completion-region--key (state event requested)
+  "Decide EVENT from the last visible choice and the trigger, if any."
   (let ((phase (car state)) (choice (cdr state)))
     (cond
+     ((memq phase '(searching lost))
+      (if (and (eq event 'return) choice) '(dismiss) '(pass)))
      ((eq event 'return)
-      (cond ((null choice) '(pass))
+      (cond ((eq requested 'notice) (cons 'ignore state))
+            ((and requested (not (memq phase '(shown hidden)))) (cons 'ignore state))
+            ((and requested (not choice)) '(dismiss))
+            ((null choice) '(pass))
             ((eq phase 'waiting) '(consume waiting))
             ((eq choice 'missed) '(dismiss))
             ((eq phase 'shown) (cons 'take state))
@@ -58,14 +63,15 @@
 
 (defun completion-region--next (state event &optional value)
   "Return (ACTION . STATE) for EVENT.
-VALUE is the row shown, the phase interrupted by output, or for a
-count of matches, whether this is the opening pass."
+VALUE supplies the trigger for keys, the row for display, the phase
+for a retry, or whether the user caused a failure or opened a search."
   (let ((phase (car state)) (choice (cdr state)))
     (pcase event
       ('occupied (cons nil state))
-      ((or 'return 'tab 'move 'click 'wheel) (completion-region--key state event))
+      ((or 'return 'tab 'move 'click 'wheel) (completion-region--key state event value))
       ('select '(refit running . missed))
       ('selected (cl-list* 'keep 'shown value))
+      ('failed (completion-region--next state (if value 'leave 'invalid)))
       ((or 'typed 'output)
        (let ((next (if (memq phase '(running retrying searching)) phase 'stale)))
          (cl-list* (unless (eq phase 'running) 'retry) next (and (eq event 'output) choice))))
@@ -96,17 +102,14 @@ count of matches, whether this is the opening pass."
       ('open '(match running)))))
 
 (defun completion-region--keymap (state requested)
-  (cond
-   ((null state) nil)
-   ((eq (car state) 'lost) romacs-capf--lost-map)
-   ((eq (car state) 'searching) (if (cdr state) romacs-capf--lost-map romacs-capf--cancel-map))
-   ((eq requested 'notice) romacs-capf--missed-map)
-   ((and requested (not (memq (car state) '(shown hidden)))) romacs-capf--chosen-map)
-   (t (pcase (car (completion-region--next state 'return))
+  (when state
+    (let ((ret (car (completion-region--next state 'return requested)))
+          (free (eq (car (completion-region--next state 'move)) 'pass)))
+      (pcase ret
         ((or 'take 'refresh) romacs-capf--chosen-map)
-        ('consume romacs-capf--missed-map)
-        ('dismiss romacs-capf--dismiss-map)
-        (_ (if requested romacs-capf--dismiss-map romacs-capf--offer-map))))))
+        ((or 'ignore 'consume) romacs-capf--missed-map)
+        ('dismiss (if free romacs-capf--lost-map romacs-capf--dismiss-map))
+        ('pass (if free romacs-capf--cancel-map romacs-capf--offer-map))))))
 
 (defvar romacs-capf--map nil)
 
@@ -117,11 +120,13 @@ count of matches, whether this is the opening pass."
   (and (plist-get romacs-capf--properties :romacs-choose)
        (eq (nth 2 (romacs-capf--candidate)) #'ignore)))
 
+(defun completion-region--trigger ()
+  (when (plist-get romacs-capf--properties :romacs-choose)
+    (if (and (eq (car completion-region--state) 'shown) (completion-region--notice-p)) 'notice t)))
+
 (defun completion-region--keys (state)
   (setq completion-region--state state)
-  (let* ((requested (plist-get romacs-capf--properties :romacs-choose))
-         (base (completion-region--keymap state (if (and (eq (car state) 'shown) (completion-region--notice-p))
-                                                   'notice requested)))
+  (let* ((base (completion-region--keymap state (completion-region--trigger)))
          (extra (plist-get romacs-capf--properties :romacs-map))
          (map (if (and base (cdr extra)) (make-composed-keymap extra base) base)))
     (unless (equal map romacs-capf--map)
@@ -211,7 +216,7 @@ count of matches, whether this is the opening pass."
      ((and (not completion-region--provider) (not (plist-get romacs-capf--properties :romacs-choose))
            (or (not (<= (car completion-in-region--data) beg (cadr completion-in-region--data)))
                (and completion-region--field (equal (cadr completion-region--field) (cadr (romacs-capf--input))))))
-      (completion-region--finish completion-in-region--data 'invalid))
+      (completion-region--finish completion-in-region--data 'failed completion-region--command))
      (t
       (let ((next (completion-region--next completion-region--state (if completion-region--command 'typed 'output))))
         (setq completion-region--opening nil completion-region--field nil)
@@ -271,11 +276,11 @@ count of matches, whether this is the opening pass."
             (romacs-capf--with-table
               (completion-region--match data completion-region--field (memq phase '(waiting searching)))))))))))
 
-(defun completion-region--finish (data outcome &optional phase)
+(defun completion-region--finish (data outcome &optional context)
   "Commit OUTCOME only to the region that began this step."
   (when (eq data completion-in-region--data)
     (let* ((name (and (memq outcome '(displayed selected)) (romacs-capf--chosen-p) (romacs-capf--candidate)))
-           (next (completion-region--next completion-region--state outcome (if (eq outcome 'displaced) phase name))))
+           (next (completion-region--next completion-region--state outcome (or name context))))
       (unless (eq (car next) 'retry) (setq completion-region--opening nil))
       (completion-region--keys (cdr next))
       (pcase (car next)
@@ -297,45 +302,53 @@ count of matches, whether this is the opening pass."
               (/= (cddr completion-region--field) (- (point) (car completion-in-region--data)))) 'reposition)
         (t 'post)))
 
+(defun completion-region--outcome (result event current moved searching)
+  "Translate a completed step's observations to a region event."
+  (cond ((eq result 'stale) 'late)
+        ((not current) (cond ((not (eq event 'timer)) 'edited) (moved 'displaced) (t 'invalid)))
+        ((eq result 'pending) (if searching 'searching 'pending))
+        ((memq result '(hidden queued empty)) result)
+        (result (if (eq event 'select) 'selected 'displayed))
+        (t 'invalid)))
+
+(defun completion-region--run (action data field phase)
+  (romacs-capf--with-table
+    (pcase action
+      ('match (romacs-capf--setup data field))
+      ('search (when (equal field completion-region--field) (completion-region--match data field)))
+      ('refit (completion-region--draw data field))
+      ('replace (romacs-capf--offer data field))
+      ('take (completion-region--take data field))
+      (_ (completion-region--check action data field phase)))))
+
 (defun completion-region-step (event)
   "Run one EVENT under the same session guard, including the lifetime check."
-  (when (eq event 'post) (setq event (completion-region--post-event)))
-  (let* ((data completion-in-region--data)
+  (let* ((command (or completion-region--command (eq event 'post)))
+         (event (if (eq event 'post) (completion-region--post-event) event))
+         (data completion-in-region--data)
          (phase (car completion-region--state))
          (next (completion-region--next completion-region--state event))
          (action (car next))
-         (outcome 'leave))
+         (outcome 'failed))
     (when (eq action 'retry) (completion-region--defer) (setq action nil))
     (when action
       (setq completion-region--state (cdr next))
       (unwind-protect
-          (when (and (romacs-capf--here) (<= (car data) (point) (cadr data)))
-            (let* ((start (marker-position (car data)))
-                   (field (romacs-capf--input))
-                   (result (romacs-capf--with-table
-                            (pcase action
-                              ('match (romacs-capf--setup data field))
-                              ('search (when (equal field completion-region--field)
-                                         (completion-region--match data field)))
-                              ('refit (completion-region--draw data field))
-                              ('replace (romacs-capf--offer data field))
-                              ('take (completion-region--take data field))
-                              (_ (completion-region--check action data field phase))))))
-              (setq outcome
-                    (cond ((eq result 'stale) 'late)
-                          ((not (completion-region--current data (if result completion-region--field field)))
-                           (cond ((not (eq event 'timer)) 'edited)
-                                 ((and (eq data (romacs-capf--here)) (/= start (car data))) 'displaced)
-                                 (t 'invalid)))
-                          ((eq result 'pending)
-                           (if (and romacs-capf--frame
-                                    (not (buffer-local-value 'romacs-complete--candidates romacs-capf--card)))
-                               'searching 'pending))
-                          ((memq result '(hidden queued empty)) result)
-                          (result (if (eq event 'select) 'selected 'displayed))
-                          (t 'invalid)))))
-        (completion-region--finish data outcome phase))
-      (if (eq outcome 'empty) (and (eq action 'search) 'empty) (not (eq outcome 'invalid))))))
+          (condition-case nil
+              (when (and (romacs-capf--here) (<= (point-min) (car data) (point) (cadr data) (point-max)))
+                (let* ((start (marker-position (car data)))
+                       (field (romacs-capf--input))
+                       (result (completion-region--run action data field phase)))
+                  (setq outcome
+                        (completion-region--outcome
+                         result event
+                         (completion-region--current data (if result completion-region--field field))
+                         (and (eq data completion-in-region--data) (/= start (car data)))
+                         (and (eq result 'pending) romacs-capf--frame
+                              (not (buffer-local-value 'romacs-complete--candidates romacs-capf--card)))))))
+            (quit (setq outcome 'leave) (signal 'quit nil)))
+        (completion-region--finish data outcome (pcase outcome ('displaced phase) ('failed command))))
+      (if (eq outcome 'empty) (and (eq action 'search) 'empty) (not (memq outcome '(invalid failed)))))))
 
 (defun completion-region--callback (function &rest args)
   (when function
@@ -467,7 +480,7 @@ count of matches, whether this is the opening pass."
   "Let an unchosen Return run without a card."
   (setq completion-region--command this-command)
   (when (and (eq this-command 'ignore) (memq last-command-event '(13 return)))
-    (let ((next (completion-region--next completion-region--state 'return)))
+    (let ((next (completion-region--next completion-region--state 'return (completion-region--trigger))))
       (when (eq (car next) 'consume) (completion-region--keys (cdr next)))))
   (when (or (not (eq (window-buffer) romacs-capf--source))
             (eq (car completion-region--state) 'lost)
@@ -488,7 +501,7 @@ count of matches, whether this is the opening pass."
 (defun romacs-capf--command-ready (event)
   "Resolve EVENT against this session alone.  A click belongs to its original rows."
   (when-let* ((data (romacs-capf--here)))
-    (let* ((next (completion-region--next completion-region--state event))
+    (let* ((next (completion-region--next completion-region--state event (completion-region--trigger)))
            (action (car next)))
       (pcase action
         ((or 'take 'use) (and (romacs-capf--ready) (not (completion-region--notice-p))))
