@@ -3,6 +3,7 @@
 //! a buffer's name cut in its middle or, a special one's, at its end, a
 //! status at its end, each with one `…` of its columns; a header line
 //! after its last whole segment that fits.
+use super::render::PieceOut;
 use crate::width_rule::WidthRule;
 use std::borrow::Cow;
 
@@ -93,6 +94,26 @@ pub(super) fn segment_cut(text: &str, room: usize, rule: Option<&WidthRule>) -> 
     }
     let (cut, ell) = ellipsis_cut(text, room, rule, 55);
     if text_columns(text[..cut].trim_start(), rule) < 4 { (0, false) } else { (cut, ell) }
+}
+
+pub(super) fn kept_pieces(pieces: &[PieceOut], columns: usize) -> Vec<bool> {
+    let mut width: usize = pieces.iter().map(|p| p.width).sum();
+    let mut keep = vec![true; pieces.len()];
+    if width > columns {
+        let mut ranked: Vec<(i64, usize)> = pieces.iter().enumerate().filter_map(|(i, p)| Some((p.priority?, i))).collect();
+        ranked.sort_by_key(|&(prio, i)| (prio, std::cmp::Reverse(i)));
+        for (_, i) in ranked { if width <= columns { break; } keep[i] = false; width -= pieces[i].width; }
+    }
+    keep
+}
+
+/// The visit tab gets what remains after the return, alignment gap,
+/// process and everything kept at least as long as the process. The
+/// embedded line includes its own gap. Lower-ranked items yield first.
+pub(super) fn visit_tab_room(columns: usize, pieces: &[PieceOut]) -> usize {
+    let rank = pieces.iter().find(|p| p.name.as_deref() == Some("process")).and_then(|p| p.priority);
+    let taken = pieces.iter().filter(|p| p.priority.is_none() || p.priority >= rank).map(|p| p.width).sum();
+    columns.saturating_sub(taken)
 }
 
 /// Leave half the pane for the tab, keeping a useful minimum status.

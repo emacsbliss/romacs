@@ -13,6 +13,24 @@ fn a_split_remeasures_the_process_before_the_first_paint() {
     assert!(text.ends_with("failed  ? keys"), "{text}");
 }
 
+#[test]
+fn a_visit_keeps_the_return_status_and_menu() {
+    let mut vm = session("pill");
+    eval(&mut vm, r#"(progn (setq romacs-pane-header-segments '((return :var back) tab right-align process header-line))
+        (rename-buffer "*compilation*")
+        (setq-local back "C-c C-c back  " mode-name "Compilation" buffer-read-only t
+                    romacs-pane-header--mode-icon "⚙ " header-line-format "? keys"))"#);
+    for (width, status) in [(40, "failed"), (57, "1 error · 1 warning"), (72, "1 error · 1 warning")] {
+        eval(&mut vm, &format!("(progn (delete-other-windows) (split-window-right {width}) (setq-local mode-line-process \"{status}\"))"));
+        for placement in ["embed", "below"] {
+            eval(&mut vm, &format!("(setq-local romacs-pane-header '{placement})"));
+            let text = shown(&mut vm);
+            assert!(text.starts_with("C-c C-c back") && text.contains(status), "{text}");
+            assert_eq!(text.ends_with("? keys"), placement == "embed", "{text}");
+        }
+    }
+}
+
 /// A long process status never takes a narrow pane's tab: it ranks below
 /// diagnostics and drops first, and where it shows it is cut short.
 #[test]

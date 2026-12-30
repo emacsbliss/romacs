@@ -32,19 +32,20 @@ mode inherits the nearest registration unless it sets its own header."
 
 (defun romacs-view-keys--room (columns status-width taken)
   "Room for hints in COLUMNS beside STATUS-WIDTH and TAKEN indicator columns."
-  ;; Match pane_header/cut.rs embedded_name_budget and process_budget.
-  ;; A status reaching half the pane already leaves no hint room below 80.
-  ;; Leave two columns between tab and status, and two before the hints.
-  (max 0 (- columns (max 18 (/ (* columns 48) 100)) (min 40 status-width) taken 4)))
+  ;; Reserve the ordinary tab share only for optional counts and actions.
+  ;; pane_header/cut.rs fits a visit's tab around the actual return, status
+  ;; and menu.  Allow two columns on each side of the status.
+  (let ((tab (max 18 (/ (* columns 48) 100)))
+        (status (min status-width (max 24 (min 40 (/ columns 2))))))
+    (max 0 (- columns tab status taken 4))))
 
 (defun romacs-view-keys--hints (keys room)
-  "Keep the last hint, the menu, as long as it fits in ROOM."
+  "Keep the menu key and fill the rest of ROOM with whole actions."
   (let* ((menu (romacs-key-hints (last keys) 'romacs-ui-muted))
          (gap (propertize " · " 'face 'romacs-ui-muted))
          (limit (and room (- room (string-width menu) (if (equal menu "") 0 3))))
          (actions (romacs-key-hints (butlast keys) 'romacs-ui-muted limit)))
-    (if (and room (> (string-width menu) room)) ""
-      (string-join (delete "" (list actions menu)) gap))))
+    (string-join (delete "" (list actions menu)) gap)))
 
 (defvar compilation-locs)
 
@@ -61,14 +62,10 @@ mode inherits the nearest registration unless it sets its own header."
 (defun romacs-view-keys--taken ()
   "Space occupied by indicators in the focused pane."
   (if (mode-line-window-selected-p)
-      (+ (string-width (or (bound-and-true-p romacs-pane-header--seg-editing) ""))
+      (+ (string-width (or (bound-and-true-p romacs-pane-header-return) ""))
+         (string-width (or (bound-and-true-p romacs-pane-header--seg-editing) ""))
          ;; Selection icon, spaces and a count like "2L 39c".
          (if (region-active-p) 10 0))
-    0))
-
-(defun romacs-view-keys--back ()
-  (if (mode-line-window-selected-p)
-      (string-width (or (bound-and-true-p romacs-pane-header-return) ""))
     0))
 
 (defun romacs-view-keys-status (outcome counts)
@@ -78,7 +75,7 @@ mode inherits the nearest registration unless it sets its own header."
                     (romacs-view-keys--current)))
          (menu (if keys (string-width (romacs-key-hints (last keys) 'romacs-ui-muted)) 0))
          (room (min 40 (romacs-view-keys--room
-                        (window-width) 0 (+ menu (romacs-view-keys--taken) (romacs-view-keys--back)))))
+                        (window-width) 0 (+ menu (romacs-view-keys--taken)))))
          (text outcome))
     (catch 'full
       (dolist (count counts)
@@ -96,11 +93,8 @@ mode inherits the nearest registration unless it sets its own header."
                       (window-width) (if mode-line-process (string-width (format-mode-line mode-line-process)) 0)
                       (romacs-view-keys--taken))
                    (window-width)))
-           (back (if shared (romacs-view-keys--back) 0))
            (actions (if (eq (caar keys) 'compile-goto-error) (romacs-view-keys--build keys) keys))
-           (hints (romacs-view-keys--hints actions (- room back))))
-      ;; Offer the menu key even when the tab needs less than its allowance.
-      (when (equal hints "") (setq hints (romacs-view-keys--hints (last actions) room)))
+           (hints (romacs-view-keys--hints actions room)))
       (unless (equal hints "")
         (romacs-key-hint-escape-percent hints)))))
 

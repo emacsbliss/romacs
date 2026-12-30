@@ -60,6 +60,18 @@ pub(super) fn has_builtin(spec: &[BarItem], which: Builtin) -> bool {
     spec.iter().any(|item| matches!(item, BarItem::Builtin(b, _) if *b == which))
 }
 
+/// The items a band of LOOK renders from SPEC: a mode line's all; a
+/// pane header's but the frame-wide ones unless it is their host, the
+/// active pane's header or, where that has none, another's that holds them
+/// for it then (`HeaderLook::host`) whatever its own segments name.
+pub(super) fn header_items(spec: &[BarItem], look: Option<HeaderLook>) -> impl Iterator<Item = &BarItem> {
+    static FRAME_WIDE: [BarItem; 2] = [BarItem::Builtin(Builtin::State, None), BarItem::Builtin(Builtin::GlobalMode, None)];
+    let host = look.is_none_or(|l| l.host);
+    let borrowed = look.is_some_and(|l| l.host && !l.active);
+    let extra = FRAME_WIDE.iter().filter(move |w| borrowed && matches!(w, BarItem::Builtin(b, _) if !has_builtin(spec, *b)));
+    spec.iter().filter(move |i| host || !i.frame_wide()).chain(extra)
+}
+
 impl BarItem {
     /// Whether it shows the frame's state rather than its window's: only
     /// one pane header (the host) shows it.

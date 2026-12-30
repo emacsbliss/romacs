@@ -9,8 +9,8 @@ use super::indicators::{BufferStatus, Indicators};
 use super::click::ClickPiece;
 use super::embed::{self, HEADER_LINE_BAND};
 use super::headers::LineDependency;
-use super::cut::{ellipsis_cut, embedded_name_budget, end_cut, middle_cut, process_budget, segment_cut, text_columns};
-use super::spec::{BarItem, Builtin, BUILTINS, HeaderLook, has_builtin};
+use super::cut::{ellipsis_cut, embedded_name_budget, end_cut, kept_pieces, middle_cut, process_budget, segment_cut, text_columns, visit_tab_room};
+use super::spec::{BarItem, Builtin, BUILTINS, HeaderLook, has_builtin, header_items};
 use super::mode_line::{Band, Target};
 use crate::{data::Object, width_rule::WidthRule, Form, Known, Result, Value, Vm};
 use romacs_layout_input::{BandMarks, Face, FaceHandle, FaceRun, HeaderShape, Pill, Segment, TextSlice};
@@ -160,6 +160,7 @@ struct Render<'a> {
     slow: &'a mut SlowCache,
     embedded: bool,
     left: usize,
+    tab_room: Option<usize>,
     right_text: bool,
     icons: &'a [String; 7],
     indicators: Indicators,
@@ -177,11 +178,16 @@ impl Render<'_> {
             show_mode &= keep_mode;
             limit
         } else if look.floating() { super::float::float_name_limit(self.columns) } else { (self.columns / 2).max(8) };
-        (limit, show_mode)
+        let Some(room) = self.tab_room else { return (limit, show_mode) };
+        let room = room.saturating_sub(text_columns(fixed, self.rule.as_ref()));
+        if show_mode && room < limit.min(text_columns(full, self.rule.as_ref())) + 2 + text_columns(label, self.rule.as_ref()) {
+            return (room, false);
+        }
+        (limit.min(room), show_mode)
     }
 }
 
-pub(super) struct PieceOut { pub(super) text: String, pub(super) runs: Vec<FaceRun>, width: usize, pub(super) name: Option<String>, pill: Option<Pill>, priority: Option<i64>, pub(super) clicks: Vec<ClickPiece> }
+pub(super) struct PieceOut { pub(super) text: String, pub(super) runs: Vec<FaceRun>, pub(super) width: usize, pub(super) name: Option<String>, pill: Option<Pill>, pub(super) priority: Option<i64>, pub(super) clicks: Vec<ClickPiece> }
 impl PieceOut {
     pub(super) fn new(name: Option<String>, priority: Option<i64>) -> Self {
         Self { text: String::new(), runs: vec![], width: 0, name, pill: None, priority, clicks: vec![] }
@@ -277,17 +283,6 @@ fn strip_vc_backend(vc: &str) -> &str {
     if i > 0 && s.as_bytes().get(i).is_some_and(|b| matches!(b, b'-' | b':' | b'@' | b'!' | b'?')) { &s[i + 1..] } else { s }
 }
 
-pub(super) fn kept_pieces(pieces: &[PieceOut], columns: usize) -> Vec<bool> {
-    let mut width: usize = pieces.iter().map(|p| p.width).sum();
-    let mut keep = vec![true; pieces.len()];
-    if width > columns {
-        let mut ranked: Vec<(i64, usize)> = pieces.iter().enumerate().filter_map(|(i, p)| Some((p.priority?, i))).collect();
-        ranked.sort_by_key(|&(prio, i)| (prio, std::cmp::Reverse(i)));
-        for (_, i) in ranked { if width <= columns { break; } keep[i] = false; width -= pieces[i].width; }
-    }
-    keep
-}
-
 /// The PIECES COLUMNS keep (`kept_pieces`) as one band in PALETTE, and
 /// what a click on each byte reads; the first shown after `right-align`
 /// without its opening blanks (`PieceOut::opening_blank`), so the right
@@ -316,18 +311,6 @@ fn assemble(pieces: &[PieceOut], columns: usize, palette: Vec<Face>, rule: Optio
     }
     HeaderBand { text: TextSlice { extends: vec![], utf8, face_runs, raw: vec![] }, faces: palette,
                  marks: BandMarks { segments, icons: vec![] }, rule, clicks }
-}
-
-/// The items a band of LOOK renders from SPEC: a mode line's all; a
-/// pane header's but the frame-wide ones unless it is their host, the
-/// active pane's header or, where that has none, another's that holds them
-/// for it then (`HeaderLook::host`) whatever its own segments name.
-fn header_items(spec: &[BarItem], look: Option<HeaderLook>) -> impl Iterator<Item = &BarItem> {
-    static FRAME_WIDE: [BarItem; 2] = [BarItem::Builtin(Builtin::State, None), BarItem::Builtin(Builtin::GlobalMode, None)];
-    let host = look.is_none_or(|l| l.host);
-    let borrowed = look.is_some_and(|l| l.host && !l.active);
-    let extra = FRAME_WIDE.iter().filter(move |w| borrowed && matches!(w, BarItem::Builtin(b, _) if !has_builtin(spec, *b)));
-    spec.iter().filter(move |i| host || !i.frame_wide()).chain(extra)
 }
 
 fn humanise_mode_name(form: Form) -> Form {
@@ -756,21 +739,33 @@ impl Vm {
         let indicators = self.bar_indicators(owner, buf, text_height, need_pos, need_sel)?;
         let palette = self.bar_faces(state.faces.take(), table, face_key, state.look)?;
         let mut bar = Render {
-            owner, buffer: buf, window, columns, look: state.look, table, palette, slow: &mut state.slow, embedded, left: 0,
+            owner, buffer: buf, window, columns, look: state.look, table, palette, slow: &mut state.slow, embedded, left: 0, tab_room: None,
             right_text: false, icons: &state.icons, indicators, rule: None,
         };
         let mut pieces = Vec::with_capacity(state.spec.len() + 2);
+        let mut visit = None;
         let mut right = false;
         let floating = bar.look.is_some_and(HeaderLook::floating);
         for item in header_items(&state.spec, bar.look) {
             let align = matches!(item, BarItem::Builtin(Builtin::RightAlign | Builtin::CentreAlign, _));
             // A floating header's alignment only parts its texts (`float_pieces`).
             if floating && align { pieces.push(PieceOut::new(None, None)); continue; }
+            // A visit's return and status share the row. Measure both before
+            // sizing the tab, without expanding any segment twice.
+            if bar.left > 0 && visit.is_none() && !right && !floating && bar.look.is_some() && matches!(item, BarItem::Builtin(Builtin::Tab, _))
+                && !matches!(self.bar_known(Known::ModeLineProcess, bar.buffer)?, Value::UNBOUND | Value::NIL) {
+                visit = Some((pieces.len(), item));
+                continue;
+            }
             right |= align;
             let piece = self.render_item(item, &mut bar)?;
             if !right { bar.left += piece.width; }
             bar.right_text |= right && !align && !piece.text.trim().is_empty();
             pieces.push(piece);
+        }
+        if let Some((at, item)) = visit {
+            bar.tab_room = Some(visit_tab_room(columns, &pieces));
+            pieces.insert(at, self.render_item(item, &mut bar)?);
         }
         Ok((pieces, bar.palette))
     }
