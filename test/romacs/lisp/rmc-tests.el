@@ -150,17 +150,36 @@ choice the question gives it up, else keeps it, and drawn again both stay."
               (should (equal (nth 2 states) (car states))))))
       (define-key map [f9] nil))))
 
-(ert-deftest rmc-card-leaves-a-refused-key-its-row ()
-  "The message can take a row: the card gives it up, then has it again."
-  (let ((rmc-tests--rows 4) (boxes (symbol-function 'rmc--boxes)) during)
-    (cl-letf (((symbol-function 'rmc--boxes)
-               (lambda (root)
-                 (pcase-let ((`((,left ,top ,right ,bottom) . ,_) (funcall boxes root)))
-                   (list (list left top right (+ bottom (if (and minibuffer--message-overlay (overlay-buffer minibuffer--message-overlay)) 1 0)))))))
-              ((symbol-function 'sit-for) (lambda (&rest _) (setq during (car (rmc-tests--cards))))))
-      (let ((after (car (nth 2 (car (nth 2 (rmc-tests--ask [?? ?z f8 ?n] "Which?" '((?a "all") (?n "none")) "1\n2\n3\n4\n5")))))))
-        (should (string-search "1\n2\n1/3" during))
-        (should (string-search "1\n2\n3\n1/2" after))))))
+(ert-deftest rmc-refused-key-is-said-in-the-card ()
+  "In its last row, that of the pages or one more, and nothing moves."
+  (dolist (read-char-choice-use-read-key '(nil t))
+    (pcase-dolist (`(,rows ,help ,page)
+                   '((3 "1\n2\n3\n4\n5" "\\`1\n2\n1/3 · \\? next · z is not a choice\\'")
+                     (6 "1\n2\n3\n4\n5" "\\`1\n2\n3\n4\n5\nz is not a choice\\'")
+                     ;; No row left.
+                     (5 "1\n2\n3\n4\n5" "\\`1\n2\n3\n4\n5\\'")))
+      (let ((rmc-tests--rows rows) (show (symbol-function 'romacs-popup-show)) shown asked)
+        (cl-letf (((symbol-function 'romacs-popup-show)
+                   (lambda (&rest args)
+                     (prog1 (apply show args)
+                       (push (list (plist-get (cddr args) :anchor) (substring-no-properties (car (rmc-tests--cards)))) shown))))
+                  ((symbol-function 'minibuffer-message) (lambda (&rest _) (push 'message asked)))
+                  ((symbol-function 'romacs-layer-question) (lambda (text) (push text asked))))
+          (rmc-tests--ask [?? ?z ?n] "Which?" '((?a "all") (?n "none")) help))
+        (should (equal (caar shown) (car (cadr shown))))
+        (should (string-match-p page (cadar shown)))
+        ;; The question is as it was asked.
+        (should (length= (delq nil asked) (if read-char-choice-use-read-key 1 0)))))))
+
+(ert-deftest rmc-refused-key-without-a-card-is-said-in-the-question ()
+  (let ((rmc-tests--rows -100) said)
+    (cl-letf (((symbol-function 'minibuffer-message) (lambda (text &rest _) (push text said)))
+              ((symbol-function 'romacs-layer-question) (lambda (text) (push text said)))
+              ((symbol-function 'sit-for) #'ignore))
+      (rmc-tests--ask [?z ?n] "Which?" '((?a "all") (?n "none")))
+      (should (equal said '("Invalid choice")))
+      (let ((read-char-choice-use-read-key t)) (rmc-tests--ask [?z ?n] "Which?" '((?a "all") (?n "none"))))
+      (should (string-prefix-p "Invalid choice.  Which?  a" (rmc-tests--plain (cadr said)))))))
 
 (ert-deftest rmc-help-leaves-typed-text-and-its-undo ()
   "Undo takes back what was typed, before the card opened or while it shows,

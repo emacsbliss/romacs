@@ -106,10 +106,10 @@
 (defconst rmc--card-gap 8 "Pixels between a question and the card by it.")
 
 (defvar-local rmc--card nil
-  "What this buffer's card says, (HELP KEY PAGE SAY).
+  "What this buffer's card says, (HELP KEY PAGE SAY REFUSED).
 HELP is (WHOLE CHOICES . TEXT), any of them nil, WHOLE the question where
 it shows cut; KEY the key that turns the
-pages or nil; PAGE the one shown.  SAY is a function that shows the question
+pages or nil; PAGE the one shown; REFUSED the last key, if it answers nothing.  SAY is a function that shows the question
 alone with t, else with its keys, where it owns the prompt, and returns
 non-nil if that changed it.")
 
@@ -161,20 +161,23 @@ The last is a full one, which can begin with rows of the page before."
 ROWS, with CHOICES among them, are then all on one page of at most MOST."
   (and choices most (not (cdr (rmc--card-pages rows most)))))
 
-(defun rmc--card-page (rows page most key)
+(defun rmc--card-page (rows page most key &optional refused)
   "PAGE of ROWS, all of them where MOST hold them.
-Else its last row counts the pages and names KEY, which turns them, if any,
-where MOST leaves a row for that."
-  (let ((pages (rmc--card-pages rows most)))
-    (if (not (cdr pages)) (car pages)
-      (let* ((pages (rmc--card-pages rows (max 1 (1- most)))) (count (length pages)) (page (mod page count)))
-        (append (nth page pages)
-                (when (> most 1)
-                  (list (concat (propertize (format "%d/%d" (1+ page) count) 'face 'romacs-ui-muted)
-                                (when key
-                                  (concat (propertize " · " 'face 'romacs-ui-muted)
-                                          (propertize (key-description (vector key)) 'face 'romacs-popup-key)
-                                          (propertize (if (< (1+ page) count) " next" " first") 'face 'romacs-ui-muted)))))))))))
+Else its last row counts the pages and names KEY, which turns them, if any.
+That row, or one more, says that REFUSED, a key, is no choice.  Without a
+row left by MOST there is none."
+  (let* ((muted (lambda (text) (propertize text 'face 'romacs-ui-muted)))
+         (pages (rmc--card-pages rows most))
+         (turns (cdr pages))
+         (pages (if turns (rmc--card-pages rows (max 1 (1- most))) pages))
+         (count (length pages)) (page (mod page count)) (shown (nth page pages))
+         (foot `(,@(when turns
+                     (list (concat (funcall muted (format "%d/%d" (1+ page) count))
+                                   (when key
+                                     (concat (funcall muted " · ") (propertize (key-description (vector key)) 'face 'romacs-popup-key)
+                                             (funcall muted (if (< (1+ page) count) " next" " first")))))))
+                 ,@(when refused (list (funcall muted (format "%s is not a choice" (key-description (vector refused)))))))))
+    (append shown (and foot (length< shown most) (list (string-join foot (funcall muted " · ")))))))
 
 (defun rmc--boxes (root)
   "The boxes on ROOT of the question and of the prompt it was asked in.
@@ -246,13 +249,13 @@ It is at least as wide as the question.  PLACE is `rmc--card-place''s."
 (defun rmc--place-card (buffer plan)
   "Show the page of BUFFER's `rmc--card' as PLAN, a `rmc--card-plan', says.
 Return its frame, or nil where there is no room."
-  (pcase-let* ((`(,_ ,key ,page) (buffer-local-value 'rmc--card buffer))
+  (pcase-let* ((`(,_ ,key ,page ,_ ,refused) (buffer-local-value 'rmc--card buffer))
                (`(,rows ,left ,width ,below ,most . ,edge) plan)
                (root (romacs-chrome-root-frame)) (cw (frame-char-width root))
                (edges (* 2 (romacs-popup--padding 'card))))
     (when most
       (with-current-buffer buffer
-        (let ((inhibit-read-only t)) (erase-buffer) (insert (string-join (rmc--card-page rows page most key) "\n")) (goto-char (point-min))))
+        (let ((inhibit-read-only t)) (erase-buffer) (insert (string-join (rmc--card-page rows page most key refused) "\n")) (goto-char (point-min))))
       ;; Rows with glyphs of another font can be taller than the frame's.
       (let ((lines (cdr (romacs-layer-text-size buffer (/ width cw) most root))))
         (romacs-popup-show 'card buffer :columns (/ (- width edges) (float cw)) :lines lines
@@ -284,10 +287,10 @@ Another prompt, which takes the question's place, hides it."
                   (funcall hide))
                 nil t))))
 
-(defun rmc--show-card (buffer help key say turn)
-  "Show HELP in BUFFER's card by the question.
-KEY turns the pages: with TURN, the one after the page that shows.  HELP
-and SAY are as in `rmc--card'."
+(defun rmc--show-card (buffer help key say turn refused)
+  "Show HELP in BUFFER's card by the question, and return its frame if it stands.
+KEY turns the pages: with TURN, the one after the page that shows.  HELP,
+SAY and REFUSED are as in `rmc--card'."
   (with-current-buffer buffer
     (unless rmc--card
       ;; One colour for the keys of a floater, those in a caller's text too.
@@ -297,7 +300,7 @@ and SAY are as in `rmc--card'."
     (setq rmc--card (list help key (cond ((not (romacs-popup-kind-p 'card buffer)) 0)
                                          (turn (1+ (nth 2 rmc--card)))
                                          (t (nth 2 rmc--card)))
-                          say)))
+                          say refused)))
   (rmc--draw-card buffer))
 
 (defun rmc--help-key (choices)
@@ -312,17 +315,19 @@ It is what CHOICES do, then HELP-STRING unless blank, which stands alone
 where no choice has a description.  It is in a buffer of this question
 alone, which SHOW-HELP names if it is a string.  On a display
 with layers it is a card; else a window, which PROMPT heads.  The function
-takes SAY, as in `rmc--card', and whether to turn to the next page."
+takes SAY, as in `rmc--card', whether to turn to the next page and the key
+refused, if one was.  It returns non-nil where a card stands."
   (let* ((name (if (stringp show-help) show-help "*Multiple Choice Help*"))
          (text (and (stringp help-string) (not (string-blank-p help-string)) help-string))
          (question (apply #'rmc--question prompt choices room))
          (whole (and (not (rmc--says-p question prompt)) prompt))
          (help `(,whole ,(and (or (not text) (seq-some #'caddr choices)) choices) . ,text))
          buffer
-         (show (lambda (say &optional turn)
+         (show (lambda (say &optional turn refused)
                  (unless (buffer-live-p buffer) (setq buffer (generate-new-buffer name)))
-                 (if (rmc--card-p) (rmc--show-card buffer help (rmc--help-key choices) say turn)
-                   (rmc--show-window buffer prompt help)))))
+                 (if (rmc--card-p) (rmc--show-card buffer help (rmc--help-key choices) say turn refused)
+                   (rmc--show-window buffer prompt help)
+                   nil))))
     (unwind-protect (funcall ask question show)
       (when (buffer-live-p buffer)
         ;; Answered: nothing says the question again.
@@ -438,11 +443,6 @@ not hold the keys either, PROMPT gives up its middle."
   (let ((words (lambda (text) (replace-regexp-in-string "[ \n]+" "" text))))
     (string-prefix-p (funcall words prompt) (funcall words question))))
 
-(defun rmc--refused-question (question room)
-  "QUESTION in ROOM after a refused key, which it says if all still fits."
-  (let ((said (concat (propertize (concat rmc--refusal ".  ") 'face 'minibuffer-prompt) question)))
-    (if (or (not room) (apply #'rmc--fits-p said room)) said question)))
-
 ;;;###autoload
 (defun read-multiple-choice (prompt choices &optional help-string show-help
                                     long-form)
@@ -543,14 +543,15 @@ Usage example:
                (recursive-edit)))
            t)))
 
-(defun rmc--ask-with-keys (question choices room show help)
-  "Ask QUESTION in ROOM until a key of one of CHOICES is read, and return it.
+(defun rmc--ask-with-keys (question refused choices show help)
+  "Ask QUESTION until a key of one of CHOICES is read, and return it.
 SHOW shows the help, first of all with HELP (`rmc--with-help').  The
-question keeps its keys meanwhile: a toast that shrank could move."
+question keeps its keys meanwhile: a toast that shrank could move.  With no
+card to say that a key is no choice, REFUSED is asked instead."
   (let (answer wrong asked)
     (unwind-protect
         (while (not answer)
-          (let ((text (if wrong (rmc--refused-question question room) question)))
+          (let ((text (if wrong refused question)))
             ;; Asked anew, a question takes down the toast of the last one.
             (unless (equal text asked)
               (setq asked text)
@@ -561,14 +562,13 @@ question keeps its keys meanwhile: a toast that shrank could move."
             (cond ((and (> (minibuffer-depth) 0) (rmc--card-p)) (romacs-layer-toast text))
                   ((fboundp 'romacs--echo-sync) (romacs--echo-sync))))
           (when help (funcall show #'ignore (eq help 'turn)))
-          (setq help nil)
+          (setq help nil wrong nil)
           (let ((key (rmc--read-key (append choices '((??))))))
             (cond ((null key))
-                  ((rmc--obey-key key) (setq wrong nil))
+                  ((rmc--obey-key key))
                   ((assq key choices) (setq answer key))
-                  (t (setq wrong (not (memq key `(?? ,help-char)))
-                           help (if wrong t 'turn))
-                     (when wrong (ding))))))
+                  ((memq key `(?? ,help-char)) (setq help 'turn))
+                  (t (ding) (setq wrong (not (funcall show #'ignore nil key)))))))
       (when (fboundp 'romacs-layer-question) (romacs-layer-question nil)))
     answer))
 
@@ -582,7 +582,8 @@ question keeps its keys meanwhile: a toast that shrank could move."
            (assq (if dialog
                      (rmc--read-with-help (lambda (&optional turn) (funcall show #'ignore turn)) show-help
                                           (lambda () (rmc--read-dialog prompt choices)))
-                   (rmc--ask-with-keys question choices room show show-help))
+                   (rmc--ask-with-keys question (apply #'rmc--question (concat rmc--refusal ".  " prompt) choices room)
+                                         choices show show-help))
                  choices)))))))
 
 (defun read-multiple-choice--long-answers (prompt choices)
@@ -599,16 +600,12 @@ question keeps its keys meanwhile: a toast that shrank could move."
 (defvar overriding-text-conversion-style)
 
 (defun rmc--refuse-key (show say)
-  "Show the help with SHOW for a key that is no choice.
-With SAY, the minibuffer says so.  That can take a row, which the card
-leaves it and then has again."
-  (let ((fit (lambda () (rmc--refit-prompt (current-buffer)) (funcall show))))
-    (ding)
-    (when say (minibuffer-message rmc--refusal))
-    (funcall fit)
-    (sit-for 2)
-    (minibuffer--delete-message-overlay)
-    (funcall fit)))
+  "Show the help with SHOW, which says that the key typed is no choice.
+Without a card the minibuffer does, with SAY."
+  (ding)
+  (unless (or (funcall show nil last-command-event) (not say))
+    (minibuffer-message rmc--refusal)
+    (sit-for 2)))
 
 (defun rmc--minibuffer-map (choices show say answer)
   "The keys of a question in the minibuffer.
@@ -643,8 +640,8 @@ Another key is refused (`rmc--refuse-key', with SAY)."
        (when (fboundp 'set-text-conversion-style)
          (set-text-conversion-style text-conversion-style))
        (let* ((say (rmc--say-in-minibuffer))
-              (show (lambda (&optional turn) (funcall show say turn)))
-              (refusal (not (eq question (rmc--refused-question question room))))
+              (show (lambda (&optional turn refused) (funcall show say turn refused)))
+              (refusal (or (not room) (apply #'rmc--fits-p (format "%s  [%s]" question rmc--refusal) room)))
               (map (rmc--minibuffer-map choices show refusal (lambda (key) (setq answer key) (exit-minibuffer))))
               (read (lambda () (read-from-minibuffer (concat question " ") nil map))))
          (rmc--read-with-help show show-help read))))
