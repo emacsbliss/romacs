@@ -202,8 +202,9 @@ A block's last line, a blank after its box until then, comes into that."
                                        append (list key (get-text-property (1- bol) key))))))))))
 
 (defun org-presentation-blocks--cover (beg end properties)
-  "Return an overlay of ours with PROPERTIES on BEG..END."
-  (let ((ov (make-overlay beg end)))
+  "Return an overlay of ours with PROPERTIES on BEG..END.
+What another buffer of the text inserts right before it is not part of it."
+  (let ((ov (make-overlay beg end nil t)))
     (overlay-put ov 'org-presentation-blocks 'text)
     (cl-loop for (key value) on properties by #'cddr do (overlay-put ov key value))
     ov))

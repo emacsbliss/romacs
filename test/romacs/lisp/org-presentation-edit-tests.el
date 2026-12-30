@@ -158,6 +158,20 @@
           (kill-buffer clone))
         (should (equal (get-char-property 1 'display) "Tags   "))
         (should-not (stringp (shown-in base 0)))
+        ;; What the base gets right above that line is not on it.
+        (setq clone (clone-indirect-buffer nil nil))
+        (unwind-protect
+            (progn
+              (should-not (stringp (shown-in clone 0)))
+              (goto-char 5)
+              (with-current-buffer base
+                (goto-char 1)
+                (insert "#+author: A\n")
+                (font-lock-ensure))
+              (should (equal (get-char-property 1 'display) "Author "))
+              (should-not (stringp (get-char-property 13 'display))))
+          (switch-to-buffer base)
+          (kill-buffer clone))
         (setq-local org-presentation nil)
         (org-display-refresh)
         (should-not (get-char-property 1 'display))))))
