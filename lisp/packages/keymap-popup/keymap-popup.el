@@ -257,8 +257,8 @@ rather than mutate properties shared with a copied map."
 
 (defun keymap-popup--attach-meta (keymap rows &rest opts)
   "Attach popup descriptions ROWS and metadata OPTS to KEYMAP.
-OPTS is a plist accepting :exit-key, :description, and
-:persistent; other keys are ignored.  Reattaching replaces all
+OPTS accepts :exit-key, :description, :flow and :persistent.
+Other keys are ignored.  Reattaching replaces all
 previous metadata, so omitted options return to their defaults.
 :persistent is stored as `yes' or `no' to distinguish an explicit
 false value from an omitted option.
@@ -268,6 +268,7 @@ Returns KEYMAP."
     (setf (keymap-popup--meta keymap 'descriptions) rows
           (keymap-popup--meta keymap 'exit-key) (plist-get opts :exit-key)
           (keymap-popup--meta keymap 'description) (plist-get opts :description)
+          (keymap-popup--meta keymap 'flow) (plist-get opts :flow)
           (keymap-popup--meta keymap 'persistent) persistent))
   keymap)
 
@@ -837,7 +838,7 @@ is passed when PERSISTENT-P is non-nil."
   "Options accepted by `keymap-popup-annotate'.")
 
 (defconst keymap-popup--attach-options
-  '(:exit-key :description :persistent)
+  '(:exit-key :description :persistent :flow)
   "Options accepted by `keymap-popup-attach'.")
 
 (defun keymap-popup--parse-options (values allowed context)
@@ -1015,8 +1016,8 @@ BINDINGS is an evaluated list shaped like `keymap-popup-annotate'
 BODY: KEY (DESCRIPTION COMMAND . PROPS) or COMMAND-SYMBOL
 DESCRIPTION pairs, optionally grouped with :group.  Commands and
 predicates are actual objects, not forms.  OPTS is a plist
-accepting :exit-key, :description, and :persistent.  Returns
-KEYMAP.
+accepting :exit-key, :description, :persistent and :flow (balance
+groups instead of keeping declared rows).  Returns KEYMAP.
 
 Unlike the macros, this attaches descriptions computed from data,
 so it suits anonymous keymaps and menus built from runtime lists.
@@ -1263,12 +1264,12 @@ Returns a list of ((col-lines ...) ...) per row, filtering empty groups."
                       row))
           rows))
 
-(defun keymap-popup--pages (rendered-rows rows columns)
+(defun keymap-popup--pages (rendered-rows rows columns &optional keymap)
   "RENDERED-ROWS laid out in pages of at most ROWS lines (nil for one
 page) and COLUMNS columns (nil for no limit): a list of pages, each a
-list of lines (`romacs-grid-pages')."
+list of lines.  Keep declared rows unless KEYMAP asks for flow."
   (romacs-grid-pages (apply #'append rendered-rows) rows (or columns most-positive-fixnum)
-                     (when (cdr rendered-rows) (mapcar #'length rendered-rows))))
+                     (unless (and keymap (keymap-popup--meta keymap 'flow)) (mapcar #'length rendered-rows))))
 
 (defun keymap-popup--render-columns (rendered-rows &optional max-width)
   "RENDERED-ROWS within MAX-WIDTH columns as one popup string."
@@ -1549,10 +1550,9 @@ page's size, (COLUMNS . LINES), as the session's `:pages' and `:size'."
          ;; line, a blank line and the footer.
          (chrome (+ (if title 2 0) 2))
          (rows (and (cdr room) (max 1 (- (cdr room) chrome))))
-         (pages (keymap-popup--pages rendered-rows rows columns))
-         ;; The page shown, kept across a refresh of the same menu; another
-         ;; menu starts at its first.
-         (menu (plist-get (keymap-popup--session-get buf :active) :keymap))
+         (menu (keymap-popup--active-get buf :keymap))
+         (pages (keymap-popup--pages rendered-rows rows columns menu))
+         ;; Keep the page across refreshes of the same menu.
          (page (if (eq menu (keymap-popup--session-get buf :page-menu))
                    (min (or (keymap-popup--session-get buf :page) 0) (1- (length pages)))
                  0))

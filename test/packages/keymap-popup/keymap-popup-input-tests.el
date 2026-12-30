@@ -52,6 +52,21 @@
      :persistent persistent)
     map))
 
+(ert-deftest keymap-popup-input-single-row-and-escape ()
+  (keymap-popup-input--with-source
+    (let ((map (make-sparse-keymap))
+          (keymap-popup-backend #'keymap-popup-backend-side-window))
+      (keymap-set map "a" #'ignore)
+      (keymap-set map "b" #'forward-char)
+      (keymap-popup-attach map '(:group "First" "a" ("A" ignore)
+                                 :group "Second" "b" ("B" forward-char))
+                           :exit-key "C-g" :description "Menu")
+      (cl-letf (((symbol-function 'keymap-popup--room) (lambda (&rest _) (cons 120 38))))
+        (keymap-popup map))
+      (with-current-buffer (keymap-popup--popup-buffer)
+        (should (string-match-p "First +Second" (buffer-string)))
+        (should (string-search "ESC  Dismiss" (buffer-string)))))))
+
 (ert-deftest keymap-popup-input-native-prefix-control ()
   (keymap-popup-input--with-source
     (let ((observed nil) (map (make-sparse-keymap)))

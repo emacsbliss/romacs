@@ -33,8 +33,7 @@
 (require 'romacs-truncate)
 (require 'romacs-view-keys)
 
-;; Ensure `keymap-popup' uses Romacs's floating glass panel when `romacs-popup'
-;; is loaded, even if `keymap-popup' loaded earlier before `romacs-popup'.
+;; The popup package may have loaded before the layer backend.
 (when (and (fboundp 'romacs-popup-show)
            (eq (default-value 'keymap-popup-backend)
                #'keymap-popup-backend-side-window))
@@ -47,6 +46,7 @@
 (defun romacs-mode-menu--escape (_prompt)
   "Cancel a displayed prefix on unbound physical Escape, else translate to ESC."
   (if (and romacs-popup--card
+           (not (member (car romacs-popup--card) '([27] [27 27]))) ; ESC ESC ESC quits
            (equal (this-single-command-keys) (vconcat (car romacs-popup--card) [escape])))
       (keyboard-quit)
     [27]))
@@ -208,12 +208,14 @@ function returning a keymap, or a lazy `(FEATURE . SYMBOL)' pair."
     (or (keymap-prompt binding)
         (and-let* ((var (romacs-popup--map-variable binding)))
           (romacs-mode-menu--humanise-name (symbol-name var) mode))
-        (let (first)
-          (map-keymap (lambda (_ cmd)
-                        (when (and (not first) (symbolp cmd) (commandp cmd))
-                          (setq first (romacs-mode-menu--binding-label cmd mode))))
-                      binding)
-          (or first "More commands"))))
+        (catch 'many
+          (let (only)
+            (map-keymap (lambda (_ cmd)
+                          (setq cmd (romacs-mode-menu--effective-binding cmd))
+                          (when (commandp cmd)
+                            (when (and only (not (eq only cmd))) (throw 'many "More"))
+                            (setq only cmd))) binding)
+            (or (and only (romacs-mode-menu--binding-label only mode)) "More")))))
    ((functionp binding)
     (let ((doc (ignore-errors (documentation binding t))))
       (if (and doc (not (string-empty-p doc)))
@@ -317,7 +319,7 @@ Returns records (KEY-STR LABEL PREFIX-P BUCKET BINDING)."
     (when specs
       (keymap-popup-attach map specs
                            :description (if (string-empty-p title) "Mode Menu" title)
-                           :exit-key "C-g"))
+                           :exit-key "C-g" :flow t))
     (and specs map)))
 
 (defun romacs-mode-menu--registered-minor ()

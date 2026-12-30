@@ -57,6 +57,21 @@
           (should-not (string-search "Next line" text)))
         (should (eq (keymap-lookup fallback "k") #'delete-char))))))
 
+(ert-deftest romacs-mode-menu-unnamed-prefix ()
+  (let ((map (make-sparse-keymap)))
+    (keymap-set map "s f" #'find-file)
+    (keymap-set map "s F" #'find-file)
+    (should (equal (cadar (romacs-mode-menu--collect-entries map)) "Find file"))
+    (keymap-set map "s b" #'switch-to-buffer)
+    (should (equal (cadar (romacs-mode-menu--collect-entries map)) "More"))))
+
+(ert-deftest romacs-mode-menu-escape-on-displayed-prefix ()
+  (dolist (prefix '([24] [27] [27 27]))
+    (let ((romacs-popup--card (list prefix)))
+      (cl-letf (((symbol-function 'this-single-command-keys) (lambda () (vconcat prefix [escape]))))
+        (should (equal (condition-case nil (romacs-mode-menu--escape nil) (quit 'quit))
+                       (if (equal prefix [24]) 'quit [27])))))))
+
 (ert-deftest romacs-mode-menu-prefix-quit-respects-bindings ()
   (let ((romacs-mode-menu-prefix-hints t)
         (last-command-event ?\C-g)

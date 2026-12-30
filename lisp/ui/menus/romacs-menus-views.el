@@ -23,7 +23,7 @@
               (push (list label cmd) specs))
           (push cmd specs)
           (push label specs))))
-    (keymap-popup-attach map (nreverse specs) :description title :exit-key "C-g")))
+    (keymap-popup-attach map (nreverse specs) :description title :exit-key "C-g" :flow t)))
 
 (defun romacs-menus-views-proced ()
   "Return the current process list's menu."

@@ -89,6 +89,21 @@
                   (should (romacs-key-hint-key (car spec))))))))
       (romacs-mode-menu-mode (if was-on 1 -1)))))
 
+(ert-deftest romacs-view-keys-column-menus ()
+  (dolist (lib '(romacs-pane-header bookmark flymake romacs-problems-list)) (require lib))
+  (dolist (mode '(proced-mode bookmark-bmenu-mode flymake-project-diagnostics-mode))
+    (with-temp-buffer
+      (funcall mode)
+      (run-hook-with-args 'pre-redisplay-functions nil)
+      (should romacs-view-keys-first)
+      (should (string-search "? keys" romacs-view-keys-help))
+      (let* ((map (romacs-mode-menu--target-keymap (romacs-mode-menu--registered-major)))
+             (rows (keymap-popup--collect-descriptions map)))
+        (should rows)
+        ;; An unbound annotation disappears when the popup resolves keys.
+        (dolist (entry (keymap-popup--flatten-with-groups rows))
+          (should (commandp (plist-get entry :command))))))))
+
 (defun romacs-view-keys-tests--check-failure (log fail)
   (let (menu)
     (unwind-protect
