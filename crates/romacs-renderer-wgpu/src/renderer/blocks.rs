@@ -6,9 +6,11 @@
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
+use std::rc::Rc;
 
 use romacs_display_protocol::frame_glyphs::{FrameGlyph, FrameGlyphBuffer, RoundBox, TextBlock};
-use romacs_display_protocol::types::{Color, Rect};
+use romacs_display_protocol::types::{Color, DisplayWindowId, Rect};
+use rustc_hash::FxHashMap;
 
 use super::super::vertex::{BoxInstance, QUAD_VERTICES, draw_count};
 use super::clip::moved;
@@ -35,6 +37,115 @@ fn columns(bounds: Rect, clip: Rect) -> Option<Rect> {
 /// Whether boxes may lie under GLYPH: none do under the window's chrome.
 pub(super) fn on_boxes(glyph: &FrameGlyph) -> bool {
     glyph.row_role().is_some_and(|role| !role.is_chrome())
+}
+
+/// One indexed block entry in a window's Y-interval tree.
+#[derive(Clone, Copy)]
+struct Entry {
+    top: f32,
+    bottom: f32,
+    reach_bottom: f32,
+    max_bottom: f32,
+    max_reach_bottom: f32,
+    index: u32,
+}
+
+/// Per-frame Y-interval index over `frame.blocks`, grouped by window.
+/// Each window's entries are sorted by `top` (`bounds.y`) and form an
+/// implicit midpoint binary tree augmented with subtree max bottoms.
+pub(super) struct BlockIndex<'f> {
+    blocks: &'f [TextBlock],
+    windows: FxHashMap<DisplayWindowId, Vec<Entry>>,
+}
+
+impl<'f> BlockIndex<'f> {
+    /// Index BLOCKS when non-empty; none when a frame has no blocks.
+    pub(super) fn of(blocks: &'f [TextBlock]) -> Option<Rc<Self>> {
+        (!blocks.is_empty()).then(|| Rc::new(Self::new(blocks)))
+    }
+
+    pub(super) fn new(blocks: &'f [TextBlock]) -> Self {
+        let mut windows: FxHashMap<DisplayWindowId, Vec<Entry>> = FxHashMap::default();
+        for (i, block) in blocks.iter().enumerate() {
+            let Ok(index) = u32::try_from(i) else { break };
+            let b = block.bounds;
+            let (top, bottom) = (b.y, b.y + b.height);
+            let reach_bottom = (b.y - REACH) + (b.height + 2.0 * REACH);
+            if top.is_nan() || bottom.is_nan() || reach_bottom.is_nan() { continue; }
+            windows.entry(block.window).or_default().push(Entry {
+                top, bottom, reach_bottom, max_bottom: bottom, max_reach_bottom: reach_bottom, index,
+            });
+        }
+        for entries in windows.values_mut() {
+            entries.sort_by(|a, b| a.top.total_cmp(&b.top));
+            build_max(entries);
+        }
+        Self { blocks, windows }
+    }
+
+    fn query(&self, window: DisplayWindowId, span: (f32, f32), with_reach: bool, out: &mut Vec<u32>) {
+        if let Some(entries) = self.windows.get(&window) {
+            query_tree(entries, span, with_reach, out);
+        }
+    }
+
+    /// The boxes of this frame that SEGMENT, a row of it, or its ink may
+    /// stand on, outer ones first (preserving frame order on depth ties).
+    pub(super) fn under_row(&self, segment: &Segment<'_>) -> Vec<&'f TextBlock> {
+        if self.blocks.is_empty() || !segment.has_text() { return vec![]; }
+        crate::cost::add(crate::cost::ROW_BOX_PICKS, 1);
+        let mut indices = Vec::new();
+        self.query(segment.window, (segment.top, segment.bottom), true, &mut indices);
+        indices.sort_unstable_by_key(|&i| (self.blocks[i as usize].depth, i));
+        indices.into_iter().map(|i| &self.blocks[i as usize]).collect()
+    }
+
+    /// KEY, a row's drawn from ORIGIN, and what the boxes of this frame make
+    /// of SEGMENT, hashed in original frame order.
+    pub(super) fn key(&self, key: u64, segment: &Segment<'_>, origin: f32, scratch: &mut Vec<u32>) -> u64 {
+        scratch.clear();
+        self.query(segment.window, (segment.top, segment.bottom), false, scratch);
+        if scratch.is_empty() { return key; }
+        if scratch.len() > 1 { scratch.sort_unstable(); }
+        let mut h = DefaultHasher::new();
+        for &idx in &*scratch {
+            hash_block(&mut h, &self.blocks[idx as usize], segment, origin);
+        }
+        key.hash(&mut h);
+        h.finish()
+    }
+}
+
+/// Populate `max_bottom` and `max_reach_bottom` for the implicit midpoint
+/// interval tree over sorted ENTRIES.
+fn build_max(entries: &mut [Entry]) -> (f32, f32) {
+    let mid = entries.len() / 2;
+    let (left, rest) = entries.split_at_mut(mid);
+    let Some((root, right)) = rest.split_first_mut() else {
+        return (f32::NEG_INFINITY, f32::NEG_INFINITY);
+    };
+    let (lb, lrb) = build_max(left);
+    let (rb, rrb) = build_max(right);
+    root.max_bottom = root.bottom.max(lb).max(rb);
+    root.max_reach_bottom = root.reach_bottom.max(lrb).max(rrb);
+    (root.max_bottom, root.max_reach_bottom)
+}
+
+/// Append original indices of ENTRIES overlapping `(q_top, q_bottom)`
+/// (expanded vertically by `REACH` when `with_reach` is true).
+fn query_tree(entries: &[Entry], (q_top, q_bottom): (f32, f32), with_reach: bool, out: &mut Vec<u32>) {
+    let mid = entries.len() / 2;
+    let Some(root) = entries.get(mid) else { return };
+    let max_b = if with_reach { root.max_reach_bottom } else { root.max_bottom };
+    if q_top < max_b {
+        query_tree(&entries[..mid], (q_top, q_bottom), with_reach, out);
+        let top_ok = if with_reach { root.top - REACH < q_bottom } else { root.top < q_bottom };
+        if top_ok {
+            let bottom = if with_reach { root.reach_bottom } else { root.bottom };
+            if q_top < bottom { out.push(root.index); }
+            query_tree(&entries[mid + 1..], (q_top, q_bottom), with_reach, out);
+        }
+    }
 }
 
 /// The boxes of FRAME that SEGMENT, a row of it, or its ink may stand on,
@@ -136,21 +247,27 @@ pub(super) fn repainted<P: Copy>((piece, own): (Rect, P), rect: Rect, paint: P) 
     ].into_iter().filter(|(rect, _)| rect.width > 0.0 && rect.height > 0.0)
 }
 
+/// Hash what BLOCK makes of SEGMENT drawn from ORIGIN into H.
+fn hash_block(h: &mut DefaultHasher, block: &TextBlock, segment: &Segment<'_>, origin: f32) {
+    // Its corners and outline are drawn apart from the rows.
+    let TextBlock { window: _, depth, bounds, clip, radius: _, fill, edge: _, rail, base, within: _, selected } = block;
+    let top = (bounds.y + REACH > segment.top).then(|| (bounds.y - origin).to_bits());
+    let bottom = (bounds.bottom() - REACH < segment.bottom).then(|| (bounds.bottom() - origin).to_bits());
+    (depth, selected.is_some(), top, bottom, [bounds.x, bounds.width, clip.x, clip.width].map(f32::to_bits)).hash(h);
+    for color in [*fill, *rail, Some(*base)] {
+        color.map(|color| [color.r, color.g, color.b, color.a].map(f32::to_bits)).hash(h);
+    }
+}
+
 /// KEY, a row's drawn from ORIGIN, and what the boxes of FRAME make of
 /// SEGMENT, that row: where a box ends out of the row's reach is not told,
 /// so the rows inside a box that grows keep their keys.
+#[cfg(test)]
 pub(super) fn key(key: u64, frame: &FrameGlyphBuffer, segment: &Segment<'_>, origin: f32) -> u64 {
     let mut h = DefaultHasher::new();
     let mut met = false;
     for block in frame.blocks.iter().filter(|block| segment.meets(block.window, block.bounds)) {
-        // Its corners and outline are drawn apart from the rows.
-        let TextBlock { window: _, depth, bounds, clip, radius: _, fill, edge: _, rail, base, within: _, selected } = block;
-        let top = (bounds.y + REACH > segment.top).then(|| (bounds.y - origin).to_bits());
-        let bottom = (bounds.bottom() - REACH < segment.bottom).then(|| (bounds.bottom() - origin).to_bits());
-        (depth, selected.is_some(), top, bottom, [bounds.x, bounds.width, clip.x, clip.width].map(f32::to_bits)).hash(&mut h);
-        for color in [*fill, *rail, Some(*base)] {
-            color.map(|color| [color.r, color.g, color.b, color.a].map(f32::to_bits)).hash(&mut h);
-        }
+        hash_block(&mut h, block, segment, origin);
         met = true;
     }
     if !met { return key; }
@@ -280,4 +397,131 @@ pub(super) fn draw_backgrounds(ctx: &mut FramePassCtx<'_, '_>, (rects, windows):
     if let Some(rects) = rects { draw_background_range(ctx, rects, 0..windows, opacity); }
     boxes.draw(ctx, glows, opacity);
     if let Some(rects) = rects { draw_background_range(ctx, rects, windows..rects.count, opacity); }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::time::Instant;
+
+    use romacs_display_protocol::call_count;
+    use romacs_display_protocol::frame_glyphs::{FrameGlyphBuffer, GlyphRowRole, Selected, TextBlock};
+    use romacs_display_protocol::types::{Color, DisplayWindowId, Rect};
+
+    use super::{BlockIndex, REACH, key, under_row};
+    use crate::cost;
+    use crate::renderer::rows::Segment;
+
+    fn block(window: i64, depth: u8, y: f32, height: f32, selected: Option<u64>) -> TextBlock {
+        TextBlock {
+            window: DisplayWindowId::new(window),
+            depth,
+            bounds: Rect::new(4.0, y, 200.0, height),
+            clip: Rect::new(0.0, 0.0, 240.0, 100_000.0),
+            radius: if depth == 0 { 6.0 } else { 0.0 },
+            fill: Some(Color::new(0.1 * f32::from(depth.saturating_add(1)), 0.2, 0.3, 1.0)),
+            edge: None,
+            rail: (depth % 2 == 1).then_some(Color::WHITE),
+            base: Color::BLACK,
+            within: None,
+            selected: selected.map(|row| Selected { row, buffer: None }),
+        }
+    }
+
+    fn mixed_blocks() -> Vec<TextBlock> {
+        let mut blocks = vec![
+            block(1, 0, -20.0, 1000.0, None),
+            block(1, 2, 100.0, 40.0, Some(1)),
+            block(1, 1, 90.0, 60.0, None),
+            block(1, 2, 100.0, 40.0, None),
+            block(1, 1, 200.0, 0.0, None),
+            block(1, TextBlock::RULE_DEPTH, 139.0, 0.01, None),
+            block(1, 0, 148.0, 20.0, None),
+            block(1, 0, 148.0 + REACH, 20.0, None),
+            block(1, 0, 148.0 - REACH, 10.0, None),
+            block(2, 0, 50.0, 100.0, None),
+            block(2, 1, 80.0, 30.0, Some(2)),
+            block(1, 0, f32::NAN, 20.0, None),
+            block(1, 0, 100.0, f32::NAN, None),
+        ];
+        blocks.push(block(1, 1, 95.0, 12.0, None));
+        blocks
+    }
+
+    #[test]
+    fn block_index_matches_brute_force_key_and_under_row() {
+        let mut frame = FrameGlyphBuffer::with_size(300.0, 1000.0);
+        frame.blocks = Arc::new(mixed_blocks());
+        let index = BlockIndex::new(&frame.blocks);
+        let mut scratch = Vec::new();
+        let rows = [
+            (1, -25.0, -15.0), (1, 82.0, 96.0), (1, 100.0, 120.0), (1, 130.0, 140.0),
+            (1, 140.0, 148.0), (1, 195.0, 205.0), (1, 500.0, 520.0), (2, 70.0, 90.0),
+            (3, 100.0, 120.0),
+        ];
+        for (window, top, bottom) in rows {
+            for role in [GlyphRowRole::Text, GlyphRowRole::ModeLine] {
+                let seg = Segment::for_test(DisplayWindowId::new(window), role, top, bottom);
+                let origin = top.floor();
+                assert_eq!(
+                    index.key(0x5eed, &seg, origin, &mut scratch),
+                    key(0x5eed, &frame, &seg, origin),
+                    "key mismatch for window={window} [{top}, {bottom}]",
+                );
+                let before_idx = call_count::of(cost::ROW_BOX_PICKS);
+                let indexed = index.under_row(&seg);
+                let delta_idx = call_count::of(cost::ROW_BOX_PICKS) - before_idx;
+                let before_ref = call_count::of(cost::ROW_BOX_PICKS);
+                let expected = under_row(&frame, &seg);
+                let delta_ref = call_count::of(cost::ROW_BOX_PICKS) - before_ref;
+                assert_eq!(delta_idx, delta_ref, "ROW_BOX_PICKS mismatch for {role:?}");
+                assert_eq!(indexed.len(), expected.len());
+                for (got, want) in indexed.iter().zip(expected.iter()) {
+                    assert!(std::ptr::eq(*got, *want), "block order/identity mismatch");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn block_index_handles_empty_frame_without_counting_picks() {
+        let frame = FrameGlyphBuffer::with_size(300.0, 300.0);
+        assert!(BlockIndex::of(&frame.blocks).is_none());
+        let index = BlockIndex::new(&frame.blocks);
+        let seg = Segment::for_test(DisplayWindowId::new(1), GlyphRowRole::Text, 0.0, 20.0);
+        let mut scratch = Vec::new();
+        assert_eq!(index.key(42, &seg, 0.0, &mut scratch), 42);
+        let before = call_count::of(cost::ROW_BOX_PICKS);
+        assert!(index.under_row(&seg).is_empty());
+        assert_eq!(call_count::of(cost::ROW_BOX_PICKS), before);
+    }
+
+    fn bench_queries(n: usize) -> (u64, std::time::Duration) {
+        let mut blocks = Vec::with_capacity(n + 1);
+        blocks.push(block(1, 0, 0.0, (n as f32) * 20.0, None));
+        for i in 0..n {
+            blocks.push(block(1, 1, (i as f32) * 20.0, 18.0, None));
+        }
+        let segments: Vec<_> = (0..n)
+            .map(|i| Segment::for_test(DisplayWindowId::new(1), GlyphRowRole::Text, (i as f32) * 20.0, (i as f32) * 20.0 + 18.0))
+            .collect();
+        let start = Instant::now();
+        let index = BlockIndex::new(&blocks);
+        let mut scratch = Vec::new();
+        let mut acc = 0_u64;
+        for (i, seg) in segments.iter().enumerate() {
+            acc ^= index.key(i as u64, seg, (i as f32) * 20.0, &mut scratch);
+            acc ^= index.under_row(seg).len() as u64;
+        }
+        (acc, start.elapsed())
+    }
+
+    #[test]
+    fn block_index_scales_sub_quadratically() {
+        let (acc_small, t_small) = bench_queries(200);
+        let (acc_large, t_large) = bench_queries(4_000);
+        assert_ne!(acc_small ^ acc_large, 0);
+        let ratio = t_large.as_secs_f64() / t_small.as_secs_f64().max(1e-6);
+        assert!(ratio < 120.0, "expected sub-quadratic scaling for 20x blocks (400x would be O(N^2)), got ratio={ratio:.1}x ({t_small:?} vs {t_large:?})");
+    }
 }

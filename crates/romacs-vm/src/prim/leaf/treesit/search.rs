@@ -13,13 +13,46 @@ enum Thing {
     Call { f: Value, guarded: bool },
 }
 
+/// Accumulates traced Lisp operands while compiling a walk predicate.
+struct PredBuilder {
+    language: Value,
+    values: Vec<Value>,
+    uses_things: bool,
+    lenient: bool,
+}
+
+impl PredBuilder {
+    fn intern(&mut self, value: Value) -> usize {
+        if let Some(pos) = self.values.iter().position(|&v| v == value) {
+            return pos;
+        }
+        let idx = self.values.len();
+        self.values.push(value);
+        idx
+    }
+}
+
+/// Node and replay context for evaluating a compiled walk predicate.
+struct EvalCtx<'a> {
+    task: Value,
+    node: native::Node,
+    kind_id: u16,
+    is_named: bool,
+    results: &'a [bool],
+}
+
+type BuildPred = std::result::Result<ts::CompiledPred, (&'static str, Value)>;
+type WalkCursor = (native::Cursor, std::sync::Arc<native::Generation>);
+
 // The task values of a walk.
 const WALK_PARSER: usize = 0;
 const WALK_PREDICATE: usize = 1;
 const WALK_PROCESS: usize = 2;
 const WALK_PENDING: usize = 3;
+/// Vector of Lisp values (patterns, functions) indexed by `CompiledPred`.
+const WALK_PRED_VALUES: usize = 4;
 /// A sparse tree's root cons, then each level's parent cons.
-const WALK_PARENTS: usize = 4;
+const WALK_PARENTS: usize = 5;
 
 impl Leaf<'_> {
     fn ts_walk(&self, task: Value) -> std::cell::RefMut<'_, ts::Walk> {
@@ -45,54 +78,91 @@ impl Leaf<'_> {
     fn ts_function_pred(&mut self, pred: Value) -> R<bool> {
         Ok(crate::prim::prims::vars::function_p(self, pred)? && !self.ts_thing_symbol(pred)?)
     }
-    /// `treesit_traverse_validate_predicate`: the condition and data of what
-    /// is wrong with PRED, if anything.
-    fn ts_validate(&mut self, pred: Value, language: Value, level: usize) -> R<Option<(&'static str, Value)>> {
-        let invalid = |cx: &mut Self, message: &str, pred: Option<Value>| {
-            let mut data = vec![cx.string(message)];
-            data.extend(pred);
-            Some(("treesit-invalid-predicate", cx.list(&data)))
-        };
+    fn ts_invalid_pred(&mut self, message: &str, pred: Option<Value>) -> (&'static str, Value) {
+        let mut data = vec![self.string(message)];
+        data.extend(pred);
+        ("treesit-invalid-predicate", self.list(&data))
+    }
+    /// Validate and compile PRED for `out.language` at recursion LEVEL.
+    fn ts_build_pred(&mut self, pred: Value, level: usize, out: &mut PredBuilder) -> R<BuildPred> {
         if level > 99 {
-            return Ok(invalid(self, "Predicate recursion level exceeded: it must not exceed 100 levels", None));
+            return Ok(if out.lenient {
+                Ok(ts::CompiledPred::Never)
+            } else {
+                Err(self.ts_invalid_pred("Predicate recursion level exceeded: it must not exceed 100 levels", None))
+            });
         }
-        if self.is_string(pred) || self.ts_function_pred(pred)? {
-            return Ok(None);
+        if self.is_string(pred) {
+            return Ok(Ok(ts::CompiledPred::Type(out.intern(pred))));
+        }
+        if self.ts_function_pred(pred)? {
+            return Ok(Ok(ts::CompiledPred::Func { func: out.intern(pred), guarded: true }));
         }
         if self.kind(pred) == Kind::Symbol {
-            let name = self.symbol_name(pred)?;
-            if name == "named" || name == "anonymous" { return Ok(None); }
-            let definition = self.ts_thing_definition(pred, language)?;
-            if definition == Value::NIL {
-                let data = [self.string("Cannot find the definition of the predicate in `treesit-thing-settings'"), pred];
-                return Ok(Some(("treesit-predicate-not-found", self.list(&data))));
-            }
-            return self.ts_validate(definition, language, level + 1);
+            return self.ts_build_symbol_pred(pred, level, out);
         }
         if let Some((car, cdr)) = self.pair(pred) {
-            let head = (self.kind(car) == Kind::Symbol).then(|| self.symbol_name(car)).transpose()?;
-            match head.as_deref() {
-                Some("not") => {
-                    let Some((inner, rest)) = self.pair(cdr) else { return Ok(invalid(self, "Invalid `not' predicate", Some(pred))) };
-                    if rest != Value::NIL { return Ok(invalid(self, "`not' can only have one argument", Some(pred))); }
-                    return self.ts_validate(inner, language, level + 1);
-                }
-                Some("or" | "and") => {
-                    if self.pair(cdr).is_none() {
-                        return Ok(invalid(self, "`or' or `and' must have a list of patterns as arguments ", Some(pred)));
-                    }
-                    let (mut tail, mut tortoise, mut steps) = (cdr, cdr, 0u64);
-                    while let Some((item, _)) = self.pair(tail) {
-                        if let Some(error) = self.ts_validate(item, language, level + 1)? { return Ok(Some(error)); }
-                        tail = self.ts_tail_step(tail, &mut tortoise, &mut steps)?;
-                    }
-                    return Ok(None);
-                }
-                _ if self.is_string(car) && crate::prim::prims::vars::function_p(self, cdr)? => return Ok(None),
-                _ => {}
-            }
+            return self.ts_build_pair_pred(pred, (car, cdr), level, out);
         }
-        Ok(invalid(self, "Invalid predicate, see `treesit-thing-settings' for valid forms of predicate", Some(pred)))
+        Ok(if out.lenient {
+            Ok(ts::CompiledPred::Never)
+        } else {
+            Err(self.ts_invalid_pred("Invalid predicate, see `treesit-thing-settings' for valid forms of predicate", Some(pred)))
+        })
+    }
+    fn ts_build_symbol_pred(&mut self, pred: Value, level: usize, out: &mut PredBuilder) -> R<BuildPred> {
+        let name = self.symbol_name(pred)?;
+        if name == "named" { return Ok(Ok(ts::CompiledPred::Named)); }
+        if name == "anonymous" { return Ok(Ok(ts::CompiledPred::Anonymous)); }
+        out.uses_things = true;
+        let definition = self.ts_thing_definition(pred, out.language)?;
+        if definition == Value::NIL {
+            if out.lenient { return Ok(Ok(ts::CompiledPred::Never)); }
+            let data = [self.string("Cannot find the definition of the predicate in `treesit-thing-settings'"), pred];
+            return Ok(Err(("treesit-predicate-not-found", self.list(&data))));
+        }
+        self.ts_build_pred(definition, level + 1, out)
+    }
+    fn ts_build_pair_pred(&mut self, pred: Value, (car, cdr): (Value, Value), level: usize, out: &mut PredBuilder) -> R<BuildPred> {
+        let head = (self.kind(car) == Kind::Symbol).then(|| self.symbol_name(car)).transpose()?;
+        match head.as_deref() {
+            Some("not") => {
+                let Some((inner, rest)) = self.pair(cdr) else {
+                    return Ok(if out.lenient { Ok(ts::CompiledPred::Never) } else { Err(self.ts_invalid_pred("Invalid `not' predicate", Some(pred))) });
+                };
+                if rest != Value::NIL && !out.lenient {
+                    return Ok(Err(self.ts_invalid_pred("`not' can only have one argument", Some(pred))));
+                }
+                Ok(self.ts_build_pred(inner, level + 1, out)?.map(|p| ts::CompiledPred::Not(Box::new(p))))
+            }
+            Some("or" | "and") => self.ts_build_list_pred(head.as_deref() == Some("or"), pred, cdr, level, out),
+            _ if self.is_string(car) && crate::prim::prims::vars::function_p(self, cdr)? => {
+                Ok(Ok(ts::CompiledPred::TypeAndFunc { pattern: out.intern(car), func: out.intern(cdr) }))
+            }
+            _ => Ok(if out.lenient {
+                Ok(ts::CompiledPred::Never)
+            } else {
+                Err(self.ts_invalid_pred("Invalid predicate, see `treesit-thing-settings' for valid forms of predicate", Some(pred)))
+            }),
+        }
+    }
+    fn ts_build_list_pred(&mut self, or: bool, pred: Value, cdr: Value, level: usize, out: &mut PredBuilder) -> R<BuildPred> {
+        if self.pair(cdr).is_none() {
+            if !out.lenient {
+                return Ok(Err(self.ts_invalid_pred("`or' or `and' must have a list of patterns as arguments ", Some(pred))));
+            }
+            return Ok(Ok(if or { ts::CompiledPred::Or(Vec::new()) } else { ts::CompiledPred::And(Vec::new()) }));
+        }
+        let mut items = Vec::new();
+        let (mut tail, mut tortoise, mut steps) = (cdr, cdr, 0u64);
+        while let Some((item, _)) = self.pair(tail) {
+            match self.ts_build_pred(item, level + 1, out)? {
+                Ok(compiled) => items.push(compiled),
+                Err(err) => return Ok(Err(err)),
+            }
+            tail = self.ts_tail_step(tail, &mut tortoise, &mut steps)?;
+        }
+        Ok(Ok(if or { ts::CompiledPred::Or(items) } else { ts::CompiledPred::And(items) }))
     }
     /// A node type against the regexp PATTERN (`fast_c_string_match`).
     fn ts_type_match(&mut self, pattern: Value, node: native::Node) -> R<bool> {
@@ -156,33 +226,52 @@ impl Leaf<'_> {
             _ => Ok(Thing::No),
         }
     }
-    /// Validate PREDICATE for NODE's language at recursion LEVEL: Ok(false)
-    /// when a missing thing makes the primitive return nil (`MISSING_OK`).
-    fn ts_walk_validate_at(&mut self, node: Value, predicate: Value, missing_ok: bool, level: usize) -> R<bool> {
+    /// Validate and compile PREDICATE for NODE's language at recursion LEVEL:
+    /// Ok(None) when a missing thing makes the primitive return nil (`MISSING_OK`).
+    fn ts_walk_compile_at(&mut self, node: Value, predicate: Value, missing_ok: bool, level: usize) -> R<Option<(ts::WalkPred, Vec<Value>)>> {
         let parser = self.ts_node(node)?.parser;
         let language = self.ts_parser(parser)?.language;
-        match self.ts_validate(predicate, language, level)? {
-            None => Ok(true),
-            Some(("treesit-predicate-not-found", _)) if missing_ok => Ok(false),
+        let mut out = PredBuilder { language, values: Vec::new(), uses_things: false, lenient: false };
+        match self.ts_build_pred(predicate, level, &mut out)? {
+            Ok(pred) => Ok(Some((ts::WalkPred::new(pred, out.uses_things), out.values))),
+            Err(("treesit-predicate-not-found", _)) if missing_ok => Ok(None),
             // GNU never defines this error symbol, so its xsignal1 is
             // signal's "Invalid error symbol".
-            Some(("treesit-predicate-not-found", _)) => {
+            Err(("treesit-predicate-not-found", _)) => {
                 let condition = self.intern("treesit-predicate-not-found");
                 Err(self.ts_message("error", "Invalid error symbol", &[condition]))
             }
             // xsignal1 (ERR, DATA): DATA is the condition's one datum.
-            Some((condition, data)) => Err(self.ts_signal(condition, &[data])),
+            Err((condition, data)) => Err(self.ts_signal(condition, &[data])),
         }
+    }
+    fn ts_walk_validate_at(&mut self, node: Value, predicate: Value, missing_ok: bool, level: usize) -> R<bool> {
+        Ok(self.ts_walk_compile_at(node, predicate, missing_ok, level)?.is_some())
     }
     fn ts_walk_validate(&mut self, node: Value, predicate: Value, missing_ok: bool) -> R<bool> {
         self.ts_walk_validate_at(node, predicate, missing_ok, 0)
     }
     /// A walk task over CURSOR of NODE's parser.
-    fn ts_walk_task(&mut self, node: Value, predicate: Value, process: Value, cursor: native::Cursor, tree: std::sync::Arc<native::Generation>, kind: ts::WalkKind) -> Value {
+    fn ts_walk_task(
+        &mut self,
+        node: Value,
+        predicate: Value,
+        process: Value,
+        compiled: Option<(ts::WalkPred, Vec<Value>)>,
+        (cursor, tree): WalkCursor,
+        kind: ts::WalkKind,
+    ) -> Value {
         let n = self.ts_node(node).ok().expect("a node");
         let (parser, timestamp) = (n.parser, n.timestamp);
-        let values = vec![parser, predicate, process, Value::NIL];
-        let walk = ts::Walk { cursor, tree, timestamp, results: Vec::new(), pending: None, kind };
+        let (compiled, pred_values) = match compiled {
+            Some((wp, vals)) => {
+                let vec = if vals.is_empty() { Value::NIL } else { self.vector_from(vals) };
+                (Some(wp), vec)
+            }
+            None => (None, Value::NIL),
+        };
+        let values = vec![parser, predicate, process, Value::NIL, pred_values];
+        let walk = ts::Walk { cursor, tree, timestamp, results: Vec::new(), pending: None, compiled, kind };
         self.ts_allocate(ts::Object::Task(ts::Task { values, state: Box::new(RefCell::new(ts::TaskState::Walk(walk))) }))
     }
 
@@ -222,13 +311,13 @@ impl Leaf<'_> {
             Thing::No => Ok(Next::Done(Value::NIL)),
             Thing::Call { f, guarded } => {
                 let n = self.ts_node(node)?.clone();
-                let task = self.ts_walk_task(node, effective, Value::NIL, native::Cursor::new(n.node), n.tree.clone(), ts::WalkKind::Match);
+                let task = self.ts_walk_task(node, effective, Value::NIL, None, (native::Cursor::new(n.node), n.tree.clone()), ts::WalkKind::Match);
                 Ok(self.ts_walk_call(task, f, node, guarded))
             }
         }
     }
     /// The parser's current tree and a cursor on NODE in it.
-    fn ts_helper_cursor(&mut self, node: Value) -> R<Option<(native::Cursor, std::sync::Arc<native::Generation>)>> {
+    fn ts_helper_cursor(&mut self, node: Value) -> R<Option<WalkCursor>> {
         let n = self.ts_node(node)?.clone();
         let Some(tree) = self.ts_parser(n.parser)?.core.borrow_mut().tree.as_mut().map(native::Tree::generation) else { return Ok(None) };
         Ok(native::cursor_on(&tree, n.node, RECURSION_LIMIT).map(|c| (c, tree)))
@@ -238,24 +327,24 @@ impl Leaf<'_> {
         self.check_symbol(all)?;
         self.check_symbol(backward)?;
         let limit = self.ts_depth(depth)?;
-        if !self.ts_walk_validate(node, predicate, true)? {
+        let Some(compiled) = self.ts_walk_compile_at(node, predicate, true, 0)? else {
             return Ok(Next::Done(Value::NIL));
-        }
-        let Some((cursor, tree)) = self.ts_helper_cursor(node)? else { return Ok(Next::Done(Value::NIL)) };
+        };
+        let Some(walk_cursor) = self.ts_helper_cursor(node)? else { return Ok(Next::Done(Value::NIL)) };
         let kind = ts::WalkKind::Subtree { forward: backward == Value::NIL, named: all == Value::NIL, stack: vec![ts::Dfs::Enter { limit }] };
-        let task = self.ts_walk_task(node, predicate, Value::NIL, cursor, tree, kind);
+        let task = self.ts_walk_task(node, predicate, Value::NIL, Some(compiled), walk_cursor, kind);
         self.ts_walk_run(task)
     }
     pub(crate) fn ts_search_forward(&mut self, start: Value, predicate: Value, backward: Value, all: Value) -> R<Next> {
         self.ts_node(start)?;
         self.check_symbol(all)?;
         self.check_symbol(backward)?;
-        if !self.ts_walk_validate(start, predicate, true)? {
+        let Some(compiled) = self.ts_walk_compile_at(start, predicate, true, 0)? else {
             return Ok(Next::Done(Value::NIL));
-        }
-        let Some((cursor, tree)) = self.ts_helper_cursor(start)? else { return Ok(Next::Done(Value::NIL)) };
+        };
+        let Some(walk_cursor) = self.ts_helper_cursor(start)? else { return Ok(Next::Done(Value::NIL)) };
         let kind = ts::WalkKind::Forward { forward: backward == Value::NIL, named: all == Value::NIL, phase: ts::ForwardPhase::Initial };
-        let task = self.ts_walk_task(start, predicate, Value::NIL, cursor, tree, kind);
+        let task = self.ts_walk_task(start, predicate, Value::NIL, Some(compiled), walk_cursor, kind);
         self.ts_walk_run(task)
     }
     pub(crate) fn ts_induce_sparse_tree(&mut self, root: Value, predicate: Value, process: Value, depth: Value) -> R<Next> {
@@ -264,12 +353,12 @@ impl Leaf<'_> {
             return Err(Fault::Wrong("functionp", process));
         }
         let limit = self.ts_depth(depth)?;
-        if !self.ts_walk_validate(root, predicate, true)? {
+        let Some(compiled) = self.ts_walk_compile_at(root, predicate, true, 0)? else {
             return Ok(Next::Done(Value::NIL));
-        }
+        };
         let n = self.ts_node(root)?.clone();
         let kind = ts::WalkKind::Sparse { stack: vec![ts::SparseFrame { limit, matched: false, children: false }], processing: false };
-        let task = self.ts_walk_task(root, predicate, process, native::Cursor::new(n.node), n.tree.clone(), kind);
+        let task = self.ts_walk_task(root, predicate, process, Some(compiled), (native::Cursor::new(n.node), n.tree.clone()), kind);
         let top = self.cons(Value::NIL, Value::NIL);
         self.ts_task_mut(task).values.push(top);
         self.ts_task_mut(task).values.push(top);
@@ -294,21 +383,150 @@ impl Leaf<'_> {
         } else {
             self.ts_walk(task).results.push(value != Value::NIL);
         }
+        self.ts_walk_invalidate(task)?;
         self.ts_walk_run(task)
     }
 
-    /// Match the cursor's node: Ok(Some(verdict)), or the call to make.
-    fn ts_walk_match(&mut self, task: Value, named: bool) -> R<std::result::Result<bool, Next>> {
-        let (node, results) = {
-            let w = self.ts_walk(task);
-            (w.cursor.node(), w.results.clone())
+    /// Clear cached verdicts after a Lisp callback (which may have mutated the
+    /// syntax table or `treesit-thing-settings`), recompiling thing references.
+    fn ts_walk_invalidate(&mut self, task: Value) -> R<()> {
+        let uses_things = {
+            let mut w = self.ts_walk(task);
+            let Some(wp) = w.compiled.as_mut() else { return Ok(()) };
+            wp.cache.clear();
+            wp.uses_things
         };
+        if !uses_things {
+            return Ok(());
+        }
+        let (parser, predicate) = (self.ts_task(task).values[WALK_PARSER], self.ts_task(task).values[WALK_PREDICATE]);
+        let language = self.ts_parser(parser)?.language;
+        let mut out = PredBuilder { language, values: Vec::new(), uses_things: false, lenient: true };
+        let pred = self.ts_build_pred(predicate, 0, &mut out)?.unwrap_or(ts::CompiledPred::Never);
+        let vec = if out.values.is_empty() { Value::NIL } else { self.vector_from(out.values) };
+        self.ts_task_mut(task).values[WALK_PRED_VALUES] = vec;
+        self.ts_walk(task).compiled = Some(ts::WalkPred::new(pred, out.uses_things));
+        Ok(())
+    }
+
+    fn ts_pred_value(&self, task: Value, index: usize) -> Value {
+        let vec = self.ts_task(task).values[WALK_PRED_VALUES];
+        self.vector_slots(vec).and_then(|slots| slots.get(index).copied()).unwrap_or(Value::NIL)
+    }
+
+    fn ts_cached_type_match(&mut self, ctx: &EvalCtx<'_>, pattern: usize, cache: &mut ts::PredCache) -> R<bool> {
+        if let Some(matched) = cache.type_get(pattern, ctx.kind_id) {
+            return Ok(matched);
+        }
+        let pat_val = self.ts_pred_value(ctx.task, pattern);
+        let matched = self.ts_type_match(pat_val, ctx.node)?;
+        cache.type_set(pattern, ctx.kind_id, matched);
+        Ok(matched)
+    }
+
+    fn ts_eval_pred(&mut self, ctx: &EvalCtx<'_>, pred: &ts::CompiledPred, cache: &mut ts::PredCache, used: &mut usize) -> R<Thing> {
+        let verdict = |b: bool| if b { Thing::Yes } else { Thing::No };
+        let call = |cx: &Self, used: &mut usize, func: usize, guarded: bool| match ctx.results.get(*used) {
+            Some(&r) => { *used += 1; verdict(r) }
+            None => Thing::Call { f: cx.ts_pred_value(ctx.task, func), guarded },
+        };
+        match pred {
+            ts::CompiledPred::Named => Ok(verdict(ctx.is_named)),
+            ts::CompiledPred::Anonymous => Ok(verdict(!ctx.is_named)),
+            ts::CompiledPred::Never => Ok(Thing::No),
+            ts::CompiledPred::Type(pattern) => Ok(verdict(self.ts_cached_type_match(ctx, *pattern, cache)?)),
+            ts::CompiledPred::Func { func, guarded } => Ok(call(self, used, *func, *guarded)),
+            ts::CompiledPred::TypeAndFunc { pattern, func } => {
+                if !self.ts_cached_type_match(ctx, *pattern, cache)? { return Ok(Thing::No); }
+                Ok(call(self, used, *func, false))
+            }
+            ts::CompiledPred::Not(inner) => Ok(match self.ts_eval_pred(ctx, inner, cache, used)? {
+                Thing::Yes => Thing::No,
+                Thing::No => Thing::Yes,
+                call @ Thing::Call { .. } => call,
+            }),
+            ts::CompiledPred::And(items) => {
+                for item in items {
+                    match self.ts_eval_pred(ctx, item, cache, used)? {
+                        Thing::No => return Ok(Thing::No),
+                        call @ Thing::Call { .. } => return Ok(call),
+                        Thing::Yes => {}
+                    }
+                }
+                Ok(Thing::Yes)
+            }
+            ts::CompiledPred::Or(items) => {
+                for item in items {
+                    match self.ts_eval_pred(ctx, item, cache, used)? {
+                        Thing::Yes => return Ok(Thing::Yes),
+                        call @ Thing::Call { .. } => return Ok(call),
+                        Thing::No => {}
+                    }
+                }
+                Ok(Thing::No)
+            }
+        }
+    }
+
+    /// Match the cursor's node: Ok(verdict), or the call to make.
+    fn ts_walk_match(&mut self, task: Value, named: bool) -> R<std::result::Result<bool, Next>> {
+        let (node, is_named, kind_id, compiled) = {
+            let mut w = self.ts_walk(task);
+            let node = w.cursor.node();
+            let is_named = node.is_named();
+            if named && !is_named {
+                w.results.clear();
+                return Ok(Ok(false));
+            }
+            let kind_id = ts::node_kind_id(node);
+            if let Some(wp) = w.compiled.as_ref()
+                && wp.pure
+                && let Some(verdict) = wp.cache.whole_get(kind_id, is_named)
+            {
+                return Ok(Ok(verdict));
+            }
+            (node, is_named, kind_id, w.compiled.take())
+        };
+        if let Some(wp) = compiled {
+            return self.ts_walk_match_compiled(task, node, kind_id, is_named, wp);
+        }
+        let results = std::mem::take(&mut self.ts_walk(task).results);
         let (parser, predicate) = (self.ts_task(task).values[WALK_PARSER], self.ts_task(task).values[WALK_PREDICATE]);
         let mut used = 0;
-        match self.ts_thing_match(predicate, node, parser, named, &results, &mut used)? {
-            Thing::Yes => { self.ts_walk(task).results.clear(); Ok(Ok(true)) }
-            Thing::No => { self.ts_walk(task).results.clear(); Ok(Ok(false)) }
+        let outcome = self.ts_thing_match(predicate, node, parser, named, &results, &mut used);
+        self.ts_finish_match(task, node, results, outcome)
+    }
+
+    fn ts_walk_match_compiled(&mut self, task: Value, node: native::Node, kind_id: u16, is_named: bool, mut wp: ts::WalkPred) -> R<std::result::Result<bool, Next>> {
+        let results = std::mem::take(&mut self.ts_walk(task).results);
+        let ctx = EvalCtx { task, node, kind_id, is_named, results: &results };
+        let mut used = 0;
+        let outcome = self.ts_eval_pred(&ctx, &wp.pred, &mut wp.cache, &mut used);
+        if wp.pure {
+            match &outcome {
+                Ok(Thing::Yes) => wp.cache.whole_set(kind_id, is_named, true),
+                Ok(Thing::No) => wp.cache.whole_set(kind_id, is_named, false),
+                _ => {}
+            }
+        }
+        self.ts_walk(task).compiled = Some(wp);
+        self.ts_finish_match(task, node, results, outcome)
+    }
+
+    fn ts_finish_match(&mut self, task: Value, node: native::Node, mut results: Vec<bool>, outcome: R<Thing>) -> R<std::result::Result<bool, Next>> {
+        match outcome? {
+            Thing::Yes => {
+                results.clear();
+                self.ts_walk(task).results = results;
+                Ok(Ok(true))
+            }
+            Thing::No => {
+                results.clear();
+                self.ts_walk(task).results = results;
+                Ok(Ok(false))
+            }
             Thing::Call { f, guarded } => {
+                self.ts_walk(task).results = results;
                 let lisp_node = self.ts_walk_node(task, node);
                 Ok(Err(self.ts_walk_call(task, f, lisp_node, guarded)))
             }
@@ -550,5 +768,181 @@ impl Leaf<'_> {
                 Err(call) => return Ok(call),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::treesit::{CompiledPred, PredCache, WalkPred};
+
+    fn kotlin_vm(source: &str) -> crate::Vm {
+        crate::register_bundled_grammars(vec![crate::BundledGrammar {
+            name: "kotlin",
+            language: tree_sitter_kotlin_ng::LANGUAGE,
+            url: "",
+            commit: "",
+        }]);
+        let mut vm = crate::Vm::new();
+        vm.install_lisp_prelude().expect("prelude");
+        vm.eval_source(&format!("(progn (insert {source:?}) (treesit-parser-create 'kotlin))"))
+            .expect("setup parser");
+        vm
+    }
+
+    fn eval_prin1(vm: &mut crate::Vm, form: &str) -> String {
+        vm.eval_source(&format!("(prin1-to-string {form})"))
+            .expect("eval")
+            .as_str()
+            .expect("string")
+            .to_owned()
+    }
+
+    #[test]
+    fn pred_cache_handles_fast_table_error_overflow_and_clear() {
+        let mut cache = PredCache::default();
+        assert_eq!(cache.whole_get(42, true), None);
+        cache.whole_set(42, true, true);
+        cache.whole_set(42, false, false);
+        assert_eq!(cache.whole_get(42, true), Some(true));
+        assert_eq!(cache.whole_get(42, false), Some(false));
+
+        // ERROR nodes have kind_id == u16::MAX and must use the overflow map safely.
+        assert_eq!(cache.whole_get(u16::MAX, true), None);
+        cache.whole_set(u16::MAX, true, true);
+        cache.type_set(0, u16::MAX, true);
+        assert_eq!(cache.whole_get(u16::MAX, true), Some(true));
+        assert_eq!(cache.type_get(0, u16::MAX), Some(true));
+
+        cache.clear();
+        assert_eq!(cache.whole_get(42, true), None);
+        assert_eq!(cache.whole_get(u16::MAX, true), None);
+        assert_eq!(cache.type_get(0, u16::MAX), None);
+
+        let pure = WalkPred::new(CompiledPred::And(vec![CompiledPred::Named, CompiledPred::Type(0)]), false);
+        let impure = WalkPred::new(CompiledPred::Or(vec![CompiledPred::Type(0), CompiledPred::Func { func: 1, guarded: true }]), false);
+        assert!(pure.pure);
+        assert!(!impure.pure);
+    }
+
+    #[test]
+    fn pure_regexp_opt_and_error_nodes_work_across_walks() {
+        let mut source = String::new();
+        for i in 0..300 {
+            use std::fmt::Write;
+            let _ = writeln!(source, "fun f{i}(x: Int): Int {{ return x + {i} }}");
+        }
+        source.push_str("val tail = \"done\"\nfun broken( { @@@ }\n");
+        let mut vm = kotlin_vm(&source);
+        let form = r#"(let* ((p (car (treesit-parser-list)))
+                             (root (treesit-parser-root-node p))
+                             (pat (concat "\\`\\(?:"
+                                          (mapconcat #'identity
+                                                     '("aaa" "bbb" "ccc" "ddd" "eee" "string_literal")
+                                                     "\\|")
+                                          "\\)\\'"))
+                             (str-node (treesit-search-subtree root pat))
+                             (err-node (treesit-search-subtree root "ERROR"))
+                             (err-fwd (treesit-search-forward (treesit-node-child root 0) "ERROR"))
+                             (sparse (treesit-induce-sparse-tree root "ERROR" #'treesit-node-type)))
+                        (list (treesit-node-type str-node)
+                              (treesit-node-type err-node)
+                              (treesit-node-type err-fwd)
+                              (length (cdr sparse))))"#;
+        assert_eq!(eval_prin1(&mut vm, form), "(\"string_literal\" \"ERROR\" \"ERROR\" 1)");
+    }
+
+    #[test]
+    fn composite_callbacks_preserve_replay_order_and_short_circuit() {
+        let mut vm = kotlin_vm("val a = 1\nval b = 2\nval c = 3\n");
+        let form = r#"(let* ((p (car (treesit-parser-list)))
+                             (root (treesit-parser-root-node p))
+                             (text (lambda (n) (buffer-substring-no-properties (treesit-node-start n) (treesit-node-end n))))
+                             (f2-calls 0)
+                             (log nil)
+                             (f1 (lambda (n)
+                                   (setq log (cons (list 'f1 (treesit-node-type n)) log))
+                                   (equal (treesit-node-type n) "number_literal")))
+                             (f2 (lambda (n)
+                                   (setq f2-calls (1+ f2-calls))
+                                   (setq log (cons (list 'f2 (funcall text n)) log))
+                                   (equal (funcall text n) "2")))
+                             (found (treesit-search-subtree root (list 'and f1 f2))))
+                        (list (funcall text found)
+                              f2-calls
+                              (equal (car log) '(f2 "2"))))"#;
+        assert_eq!(eval_prin1(&mut vm, form), "(\"2\" 2 t)");
+    }
+
+    #[test]
+    fn callback_mutations_invalidate_thing_settings_and_syntax_table() {
+        let mut vm = kotlin_vm("val a = 1\nval b = \"hi\"\nval c = 2\n");
+        vm.eval_source("(defvar treesit-thing-settings nil)").expect("defvar");
+        let thing_form = r#"(let* ((p (car (treesit-parser-list)))
+                                   (root (treesit-parser-root-node p))
+                                   (treesit-thing-settings '((kotlin (my-thing "number_literal"))))
+                                   (flipped nil)
+                                   (flip (lambda (n)
+                                           (when (and (not flipped) (equal (treesit-node-type n) "number_literal"))
+                                             (setq flipped t)
+                                             (setq treesit-thing-settings '((kotlin (my-thing "string_literal")))))
+                                           t))
+                                   (found (treesit-search-subtree root (list 'and flip 'my-thing))))
+                              (treesit-node-type found))"#;
+        assert_eq!(eval_prin1(&mut vm, thing_form), "\"string_literal\"");
+
+        let sparse_form = r#"(let* ((p (car (treesit-parser-list)))
+                                    (root (treesit-parser-root-node p))
+                                    (treesit-thing-settings '((kotlin (my-thing "number_literal"))))
+                                    (proc (lambda (n)
+                                            (setq treesit-thing-settings '((kotlin (my-thing "string_literal"))))
+                                            (treesit-node-type n)))
+                                    (tree (treesit-induce-sparse-tree root 'my-thing proc)))
+                               (mapcar #'car (cdr tree)))"#;
+        assert_eq!(eval_prin1(&mut vm, sparse_form), "(\"number_literal\" \"string_literal\")");
+
+        let syntax_form = r#"(with-temp-buffer
+                               (insert "val a = 1\nval b = 2\n")
+                               (let* ((st (copy-syntax-table))
+                                      (p (treesit-parser-create 'kotlin))
+                                      (root (treesit-parser-root-node p))
+                                      (text (lambda (n) (buffer-substring-no-properties (treesit-node-start n) (treesit-node-end n))))
+                                      (nums 0))
+                                 (modify-syntax-entry ?_ "." st)
+                                 (set-syntax-table st)
+                                 (funcall text
+                                  (treesit-search-subtree
+                                   root
+                                   (list 'and
+                                         (lambda (n)
+                                           (when (equal (treesit-node-type n) "number_literal")
+                                             (setq nums (1+ nums))
+                                             (when (= nums 2) (modify-syntax-entry ?_ "w" st)))
+                                           t)
+                                         "\\`number\\w+literal\\'")))))"#;
+        assert_eq!(eval_prin1(&mut vm, syntax_form), "\"2\"");
+    }
+
+    #[test]
+    fn moving_gc_during_callback_walks_preserves_rooted_pred_values() {
+        let mut vm = kotlin_vm("val a = 1\nval b = 2\nval c = 3\nval d = 4\n");
+        let form = r#"(let* ((p (car (treesit-parser-list)))
+                             (root (treesit-parser-root-node p))
+                             (text (lambda (n) (buffer-substring-no-properties (treesit-node-start n) (treesit-node-end n))))
+                             (pat (concat "number_" "literal"))
+                             (target (concat "4" ""))
+                             (calls 0)
+                             (pred (cons pat (lambda (n)
+                                               (setq calls (1+ calls))
+                                               (let ((junk (make-string 4096 ?x)))
+                                                 (garbage-collect)
+                                                 (and (> (length junk) 0)
+                                                      (equal (funcall text n) target))))))
+                             (found (treesit-search-subtree root pred))
+                             (sparse (treesit-induce-sparse-tree
+                                      root
+                                      (concat "number_" "literal")
+                                      (lambda (n) (garbage-collect) (funcall text n)))))
+                        (list (funcall text found) calls (mapcar #'car (cdr sparse))))"#;
+        assert_eq!(eval_prin1(&mut vm, form), "(\"4\" 4 (\"1\" \"2\" \"3\" \"4\"))");
     }
 }
