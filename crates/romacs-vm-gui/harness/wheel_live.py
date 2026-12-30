@@ -112,6 +112,62 @@ def chat_wheel(engine):
     return {"gnu": expected, "romacs": engine.ask("(prin1-to-string (wheel-fixture-chat-result))")}
 
 
+def library_picker(engine):
+    """Scroll, shrink the drawer, wheel and insert the row under the pointer."""
+    engine.ask("""(progn
+      (require 'library-ui-pick)
+      (delete-other-windows)
+      (switch-to-buffer (get-buffer-create "Atlas.org"))
+      (org-mode)
+      (setq library-sources nil library-database (expand-file-name "books.sqlite" user-emacs-directory))
+      (dotimes (i 48) (library-add (format "demo:%d" i) (format "Book %02d" i) :type 'book))
+      (defun wheel-live-picker ()
+        (when-let* ((w (get-buffer-window " *Pick from Library*" t)))
+          (with-selected-window w
+            (when-let* ((row (library-ui-results-item)) (pos (posn-at-point)))
+              (let ((y (+ (cadr (window-edges w t nil t)) (cdr (posn-x-y pos)) 5)))
+                (list (plist-get row :title) (frame-edges (window-frame w)) y
+                      (window-default-line-height)))))))
+      t)""")
+
+    def state():
+        return engine.ask("(wheel-live-picker)")
+
+    engine.keys(("-M", "ctrl", "-k", "c", "-k", "l", "-m", "ctrl", "library:", "-k", "Return"))
+    parity_live.wait(state, 5, "Library drawer")
+    engine.keys(("-M", "ctrl", *(["-k", "n"] * 28), "-m", "ctrl"))
+    parity_live.wait(lambda: (state() or [None])[0] == "Book 28", 5, "scroll past the edge")
+    size = 830, 500
+    engine.randr(*size)
+
+    def resized():
+        if row := state():
+            _, (_, top, right, bottom), y, _ = row
+            if right <= size[0] and top + y < bottom <= size[1]:
+                return row
+
+    title, (left, top, _, _), y, height = parity_live.wait(resized, 5, "drawer and selection fit")
+    assert title == "Book 28", title
+    pointer = Pointer(engine.env)
+    try:
+        pointer.move(left + 100, top + y, size)
+        parity_live.wait(lambda: pointer_position(engine) == (100, y), 5, "wheel over list")
+        pointer.wheel(1)
+        parity_live.wait(lambda: state()[0] == "Book 31", 5, "wheel moves the selection")
+        # Click one row above the new selection.
+        y = state()[2] - height
+        pointer.move(left + 100, top + y, size)
+        parity_live.wait(lambda: pointer_position(engine) == (100, y), 5, "pointer on previous row")
+        pointer.button(True)
+        parity_live.wait(lambda: state()[0] == "Book 30", 5, "press selects")
+        pointer.button(False)
+        parity_live.wait(lambda: engine.ask("(zerop (minibuffer-depth))"), 5, "click inserts")
+        text = engine.ask('(with-current-buffer "Atlas.org" (buffer-substring-no-properties (point-min) (point-max)))')
+        assert text.startswith("[[library:") and text.endswith("][Book 30]]"), text
+    finally:
+        pointer.sock.close()
+
+
 def run(engine):
     capture = json.loads((HERE / "wheel_oracle.json").read_text())
     expected = capture["commands"] | {
@@ -158,6 +214,7 @@ def main():
                                        20, args.tools)
     try:
         results = run(engine)
+        library_picker(engine)
     finally:
         engine.stop()
     (args.output / "report.json").write_text(json.dumps(results, indent=2) + "\n")

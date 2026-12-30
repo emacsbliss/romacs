@@ -234,6 +234,15 @@
                            (library-ui-tests--id "demo:maps") (library-ui-tests--id "demo:atlas")
                            (library-ui-tests--id "demo:voyages"))))))
 
+(ert-deftest library-link-pick-whole-rows ()
+  (require 'library-ui-pick)
+  ;; One pixel less loses a row.  The top reservation minus its excess
+  ;; must still match the field, including after a change of text scale.
+  (should (equal (library-ui-pick--layout 419 89 33) '(10 3 10)))
+  (should (equal (library-ui-pick--layout 418 89 33) '(9 3 10)))
+  (should (equal (library-ui-pick--layout 397 106 40) '(7 3 14)))
+  (should (equal (library-ui-pick--layout 119 89 33) '(1 3 10))))
+
 ;; Typed-ahead RET must accept a row even with completion display off.
 (ert-deftest library-link-pick-inline-tab ()
   (library-ui-tests--with '(("demo:book" "Archives" :type book)
@@ -259,9 +268,21 @@
       (execute-kbd-macro (kbd "C-c C-l Note RET reading RET"))
       (should (equal (buffer-string) "[[id:chosen][reading]]")))))
 
+(ert-deftest library-link-pick-empty-completion ()
+  (library-ui-tests--with nil
+    (switch-to-buffer (generate-new-buffer " *Note*"))
+    (org-mode)
+    (let ((org-link-parameters (copy-tree org-link-parameters)))
+      (dolist (answer '(nil ""))
+        (org-link-set-parameters "id" :complete (lambda () answer))
+        (let ((err (should-error (execute-kbd-macro (kbd "C-c C-l Note RET")) :type 'user-error)))
+          (should (equal (error-message-string err) "No link selected")))
+        (should (equal (buffer-string) ""))))))
+
 ;; A row can disappear between painting and acceptance.  Recover in this read.
 (ert-deftest library-link-pick-deleted ()
-  (library-ui-tests--with '(("demo:a" "Atlas" :type book) ("demo:b" "Book" :type book))
+  (library-ui-tests--with '(("demo:0" "Aardvark" :type book) ("demo:a" "Atlas" :type book)
+                            ("demo:b" "Book" :type book))
     (switch-to-buffer (generate-new-buffer " *Note*"))
     (org-mode)
     (let ((minibuffer-setup-hook
@@ -270,7 +291,7 @@
                      (sqlite-execute (library--database) "DELETE FROM items WHERE path = 'demo:a'")))
                  minibuffer-setup-hook)))
       (ert-with-message-capture answer
-        (execute-kbd-macro (kbd "C-c C-l Library RET RET RET"))
+        (execute-kbd-macro (kbd "C-c C-l Library RET C-n RET RET"))
         (should (string-match-p "Atlas.*no longer" answer)))
       (should (equal (buffer-string) (format "[[library:%s][Book]]" (library-ui-tests--id "demo:b")))))))
 
@@ -297,9 +318,9 @@
   (library-ui-tests--with '(("demo:a" "Atlas" :type book))
     (switch-to-buffer (generate-new-buffer " *Note*"))
     (org-mode)
-    (let ((org-stored-links '(("https://a.test" "Rust: ownership")))
+    (let ((org-stored-links '(("https://a.test" "Rust: ownership") ("https://wrong" "WP:Emacs reference")))
           (org-link-keep-stored-after-insertion t)
-          (org-link-abbrev-alist-local '(("doc" . "https://example.org/%s")))
+          (org-link-abbrev-alist-local '(("doc" . "https://example.org/%s") ("WP" . "https://wiki.test/%s")))
           (completion-styles '(flex))
           (minibuffer-setup-hook
            (cons (lambda ()
@@ -313,12 +334,14 @@
       (dolist (input '("Rust: SPC own" "https://a.t C-n" "a.test"))
         (execute-kbd-macro (kbd (concat "C-c C-l " input " RET")))
         (insert " "))
+      (execute-kbd-macro (kbd "C-c C-l WP:Emacs RET wiki RET"))
+      (insert " ")
       (execute-kbd-macro (kbd "C-c C-l doc RET index RET manual RET"))
       (insert " ")
       (execute-kbd-macro (kbd "C-c C-l library: RET RET"))
       (should (equal (buffer-string)
                      (concat (apply #'concat (make-list 3 "[[https://a.test][Rust: ownership]] "))
-                             "[[doc:index][manual]] [[library:" (library-ui-tests--id "demo:a") "][Atlas]]"))))))
+                             "[[WP:Emacs][wiki]] [[doc:index][manual]] [[library:" (library-ui-tests--id "demo:a") "][Atlas]]"))))))
 
 (provide 'library-link-pick-tests)
 ;;; library-link-pick-tests.el ends here

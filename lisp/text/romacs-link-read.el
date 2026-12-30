@@ -16,9 +16,9 @@
 
 (defconst romacs-link-read--names
   '(("library" "Library" library) ("id" "Note" library-paper)
-    ("file" "File" default) ("http" "Web (HTTP)" web) ("https" "Web (HTTPS)" web)
-    ("mailto" "Email" mail) ("mail" "Mail" mail) ("agent" "Chat" chat)
-    ("gnosis-lecture" "Lecture" document) ("gnosis-model" "Model" image))
+    ("file" "File" default) ("http" nil web) ("https" nil web)
+    ("mailto" nil mail) ("mail" nil mail) ("agent" nil chat)
+    ("gnosis-lecture" nil document) ("gnosis-model" nil image))
   "Display names and icon roles for link types.")
 
 (defun romacs-link-read--types ()
@@ -44,7 +44,10 @@
 (defun romacs-link-read--literal-p (input types)
   "Whether INPUT names a path or begins with a known prefix in TYPES."
   (or (file-name-absolute-p input) (string-prefix-p "./" input) (string-prefix-p "../" input)
-      (member (or (car (romacs-link-split input)) input) types)))
+      (if-let* ((colon (string-search ":" input))
+                (prefix (substring input 0 colon)))
+          (or (member prefix types) (assoc (downcase prefix) org-link-parameters))
+        (member input types))))
 
 (defun romacs-link-read--rows (types)
   "Stored links and pickers in TYPES as (LABEL GROUP ICON TARGET) rows.
@@ -64,15 +67,16 @@ A stored TARGET is a pair of link and title, a type is a string."
                      (name (string-clean-whitespace (substring-no-properties (or title link)))))
           ;; A typed literal and the chosen label must have distinct answers.
           (when (romacs-link-read--literal-p name types) (setq name (concat name " (stored)")))
-          (push (row name type "Stored" (cons link title)) stored)))
+          (push (row name type "Stored" (cons link (and title (string-trim title)))) stored)))
       (nconc (nreverse stored) (nreverse kinds)))))
 
 (defun romacs-link-read--suffix (target)
-  "Show the host or file name of a stored TARGET at the right."
+  "Show the origin of a stored TARGET at the right."
   (or (when-let* (((consp target)) (link (car target))
-                  (note (if-let* ((file (romacs-link-path "file" link)))
-                            (file-name-nondirectory (directory-file-name file))
-                          (and (string-match-p "://" link) (url-host (url-generic-parse-url link))))))
+                  (note (pcase (romacs-link-split link)
+                          (`("id" . ,_) "Note")
+                          (`("file" . ,file) (file-name-nondirectory (directory-file-name file)))
+                          (_ (and (string-match-p "://" link) (url-host (url-generic-parse-url link)))))))
         (romacs-ui-at-right (propertize note 'face 'shadow) 1 2))
       ""))
 
@@ -133,7 +137,9 @@ Stored titles and destinations remain searchable even for literal input."
             (org-completing-read "Insert link: " (romacs-link-read--table rows)
                                  nil nil nil 'org-link--history (and org-stored-links (caar rows))))))
     (unless (org-string-nw-p choice) (user-error "No link selected"))
-    (romacs-link-read--target choice rows types)))
+    (let ((answer (romacs-link-read--target choice rows types)))
+      (unless (org-string-nw-p (car answer)) (user-error "No link selected"))
+      answer)))
 
 (provide 'romacs-link-read)
 ;;; romacs-link-read.el ends here
