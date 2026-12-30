@@ -15,6 +15,7 @@
 (require 'romacs-agent-mail-query)
 
 (declare-function romacs-mail-account-from "romacs-mail" (entry))
+(declare-function romacs-mail-account-get "romacs-mail-bridge" (plist key &optional fallback))
 (declare-function romacs-mail-compose "romacs-mail-send" (&optional to subject other-headers continue switch-function yank-action send-actions return-action))
 (declare-function romacs-mail-reply "romacs-mail-send" (msg &optional all))
 (declare-function romacs-mail-compose-forward "romacs-mail-send" (msg paths))
@@ -47,8 +48,9 @@
 (defvar gnus-message-archive-group)
 
 (defun romacs-agent-mail--default-account ()
-  "Return the first account with `:smtp' configured, else the first account."
-  (or (cl-find-if (lambda (e) (plist-get (cdr e) :smtp)) romacs-mail-accounts)
+  "Return the first account that can send, else the first account."
+  (require 'romacs-mail-bridge)
+  (or (cl-find-if (lambda (e) (romacs-mail-account-get (cdr e) :smtp)) romacs-mail-accounts)
       (car romacs-mail-accounts)))
 
 (defun romacs-agent-mail--resolve-from (from-spec)
@@ -292,6 +294,7 @@
 (defun romacs-agent-mail--validate-before-send (buf)
   "Verify compose buffer BUF has at least one recipient and a valid sender account."
   (require 'romacs-mail-send)
+  (require 'romacs-mail-bridge)
   (with-current-buffer buf
     (let* ((to (romacs-agent-mail--header-field "to"))
            (cc (romacs-agent-mail--header-field "cc"))
@@ -306,7 +309,7 @@
         (let ((acc (romacs-agent-mail--find-account from romacs-mail-accounts)))
           (unless acc
             (user-error "Sender %s does not match any configured account in romacs-mail-accounts" from))
-          (unless (plist-get (cdr acc) :smtp)
+          (unless (romacs-mail-account-get (cdr acc) :smtp)
             (user-error "Account %s has no SMTP server configured" (car acc)))))
       from)))
 

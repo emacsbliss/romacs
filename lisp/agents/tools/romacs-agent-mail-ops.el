@@ -628,9 +628,10 @@ that composes, is refused."
          (format "The mail was not sent: %s" why))))))
 
 (defun romacs-agent-mail--syncable-accounts ()
-  "Return names of configured accounts in `romacs-mail-accounts' with `:imap'."
+  "Return names of the accounts in `romacs-mail-accounts' that can sync."
+  (require 'romacs-mail-bridge)
   (cl-loop for entry in romacs-mail-accounts
-           when (plist-get (cdr entry) :imap)
+           when (romacs-mail-account-get (cdr entry) :imap)
            collect (car entry)))
 
 (defun romacs-agent-mail--sync (arguments)

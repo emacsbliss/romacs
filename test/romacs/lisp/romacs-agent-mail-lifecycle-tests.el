@@ -116,5 +116,32 @@ Its files go to `dir', a directory of its own."
                    "mail_send" "draft" name "to" :null "dry_run" t "instance" (gethash "instance" (romacs-mcp-identity)))))
         (should (equal '("dry_run" "a@example.org") (list (gethash "status" sent) (gethash "to" sent))))))))
 
+(ert-deftest romacs-agent-mail-lifecycle-a-provider-s-servers-count-everywhere ()
+  "What `mail_status' says an account can do, sending and syncing do."
+  (let ((reads '("Reads" :address "reads@example.org" :imap "imap.example.org"))
+        (able (lambda ()
+                (let ((call (romacs-agent-mail-lifecycle-tests--call "mail_status")))
+                  (pcase-dolist (`(,_ ,_ ,reply) (nreverse (cl-shiftf romacs-agent-mail-lifecycle-tests--asked nil)))
+                    (funcall reply (romacs-mcp--object) nil))
+                  (mapcar (lambda (account) (list (gethash "can_send" account) (gethash "can_sync" account)))
+                          (gethash "accounts" (car (funcall (nth 1 call)))))))))
+    (romacs-agent-mail-lifecycle-tests--with (list reads '("Gmail" :address "me@gmail.com" :provider gmail))
+      (should (equal '((:false t) (t t)) (funcall able)))
+      (dolist (from '(nil ("from" "Gmail")))
+        (let ((sent (apply #'romacs-agent-mail-lifecycle-tests--call "mail_send" "to" "a@example.org" "dry_run" t from)))
+          (should (hash-table-p sent))
+          (should (equal "me@gmail.com" (gethash "from" sent)))))
+      (let ((sync (romacs-agent-mail-lifecycle-tests--call "mail_sync")))
+        (should (equal '("sync") (mapcar #'car romacs-agent-mail-lifecycle-tests--asked)))
+        (funcall (nth 2 (car romacs-agent-mail-lifecycle-tests--asked)) (romacs-mcp--object) nil)
+        (should (equal ["Reads" "Gmail"] (gethash "syncable_accounts" (car (funcall (nth 1 sync))))))))
+    ;; Said to have none, an account has none.
+    (romacs-agent-mail-lifecycle-tests--with '(("Gmail" :address "me@gmail.com" :provider gmail :smtp nil :imap nil))
+      (should (equal '((:false :false)) (funcall able)))
+      (should (string-search "no SMTP" (romacs-agent-mail-lifecycle-tests--refused
+                                        "mail_send" "to" "a@example.org" "dry_run" t)))
+      (should (equal "noop" (gethash "status" (romacs-agent-mail-lifecycle-tests--call "mail_sync"))))
+      (should-not romacs-agent-mail-lifecycle-tests--asked))))
+
 (provide 'romacs-agent-mail-lifecycle-tests)
 ;;; romacs-agent-mail-lifecycle-tests.el ends here
