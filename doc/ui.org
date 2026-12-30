@@ -117,8 +117,8 @@ A module says what it has.  The shared parts show it.
   as results change and the count stays at the far edge while it fits.
 - “No match” replaces the count only when the search has finished.
 - Each reader hears about a failure once per cause.
-- Names take priority.  Notes from =annotation-function= or =affixation-function=
-  keep their column for each input.  A longer name shifts only its own note.
+- Long names shift only their own =annotation-function= or =affixation-function=
+  note.  =M-x= cuts the middle of long names to align notes when both ends fit.
 - A space before =…= means whole words were left out.  When the end
   tells names apart, keep it with =romacs-truncate-middle=.
 - The first row in view keeps its heading if both fit.  Set =group-function=.

@@ -426,7 +426,7 @@
     (with-current-buffer (car shown)
       (should (= (count-lines 1 (point-max)) 4))
       (should (string-search "1–4/6" (buffer-string)))
-      (should (string-search "air  Return a list of names in order" (buffer-string)))
+      (should (string-search "air  Return a list of names …" (buffer-string)))
       (forward-line 3)
       (let* ((gap (text-property-not-all (point) (pos-eol) 'display nil))
              (used (string-width (buffer-substring (point) gap))))
@@ -435,6 +435,16 @@
     (with-current-buffer (car shown)
       (should (string-search "fox" (buffer-string)))
       (should (string-search "3–6/6" (buffer-string))))))
+
+(ert-deftest romacs-capf-range-reserves-every-row ()
+  (romacs-capf-tests--with-source
+    (let ((names (mapcar (lambda (n) (format "%d-item-%s-end" n (make-string 45 ?x))) '(1 2 3 4 5 6))))
+      (completion-in-region 1 1 names))
+    (with-current-buffer (car shown)
+      (let ((lines (split-string (buffer-string) "\n" t)))
+        (should (string-search "1–4/6" (car (last lines))))
+        (dolist (line (cdr lines))
+          (should (= (string-search "…" line) (string-search "…" (car lines)))))))))
 
 (ert-deftest romacs-capf-range-yields-to-key ()
   (romacs-capf-tests--with-source

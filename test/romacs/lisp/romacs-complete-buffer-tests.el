@@ -70,7 +70,7 @@
                 row)))
     (should (equal (line "which definition to visit" nil 16) "Air  which …\n"))
     (should (equal (line "abcdefghijk" nil 13) "Air  abcdefg…\n"))
-    (should (equal (line "  12345" t 8) "Air  …\n"))))
+    (should (equal (line "  12345" 'file 8) "Air  …\n"))))
 
 (ert-deftest romacs-complete-plain-group-heading ()
   (let ((romacs-complete--candidates ["Notes: Air"])
@@ -435,6 +435,28 @@
                                 (romacs-complete--compute '("a" . 1) '("aaz" "aay" "aax" "abc" "a") nil nil t
                                                           nil 'buffer-name-history))
                      ["a" "abc" "aax" "aay" "aaz"])))))
+
+(ert-deftest romacs-complete-command-doc-source ()
+  (let ((note (caddar (read-extended-command--affixation '("abort-minibuffers")))))
+    (should (string-search "minibuffer" note))
+    (should-not (string-match-p "[.]c:[0-9]" note))))
+
+(ert-deftest romacs-complete-command-doc-column ()
+  (with-temp-buffer
+    (let ((romacs-complete--candidates ["find-file" "find-file-other-window" "find-file-read-only-other-frame"])
+          (romacs-complete--index 2) (romacs-complete--total 3)
+          (completion-extra-properties '(:category command :affixation-function read-extended-command--affixation)))
+      (let ((rows (romacs-complete--prepare-rows 0 3)))
+        ;; Two cells for the command icon, also when the host has no icon font.
+        (dolist (row (cdr rows)) (setf (nth 2 row) "  "))
+        (pcase-let ((`(,_ ,_ ,a ,b ,c) (romacs-complete--arrange-candidates rows 3 2 60 nil nil nil 21)))
+          (dolist (line (list a b c)) (should (equal 21 (string-search "Edit" line))))
+          (should (string-match-p "find-.*….*frame  " c))
+          (should (equal (romacs-complete--candidate) "find-file-read-only-other-frame")))
+        ;; If the column cannot hold a recognisable name, leave its note out.
+        (let ((line (nth 3 (romacs-complete--arrange-candidates rows 3 2 50 nil nil nil 18))))
+          (should (string-search "find-file-other-window" line))
+          (should-not (string-search "Edit" line)))))))
 
 (ert-deftest romacs-complete-command-columns ()
   (with-temp-buffer
