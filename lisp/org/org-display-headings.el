@@ -464,6 +464,11 @@ Dim emphasis markers and checked items and prettify prose arrows, once."
             (romacs-org-chrome--prepend-face (match-beginning 1) (match-end 1)
                                              'romacs-org-chrome-done-item)))))))
 
+(defun org-display-headings-arrow-p (shown)
+  "Whether SHOWN, a `display' property, is one of our prose arrows."
+  (and (stringp shown) (> (length shown) 0)
+       (eq (get-text-property 0 'face shown) 'romacs-org-chrome-arrow)))
+
 (defun org-display-headings--clear (beg end)
   "Remove the prose arrow glyphs `org-display-headings--fontify' put in BEG..END."
   (save-excursion
@@ -472,8 +477,7 @@ Dim emphasis markers and checked items and prettify prose arrows, once."
         (while (< pos end)
           (let ((next (next-single-property-change pos 'display nil end))
                 (disp (get-text-property pos 'display)))
-            (when (and (stringp disp) (> (length disp) 0)
-                       (eq (get-text-property 0 'face disp) 'romacs-org-chrome-arrow))
+            (when (org-display-headings-arrow-p disp)
               (remove-text-properties pos next '(display nil)))
             (setq pos next)))))))
 

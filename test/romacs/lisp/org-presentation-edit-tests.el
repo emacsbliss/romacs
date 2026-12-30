@@ -425,6 +425,26 @@ that leaves Org takes none of the base's prefixes along."
       ;; And the line that says how it opens is no louder than those labels.
       (should-not (text-property-not-all (point) (pos-eol) 'face 'org-document-info-keyword)))))
 
+(ert-deftest org-presentation-edit-copies-what-is-written ()
+  "What a note shows for its text stays behind when that is killed and yanked."
+  (org-presentation-edit-tests--with
+      "#+author: A\n#+filetags: :one:two:\n- [ ] a -> b\n* H\n#+begin_quote\nq\n#+end_quote\n#+begin_src sh\nls\n#+end_src\n"
+    (put-text-property 11 12 'display "theirs")
+    (dolist (ours '(display romacs-block line-prefix))
+      (should (text-property-not-all 13 (point-max) ours nil)))
+    (kill-new "")
+    (copy-region-as-kill (point-min) (point-max))
+    (let ((written (buffer-string)))
+      (with-temp-buffer
+        (fundamental-mode)
+        (yank)
+        (should (equal (buffer-string) written))
+        (should (equal (get-text-property 11 'display) "theirs"))
+        (put-text-property 11 12 'display nil)
+        (dolist (ours '(display romacs-block line-prefix wrap-prefix org-presentation-blocks org-display-items))
+          (ert-info ((symbol-name ours))
+            (should-not (text-property-not-all (point-min) (point-max) ours nil))))))))
+
 (ert-deftest org-presentation-edit-release-while-narrowed ()
   (org-presentation-edit-tests--with
       "* Head\na -> b\n#+begin_example\nText\n#+end_example\n* Second\nBody\n"

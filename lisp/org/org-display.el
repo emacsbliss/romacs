@@ -19,6 +19,7 @@ A library that has a part in it adds its function as it loads.")
 (defvar visual-wrap-line-prefix-function)
 (declare-function org-item-re "org-list" ())
 (declare-function org-display-headings-mark "org-display-headings" (stars))
+(declare-function org-display-headings-arrow-p "org-display-headings" (shown))
 (defvar org-presentation-blocks--editing)
 
 (defun org-display--set (option value)
@@ -120,12 +121,27 @@ worker shows nothing: how wide a mark is, only the session can tell."
   (org-display-headings--setup)
   (org-table-display--setup)
   (org-display--wrap t)
+  (add-function :filter-return (local 'filter-buffer-substring-function) #'org-display--copied)
   (save-restriction (widen) (font-lock-flush)))
 
 (defun org-display--bare-text (text)
   "Remove source line layout from the fresh string TEXT of a line."
   (remove-list-of-text-properties 0 (length text) '(line-prefix wrap-prefix romacs-block) text)
   text)
+
+(defun org-display--copied (string)
+  "STRING, copied from this buffer, as its text and not as we show that."
+  (let ((pos 0) (end (length string)))
+    (while (< pos end)
+      (let ((next (next-single-property-change pos 'display string end))
+            (shown (get-text-property pos 'display string)))
+        (when (and shown (or (eq shown (get-text-property pos 'org-presentation-blocks string))
+                             (eq shown (get-text-property pos 'org-display-items string))
+                             (org-display-headings-arrow-p shown)))
+          (remove-text-properties pos next '(display nil) string))
+        (setq pos next)))
+    (remove-list-of-text-properties 0 end '(org-presentation-blocks org-display-items) string)
+    string))
 
 (defun org-display--clear (beg end)
   "Remove only our decorations between BEG and END."
@@ -137,6 +153,7 @@ worker shows nothing: how wide a mark is, only the session can tell."
   "Release this buffer's display state, including outside narrowing."
   (remove-hook 'change-major-mode-hook #'org-display--teardown t)
   (remove-hook 'post-command-hook #'org-presentation-blocks--reveal t)
+  (remove-function (local 'filter-buffer-substring-function) #'org-display--copied)
   (setq org-display--active nil
         org-presentation-blocks--editing nil)
   (save-restriction
