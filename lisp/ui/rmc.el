@@ -217,8 +217,11 @@ It goes below where it fits or where there is no more room above."
        (`(,left ,top ,right ,bottom) (rmc--question-box root))
        ;; A window's last column is its continuation glyph's.
        (rows (rmc--card-rows help (max 1 (1- (car (romacs-popup-room 'card))))))
-       (under (- (romacs-chrome-bottom root (romacs--minibuffer-host root)) bottom (* 2 rmc--card-gap)))
-       (over (- top rmc--card-gap (romacs-chrome-top root)))
+       (host (romacs--minibuffer-host root))
+       (under (- (romacs-chrome-bottom root host) bottom (* 2 rmc--card-gap)))
+       ;; Above a toast can be the layer of the prompt it was asked in.
+       (ceiling (if (and host (frame-visible-p host)) (+ (cdr (frame-position host)) (frame-pixel-height host)) 0))
+       (over (- top rmc--card-gap (if (<= ceiling top) (max ceiling (romacs-chrome-top root)) (romacs-chrome-top root))))
        (below (or (<= (+ edges (* ch (length rows))) under) (>= under over)))
        (most (max 2 (/ (- (if below under over) edges) ch)))
        ;; As wide on every page.
@@ -277,6 +280,8 @@ PROMPT heads."
                    (rmc--show-window buffer prompt help-string choices)))))
     (unwind-protect (funcall ask show)
       (when (buffer-live-p buffer)
+        ;; Hidden first, which tells the toasts that kept off it.
+        (when (rmc--card-p) (romacs-popup-hide buffer))
         (let ((kill-buffer-quit-windows t)) (kill-buffer buffer))))))
 
 (defun rmc--read-with-help (show read)

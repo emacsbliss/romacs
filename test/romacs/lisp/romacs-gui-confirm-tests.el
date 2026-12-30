@@ -70,6 +70,8 @@
         (should (string-match-p "Mail" (car (romacs-gui-confirm-tests--shown))))
         (romacs-gui-answer-no)
         (should-not romacs-gui-quit-requested)
+        ;; As the echo area clears before the next key, "Cancelled" goes.
+        (romacs-complete--message nil)
         (setq buffer-file-name "/fixture")
         (set-buffer-modified-p t)
         (cl-letf (((symbol-function 'romacs-term-any-running-p) #'always))
@@ -150,6 +152,25 @@
           (should (= 1 (seq-count (lambda (text) (string-match-p "C-g" text)) shown)))))
       (romacs-gui-answer-no)
       (should-not (seq-some (lambda (text) (string-match-p "C-g" text)) (romacs-gui-confirm-tests--shown))))))
+
+;;;; A question and news beside it
+
+(ert-deftest romacs-gui-confirm-question-and-news-keep-their-places ()
+  "Neither a question that arrives nor one asked again takes the place of
+news, and it shows once.  News still replaces news."
+  (romacs-gui-confirm-tests--with-toasts
+    (cl-flet ((ask () (romacs-layer-question "Sure?") (romacs-complete--message "Sure?")))
+      (romacs-layer-notify "Built")
+      (ask)
+      (should (equal (romacs-gui-confirm-tests--shown) '("Sure?" "Built")))
+      (romacs-layer-notify "Tested")
+      (should (equal (romacs-gui-confirm-tests--shown) '("Tested" "Sure?")))
+      (romacs-complete--message "Sure?")
+      (should (equal (romacs-gui-confirm-tests--shown) '("Tested" "Sure?")))
+      (romacs-layer-question nil)
+      (should (equal (romacs-gui-confirm-tests--shown) '("Tested")))
+      (romacs-gui-confirm-tests--time-up)
+      (should-not (romacs-gui-confirm-tests--shown)))))
 
 (ert-deftest romacs-gui-confirm-question-shows-in-a-short-pane ()
   ;; The news waits for room, never the question: neither in a pane with
