@@ -244,8 +244,16 @@ impl ByteBuffer {
     /// Bring the mirror to the bytes, narrowing and point now.
     pub(crate) fn mirror_now(&mut self) -> Result<()> {
         if self.mirror.is_none() {
-            let all = self.all_bytes();
-            let text = crate::text::Text::new(&crate::text::octets_to_multibyte(&all))?;
+            let text = if self.store.text().is_ascii() {
+                let store = crate::text::recode_ascii_store(
+                    &StoreBuf::from_text(self.store.text().clone()),
+                    true,
+                )?;
+                crate::text::Text::from_store(store)
+            } else {
+                let all = self.all_bytes();
+                crate::text::Text::new(&crate::text::octets_to_multibyte(&all))?
+            };
             self.mirror = Some(Box::new(Mirror { text: text.into() }));
         }
         let (restriction, point, state) = (self.restriction.clone(), self.point, self.state.clone());
@@ -372,24 +380,31 @@ impl ByteBuffer {
         string.properties = props;
         crate::data::string_object(string)
     }
-    /// A unibyte buffer holding BYTES, with STATE and `PER_BUFFER`.
-    pub(crate) fn from_bytes(state: BufferState, per_buffer: crate::forwarded::PerBuffer, bytes: &[u8]) -> Self {
-        let len = bytes.len();
+    /// A unibyte buffer backed by an existing unibyte store (with no overlays).
+    pub(crate) fn from_store(state: BufferState, per_buffer: crate::forwarded::PerBuffer, store: StoreBuf) -> Self {
+        debug_assert!(!store.text().is_multibyte());
+        debug_assert!(store.overlays().is_empty());
+        let len = store.text().len_bytes();
+        let had_intervals = !store.props_is_empty();
         ByteBuffer {
             state,
-            store: StoreBuf::new(&Piece::octets(bytes), false),
+            store,
             syntax_table: Value::NIL,
             category_table: Value::NIL,
             case_tables: [Value::NIL; 4],
             local_keymap: Value::NIL,
             point: ByteOffset(0),
             restriction: ByteOffset(0)..ByteOffset(len),
-            had_intervals: false,
+            had_intervals,
             has_uninterned_key: false,
             per_buffer,
             held: None,
             mirror: None,
         }
+    }
+    /// A unibyte buffer holding BYTES, with STATE and `PER_BUFFER`.
+    pub(crate) fn from_bytes(state: BufferState, per_buffer: crate::forwarded::PerBuffer, bytes: &[u8]) -> Self {
+        Self::from_store(state, per_buffer, StoreBuf::new(&Piece::octets(bytes), false))
     }
     /// An empty buffer's storage, with STATE.
     pub(crate) fn empty(state: BufferState, per_buffer: crate::forwarded::PerBuffer) -> Self {

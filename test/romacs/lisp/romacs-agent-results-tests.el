@@ -12,6 +12,7 @@
 (require 'cl-lib)
 (require 'romacs-agent)
 (require 'romacs-agent-test-attached)
+(require 'romacs-agent-settle)
 
 (defun romacs-agent-results-tests--task (root parent &optional wake)
   "Make a session under ROOT, delegated by PARENT with rule WAKE."
@@ -328,6 +329,170 @@ IDLE ends even a steerable Codex turn."
 (ert-deftest romacs-agent-results-joined-echo-excludes-retry ()
   (dolist (driver '(claude codex agy per-turn))
     (ert-info ((symbol-name driver)) (romacs-agent-results-tests--joined driver))))
+
+(defmacro romacs-agent-results-tests--with-hold (&rest body)
+  "Keep BODY's admission, deliveries and pipe buffers private."
+  (declare (indent 0))
+  `(let ((romacs-agent--held nil) (romacs-agent--admitting 0) (timer-list nil)
+         (romacs-agent--dispatching nil) (romacs-agent-event-functions nil)
+         (romacs-agent-input-functions nil) (romacs-agent-dequeued-functions nil)
+         (romacs-agent-echo-functions nil) (romacs-agent-summary--made-under nil)
+         (romacs-agent-summary--remote (make-hash-table :test #'eq))
+         (romacs-agent--summaries (make-hash-table :test #'equal))
+         (romacs-agent--turn-uuids (make-hash-table :test #'eq))
+         (romacs-agent--unconfirmed (make-hash-table :test #'eq))
+         (romacs-agent--delivering (make-hash-table :test #'eq :weakness (hash-table-weakness romacs-agent--delivering)))
+         (romacs-agent-tools--wake-seqs (make-hash-table :test #'eq))
+         (romacs-agent-tools--woken-seqs (make-hash-table :test #'eq))
+         (romacs-agent-tools--wait-claims (make-hash-table :test #'eq))
+         (romacs-agent-tools--answered (make-hash-table :test #'equal))
+         (romacs-agent-tools--handed (make-hash-table :test #'eq))
+         (romacs-agent-tools--pruned (make-hash-table :test #'eq))
+         (pipe (symbol-function 'make-pipe-process)))
+     (with-temp-buffer
+       (cl-letf (((symbol-function 'make-pipe-process)
+                  (lambda (&rest args) (apply pipe :buffer (current-buffer) args))))
+         (romacs-agent-results-tests--with ,@body)))))
+
+(defun romacs-agent-results-tests--retry (parent child)
+  "Retry CHILD's original wait for PARENT and finish the reply."
+  (let ((args (romacs-mcp--object "task" "go" "mode" "wait" "clientRequestId" "same"))
+        (romacs-mcp--active (list :peer (romacs-agent-connection parent)))
+        (romacs-mcp-deferred-finish-function nil))
+    (process-put (romacs-agent-connection parent) 'romacs-agent-session (romacs-agent-id parent))
+    (let ((reply (car (funcall (cadr (romacs-agent-tools--delegate args))))))
+      (should (equal (gethash "taskId" reply) (romacs-agent-id child)))
+      (when romacs-mcp-deferred-finish-function (funcall romacs-mcp-deferred-finish-function t))
+      (gethash "result" reply))))
+
+(defun romacs-agent-results-tests--early-echo (parent driver)
+  "Echo DRIVER's real journal input before PARENT's send returns."
+  (setf (romacs-agent-caught-up parent) t
+        (romacs-agent-harness parent) driver
+        (romacs-agent-driver-state parent) '(:ready t :thread "native"))
+  (let ((send (symbol-function 'process-send-string)) input)
+    (cl-letf (((symbol-function 'process-send-string)
+               (lambda (peer line)
+                 (prog1 (funcall send peer line)
+                   (when-let* ((journal (gethash "journal" (json-parse-string line))))
+                     (should-not input)
+                     (setq input journal)
+                     (romacs-agent--record
+                      parent (romacs-mcp--object "seq" (1+ (romacs-agent-seq parent)) "in" (json-parse-string journal))))))))
+      (romacs-agent--dispatch parent))
+    input))
+
+(defun romacs-agent-results-tests--deferred (driver early)
+  "Retry a wait after DRIVER's EARLY or late echo during another admission."
+  (romacs-agent-results-tests--with-hold
+    (let* ((other (romacs-agent-results-tests--task root nil))
+           (child (romacs-agent-results-tests--task root parent))
+           (romacs-agent--submit-drafts (make-hash-table :test #'equal))
+           (romacs-agent--requests (make-hash-table :test #'equal))
+           answer)
+      (romacs-agent-results-tests--queue parent)
+      (puthash (cons (romacs-agent-id parent) "same") (romacs-agent-id child) romacs-agent--requests)
+      (romacs-agent--raise child '(:type done :seq 7 :text "wake report"))
+      (romacs-agent-tools--wake child)
+      (romacs-agent-tools--flush parent)
+      (romacs-agent-test-attach other t)
+      (unwind-protect
+          (romacs-agent-submit (romacs-agent-id other)
+                               (list :draft-id (romacs-agent--uuid) :kind 'queue :text "hold")
+                               (lambda (reply) (setq answer (plist-get reply :status))))
+        (delete-process (romacs-agent-connection other)))
+      (cancel-timer (romacs-agent--hold-timer romacs-agent--held))
+      (should (string-search "wake report" (if early (romacs-agent-results-tests--early-echo parent driver)
+                                             (romacs-agent-results-tests--dispatch parent driver))))
+      (should-not (romacs-agent-queue parent))
+      (should-not (gethash parent romacs-agent--unconfirmed))
+      (should-not answer)
+      (should (zerop (romacs-agent-tools--woken child)))
+      (let ((result (romacs-agent-results-tests--retry parent child)))
+        (romacs-agent--release)
+        (should (eq answer 'accepted))
+        (should (= (romacs-agent-tools--woken child) 7))
+        (should-not result)
+        (should-not (gethash 7 (romacs-agent-tools--answered-table child)))
+        (should (zerop (hash-table-count romacs-agent--delivering)))))))
+
+(ert-deftest romacs-agent-results-deferred-echo-excludes-retry ()
+  (dolist (driver '(claude codex agy))
+    (dolist (early '(nil t))
+      (ert-info ((format "%s early=%s" driver early))
+        (romacs-agent-results-tests--deferred driver early)))))
+
+(ert-deftest romacs-agent-results-deferred-echo-unwinds ()
+  (dolist (exit '(error quit throw discard))
+    (romacs-agent-results-tests--with-hold
+      (let ((romacs-agent--held (romacs-agent--hold-make)) (debug-on-error nil) called)
+        (romacs-agent-results-tests--queue parent)
+        (romacs-agent-send
+         parent "test"
+         (lambda ()
+           (setq called t)
+           (pcase exit
+             ('error (error "Delivery failed"))
+             ('quit (signal 'quit nil))
+             ('throw (throw 'delivery 'thrown)))))
+        (romacs-agent-results-tests--dispatch parent 'claude)
+        (garbage-collect)
+        (should (= 1 (hash-table-count romacs-agent--delivering)))
+        (when (eq exit 'discard) (setf (romacs-agent--hold-observers romacs-agent--held) nil))
+        (should (eq (catch 'delivery (romacs-agent--release) nil) (and (eq exit 'throw) 'thrown)))
+        (should (eq called (not (eq exit 'discard))))
+        (when (eq exit 'discard) (garbage-collect))
+        (should (zerop (hash-table-count romacs-agent--delivering)))))))
+
+(defun romacs-agent-results-tests--follower (driver exit)
+  "Retry the second wait in DRIVER's follower dequeue hook, or leave by EXIT."
+  (romacs-agent-results-tests--with-hold
+    (let ((first (romacs-agent-results-tests--task root parent))
+          (second (romacs-agent-results-tests--task root parent))
+          (romacs-agent--requests (make-hash-table :test #'equal)))
+      (romacs-agent-results-tests--queue parent)
+      (puthash (cons (romacs-agent-id parent) "same") (romacs-agent-id second) romacs-agent--requests)
+      (dolist (child (list first second))
+        (romacs-agent--raise child (if (eq child first) '(:type done :seq 5 :text "first report")
+                                     '(:type done :seq 7 :text "follower report")))
+        (romacs-agent-tools--wake child)
+        (romacs-agent-tools--flush parent))
+      (should (= (romacs-agent-queue-length parent) 2))
+      (let* ((follower (cadr (romacs-agent-queue parent))) echoed reserved result
+             (romacs-agent-dequeued-functions
+              (list (lambda (session item)
+                      (when (eq item follower)
+                        (setq echoed (romacs-agent--echoed-p)
+                              reserved (romacs-agent--end-in-flight-p second 7 (romacs-agent-id session)))
+                        (pcase exit
+                          ('error (error "Follower dequeue failed"))
+                          ('quit (signal 'quit nil))
+                          ('throw (throw 'follower 'thrown))
+                          (_ (setq result (romacs-agent-results-tests--retry session second)))))))))
+        (let ((input (condition-case nil
+                         (catch 'follower (romacs-agent-results-tests--early-echo parent driver))
+                       (quit 'quit))))
+          (pcase exit
+            ('throw (should (eq input 'thrown)))
+            ('quit (should (eq input 'quit)))
+            (_ (should (string-search "follower report" input)))))
+        (should echoed)
+        (should (zerop (hash-table-count romacs-agent--delivering)))
+        (unless exit
+          (should (= 5 (romacs-agent-tools--woken first)))
+          (should (= 7 (romacs-agent-tools--woken second)))
+          (should-not result)
+          (should-not (gethash 7 (romacs-agent-tools--answered-table second))))
+        (should reserved)))))
+
+(ert-deftest romacs-agent-results-joined-follower-excludes-retry ()
+  (dolist (driver '(claude codex agy))
+    (ert-info ((symbol-name driver)) (romacs-agent-results-tests--follower driver nil))))
+
+(ert-deftest romacs-agent-results-joined-follower-unwinds ()
+  (dolist (driver '(claude codex agy))
+    (dolist (exit '(error quit throw))
+      (ert-info ((format "%s %s" driver exit)) (romacs-agent-results-tests--follower driver exit)))))
 
 (defun romacs-agent-results-tests--block (child until)
   "Hold CHILD's pending interim result until UNTIL."
