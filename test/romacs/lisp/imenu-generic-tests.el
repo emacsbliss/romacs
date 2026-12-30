@@ -2,6 +2,7 @@
 
 (require 'ert)
 (require 'imenu)
+(require 'org-compat)
 (require 'romacs-complete)
 (require 'romacs-defaults)
 
