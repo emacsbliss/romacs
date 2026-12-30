@@ -39,7 +39,7 @@
 (eval-when-compile (require 'autorevert))
 ;; When bootstrapping dired-loaddefs has not been generated.
 (require 'dired-loaddefs nil t)
-(require 'dnd)
+(require 'romacs-dired-drop)
 (require 'romacs-dired-compact)
 
 
@@ -360,7 +360,7 @@ It is run by the function `dired-initial-position'."
   :version "24.4")
 
 (defcustom dired-dnd-protocol-alist
-  '(("^file:///" . dired-dnd-handle-local-file)
+  '(("^file:///" . romacs-dired-drop)
     ("^file://"  . dired-dnd-handle-file)
     ("^file:"    . dired-dnd-handle-local-file))
   "The functions to call when a drop in `dired-mode' is made.
