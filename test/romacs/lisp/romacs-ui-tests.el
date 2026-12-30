@@ -268,6 +268,22 @@ themes Rum, Everforest, Matte Black and Catppuccin Latte realise them.")
               :warning "#b58900" :error "#fd544b" :muted "#5e747b" :hl-line "#03303c")
   "Solarized Dark's palette, whose text hardly has 4.5:1 on its background.")
 
+(ert-deftest romacs-ui-row-details-follow-the-muted-face ()
+  (dolist (lib '(romacs-services-ui romacs-term-attention)) (require lib))
+  (dolist (face '(romacs-services-stopped romacs-services-builtin romacs-services-detail romacs-term-attention-detail))
+    (ert-info ((symbol-name face))
+      (should (eq (face-attribute face :inherit) 'romacs-ui-row-muted)))))
+
+(ert-deftest romacs-ui-location-numbers-use-row-contrast-in-result-buffers ()
+  (require 'compile)
+  (require 'xref)
+  (pcase-dolist (`(,mode . ,faces) '((compilation-mode compilation-line-number compilation-column-number)
+                                    (xref--xref-buffer-mode xref-line-number)))
+    (with-temp-buffer
+      (funcall mode)
+      (dolist (face faces)
+        (should (eq (cadr (assq face face-remapping-alist)) 'romacs-ui-row-muted))))))
+
 (ert-deftest romacs-ui-faces-an-unfocused-row-is-calmer ()
   ;; Between the background and the current line's band, quieter than it,
   ;; yet standing off the background; with no band, not derived, so it
@@ -291,12 +307,14 @@ themes Rum, Everforest, Matte Black and Catppuccin Latte realise them.")
                    (max (car (romacs-color-oklab bg)) (car (romacs-color-oklab active)))))
         ;; Marked-row indicator stays legible on bg, active, marked, and marked-active.
         (should (romacs-ui-tests--attr derived 'romacs-ui-row-marked-indicator :foreground))
-        ;; Table muted text steps visibly back from primary text on every theme.
+        ;; Step back from primary text until the selected row's contrast floor.
         (let* ((fg (plist-get colours :fg))
                (muted (romacs-ui-tests--attr derived 'romacs-ui-row-muted :foreground))
                (dl (abs (- (car (romacs-color-oklab fg)) (car (romacs-color-oklab muted))))))
-          (should (>= (+ 0.005 (romacs-color-contrast muted bg)) 3.5))
-          (should (>= dl 0.14))))))
+          (dolist (ground (list bg active))
+            (should (>= (romacs-color-contrast muted ground) 4.5)))
+          (should (< (romacs-color-contrast muted active) (romacs-color-contrast fg active)))
+          (should (or (>= dl 0.14) (< (romacs-color-contrast muted active) 4.7)))))))
   (let ((colours (cdr (assq 'rum romacs-ui-tests--row-themes))))
     (should (romacs-ui-tests--attr (romacs-ui-faces-derive colours) 'tabulated-list-header-hover :background))
     (should-not (assq 'romacs-ui-row-inactive (romacs-ui-faces-derive (plist-put (copy-sequence colours) :hl-line nil))))))
