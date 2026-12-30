@@ -70,6 +70,8 @@
         (should (string-match-p "Mail" (car (romacs-gui-confirm-tests--shown))))
         (romacs-gui-answer-no)
         (should-not romacs-gui-quit-requested)
+        ;; As the echo area clears before the next key, "Cancelled" goes.
+        (romacs-complete--message nil)
         (setq buffer-file-name "/fixture")
         (set-buffer-modified-p t)
         (cl-letf (((symbol-function 'romacs-term-any-running-p) #'always))
@@ -150,6 +152,45 @@
           (should (= 1 (seq-count (lambda (text) (string-match-p "C-g" text)) shown)))))
       (romacs-gui-answer-no)
       (should-not (seq-some (lambda (text) (string-match-p "C-g" text)) (romacs-gui-confirm-tests--shown))))))
+
+;;;; A question and news beside it
+
+(ert-deftest romacs-gui-confirm-question-and-news-keep-their-places ()
+  "Neither a question that arrives nor one asked again takes the place of
+news, and it shows once.  News still replaces news."
+  (romacs-gui-confirm-tests--with-toasts
+    (cl-flet ((ask () (romacs-layer-question "Sure?") (romacs-complete--message "Sure?")))
+      (romacs-layer-notify "Built")
+      (ask)
+      (should (equal (romacs-gui-confirm-tests--shown) '("Sure?" "Built")))
+      (romacs-layer-notify "Tested")
+      (should (equal (romacs-gui-confirm-tests--shown) '("Tested" "Sure?")))
+      (romacs-complete--message "Sure?")
+      (should (equal (romacs-gui-confirm-tests--shown) '("Tested" "Sure?")))
+      (romacs-layer-question nil)
+      (should (equal (romacs-gui-confirm-tests--shown) '("Tested")))
+      (romacs-gui-confirm-tests--time-up)
+      (should-not (romacs-gui-confirm-tests--shown)))))
+
+(ert-deftest romacs-gui-confirm-news-moves-only-for-help-on-its-frame ()
+  "A card places the news anew while something is asked, and only over the
+top-level frame the news is on, whichever is selected."
+  (romacs-gui-confirm-tests--with-toasts
+    ;; Batch has one top-level frame: `other' stands for a second.
+    (let ((card (generate-new-buffer " *card*")) (stacked 0) (selected nil) (over nil)
+          (root (symbol-function 'romacs-chrome-root-frame)))
+      (unwind-protect
+          (let ((frame (progn (romacs-layer-notify "Built")
+                              (romacs-popup-show 'card card :anchor '(0 . 0) :columns 10 :lines 1))))
+            (cl-letf (((symbol-function 'romacs-layer--toast-stack) (lambda () (cl-incf stacked)))
+                      ((symbol-function 'romacs-chrome-root-frame)
+                       (lambda (&optional of) (or (if of (and (eq of frame) over) selected) (funcall root of)))))
+              (pcase-dolist (`(,question ,in ,on ,times)
+                             '((nil nil nil 0) ("Sure?" nil nil 1) ("Sure?" other other 0) ("Sure?" other nil 0)))
+                (setq stacked 0 selected in over on)
+                (let ((romacs-layer--question question)) (run-hook-with-args 'romacs-floater-show-functions frame 'card))
+                (should (= stacked times)))))
+        (kill-buffer card)))))
 
 (ert-deftest romacs-gui-confirm-question-shows-in-a-short-pane ()
   ;; The news waits for room, never the question: neither in a pane with

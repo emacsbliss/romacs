@@ -288,6 +288,7 @@ and load nothing when none is."
 (load "romacs-hover.el" nil t t)
 (load "tooltip.el" nil t t)
 (load "iso-transl.el" nil t t)
+(load "rmc-card.el" nil t t)
 (load "rmc.el" nil t t)
 (load "leim-list.el" nil t t)
 ;; loadup.el:476: Snarf-documentation (doc.c:500), as loadup runs it when

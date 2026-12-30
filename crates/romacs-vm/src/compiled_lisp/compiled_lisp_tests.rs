@@ -633,3 +633,208 @@ fn a_compile_that_found_no_compile_world_pauses_compiling() {
     assert!(built.may_compile() && !built.identity.paused());
     assert_eq!(built.identity(), Some("env"));
 }
+
+#[test]
+fn constant_coalescing_handles_properties_identity_and_cycles() {
+    let mut vm = Vm::new();
+    assert_eq!(
+        through_unit(
+            &mut vm,
+            r#"'(let ((a #("abc" 0 3 (face bold)))
+                       (b #("abc" 0 3 (face italic)))
+                       (c #("abc" 0 3 (face bold)))
+                       (d #("abc" 0 3 (face italic))))
+                   (list (eq a c) (eq b d) (not (eq a b))
+                         (get-text-property 0 'face a)
+                         (get-text-property 0 'face b)))"#
+        ),
+        "(t t t bold italic)"
+    );
+    vm.eval_source("(setq unit-shared-obj (list 'shared 1 2))").unwrap();
+    let repeated_same = "(let ((x unit-shared-obj)) (list 'let (list (list 'a (list 'quote x)) (list 'b (list 'quote x)) (list 'c (list 'quote x))) '(and (eq a b) (eq b c) (equal a '(shared 1 2)))))";
+    assert_eq!(through_unit(&mut vm, repeated_same), "t");
+    assert_eq!(
+        through_unit(
+            &mut vm,
+            "'(let ((a '#1=(x . #1#)) (b '#2=(x . #2#)) (c '#3=(y . #3#)))
+                (list (eq a b) (not (eq a c)) (eq a (cdr a)) (eq c (cdr c)) (car a) (car c)))"
+        ),
+        "(t t t t x y)"
+    );
+}
+
+#[test]
+fn constant_coalescing_promotes_small_to_hashed_with_collisions() {
+    let mut vm = Vm::new();
+    // Vectors differing past SXHASH_MAX_LEN (7) collide in public_sxhash.
+    let v8 = vm.read_source_raw("[1 2 3 4 5 6 7 8]").unwrap().unwrap().0;
+    let v9 = vm.read_source_raw("[1 2 3 4 5 6 7 9]").unwrap().unwrap().0;
+    assert_eq!(vm.public_sxhash::<false>(v8), vm.public_sxhash::<false>(v9));
+    // All 10 padding constants are returned live so none are DCE'd and
+    // SMALL_CONSTANTS (8) -> Hashed promotion actually runs.
+    let form = r#"'(let ((p0 '(0)) (p1 '(1)) (p2 '(2)) (p3 '(3))
+                         (p4 '(4)) (p5 '(5)) (p6 '(6)) (p7 '(7))
+                         (p8 '(8)) (p9 '(9))
+                         (p0-after '(0)) (p7-after '(7))
+                         (a [1 2 3 4 5 6 7 8]) (b [1 2 3 4 5 6 7 9])
+                         (c [1 2 3 4 5 6 7 8]) (d [1 2 3 4 5 6 7 9])
+                         (q1 #("dup" 0 3 (face bold))) (q2 #("dup" 0 3 (face italic)))
+                         (q3 #("dup" 0 3 (face bold))) (q4 #("dup" 0 3 (face italic))))
+                     (list (eq p0 p0-after) (eq p7 p7-after)
+                           (eq a c) (eq b d) (not (eq a b)) (aref a 7) (aref b 7)
+                           (eq q1 q3) (eq q2 q4) (not (eq q1 q2))
+                           (get-text-property 0 'face q1) (get-text-property 0 'face q2)
+                           (list p0 p1 p2 p3 p4 p5 p6 p7 p8 p9)))"#;
+    assert_eq!(
+        through_unit(&mut vm, form),
+        "(t t t t t 8 9 t t t bold italic ((0) (1) (2) (3) (4) (5) (6) (7) (8) (9)))"
+    );
+}
+
+#[test]
+fn compiled_unit_round_trips_cyclic_shared_dag() {
+    let mut vm = Vm::new();
+    let mut dag = vm.read_source_raw("#1=(t . #1#)").unwrap().unwrap().0;
+    for _ in 0..22 {
+        dag = vm.list_value(&[dag, dag]);
+    }
+    let quote = vm.intern("quote");
+    let let_sym = vm.intern("let");
+    let d_sym = vm.intern("d");
+    let eq_sym = vm.intern("eq");
+    let head_fn = vm.intern("car");
+    let tail_fn = vm.intern("cdr");
+    let quoted_dag = vm.list_value(&[quote, dag]);
+    let d_bind = vm.list_value(&[d_sym, quoted_dag]);
+    let bind = vm.list_value(&[d_bind]);
+    let first_branch = vm.list_value(&[head_fn, d_sym]);
+    let rest_branch = vm.list_value(&[tail_fn, d_sym]);
+    let second_branch = vm.list_value(&[head_fn, rest_branch]);
+    let check = vm.list_value(&[eq_sym, first_branch, second_branch]);
+    let datum = vm.list_value(&[let_sym, bind, check]);
+    let form = vm.expansion_form(datum, 0).unwrap();
+    let mut names = unit::Names::default();
+    let bytes = Arc::new(vm.compile_unit(&form, NameSet::default(), &mut names).unwrap());
+    assert!(bytes.len() < 2048, "shared DAG unit should stay compact, got {} bytes", bytes.len());
+    let slots = Arc::new(names.names.iter().map(|n| vm.slot(n)).collect::<Vec<usize>>());
+    let mut reader = codec::Reader::new(&bytes);
+    let install = unit::Install { bytes: &bytes, slots: &slots, specials: &RefCell::default() };
+    let entry = install.unit(&mut vm, &mut reader).unwrap();
+    assert!(reader.done());
+    vm.install_lisp_prelude_raw().unwrap();
+    let result = vm.execute_raw(entry).unwrap();
+    vm.release_request_entry(entry);
+    assert_eq!(vm.display(result).unwrap(), "t");
+}
+
+#[test]
+fn compiled_unit_bounds_hashing_for_shared_record_constants() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude_raw().unwrap();
+    let tag = vm.intern("rec");
+    let build_dag = |vm: &mut Vm, size: usize, idx: i64| {
+        let s = vm.allocate_object(crate::data::string_object(
+            crate::data::LispString::from_ascii(vec![b'x'; size], true),
+        ));
+        let b = vm.bigint(num_bigint::BigInt::from_bytes_le(num_bigint::Sign::Plus, &vec![0xefu8; size]));
+        let inner = vm.allocate_object(crate::data::Object::Vector(vec![s, b, s, b, s, b, s]));
+        let outer = vm.allocate_object(crate::data::Object::Vector(vec![inner; 7]));
+        let mut fields = vec![tag, Value::expect_fixnum(idx)];
+        fields.extend(std::iter::repeat_n(outer, 5));
+        vm.allocate_record(fields).unwrap()
+    };
+    let small_rec = build_dag(&mut vm, 64, 0);
+    let huge_rec = build_dag(&mut vm, 131_072, 1);
+    assert!(unit::constant_hash_counted(&vm, huge_rec).1 <= 64);
+    let bench = |rec: Value| (0..3).map(|_| {
+        let started = std::time::Instant::now();
+        for _ in 0..400 { std::hint::black_box(unit::constant_hash_counted(&vm, rec)); }
+        started.elapsed()
+    }).min().unwrap();
+    let (small_t, huge_t) = (bench(small_rec), bench(huge_rec));
+    assert!(huge_t < small_t * 10, "constant_hash scaled with payload size: 64B={small_t:?}, 128KiB={huge_t:?}");
+    let quote = vm.intern("quote");
+    let mut args = vec![vm.intern("list")];
+    for i in 0..48i64 {
+        let rec = build_dag(&mut vm, 8192, i);
+        args.push(vm.list_value(&[quote, rec]));
+    }
+    let datum = vm.list_value(&args);
+    let form = vm.expansion_form(datum, 0).unwrap();
+    let mut names = unit::Names::default();
+    let bytes = Arc::new(vm.compile_unit(&form, NameSet::default(), &mut names).unwrap());
+    let slots = Arc::new(names.names.iter().map(|n| vm.slot(n)).collect::<Vec<usize>>());
+    let mut reader = codec::Reader::new(&bytes);
+    let install = unit::Install { bytes: &bytes, slots: &slots, specials: &RefCell::default() };
+    let entry = install.unit(&mut vm, &mut reader).unwrap();
+    assert!(reader.done());
+    let (mut count, mut tail) = (0usize, vm.execute_raw(entry).unwrap());
+    vm.release_request_entry(entry);
+    while let Some((_, cdr)) = vm.cons_pair_if(tail) { count += 1; tail = cdr; }
+    assert_eq!((count, tail), (48, Value::NIL));
+}
+
+#[test]
+fn constant_hash_coalesces_positioned_and_bare_symbols_across_budget_boundary() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude_raw().unwrap();
+    vm.eval_source_raw("(setq symbols-with-pos-enabled t)").unwrap();
+    let sym = vm.intern("sym-at-boundary");
+    let pos_sym = vm.allocate_object(crate::data::Object::SymbolWithPos(sym, Value::expect_fixnum(1)));
+    let bare_vec = vm.allocate_object(crate::data::Object::Vector(vec![sym; 8]));
+    let pos_vec = vm.allocate_object(crate::data::Object::Vector(vec![pos_sym; 8]));
+    let tag = vm.intern("rec");
+    let mut plain_fields = vec![tag];
+    plain_fields.extend(std::iter::repeat_n(bare_vec, 6));
+    let mut marked_fields = vec![tag];
+    marked_fields.extend(std::iter::repeat_n(pos_vec, 6));
+    let plain_record = vm.allocate_record(plain_fields).unwrap();
+    let marked_record = vm.allocate_record(marked_fields).unwrap();
+    assert!(vm.equal_including_properties(plain_record, marked_record).unwrap_or(false));
+    assert_eq!(
+        unit::constant_hash_counted(&vm, plain_record),
+        unit::constant_hash_counted(&vm, marked_record),
+    );
+    let quote = vm.intern("quote");
+    let list_sym = vm.intern("list");
+    let mut args = vec![list_sym];
+    for i in 0..9i64 {
+        let pad = vm.allocate_record(vec![tag, Value::expect_fixnum(i)]).unwrap();
+        args.push(vm.list_value(&[quote, pad]));
+    }
+    args.push(vm.list_value(&[quote, plain_record]));
+    args.push(vm.list_value(&[quote, marked_record]));
+    let datum = vm.list_value(&args);
+    let form = vm.expansion_form(datum, 0).unwrap();
+    let mut names = unit::Names::default();
+    let bytes = vm.compile_unit(&form, NameSet::default(), &mut names).unwrap();
+    assert!(!bytes.is_empty());
+}
+
+#[test]
+fn constant_hash_coalesces_positioned_nil_cons_tail() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude_raw().unwrap();
+    vm.eval_source_raw("(setq symbols-with-pos-enabled t)").unwrap();
+    let tag = vm.intern("rec");
+    let pos_nil = vm.allocate_object(crate::data::Object::SymbolWithPos(Value::NIL, Value::expect_fixnum(10)));
+    let bare_pair = vm.alloc_cons(Value::expect_fixnum(7), Value::NIL);
+    let pos_pair = vm.alloc_cons(Value::expect_fixnum(7), pos_nil);
+    let plain_rec = vm.allocate_record(vec![tag, bare_pair]).unwrap();
+    let marked_rec = vm.allocate_record(vec![tag, pos_pair]).unwrap();
+    assert!(vm.equal_including_properties(plain_rec, marked_rec).unwrap_or(false));
+    assert_eq!(unit::constant_hash_counted(&vm, plain_rec), unit::constant_hash_counted(&vm, marked_rec));
+    let quote = vm.intern("quote");
+    let mut args = vec![vm.intern("list")];
+    for i in 0..9i64 {
+        let pad = vm.allocate_record(vec![tag, Value::expect_fixnum(i)]).unwrap();
+        args.push(vm.list_value(&[quote, pad]));
+    }
+    args.push(vm.list_value(&[quote, plain_rec]));
+    args.push(vm.list_value(&[quote, marked_rec]));
+    let datum = vm.list_value(&args);
+    let form = vm.expansion_form(datum, 0).unwrap();
+    let mut names = unit::Names::default();
+    let bytes = vm.compile_unit(&form, NameSet::default(), &mut names).unwrap();
+    assert!(!bytes.is_empty());
+}

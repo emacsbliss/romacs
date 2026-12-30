@@ -22,6 +22,14 @@
     (should (equal result "Method: input set arabic"))
     (should-not unread-command-events)))
 
+(ert-deftest minibuffer-answer-has-text-put-before-its-markers ()
+  "Text a command inserts before the markers at the input's start is input."
+  (let* ((executing-kbd-macro t)
+         (map (copy-keymap minibuffer-local-map))
+         (unread-command-events (list ?b 'f5 ?\r)))
+    (define-key map [f5] (lambda () (interactive) (goto-char (minibuffer-prompt-end)) (insert-before-markers "a")))
+    (should (equal (read-from-minibuffer "Text: " nil map nil t) "ab"))))
+
 (ert-deftest minibuffer-undo-private-nested-read ()
   "A private inner read disables undo without losing the outer edits."
   (let* ((executing-kbd-macro t)

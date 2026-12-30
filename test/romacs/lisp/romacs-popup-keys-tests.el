@@ -14,6 +14,8 @@
 
 (defvar-keymap romacs-popup-keys-tests-map
   :suppress t
+  "g n" #'romacs-popup-keys-tests--down
+  "M-n" #'romacs-popup-keys-tests--down
   "n" #'romacs-popup-keys-tests--down)
 
 (defun romacs-popup-keys-tests--unrecorded (keys)
@@ -54,6 +56,30 @@ taking keys, and `home', the window the user was in."
     (should (= (window-point window) 5))
     (should (eq (selected-window) home))
     (should (eq romacs-floater--keys-buffer menu))))
+
+(ert-deftest romacs-popup-keys-escape-dismisses-without-replay ()
+  (romacs-popup-keys-tests--with
+    (let ((unread-command-events nil))
+      (romacs-floater--menu-key (kbd "M-n"))
+      (should (= (window-point window) 5))
+      (romacs-floater--menu-key [escape])
+      (should (equal hidden (list menu)))
+      (should-not unread-command-events))))
+
+(ert-deftest romacs-popup-keys-escape-after-owner-hides-menu ()
+  (romacs-popup-keys-tests--with
+    (let ((unread-command-events nil))
+      (set-window-buffer window (window-buffer home))
+      (romacs-floater--menu-key [escape])
+      (should (equal unread-command-events '((no-record . escape)))))))
+
+(ert-deftest romacs-popup-keys-escape-cancels-pending-prefix ()
+  (dolist (prefix '([?g] [8] [f1]))
+    (romacs-popup-keys-tests--with
+      (let ((unread-command-events '(escape ?x)))
+        (romacs-floater--menu-key prefix)
+        (should (equal hidden (list menu)))
+        (should (equal unread-command-events '(?x)))))))
 
 (ert-deftest romacs-popup-keys-another-key-hides-and-runs ()
   (romacs-popup-keys-tests--with

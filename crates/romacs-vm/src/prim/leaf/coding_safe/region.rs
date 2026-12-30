@@ -26,6 +26,8 @@ impl BufferRange<'_> {
     }
 }
 
+const ENCODABLE_CACHE_CAP: usize = 4096;
+
 struct Encoding {
     charsets: Vec<usize>,
     tables: Vec<Value>,
@@ -35,6 +37,7 @@ struct Report {
     name: Value,
     encoding: Encoding,
     positions: Vec<Value>,
+    memo: crate::HashMap<u32, bool>,
 }
 
 impl Leaf<'_> {
@@ -103,7 +106,16 @@ impl Leaf<'_> {
         self.scan_coding_chars(region, |cx, position, c| {
             for report in reports.iter_mut().rev() {
                 if steps.tick() { cx.native_poll()?; }
-                if !cx.coding_encodable(&report.encoding, c)? {
+                let encodable = if let Some(&cached) = report.memo.get(&c) {
+                    cached
+                } else {
+                    let ok = cx.coding_encodable(&report.encoding, c)?;
+                    if (ok || Some(report.positions.len() + 1) != limit) && report.memo.len() < ENCODABLE_CACHE_CAP {
+                        report.memo.insert(c, ok);
+                    }
+                    ok
+                };
+                if !encodable {
                     report.positions.push(Value::integer(position).map_err(Fault::Error)?);
                     if Some(report.positions.len()) == limit { return Ok(false); }
                 }
@@ -131,7 +143,7 @@ impl Leaf<'_> {
         let attrs = self.vector_get(spec, Value::expect_fixnum(0))?;
         if self.vector_get(attrs, Value::expect_fixnum(3))? == self.intern("raw-text") { return Ok(Value::NIL); }
         let skip_ascii = self.vector_get(attrs, Value::expect_fixnum(5))? != Value::NIL;
-        let mut report = Report { name, encoding: self.encoding_check(attrs)?, positions: Vec::new() };
+        let mut report = Report { name, encoding: self.encoding_check(attrs)?, positions: Vec::new(), memo: crate::HashMap::default() };
         let region = if string == Value::NIL {
             self.buffer_byte_range(start, end, true)?.into_region(skip_ascii)
         } else {
@@ -158,7 +170,7 @@ impl Leaf<'_> {
                 return Err(Fault::Signal(self.intern("coding-system-error"), self.cons(name, Value::NIL)));
             }
             let attrs = self.vector_get(spec, Value::expect_fixnum(0))?;
-            reports.push(Report { name, encoding: self.encoding_check(attrs)?, positions: Vec::new() });
+            reports.push(Report { name, encoding: self.encoding_check(attrs)?, positions: Vec::new(), memo: crate::HashMap::default() });
             tail = rest;
         }
         Ok(reports)
@@ -234,5 +246,51 @@ fn unencodable_count(count: Value) -> std::result::Result<Option<usize>, Fault> 
         Some(0) => Ok(None),
         Some(n) => Ok(usize::try_from(n).ok()),
         None => Err(Fault::Wrong("wholenump", count)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Fault, Leaf};
+    use crate::{QuitSignal, Value, Vm};
+
+    #[test]
+    fn scan_unencodable_preserves_translations_order_repeats_limits_and_high_diversity() {
+        let mut vm = Vm::new();
+        vm.eval_source_raw(r"(progn
+            (define-charset-internal 'r4-u-cs 1 [128 255 0 0 0 0 0 0] 128 255 nil nil nil nil nil nil 128 nil nil nil nil nil)
+            (define-coding-system-internal 'r4-u-asc ?A 'charset '(ascii) t nil nil nil nil ?? nil nil 'unix)
+            (define-coding-system-internal 'r4-u-lat ?L 'charset '(ascii r4-u-cs) t nil nil nil nil ?? nil nil 'unix))").unwrap();
+        // Repeated positions, report order, and early count limits.
+        let res = vm.eval_source_raw(r#"(list
+            (unencodable-char-position 0 6 'r4-u-asc nil "aéaéaé")
+            (unencodable-char-position 0 6 'r4-u-asc 2 "aéaéaé")
+            (unencodable-char-position 0 6 'r4-u-asc 0 "aéaéaé")
+            (check-coding-systems-region "é€é€" nil '(r4-u-asc r4-u-lat)))"#).unwrap();
+        assert_eq!(vm.display(res).unwrap(), "(1 (1 3) (1 3 5) ((r4-u-asc 0 1 2 3) (r4-u-lat 1 3)))");
+        // Translation table maps '€' -> 'a' so r4-u-asc encodes it, while 'λ' stays unencodable.
+        let trans = vm.eval_source_raw(r#"(let ((enable-character-translation t)
+              (standard-translation-table-for-encode (make-char-table 'translation-table)))
+            (aset standard-translation-table-for-encode ?€ ?a)
+            (unencodable-char-position 0 4 'r4-u-asc 0 "€λ€λ"))"#).unwrap();
+        assert_eq!(vm.display(trans).unwrap(), "(1 3)");
+        // > 4096 distinct non-ASCII chars exceed ENCODABLE_CACHE_CAP and still report exact positions.
+        let div = vm.eval_source_raw(r"(let ((chars (make-vector 4200 0)) (i 0))
+            (while (< i 4200) (aset chars i (+ #x4e00 i)) (setq i (1+ i)))
+            (let ((s (concat chars)))
+              (length (unencodable-char-position 0 4200 'r4-u-asc 0 s))))").unwrap();
+        assert_eq!(div, Value::expect_fixnum(4200));
+        // Quit polling interrupts scan_unencodable.
+        let signal = std::sync::Arc::new(QuitSignal::new());
+        vm.share_quit_signal(signal.clone());
+        vm.enter_busy();
+        let big = vm.eval_source_raw("(make-string 50000 ?é)").unwrap();
+        let coding = vm.eval_source_raw("'r4-u-asc").unwrap();
+        let quit = vm.eval_source_raw("'quit").unwrap();
+        assert!(signal.interrupt());
+        let outcome = Leaf::new(&mut vm).quittable(|cx| {
+            cx.unencodable_char_position(Value::expect_fixnum(0), Value::expect_fixnum(50000), coding, Value::expect_fixnum(0), big)
+        });
+        assert!(matches!(outcome, Err(Fault::Signal(cond, _)) if cond == quit));
     }
 }

@@ -565,7 +565,7 @@ state root of its own: a board reads and settles what is on disk too."
                        (romacs-popup-drawer-display-buffer (current-buffer) nil))))
         (unwind-protect
             (progn
-              (romacs-floater--menu-key "?")
+              (romacs-floater--menu-key (kbd "<f1> m"))
               (should (eq (window-buffer home) (get-buffer "*Help*")))
               (should-not (frame-visible-p (window-frame drawer)))
               (call-interactively (key-binding "q"))

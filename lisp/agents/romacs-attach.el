@@ -316,6 +316,7 @@ are now: what changed since stays."
   "c" #'romacs-attach-edit-caption
   "RET" #'romacs-attach-edit-view "SPC" #'romacs-attach-edit-view "v" #'romacs-attach-edit-view
   "o" #'romacs-attach-edit-open
+  "<escape>" #'romacs-attach-edit-quit
   "q" #'romacs-attach-edit-quit "C-g" #'romacs-attach-edit-quit)
 
 (defun romacs-attach--in-maps (maps quit)

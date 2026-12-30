@@ -29,6 +29,9 @@
 ;;; Code:
 
 (defvar url-domsuf-domains nil)
+(defvar url-domsuf--index nil
+  "Cached lookup index for `url-domsuf-domains'.
+A vector [DOMAINS EXACT-TABLE WILDCARD-TABLE].")
 
 (defun url-domsuf--public-suffix-file ()
   "Look for and return a  file name for a recent \"public_suffix_list.dat\".
@@ -72,32 +75,51 @@ locations, and if a newer file was found, then return that."
 	(forward-line 1))
       (setq url-domsuf-domains (nreverse domains)))))
 
-(defun url-domsuf-cookie-allowed-p (domain)
+(defun url-domsuf--build-index (domains)
+  (let ((exact (make-hash-table :test 'equal :size (length domains)))
+        (wildcard (make-hash-table :test 'equal))
+        (idx 0))
+    (dolist (elem domains)
+      (let ((entry (car elem))
+            (modifier (cdr elem)))
+        (cond
+         ((null modifier)
+          (puthash entry (cons idx nil) exact))
+         ((eq modifier t)
+          (puthash entry (cons idx t) exact))
+         ((numberp modifier)
+          (push (cons modifier idx) (gethash entry wildcard)))))
+      (setq idx (1+ idx)))
+    (vector domains exact wildcard)))
+
+(defun url-domsuf--index ()
   (unless url-domsuf-domains
     (url-domsuf-parse-file))
-  (let* ((allowedp t)
-	 (domain-bits (split-string domain "[.]"))
-	 (length (length domain-bits))
-	 (upper-domain (mapconcat 'identity (cdr domain-bits) "."))
-	 entry modifier)
-    (dolist (elem url-domsuf-domains)
-      (setq entry (car elem)
-	    modifier (cdr elem))
-      (cond
-       ;; "com"
-       ((and (null modifier)
-	     (string= domain entry))
-	(setq allowedp nil))
-       ;; "!city.yokohama.jp"
-       ((and (eq modifier t)
-	     (string= domain entry))
-	(setq allowedp t))
-       ;; "*.bd"
-       ((and (numberp modifier)
-	     (= length modifier)
-	     (string= entry upper-domain))
-	(setq allowedp nil))))
-    allowedp))
+  (unless (and url-domsuf--index
+               (eq (aref url-domsuf--index 0) url-domsuf-domains))
+    (setq url-domsuf--index (url-domsuf--build-index url-domsuf-domains)))
+  url-domsuf--index)
+
+(defun url-domsuf-cookie-allowed-p (domain)
+  (let* ((index (url-domsuf--index))
+         (exact (aref index 1))
+         (wildcard (aref index 2))
+         (domain-bits (split-string domain "[.]"))
+         (length (length domain-bits))
+         (upper-domain (mapconcat #'identity (cdr domain-bits) "."))
+         (exact-hit (gethash domain exact))
+         (wc-entries (gethash upper-domain wildcard))
+         (wildcard-idx nil))
+    (while (and wc-entries (null wildcard-idx))
+      (if (= length (caar wc-entries))
+          (setq wildcard-idx (cdar wc-entries))
+        (setq wc-entries (cdr wc-entries))))
+    (cond
+     ((and exact-hit (or (null wildcard-idx)
+                         (> (car exact-hit) wildcard-idx)))
+      (cdr exact-hit))
+     (wildcard-idx nil)
+     (t t))))
 
 (provide 'url-domsuf)
 
