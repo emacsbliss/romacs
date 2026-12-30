@@ -93,7 +93,7 @@ impl Pictures {
     }
 
     pub(super) fn apply_rasters(&mut self, base: u64, images: TerminalImages, ui: &mut Ui) {
-        if self.rasters.is_empty() && images.uploads.is_empty() { return; }
+        if base != 0 && self.rasters.is_empty() && images.uploads.is_empty() { return; }
         if base == 0 { self.clear(ui); }
         for key in &images.retired {
             if let Some(raster) = self.rasters.remove(key) { release(ui, raster.id); }
@@ -138,4 +138,27 @@ fn valid_pixels(raster: &TerminalRaster) -> bool {
 
 fn inside([x, y, w, h]: [u32; 4], (width, height): (u32, u32)) -> bool {
     w > 0 && h > 0 && w <= width.saturating_sub(x) && h <= height.saturating_sub(y)
+}
+
+#[test]
+fn a_full_refresh_forgets_dormant_cells_after_an_interrupted_retirement() {
+    let mut pictures = Pictures::default();
+    let mut ui = Ui::default();
+    let key = TerminalImageKey(1);
+    let upload = TerminalImages {
+        uploads: vec![TerminalRaster { key, width: 1, height: 1, rgba: vec![255; 4] }],
+        retired: vec![],
+    };
+    let cell = TerminalImageCell { byte: 0, key, source: [0, 0, 1, 1] };
+    pictures.apply_rasters(0, upload.clone(), &mut ui);
+    pictures.replace(true, 0..0, vec![cell]);
+
+    // The grid edit failed after the last raster retired. Only the main grid is refreshed.
+    pictures.apply_rasters(1, TerminalImages { uploads: vec![], retired: vec![key] }, &mut ui);
+    pictures.apply_rasters(0, TerminalImages::default(), &mut ui);
+    pictures.replace(false, 0..0, vec![]);
+
+    pictures.apply_rasters(3, upload, &mut ui);
+    pictures.replace(true, 0..0, vec![cell]);
+    assert_eq!(pictures.rasters[&key].references, 1);
 }
