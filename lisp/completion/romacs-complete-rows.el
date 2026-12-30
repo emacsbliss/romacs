@@ -416,7 +416,10 @@ Return the row kind (file, command or nil) followed by the rows."
   "Keep notes in the same column while scrolling through NAMES."
   (let ((column (romacs-complete--cached-column width)))
     (when (and (not column) (not (eq (car prepared) 'file)) (seq-some #'consp (cdr prepared)))
-      (setq column (romacs-complete--column (cdr prepared) names (and names (/ (* width 36) 100)))
+      ;; Command names keep their half of the panel as the matches narrow.
+      (setq column (if (and names (eq (car prepared) 'command))
+                       (/ width 2)
+                     (romacs-complete--column (cdr prepared) names (and names (/ (* width 36) 100))))
             romacs-complete--note-column (cons width column)))
     (romacs-complete--arrange-candidates prepared count selected width indent hint held-above column)))
 

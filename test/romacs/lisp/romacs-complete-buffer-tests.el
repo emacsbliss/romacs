@@ -446,15 +446,27 @@
     (let ((romacs-complete--candidates ["find-file" "find-file-other-window" "find-file-read-only-other-frame"])
           (romacs-complete--index 2) (romacs-complete--total 3)
           (completion-extra-properties '(:category command :affixation-function read-extended-command--affixation)))
-      (let ((rows (romacs-complete--prepare-rows 0 3)))
+      (let* ((rows (romacs-complete--prepare-rows 0 3))
+             (draw (lambda (width) (cddr (romacs-complete--layout
+                                          rows 3 2 width nil nil nil romacs-complete--candidates)))))
         ;; Two cells for the command icon, also when the host has no icon font.
         (dolist (row (cdr rows)) (setf (nth 2 row) "  "))
-        (pcase-let ((`(,_ ,_ ,a ,b ,c) (romacs-complete--arrange-candidates rows 3 2 60 nil nil nil 21)))
-          (dolist (line (list a b c)) (should (equal 21 (string-search "Edit" line))))
+        ;; Give ordinary names room and keep the notes aligned as matches narrow.
+        (pcase-let* ((`(,a ,b ,c) (funcall draw 74))
+                     (at (string-search "Edit" a))
+                     (matches ["find-file"]))
+          (should (string-search "find-file-read-only-other-frame" c))
+          (should at)
+          (dolist (line (list b c)) (should (equal at (string-search "Edit" line))))
+          (romacs-complete--reset-column matches)
+          (let ((line (nth 2 (romacs-complete--layout (seq-take rows 2) 1 0 74 nil nil nil matches))))
+            (should (equal at (string-search "Edit" line)))))
+        (pcase-let ((`(,a ,b ,c) (funcall draw 60)))
           (should (string-match-p "find-.*….*frame  " c))
+          (dolist (line (list b c)) (should (equal (string-search "Edit" a) (string-search "Edit" line))))
           (should (equal (romacs-complete--candidate) "find-file-read-only-other-frame")))
         ;; If the column cannot hold a recognisable name, leave its note out.
-        (let ((line (nth 3 (romacs-complete--arrange-candidates rows 3 2 50 nil nil nil 18))))
+        (let ((line (cadr (funcall draw 36))))
           (should (string-search "find-file-other-window" line))
           (should-not (string-search "Edit" line)))))))
 
