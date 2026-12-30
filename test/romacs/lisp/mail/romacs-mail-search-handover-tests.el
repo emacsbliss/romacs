@@ -1,0 +1,243 @@
+;;; romacs-mail-search-handover-tests.el --- Search ownership across replies -*- lexical-binding: t -*-
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;;; Commentary:
+;; Drive the field and the real daemon.  Hold successful replies at the
+;; request boundary so delivery order does not depend on scheduler timing.
+
+;;; Code:
+
+(require 'ert)
+(require 'cl-lib)
+(let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
+  (require 'romacs-mail-field-test-support))
+
+(defun romacs-mail-handover--with-db (run)
+  "Close this connection's index after RUN, even if a list kept it offline."
+  (let ((conn romacs-mail--conn) (db (romacs-mail-index-db)))
+    (unwind-protect (funcall run)
+      (setf (romacs-mail--conn-db conn) nil)
+      (sqlite-close db))))
+
+(defun romacs-mail-handover--index (count run)
+  "Index COUNT threads in a private daemon and call RUN."
+  (let* ((prog (romacs-mail-e2e--program))
+         (dir (romacs-test-socket-directory "handover-"))
+         (process-environment (copy-sequence process-environment))
+         (romacs-mail-root (expand-file-name "mail" dir))
+         (romacs-mail-program prog)
+         (romacs-mail-accounts '(("Work" :address "me@example.org" :maildir "Work")))
+         (romacs-mail--conn nil) (romacs-mail--was-connected nil) (romacs-mail--replaced nil)
+         (romacs-mail--reconnect-timer nil) (romacs-mail--reconnect-delay 0.25)
+         (romacs-mail--autostart-timer nil) (romacs-mail-autostart nil)
+         (romacs-mail-status-functions nil) (romacs-mail-reconnect-functions nil)
+         (romacs-mail-changed-functions nil) (romacs-mail-tags-functions nil)
+         (romacs-mail--tag-counts nil) (romacs-mail--folders nil) (romacs-mail--tags-stale t)
+         daemon)
+    (unwind-protect
+        ;; SMELL(test-stub): Never start a detached daemon outside the fixture.
+        (cl-letf (((symbol-function 'romacs-mail--spawn-daemon) #'ignore)
+                  ((symbol-function 'romacs-layer-notify) #'ignore))
+          (dolist (key '("XDG_RUNTIME_DIR" "XDG_DATA_HOME" "XDG_STATE_HOME"))
+            (let ((path (expand-file-name key dir)))
+              (make-directory path)
+              (setenv key path)))
+          (dolist (mail (romacs-mail-search-field-tests--mails count))
+            (apply #'romacs-mail-e2e--message romacs-mail-root mail))
+          (setq daemon (make-process :name "mail-handover" :command (list prog "serve")
+                                     :connection-type 'pipe :noquery t :buffer nil))
+          (should (romacs-mail-e2e--wait (lambda () (file-exists-p (romacs-mail-socket-path)))))
+          (romacs-mail-e2e--indexed count)
+          (romacs-mail-handover--with-db run))
+      ;; A reconnect may have opened a second index while other views live.
+      (when-let* ((db (and romacs-mail--conn (romacs-mail--conn-db romacs-mail--conn))))
+        (setf (romacs-mail--conn-db romacs-mail--conn) nil)
+        (sqlite-close db))
+      (romacs-mail-disconnect)
+      (when (and daemon (process-live-p daemon)) (delete-process daemon))
+      (delete-directory dir t))))
+
+(defmacro romacs-mail-handover--with (count &rest body)
+  "Run BODY in a unique list of COUNT indexed threads."
+  (declare (indent 1) (debug t))
+  `(romacs-mail-handover--index
+    ,count
+    (lambda ()
+      (let ((romacs-mail-find-live-delay 0) (romacs-mail-query-history nil)
+            (romacs-mail-search-field-tests--wrong nil) (romacs-mail-search-typing--left nil)
+            (enable-recursive-minibuffers t))
+        (save-window-excursion
+          (let ((destination (generate-new-buffer "*handover*"))
+                (completions--background-update-timer nil))
+            (unwind-protect
+                (progn
+                  (switch-to-buffer destination)
+                  (romacs-mail-search--open "*" (buffer-name))
+                  (should (romacs-mail-e2e--wait #'romacs-mail-search-field-tests--settled-p))
+                  ,@body)
+              (romacs-mail-search-typing--end-left)
+              (when (buffer-live-p destination) (kill-buffer destination))
+              (when completions--background-update-timer
+                (cancel-timer completions--background-update-timer)))))))))
+
+(defun romacs-mail-handover--type (keys capture)
+  "Type KEYS with an idle interval between keys, calling CAPTURE at F6."
+  (cl-letf (((symbol-function 'sit-for) #'always))
+    (romacs-mail-search-field-tests--type keys capture)))
+
+(defun romacs-mail-handover--hold (send params callback save)
+  "SEND a search with PARAMS and SAVE delivery to CALLBACK for later."
+  (funcall send "search" params
+           (lambda (result err)
+             (funcall save (lambda () (should-not err) (funcall callback result err))))))
+
+(defun romacs-mail-handover--complete (count)
+  "Check the complete result of COUNT threads, including the last row."
+  (should (romacs-list-rows-grow))
+  (should (romacs-mail-search-field-tests--settled-p))
+  (should-not (romacs-mail-search-state-partial romacs-mail-search--state))
+  (should romacs-mail-search--seen)
+  (should (equal (romacs-mail-search--all) (cons "lamps" romacs-mail-search--seen)))
+  (let ((rows (romacs-list-shown-rows)))
+    (should (length= rows count))
+    (should (string-prefix-p "Lamps " (plist-get (aref (plist-get (nth (1- count) rows) :cells) 6) :subject)))))
+
+(defun romacs-mail-handover--promote (count)
+  "Take a settled preview of COUNT matches into an existing list."
+  (let ((list (current-buffer)) (send (symbol-function 'romacs-mail-request))
+        donor slot requests deliver)
+    (cl-letf (((symbol-function 'romacs-mail-request)
+               (lambda (method params &optional callback admit)
+                 (if (and donor (equal method "search"))
+                     (progn (push params requests)
+                            (romacs-mail-handover--hold send params callback (lambda (fn) (setq deliver fn))))
+                   (funcall send method params callback admit)))))
+      (romacs-mail-handover--type
+       "/ lamps <f5> <f6> RET"
+       (lambda ()
+         (setq donor (window-buffer (minibuffer-selected-window))
+               slot (buffer-local-value 'romacs-mail-search--slot donor))
+         (should slot)))
+      (should (eq list (window-buffer)))
+      (should-not (buffer-live-p donor))
+      (should (eq slot romacs-mail-search--slot))
+      (should (equal "lamps" (romacs-mail-search--query)))
+      (should (equal "lamps" (romacs-mail-search--filter)))
+      (if (= count 200) (should-not requests)
+        (should (length= requests 1))
+        (should (equal (gethash "query" (car requests)) "lamps"))
+        (should (eql (gethash "replace" (car requests)) (cdr slot)))
+        (should-not (gethash "limit" (car requests)))
+        (should (romacs-mail-search-state-partial romacs-mail-search--state))
+        (should-not romacs-mail-search--seen)
+        (should-error (romacs-mail-search--all) :type 'user-error)
+        (goto-char (romacs-list-rows--from))
+        (forward-line 2)
+        (let ((id (plist-get (romacs-list-row) :id)))
+          (should (romacs-mail-e2e--wait (lambda () deliver)))
+          (funcall deliver)
+          (should (eql id (plist-get (romacs-list-row) :id))))
+        (should (length= requests 1)))
+      (romacs-mail-handover--complete count))))
+
+(ert-deftest romacs-mail-handover-201-needs-whole-search ()
+  (romacs-mail-handover--with 224 (romacs-mail-handover--promote 201)))
+
+(ert-deftest romacs-mail-handover-200-already-whole ()
+  (romacs-mail-handover--with 223 (romacs-mail-handover--promote 200)))
+
+(ert-deftest romacs-mail-handover-direct-rows-survive-disconnect ()
+  (romacs-mail-handover--with 4
+    (let (donor)
+      (romacs-mail-handover--type
+       "/ tag:inbox <f5> <f6> RET"
+       (lambda ()
+         (setq donor (window-buffer (minibuffer-selected-window)))
+         (should-not (buffer-local-value 'romacs-mail-search--slot donor))
+         (romacs-mail-disconnect)))
+      (should-not (buffer-live-p donor))
+      (should-not romacs-mail--conn)
+      (should (equal "tag:inbox" (romacs-mail-search--filter)))
+      (should (romacs-list-rows-grow))
+      (should (length= (romacs-list-shown-rows) 4)))))
+
+(ert-deftest romacs-mail-handover-interrupted-transfer-can-refresh ()
+  (romacs-mail-handover--with 4
+    (let ((list (current-buffer)) donor)
+      (with-temp-buffer
+        (setq donor (current-buffer))
+        (romacs-mail-search--open "lamps" (buffer-name))
+        (should (romacs-mail-e2e--wait #'romacs-mail-search-field-tests--settled-p))
+        (with-current-buffer list
+          ;; SMELL(test-stub): Quit precisely after slot transfer, before drawing.
+          (cl-letf (((symbol-function 'romacs-mail-search--show-source)
+                     (lambda (&rest _) (signal 'quit nil))))
+            (should (eq 'stopped
+                        (condition-case nil (romacs-mail-search--take-typed donor "lamps" nil)
+                          (quit 'stopped)))))))
+      (should-not (buffer-live-p donor))
+      (should-not (romacs-mail-search-state-asked romacs-mail-search--state))
+      (should-error (romacs-mail-search--all) :type 'user-error)
+      (romacs-mail-search-refresh)
+      (should (romacs-mail-e2e--wait #'romacs-mail-search-field-tests--settled-p))
+      (romacs-mail-handover--complete 3))))
+
+(defun romacs-mail-handover--changed (params)
+  "Deliver PARAMS to the current list alone."
+  (let ((list (current-buffer)))
+    (cl-letf (((symbol-function 'buffer-list) (lambda (&rest _) (list list))))
+      (romacs-mail-search--on-changed params))))
+
+(ert-deftest romacs-mail-handover-late-hit-after-change ()
+  (romacs-mail-handover--with 3
+    (let* ((id (plist-get (car (romacs-list-shown-rows)) :id))
+           (row (vector (vector id)))
+           (hits romacs-mail-search--hits)
+           (reply (romacs-agent-rpc-object "hits" (vector (romacs-agent-rpc-object "thread" id))))
+           callbacks)
+      (cl-letf (((symbol-function 'romacs-mail-request)
+                 (lambda (method _params &optional callback _admit)
+                   (when (equal method "hits") (push callback callbacks)))))
+        (romacs-mail-search--want-hits (current-buffer) "*" hits row)
+        (romacs-mail-handover--changed (romacs-agent-rpc-object "threads" (vector id)))
+        (romacs-mail-search--want-hits (current-buffer) "*" hits row)
+        (should (length= callbacks 2))
+        (funcall (cadr callbacks) reply nil)
+        (should (consp (gethash id hits)))
+        (funcall (car callbacks) reply nil)
+        (should (hash-table-p (gethash id hits)))))))
+
+(defun romacs-mail-handover--replay (list)
+  "Run the reconnect hook for LIST alone."
+  (cl-letf (((symbol-function 'buffer-list) (lambda (&rest _) (list list))))
+    (romacs-mail-search--on-reconnect)))
+
+(ert-deftest romacs-mail-handover-queued-refresh-runs-once ()
+  (romacs-mail-handover--with 4
+    (let ((list (current-buffer)) (send (symbol-function 'romacs-mail-request)) calls)
+      (romacs-mail-disconnect)
+      (setq romacs-mail--was-connected t)
+      (let ((romacs-mail-reconnect-functions (list (lambda () (romacs-mail-handover--replay list)))))
+        (cl-letf (((symbol-function 'romacs-mail-request)
+                   (lambda (method params &optional callback admit)
+                     (when (equal method "search") (push (romacs-mail-connected-p) calls))
+                     (funcall send method params callback admit))))
+          (romacs-mail-search-refresh)
+          (should (romacs-mail-e2e--wait #'romacs-mail-search-field-tests--settled-p))
+          (should (equal calls '(nil))))))))
+
+(ert-deftest romacs-mail-handover-coalesces-changes-during-refresh ()
+  (romacs-mail-handover--with 4
+    (let ((send (symbol-function 'romacs-mail-request)) requests)
+      (cl-letf (((symbol-function 'romacs-mail-request)
+                 (lambda (method params &optional callback admit)
+                   (when (equal method "search") (push params requests))
+                   (funcall send method params callback admit))))
+        (romacs-mail-search-refresh)
+        (dotimes (_ 3) (romacs-mail-handover--changed nil))
+        (should (length= requests 1))
+        (should (romacs-mail-e2e--wait #'romacs-mail-search-field-tests--settled-p))
+        (should (length= requests 2))))))
+
+(provide 'romacs-mail-search-handover-tests)
+;;; romacs-mail-search-handover-tests.el ends here
