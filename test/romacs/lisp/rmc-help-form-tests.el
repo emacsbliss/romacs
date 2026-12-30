@@ -199,21 +199,27 @@ goes with an answer or a quit."
           (should-not (or keys rmc--asking romacs-layer--question)))))))
 
 ;; Red when what a setup hook asks first, by key or with its help open, shows
-;; the question whose setup that is, or is itself set up as that.
+;; the question whose setup that is, or has that left in another buffer.
 (ert-deftest rmc-help-form-asked-before-the-setup-of-a-question ()
-  (let ((help-form "Within") (help-char ?\C-h) (rmc-tests--rows 60) (noninteractive nil) (choices '((?a "all" "Every one") (?n "none"))) got)
-    (dolist (inner (list (lambda () (let ((y-or-n-p-use-read-key t)) (y-or-n-p "Take it?"))) (lambda () (y-or-n-p "Take it?"))))
+  (let ((help-form "Within") (help-char ?\C-h) (rmc-tests--rows 60) (choices '((?a "all" "Every one") (?n "none"))) got)
+    (pcase-dolist (`(,inner . ,keys)
+                   (list (cons (lambda () (with-minibuffer-selected-window (let ((y-or-n-p-use-read-key t)) (y-or-n-p "Take it?")))) [?\C-h ?y])
+                         (cons (lambda () (y-or-n-p "Take it?")) [?\C-h f8 ?y])))
       (with-temp-buffer
         (insert "A document")
         (save-window-excursion
           (switch-to-buffer (current-buffer))
           (pcase-let* ((minibuffer-setup-hook (cons (lambda () (when (= (minibuffer-depth) 1) (setq got (list (funcall inner))))) minibuffer-setup-hook))
-                       (`(,answer ,before ,states ,after) (rmc-tests--ask [?\C-h ?y f8 ?? f8 ?a] "Outer?" choices)))
+                       (`(,answer ,before ,states ,after) (let ((noninteractive nil)) (rmc-tests--ask (vconcat keys [f8 ?? f8 ?a]) "Outer?" choices)))
+                       (`(,asked ,helped) (last states 2)))
             (should (equal got '(t)))
             (should (equal (car answer) ?a))
-            (should (string-match-p "\\`Outer\\? .*a all" (nth 3 (car states))))
-            (should-not (nth 2 (car states)))
-            (should (equal (length (nth 2 (cadr states))) 1))
+            (dolist (state (butlast states 2))
+              (should (equal (nth 2 state) '("Within")))
+              (should-not (string-search "Outer?" (nth 3 state))))
+            (should (string-match-p "\\`Outer\\? .*a all" (nth 3 asked)))
+            (should-not (nth 2 asked))
+            (should (equal (length (nth 2 helped)) 1))
             (should (equal after before))
             (should-not (or rmc--asking romacs-layer--question (overlays-in (point-min) (point-max))))))))))
 
