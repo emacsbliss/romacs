@@ -41,7 +41,13 @@
 (ert-deftest romacs-agent-complete-ui-viewport ()
   (romacs-agent-complete-ui-tests--draft
     (setq rows '(("/one" "") ("/two" "") ("/three" "several\nlines\there") ("/four" "abcdef")))
-    (execute-kbd-macro (kbd "/ C-p"))
+    (execute-kbd-macro "/")
+    (romacs-capf-mouse-wheel (list 'wheel-down (list (selected-window) 1 '(0 . 0) 0) 1 1))
+    (romacs-agent-complete-refresh)
+    (execute-kbd-macro (kbd "RET"))
+    (should-not accepted)
+    (should (equal (buffer-string) "/"))
+    (execute-kbd-macro (kbd "C-p C-p"))
     (with-current-buffer menu
       (should (= 3 (count-lines (point-min) (point-max))))
       (should (string-match-p "several lines here" (buffer-string)))

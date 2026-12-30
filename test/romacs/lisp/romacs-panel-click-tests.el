@@ -346,7 +346,7 @@ which its row shows."
     (should-not (x-popup-dialog t '("Really?" ("Yes" . t))))))
 
 (ert-deftest romacs-panel-click-the-card-scrolls ()
-  "The wheel moves the completion card's rows, the selection staying shown."
+  "The wheel scrolls the card and drops a choice that leaves the screen."
   (save-window-excursion
     (with-temp-buffer
       (switch-to-buffer (current-buffer))
@@ -364,9 +364,9 @@ which its row shows."
               (completion-region-offer 1 (mapcar (lambda (n) (list (format "/%d" n) "")) (number-sequence 0 9))
                                        #'ignore #'ignore)
               (put 'wheel-up 'event-kind 'mouse-click) (put 'wheel-down 'event-kind 'mouse-click)
-              (should (equal (wheel 'wheel-down 2) '(2 2)))
-              (should (equal (wheel 'wheel-down 20) '(7 7)))
-              (should (equal (wheel 'wheel-up 20) '(0 2))))
+              (should (equal (wheel 'wheel-down 2) '(2 -1)))
+              (should (equal (wheel 'wheel-down 20) '(7 -1)))
+              (should (equal (wheel 'wheel-up 20) '(0 -1))))
           (romacs-capf-cancel))))))
 
 (provide 'romacs-panel-click-tests)

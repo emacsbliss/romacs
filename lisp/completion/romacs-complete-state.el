@@ -337,10 +337,10 @@ MISSING means the default is absent from the candidates for empty input."
         (and allow-prompt -1)
       (seq-position all (aref romacs-complete--candidates romacs-complete--index)))))
 
-(defun romacs-complete--select (index)
-  "Remember INDEX and lock the selection when it can be taken."
+(defun romacs-complete--select (index &optional lock)
+  "Remember INDEX.  LOCK also preserves an explicit loss of choice."
   (setq romacs-complete--index index
-        romacs-complete--lock-candidate (or (>= index 0) romacs-complete--allow-prompt)))
+        romacs-complete--lock-candidate (or lock (>= index 0) romacs-complete--allow-prompt)))
 
 ;;;; Sorting (vertico-sort.el)
 

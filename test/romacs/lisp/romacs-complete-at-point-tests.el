@@ -151,9 +151,9 @@
       (execute-kbd-macro (kbd "C-M-i C-n"))
       (check 0 0)
       (wheel)
-      (check 1 1)
+      (check 1 nil)
       (execute-kbd-macro (kbd "RET"))
-      (should (equal (buffer-string) "bravo")))))
+      (should (equal (buffer-string) "\n")))))
 
 (ert-deftest romacs-capf-return-after-point-moves ()
   (romacs-capf-tests--with-source

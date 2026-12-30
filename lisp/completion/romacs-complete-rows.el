@@ -118,14 +118,17 @@ except at the first and LAST screen."
 
 (defun romacs-complete--scroll-by (lines count &optional keep-offer)
   "Scroll COUNT visible rows by LINES, keeping the choice in view.
-With KEEP-OFFER, scrolling an unchosen list never makes a choice."
+With KEEP-OFFER, lose a choice that scrolls away instead of choosing another."
   (let* ((last (romacs-complete--last-start count))
          (top (max 0 (min last (+ romacs-complete--scroll lines))))
          (index romacs-complete--index))
     (when (and (> count 0) (> last 0))
       (setq romacs-complete--scroll top)
-      (unless (and keep-offer (< index 0))
-        (romacs-complete--goto (romacs-complete--in-view index top count last)))
+      (let ((visible (romacs-complete--in-view index top count last)))
+        (if keep-offer
+            (when (and (>= index 0) (/= visible index))
+              (romacs-complete--select -1 t))
+          (romacs-complete--goto visible)))
       t)))
 
 (defun romacs-complete--compute-scroll (count)
