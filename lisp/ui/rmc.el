@@ -136,19 +136,21 @@ Neither waits for a new layout, which can fail."
 
 (defun rmc--say-in-minibuffer (prompt choices)
   "A function that shows PROMPT and CHOICES in a minibuffer, as in `rmc--card'.
-The first call is in it.  Its own prompt is hidden, never edited, under the
+HOW `open' is for the call in its setup: till then nothing is said, whatever
+another setup hook asks.  Its own prompt is hidden, never edited, under the
 question as it is laid out for the room and font of now: what was typed, its
 undo and every position stay.  The keys and a refusal are after the cursor.
 REFUSED `under' is for one that another is asked over: its words alone, dim.
 That it is, or no more, is said first, and laid out if its room changed then."
   (let (over end live moved (now 'full))
     (lambda (how &optional refused)
-      (unless over
+      (when (eq how 'open)
+        (setq how 'full)
         (let ((at (max (point-min) (1- (minibuffer-prompt-end)))))
           (setq over (make-overlay (point-min) at) end (make-overlay at (point-max) nil nil t)))
         (overlay-put over 'invisible t)
         (dolist (overlay (list over end)) (overlay-put overlay 'evaporate t)))
-      (when (overlay-buffer over)
+      (when (and over (overlay-buffer over))
         (with-current-buffer (overlay-buffer over)
           (unless (memq how '(nil same)) (setq now how))
           (let ((was live) (under (eq refused 'under)))
@@ -188,7 +190,7 @@ Once the question shows SAY lays it out, and AT-ONCE the help shows by it."
                        (define-key map (vector key) (lambda () (interactive) (funcall show t)))))
                    (use-local-map map))
                  (when (rmc--card-p)
-                   (funcall say 'full)
+                   (funcall say 'open)
                    ;; After a command that asked, however that ended.
                    (add-hook 'post-command-hook (lambda () (funcall show 'again)) nil t))
                  (when at-once (funcall show))))

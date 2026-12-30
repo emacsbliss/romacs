@@ -112,7 +112,8 @@
 (defvar romacs-layer--question)
 
 ;; Red when a question whose layout fails as it comes back stays dim or away
-;; while it takes the keys, or is laid out for another that changed no room.
+;; while it takes the keys, or is laid out for another that changed no room, or
+;; one that a setup hook asks first has it said in the buffer of that.
 (ert-deftest rmc-question-is-back-without-a-layout ()
   (let ((choices '((?y "yes") (?n "no"))) (inhibit-message t))
     (with-temp-buffer
@@ -124,7 +125,9 @@
                  (say (rmc--say-in-minibuffer "Outer?" choices))
                  (shown (lambda () (list cursor-type (mapcar (lambda (over) (list (overlay-get over 'before-string) (overlay-get over 'after-string)))
                                                              (overlays-in (point-min) (point-max))))))
-                 (live (progn (funcall say 'full) (funcall shown))))
+                 (live (progn (funcall say 'same 'under) (funcall say 'full)
+                              (should-not (overlays-in (point-min) (point-max)))
+                              (funcall say 'open) (funcall shown))))
         (dolist (moved '(nil t))
           (funcall say 'same 'under)
           (when moved (funcall say 'full 'under))
