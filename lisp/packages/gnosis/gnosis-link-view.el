@@ -60,6 +60,7 @@ PREVIOUS holds the old local value in a list, or nil if it was inherited.")
   "Restore only settings this visit still owns."
   (when gnosis-link-view--owner
     (remove-hook 'pre-redisplay-functions #'gnosis-link-view--refresh-line t)
+    (gnosis-link-view--refresh-line nil)
     (pcase-dolist (`(,variable ,installed . ,old) (cdr gnosis-link-view--owner))
       (when (eq (symbol-value variable) installed)
         (if old (set variable (car old)) (kill-local-variable variable))))

@@ -45,6 +45,10 @@
         (run-hook-with-args 'pre-redisplay-functions (selected-window))
         (org-columns-quit)
         (run-hook-with-args 'pre-redisplay-functions (selected-window))
+        (org-columns)
+        (org-columns-hscroll-title)
+        (run-hook-with-args 'pre-redisplay-functions (selected-window))
+        (org-columns-quit)
         (gnosis-link-view-mode -1)
         (should (equal "Original" header-line-format))))))
 
