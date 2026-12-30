@@ -55,6 +55,7 @@ Its files go to `dir', a directory of its own."
             (undo-auto--undoably-changed-buffers nil)
             (romacs-agent-mail-lifecycle-tests--asked nil) (romacs-agent-mail-lifecycle-tests--drafts nil)
             (message-buffer-list nil) (message-auto-save-directory nil) (inhibit-message t)
+            (message-generate-new-buffers 'unsent)
             (message-mode-hook (cons (lambda () (push (current-buffer) romacs-agent-mail-lifecycle-tests--drafts))
                                      message-mode-hook)))
        (unwind-protect
