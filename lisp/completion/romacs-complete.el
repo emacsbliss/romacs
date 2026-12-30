@@ -98,6 +98,9 @@ It inherits from `minibuffer-local-map'."
 (defvar-local romacs-complete--reader-map nil
   "Keymap to restore if the mode is disabled during a read.")
 
+(defvar-local romacs-complete--input-face nil
+  "Cookie for the input colour on glass.")
+
 (defvar-local romacs-complete--reader-locals nil
   "Reader settings to restore as (VARIABLE . VALUE) or an inherited VARIABLE.")
 
@@ -233,7 +236,9 @@ Under another prompt the minibuffer refreshes once that is left."
       (push (if (local-variable-p variable) (cons variable (symbol-value variable)) variable)
             romacs-complete--reader-locals)
       (set (make-local-variable variable) value))
-    (setq-local romacs-complete--reader-map (current-local-map)
+    (setq-local face-remapping-alist (mapcar #'romacs-faces-copy-remapping face-remapping-alist)
+                romacs-complete--reader-map (current-local-map)
+                romacs-complete--input-face (face-remap-add-relative 'default 'romacs-complete-name)
                 romacs-complete--input t
                 romacs-complete--file-preview romacs-complete-file-preview
                 romacs-complete--count-ov (make-overlay (point-min) (point-min) nil t t))
@@ -449,6 +454,8 @@ Exit with current input if prefix ARG is given."
             (setq romacs-complete--prompt-height
                   (window-pixel-height (minibuffer-window (frame-parent frame))))))))))
 
+(declare-function face-remap-remove-relative "face-remap" (cookie))
+
 (defun romacs-complete--detach ()
   "Return the current minibuffer to its reader without ending the read."
   (remove-hook 'after-change-functions #'romacs-complete--prompt-edited t)
@@ -456,6 +463,8 @@ Exit with current input if prefix ARG is given."
   (when romacs-complete--count-ov
     (remove-hook 'pre-command-hook #'romacs-complete--prepare t)
     (remove-hook 'post-command-hook #'romacs-complete--exhibit t)
+    (face-remap-remove-relative romacs-complete--input-face)
+    (kill-local-variable 'romacs-complete--input-face)
     (delete-overlay romacs-complete--count-ov)
     (kill-local-variable 'romacs-complete--count-ov)
     (kill-local-variable 'romacs-complete--input)

@@ -1543,12 +1543,12 @@ pair of a group title string and a list of group candidate strings."
   :version "28.1")
 
 (defface completions-group-title
-  '((t :inherit shadow :slant italic))
+  '((t :inherit romacs-ui-rule-label))
   "Face used for the title text of the candidate group headlines."
   :version "28.1")
 
 (defface completions-group-separator
-  '((t :inherit shadow :strike-through t))
+  '((t :inherit completions-group-title :strike-through t))
   "Face used for the separator lines between the candidate groups."
   :version "28.1")
 
