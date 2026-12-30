@@ -167,6 +167,22 @@ Where they do not fit it has the key of their help alone, whose card has them."
     (if (or (not room) (not help) (apply #'rmc--fits-p question room)) question
       (rmc--question prompt `((help ,help . t)) room how))))
 
+(defun rmc--nameless-p (choices)
+  "Whether CHOICES are keys alone, which their prompt names."
+  (let ((choice (seq-find (lambda (choice) (not (eq (car choice) 'help))) choices))) (and choice (not (cadr choice)))))
+
+(defun rmc--cut-in (room prompt choices)
+  "PROMPT, whose CHOICES have no names, cut to ROOM, or nil where that has it all.
+It has the keys of the choices and of the help, as in `rmc-read-key', and its
+text cursor as in `rmc--question'."
+  (unless (apply #'rmc--fits-p prompt `(,@room t))
+    (let ((prompt (copy-sequence prompt)))
+      (if (rmc--keys-lost-p prompt choices) (rmc--question-in room (rmc--without-keys prompt choices) choices nil)
+        (rmc--dress prompt)
+        (let ((cut (rmc--cut-to-keys prompt (cadr (assq 'help choices)) choices room)))
+          (concat (string-join (rmc--card-rows (split-string (string-trim-right cut) "\n") (car room)) "\n")
+                  " " (propertize " " 'cursor t)))))))
+
 (provide 'rmc-answers)
 
 ;;; rmc-answers.el ends here

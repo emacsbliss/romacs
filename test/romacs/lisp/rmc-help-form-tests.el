@@ -246,6 +246,27 @@ texts of its toast at the first key and of its card, nil for none."
       (let ((question "Rename '/srv/tides/archive/december/harbour/notes.txt' to '/srv/tides/archive/january/harbour/notes.txt'? ") (max-mini-window-height 4))
         (should (rmc--says-p (rmc-tests--plain (car (nth 2 (car (nth 2 (rmc-tests--ask [?\C-h f8 ?n] question '(?y ?n))))))) question))))))
 
+;; Red when the minibuffer cuts a question's start off, or lays out one that it holds.
+(ert-deftest rmc-minibuffer-question-is-cut-as-one-by-key ()
+  (let* ((help-char ?\C-h) (noninteractive nil) (rmc-tests--rows 60) (max-mini-window-height 2) read asked
+         (rmc-tests--asker #'read-char-choice) (whole (concat (string-join (make-list 20 "tide") " ") " changed; edit anyway?"))
+         (ask (lambda (question keys)
+                (cl-letf* (((symbol-function 'romacs-popup-room) (lambda (_) '(36 . 30))) (reader (symbol-function 'read-char-from-minibuffer))
+                           ((symbol-function 'read-char-from-minibuffer) (lambda (prompt &rest args) (push prompt read) (apply reader prompt args))))
+                  (pcase-let ((`(,answer ,_ ,(and during `((,_ ,_ ,_ ,said) . ,_)) ,_) (rmc-tests--ask keys question '(?y ?n))))
+                    (should (eq answer ?n))
+                    (should (equal (pop read) question))
+                    (setq asked said)
+                    (rmc-tests--plain (or (car (nth 2 (car (last during)))) "")))))))
+    (dolist (help-form '(nil "Within"))
+      (should (rmc--says-p (funcall ask (concat whole " (y or n) ") [f8 ?\C-h f8 ?n]) whole))
+      (should (string-match-p "\\`tide [^…]*…[^…]*edit[ \n]anyway\\?[ \n]+(y or n) C-h" asked)))
+    (funcall ask (concat whole " ") [f8 ?n])
+    (should (string-match-p "\\`tide [^…]*…[^…]*edit[ \n]anyway\\?[ |]+[ \n]*y · n · C-h" asked))
+    ;; One that has its room is as its reader shows it.
+    (funcall ask "Edit it? (y or n) " [f8 ?n])
+    (should (string-match-p "\\`Edit it\\? (y or n) *|?\\'" asked))))
+
 ;; Red when a file name that lost its directories passes for one said whole.
 (ert-deftest rmc-key-question-card-says-a-path-whole ()
   (let* ((help-form "Within") (question "Overwrite /srv/tides/archive/2026/december/harbour/measurements/notes.txt? ")
@@ -260,7 +281,7 @@ texts of its toast at the first key and of its card, nil for none."
     (cl-letf (((symbol-function 'romacs-layer--toast-area) (lambda () '(0 0 420 50 40)))
               ((symbol-function 'romacs-layer--toast-line)
                (lambda (line &rest args) (cl-incf measured (length line)) (apply wrap line args))))
-      (rmc--cut-for-toast (concat (make-string 32000 ?x) "? (y or n) ") ?\C-h)
+      (rmc--cut-to-keys (concat (make-string 32000 ?x) "? (y or n) ") ?\C-h)
       (should (< 0 measured 10000)))))
 
 ;; Red when a toast that fails as it shows leaves its question on the screen.

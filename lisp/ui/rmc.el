@@ -163,9 +163,9 @@ whole it ends in its keys, and in one that is free, whose card does."
   ;; Its toast is its own by this very string: another can ask the same words.
   (let* ((layers (rmc--card-p)) (choices (rmc--key-choices choices)) (help (cadr (assq 'help choices)))
          (asked (cond ((car-safe (cdar choices)) (cdr (rmc--lay-in-toast prompt choices 'full refused)))
-                      ((and layers (rmc--keys-lost-p prompt choices))
+                      ((and layers (not (rmc--whole-in-toast-p prompt)) (rmc--keys-lost-p prompt choices))
                        (cdr (rmc--lay-in-toast (rmc--without-keys prompt choices) choices 'full refused)))
-                      (layers (rmc--cut-for-toast prompt help choices)) (prompt)))
+                      (layers (rmc--cut-to-keys prompt help choices)) (prompt)))
          (asked (copy-sequence asked)) me)
     (if (not layers) (rmc--read-key-or-help asked prompt help)
       (rmc--make-way)
@@ -247,13 +247,14 @@ HOW `open' is for the call in its setup: till then nothing is said, whatever
 another setup hook asks.  Its own prompt is hidden, never edited, under the
 question as it is laid out for the room and font of now: what was typed, its
 undo and every position stay.  The keys and a refusal are after the cursor.
+Choices without names are said only where the prompt is cut.
 REFUSED `under' is for one that another is asked over: its words alone, dim.
 That it is, or no more, is said first, and laid out if its room changed then."
   (let (over end live moved (now 'full))
     (lambda (how &optional refused)
       (when (eq how 'open)
         (setq how 'full)
-        (let ((at (max (point-min) (1- (minibuffer-prompt-end)))))
+        (let ((at (if (rmc--nameless-p choices) (minibuffer-prompt-end) (max (point-min) (1- (minibuffer-prompt-end))))))
           (setq over (make-overlay (point-min) at) end (make-overlay at (point-max) nil nil t)))
         (overlay-put over 'invisible t)
         (dolist (overlay (list over end)) (overlay-put overlay 'evaporate t)))
@@ -274,13 +275,19 @@ That it is, or no more, is said first, and laid out if its room changed then."
   "Lay out PROMPT and CHOICES by the overlays OVER and END, and return that.
 HOW is as in `rmc--question', or `under' for its words alone, dim; REFUSED as
 in `rmc--refuse'."
-  (let* ((room (rmc--prompt-room)) (under (eq how 'under))
-         (said (rmc--at-edge (rmc--refuse (rmc--question-in room prompt choices (if under 'alone how)) (and (not under) refused)
+  (let* ((room (rmc--prompt-room)) (under (eq how 'under)) (nameless (rmc--nameless-p choices))
+         (cut (and nameless (rmc--cut-in room prompt choices)))
+         (said (rmc--at-edge (rmc--refuse (cond (cut) (nameless (concat prompt (propertize " " 'cursor t)))
+                                                (t (rmc--question-in room prompt choices (if under 'alone how))))
+                                          (and (not under) refused)
                                           (minibuffer-contents) (car room))))
          (said (if under (rmc--dim said) said))
          (at (rmc--cursor said)))
+    (overlay-put over 'invisible (or (not nameless) (and cut t)))
     ;; Between the two are the hidden prompt's last blank and what is typed.
-    (cl-loop for (overlay side text) in `((,over before-string ,(substring said 0 (1- at))) (,end after-string ,(substring said at)))
+    ;; A key alone is never seen typed: its prompt is hidden whole, or not at all.
+    (cl-loop for (overlay side text) in (if nameless `((,over before-string ,(and cut said)))
+                                          `((,over before-string ,(substring said 0 (1- at))) (,end after-string ,(substring said at))))
              unless (equal-including-properties text (overlay-get overlay side)) do (overlay-put overlay side text))
     said))
 
@@ -330,21 +337,26 @@ without any is left out.  A `help-form' has `help-char' before MAP."
 
 (defun rmc--answer-keys (prompt choices show)
   "This minibuffer's keys, but what refuses one says so by CHOICES.
-Unless a `help-form' has it, the key of their help has SHOW say what is hidden."
+Unless a `help-form' has it, the key of their help has SHOW say what is hidden.
+With CHOICES without names that is all, and only where PROMPT is cut."
   (let* ((map (make-sparse-keymap)) (keys (current-local-map))
          (refuse (romacs-refusing-command
                   (lambda () (interactive) (delete-minibuffer-contents) (discard-input) (rmc--refuse-key show)))))
     (set-keymap-parent map keys)
-    (map-keymap (lambda (command refused)
-                  (when (memq refused '(y-or-n-p-insert-other read-char-from-minibuffer-insert-other))
-                    (define-key map (vector 'remap command) refuse)))
-                (lookup-key keys [remap]))
+    (unless (rmc--nameless-p choices)
+      (map-keymap (lambda (command refused)
+                    (when (memq refused '(y-or-n-p-insert-other read-char-from-minibuffer-insert-other))
+                      (define-key map (vector 'remap command) refuse)))
+                  (lookup-key keys [remap])))
     (pcase (assq 'help choices)
       ((and `(help ,(and key (guard key)) . ,when) (guard (not (eq when t))))
        (define-key map (vector key)
-                   (lambda () (interactive)
-                     (if (rmc--hides-p (rmc--question prompt choices (rmc--prompt-room)) prompt choices) (funcall show t)
-                       (funcall refuse))))))
+                   (if (rmc--nameless-p choices)
+                       `(menu-item "" ,(lambda () (interactive) (funcall show t))
+                                   :filter ,(lambda (command) (and (rmc--cut-in (rmc--prompt-room) prompt choices) command)))
+                     (lambda () (interactive)
+                       (if (rmc--hides-p (rmc--question prompt choices (rmc--prompt-room)) prompt choices) (funcall show t)
+                         (funcall refuse)))))))
     map))
 
 (defvar rmc--dialog-help nil
@@ -355,10 +367,12 @@ They are as `read-multiple-choice' takes them.")
   "Call READ, which reads the answer to PROMPT in the minibuffer.
 It takes the prompt to read with, which says CHOICES too, laid out as those of
 `read-multiple-choice'.  Its keys are READ's (`rmc--answer-keys').  Their
-help is the caller's in `rmc--dialog-help', if any."
+help is the caller's in `rmc--dialog-help', if any.  CHOICES without names are
+as in `rmc-read-key', and READ takes PROMPT itself."
   (pcase-let* ((`(,described ,text ,at-once) rmc--dialog-help) (rmc--dialog-help nil)
-               (plain (assq-delete-all 'help (copy-sequence choices))) (choices (if described plain choices))
-               (`(,_ ,key . ,when) (assq 'help choices)) (help (list prompt (and (not (eq when 'cut)) plain)))
+               (plain (assq-delete-all 'help (copy-sequence choices))) (nameless (rmc--nameless-p choices))
+               (choices (cond (described plain) (nameless (rmc--key-choices choices)) (choices)))
+               (`(,_ ,key . ,when) (assq 'help choices)) (help (list prompt (and (not (eq when 'cut)) (not nameless) plain)))
                (say (rmc--say-in-minibuffer prompt choices)) (depth (1+ (minibuffer-depth)))
                (ask (lambda (show)
                       (minibuffer-with-setup-hook
@@ -368,7 +382,9 @@ help is the caller's in `rmc--dialog-help', if any."
                                        (if described (rmc--set-up-help show say at-once)
                                          (setq rmc--form-help (cons help show))
                                          (rmc--set-up-say show say)))))
-                        (funcall read (rmc--whole-prompt prompt choices))))))
+                        ;; The mini-window heeds an overlay that hides only in a text with a
+                        ;; property that can: this says nothing, and shows as PROMPT does.
+                        (funcall read (if nameless (propertize prompt 'invisible nil) (rmc--whole-prompt prompt choices)))))))
     (if described (rmc--with-help prompt described text at-once say ask)
       (rmc--ask-by-help help " *Char Help*" key say ask))))
 

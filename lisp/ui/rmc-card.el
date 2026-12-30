@@ -100,7 +100,8 @@ A file name too long for one loses its start unless WHOLE."
 
 (defun rmc--fits-p (text columns rows &optional height buffer whole)
   "Whether ROWS rows of COLUMNS hold TEXT, and HEIGHT pixels if not nil.
-It is painted as in BUFFER, with its file names WHOLE as in `rmc--card-rows'.  No room is too low for a single row."
+It is painted as in BUFFER, with its file names WHOLE as in `rmc--card-rows'.
+No room is too low for a single row."
   (let ((laid (rmc--card-rows (split-string text "\n") columns whole)))
     (and (not (length> laid rows))
          (or (not height) (length= laid 1) (<= (romacs-layer--painted-height laid buffer) height)))))
@@ -134,10 +135,10 @@ of what they do: that is of the question."
            at))))
 
 (defun rmc--keys-lost-p (prompt choices)
-  "Whether PROMPT is cut and its end, which stays, does not name all CHOICES.
+  "Whether the end of PROMPT, which stays where it is cut, leaves out some CHOICES.
 Not counted are the keys that a text has no letter for, and a capital is named
 by its small letter."
-  (when (and choices (not (rmc--whole-in-toast-p prompt)))
+  (when choices
     (let* ((at (rmc--keys-at prompt choices)) (end (and at (append (substring prompt at) nil)))
            (lost (lambda (key) (and (characterp key) (> key ?\s) (/= key ?\d) (not (memq key end)) (not (memq (downcase key) end))))))
       (seq-some (lambda (choice) (funcall lost (car choice))) choices))))
@@ -146,12 +147,12 @@ by its small letter."
   "PROMPT without the keys of CHOICES it ends in: a line of all follows."
   (substring prompt 0 (rmc--keys-at prompt choices)))
 
-(defun rmc--cut-for-toast (prompt help &optional choices)
+(defun rmc--cut-to-keys (prompt help &optional choices room)
   "PROMPT, or as much of its start and end as its toast holds with its keys.
-Those are of CHOICES, as `rmc--keys-at' takes them.
+Those are of CHOICES, as `rmc--keys-at' takes them.  In ROOM it is always cut.
 What is cut names the key HELP too, if not nil."
-  (if (rmc--whole-in-toast-p prompt) prompt
-    (pcase-let* ((`(,columns ,rows . ,more) (car (last (rmc--toast-rooms)))) (at (rmc--keys-at prompt choices))
+  (if (and (not room) (rmc--whole-in-toast-p prompt)) prompt
+    (pcase-let* ((`(,columns ,rows . ,more) (or room (car (last (rmc--toast-rooms))))) (at (rmc--keys-at prompt choices))
                  (question (substring prompt 0 at)) (keys (if at (substring prompt at) " ")) (key (if help (key-description (vector help)) ""))
                  (help (if (string-search key keys) "" (propertize key 'face 'help-key-binding)))
                  (fits (lambda (text) (apply #'rmc--fits-p text columns rows more)))
