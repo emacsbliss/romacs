@@ -251,7 +251,9 @@ and the months either side."
   (romacs-calendar-floater-tests--on (12 3 2026)
     (save-window-excursion
       (let ((home (selected-window))
-            (keymap-popup-backend (lambda () (list :show #'ignore :fit #'ignore :hide #'ignore))))
+            (keymap-popup-persistent nil)
+            (romacs-floater-outside-display-function #'ignore)
+            (keymap-popup-backend #'keymap-popup-backend-side-window))
         (calendar)
         (set-window-buffer (split-window home) calendar-buffer)
         (unwind-protect
@@ -261,7 +263,17 @@ and the months either side."
               (should (eq (selected-window) home))
               (should (keymap-popup--popup-buffer))
               (execute-kbd-macro (kbd "C-f"))
-              (should (equal (calendar-cursor-to-date) '(12 4 2026))))
+              (should (equal (calendar-cursor-to-date) '(12 4 2026)))
+              (should (eq (selected-window) home))
+              (execute-kbd-macro (kbd "?"))
+              (let* ((menu (keymap-popup--popup-buffer))
+                     (at (with-current-buffer menu
+                           (goto-char (point-min))
+                           (1- (search-forward "Next day"))))
+                     (pos (list (get-buffer-window menu) at '(2 . 1) 0)))
+                (execute-kbd-macro (vector (list 'down-mouse-1 pos) (list 'mouse-1 pos))))
+              (should (equal (calendar-cursor-to-date) '(12 5 2026)))
+              (should (eq (selected-window) home)))
           (keymap-popup-dismiss)
           (romacs-floater-dismiss (get-buffer calendar-buffer)))))))
 

@@ -438,6 +438,26 @@ not run, though it would show now."
           (execute-kbd-macro (kbd "a"))
           (should (= (window-point other) 2)))))))
 
+(ert-deftest keymap-popup-input-hidden-source-keeps-its-menu ()
+  "A menu opened from a hidden buffer can run more than one retained action."
+  (keymap-popup-input--with-source
+    (with-temp-buffer
+      (keymap-popup (keymap-popup-input--suffix-map #'ignore nil :stay-open t))
+      (execute-kbd-macro (kbd "a"))
+      (should (keymap-popup--popup-buffer)))))
+
+(ert-deftest keymap-popup-input-follow-same-buffer-in-another-window ()
+  "A persistent menu acts at the new point after switching windows."
+  (keymap-popup-input--with-source
+    (insert "abc")
+    (goto-char (point-min))
+    (let ((other (split-window-right)))
+      (set-window-point other 2)
+      (keymap-popup (keymap-popup-input--suffix-map #'forward-char t))
+      (execute-kbd-macro (kbd "C-x o a"))
+      (should (eq (selected-window) other))
+      (should (= (point) 3)))))
+
 (ert-deftest keymap-popup-input-closing-a-view-releases-its-keys ()
   "The next a after ? q belongs to the exposed buffer, even for a retained row."
   (dolist (persistent '(t nil))

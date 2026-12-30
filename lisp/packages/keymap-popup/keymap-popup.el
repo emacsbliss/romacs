@@ -1710,7 +1710,7 @@ when the whole map has no binding.  Only then remove duplicate keys."
 (defun keymap-popup--hide-side-window (buf)
   "Retire BUF's display, restoring a reused window natively."
   (when-let* ((window (keymap-popup--display-window buf)))
-    (quit-restore-window window 'killing)))
+    (save-selected-window (quit-restore-window window 'killing))))
 
 (defun keymap-popup--fit-frame (frame)
   "Fit FRAME to its buffer's text, and one column wider where its window
@@ -2120,8 +2120,8 @@ This check runs no predicates or menu filters."
          (buffer-live-p source)
          (window-live-p window)
          (eq (window-buffer window) source)
-         (eq (selected-window) window)
-         (eq (current-buffer) source)
+         (or (keymap-popup--floater-p source)
+             (and (eq (window-buffer) source) (eq (current-buffer) source)))
          (eq wrapper (keymap-popup--active-get buf :wrapper-map)))))
 
 (defun keymap-popup--mouse-current-p (buf wrapper entry)
@@ -2222,6 +2222,7 @@ popup policy apply."
     (let* ((entry (keymap-popup--mouse-entry buf (event-start event)))
            (wrapper (keymap-popup--active-get buf :wrapper-map))
            (epoch (keymap-popup--session-get buf :mouse-epoch))
+           (source (keymap-popup--session-get buf :source))
            (window (keymap-popup--session-get buf :source-window)))
       (pcase (car event)
         ('down-mouse-1
@@ -2231,12 +2232,12 @@ popup policy apply."
          (when (and (keymap-popup--mouse-released-p buf event entry)
                     (not (active-minibuffer-window))
                     (window-live-p window)
-                    (eq (window-buffer window)
-                        (keymap-popup--session-get buf :source))
+                    (eq (window-buffer window) source)
                     (with-selected-window window
                       (keymap-popup--mouse-current-p buf wrapper entry))
                     (eq epoch (keymap-popup--session-get buf :mouse-epoch)))
-           (select-window window)
+           (unless (or (eq source (window-buffer)) (keymap-popup--floater-p source))
+             (select-window window))
            (keymap-popup--mouse-replay buf wrapper entry)))
         (_ (keymap-popup--set-session buf :mouse-press nil))))))
 
@@ -2340,7 +2341,7 @@ recursive edit it opens (a minibuffer) sees none."
         (keep (or (plist-get session :persistent)
                   (keymap-popup--keep-popup-p (keymap-popup--active-descriptions buf) key))))
     (unless (eq (plist-get entry :type) 'keymap)
-      (when (and entry (not (eq window (selected-window)))
+      (when (and entry (not (eq source (window-buffer)))
                  (window-live-p window) (eq source (window-buffer window)))
         (if (keymap-popup--floater-p source)
             (let ((command this-command))
@@ -2674,9 +2675,10 @@ removes the popup display."
 (defun keymap-popup--make-session (keymap &optional active)
   "Derive a popup session for KEYMAP and the current buffer.
 Use ACTIVE instead of deriving the initial navigation state when non-nil."
-  (let ((source-live (list (make-symbol "keymap-popup-source"))))
-    (list :source (current-buffer)
-          :source-window (or (get-buffer-window (current-buffer) t) (selected-window))
+  (let ((source-live (list (make-symbol "keymap-popup-source")))
+        (window (or (get-buffer-window (current-buffer) t) (selected-window))))
+    (list :source (current-buffer) :source-window window
+          :origin (window-buffer window)
           :source-live source-live
           :source-retire (lambda () (setcar source-live nil))
           :mouse-epoch (make-symbol "mouse-navigation")
@@ -2736,7 +2738,7 @@ Use ACTIVE instead of deriving the initial navigation state when non-nil."
                    ((not (buffer-live-p source)) (keymap-popup--cleanup buf))
                    ((plist-get session :pending)
                     (keymap-popup--set-session buf :pending nil)
-                    (if (or (eq source (window-buffer)) (keymap-popup--floater-p source))
+                    (if (or (eq (plist-get session :origin) (window-buffer)) (keymap-popup--floater-p source))
                         (keymap-popup--refresh buf)
                       (keymap-popup--cleanup buf)))))
               ((error quit) (message "Popup refresh failed: %S" err)))))
