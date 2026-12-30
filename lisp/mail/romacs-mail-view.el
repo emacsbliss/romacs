@@ -24,11 +24,10 @@ plist of its `:kind', a string, and what that kind has.")
   "Fit COMMANDS in ROOM columns, keeping the menu key.
 With FILTER, the first command clears it and may stand alone."
   (let ((hints (romacs-view-keys-hints commands room 'romacs-mail-muted)))
-    (cond ((and filter (not (string-empty-p hints)) (get-text-property 0 'romacs-pane-reserve hints))
-           (let ((clear (romacs-key-hints (take 1 commands) 'romacs-mail-muted room)))
-             (if (string-empty-p clear) hints clear)))
-          ((and room (> (string-width hints) room)) "")
-          (t hints))))
+    (when (and filter (not (string-empty-p hints)) (get-text-property 0 'romacs-pane-reserve hints))
+      (let ((clear (romacs-key-hints (take 1 commands) 'romacs-mail-muted room)))
+        (unless (string-empty-p clear) (setq hints clear))))
+    (if (and room (> (string-width hints) room)) "" hints)))
 
 (defun romacs-mail-view-header (line)
   "LINE as a header line that starts at the page's edge, as the rows under it."
