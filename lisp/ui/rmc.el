@@ -157,22 +157,24 @@ where it is cut and its end does not name them all, in place of that end.
 PROMPT shows over an open minibuffer too, in a toast, where the echo area says
 nothing.  For `help-char' a string from `help-form' shows, and stays until
 another key, which is the answer: in a card by the question, whose pages
-`help-char' turns, or without layers in a window.
+`help-char' turns, or without layers in a window.  `?' does as it does where
+CHOICES have names (`rmc--asks-help-p').
 A toast has the rows PROMPT needs, up to the pane's.  Where those do not say it
 whole it ends in its keys, and in one that is free, whose card does."
   ;; Its toast is its own by this very string: another can ask the same words.
   (let* ((layers (rmc--card-p)) (choices (rmc--key-choices choices)) (help (cadr (assq 'help choices)))
+         (helps (cons help (and help (rmc--asks-help-p query-replace-map choices) '(??))))
          (asked (cond ((car-safe (cdar choices)) (cdr (rmc--lay-in-toast prompt choices 'full refused)))
                       ((and layers (not (rmc--whole-in-toast-p prompt)) (rmc--keys-lost-p prompt choices))
                        (cdr (rmc--lay-in-toast (rmc--without-keys prompt choices) choices 'full refused)))
                       (layers (rmc--cut-to-keys prompt help choices)) (prompt)))
          (asked (copy-sequence asked)) me)
-    (if (not layers) (rmc--read-key-or-help asked prompt help)
+    (if (not layers) (rmc--read-key-or-help asked prompt helps)
       (rmc--make-way)
       ;; Another over it took its toast down: that is back once nothing is over it.
       (setq me (lambda (&optional look) (when (and look (not (rmc--under-p me))) (rmc--put-toast asked asked 'same))))
       (rmc--while-asking #'ignore me
-                         (lambda () (rmc--put-toast asked asked) (rmc--read-key-or-help asked prompt help))
+                         (lambda () (rmc--put-toast asked asked) (rmc--read-key-or-help asked prompt helps))
                          (lambda () (rmc--take-toast asked))))))
 
 (defun rmc--key-choices (choices)
@@ -180,11 +182,16 @@ whole it ends in its keys, and in one that is free, whose card does."
   (if (assq 'help choices) choices
     `(,@choices ,(rmc-help-choice (lambda (key) (and (assq key choices) (not (and help-form (eq key help-char))))) 'cut))))
 
-(defun rmc--read-key-or-help (asked prompt help)
-  "Read a key with ASKED, and for the key HELP show the help until another.
+(defun rmc--asks-help-p (map choices)
+  "Whether `?', by MAP, is for help and none of CHOICES, which have names.
+A prompt that names its own keys can have a use for it."
+  (and (eq (lookup-key map [??] t) 'help) (not (assq ?? choices)) (not (rmc--nameless-p choices))))
+
+(defun rmc--read-key-or-help (asked prompt helps)
+  "Read a key with ASKED, and for one of HELPS, keys, show the help until another.
 That is `help-form', and PROMPT where ASKED, as its toast says it, is cut."
-  (let* ((key (read-key asked)) (helped (and help (eq key help))) (text (and helped help-form (eval help-form t))) (text (and (stringp text) text)))
-    (cond ((and helped (rmc--card-p) (or text (not (rmc--told-p asked prompt)))) (rmc--read-key-by-card asked prompt text help))
+  (let* ((key (read-key asked)) (helped (and key (memq key helps))) (text (and helped help-form (eval help-form t))) (text (and (stringp text) text)))
+    (cond ((and helped (rmc--card-p) (or text (not (rmc--told-p asked prompt)))) (rmc--read-key-by-card asked prompt text helps))
           ((not text) key)
           (t (save-window-excursion
                ;; Made once: another time it can say something else, or fail.
@@ -192,9 +199,9 @@ That is `help-form', and PROMPT where ASKED, as its toast says it, is cut."
                (unwind-protect (rmc-read-key prompt)
                  (when (get-buffer " *Char Help*") (kill-buffer " *Char Help*"))))))))
 
-(defun rmc--read-key-by-card (asked prompt text help)
+(defun rmc--read-key-by-card (asked prompt text helps)
   "Ask ASKED with TEXT in a card by it, and return the key that answers.
-HELP turns its pages.
+HELPS turn its pages, which name the first.
 ASKED is a string of this question alone, as `rmc--put-toast' takes it: PROMPT,
 which the card says whole where that is cut."
   (let* (gone key
@@ -206,13 +213,13 @@ which the card says whole where that is cut."
                       ;; Cut there, the card says it whole.
                       (with-local-quit (if (rmc--told-p asked prompt) asked ""))))))))
     (rmc--ask-by-help
-     `(,prompt nil . ,text) " *Char Help*" help say
+     `(,prompt nil . ,text) " *Char Help*" (car helps) say
      (lambda (show)
        ;; Its toast goes before one that it is over comes back.
        (unwind-protect
            (while (progn (funcall say nil)
                          (funcall show t)
-                         (eq (setq key (read-key asked)) help)))
+                         (memq (setq key (read-key asked)) helps)))
          (rmc--take-toast asked))
        key))))
 
@@ -339,7 +346,8 @@ without any is left out.  A `help-form' has `help-char' before MAP."
 
 (defun rmc--answer-keys (prompt choices show)
   "This minibuffer's keys, but what refuses one says so by CHOICES.
-Unless a `help-form' has it, the key of their help has SHOW say what is hidden.
+Unless a `help-form' has it, the key of their help has SHOW say what is hidden,
+and `?' does as that key does (`rmc--asks-help-p').
 With CHOICES without names that is all, and only where PROMPT is cut."
   (let* ((map (make-sparse-keymap)) (keys (current-local-map))
          (refuse (romacs-refusing-command
@@ -359,6 +367,8 @@ With CHOICES without names that is all, and only where PROMPT is cut."
                      (lambda () (interactive)
                        (if (rmc--hides-p (rmc--question prompt choices (rmc--prompt-room)) prompt choices) (funcall show t)
                          (funcall refuse)))))))
+    (when-let* (((rmc--asks-help-p keys choices)) (key (cadr (assq 'help choices))))
+      (define-key map [??] (lookup-key map (vector key))))
     map))
 
 (defvar rmc--dialog-help nil

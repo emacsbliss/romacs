@@ -331,7 +331,7 @@ texts of its toast at the first key and of its card, nil for none."
         (rmc--with-help "Outer?" choices nil nil say
                         (lambda (_)
                           (let ((asked (progn (funcall say nil) romacs-layer--question)))
-                            (should (eq (rmc--read-key-by-card "Take it?" "Take it?" "Within" ?\C-h) ?n))
+                            (should (eq (rmc--read-key-by-card "Take it?" "Take it?" "Within" '(?\C-h)) ?n))
                             (should (equal during '("Take it?")))
                             (should (string-search "Outer?" romacs-layer--question))
                             (should (equal romacs-layer--question asked)))))))))

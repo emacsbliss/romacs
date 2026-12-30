@@ -65,6 +65,23 @@ Its toast has two rows of COLUMNS and it asks PROMPT, if not nil."
       (should (car asked))
       (should (string-match-p "n no +.\\(?: not a choice\\)?\\'" (nth 1 asked))))))
 
+;; Red when `?' opens the help of Romacs, whose keys take the answer that follows.
+(ert-deftest rmc-yes-no-has-its-help-by-question-mark ()
+  (cl-letf (((symbol-function 'ding) #'ignore))
+    (dolist (help-form '(nil "Within"))
+      (dolist (ask '(rmc-yes-no-tests--minibuffer rmc-yes-no-tests--by-key))
+        (should-not (car (funcall ask [?? ?n])))
+        (should (car (funcall ask [?? ?y])))))
+    ;; What it shows is what `help-char' does: the help, or that there is none.
+    (dolist (help-form '(nil "Within"))
+      (should (equal (rmc-yes-no-tests--minibuffer [?? f8 ?n]) (rmc-yes-no-tests--minibuffer [?\C-h f8 ?n])))
+      (should (equal (rmc-yes-no-tests--by-key [?? ?n]) (rmc-yes-no-tests--by-key [?\C-h ?n]))))
+    ;; One that answers still does.
+    (let ((query-replace-map (copy-keymap query-replace-map)))
+      (define-key query-replace-map "?" 'act)
+      (should (car (rmc-yes-no-tests--minibuffer [??])))
+      (should (car (rmc-yes-no-tests--by-key [??]))))))
+
 ;; Red when a narrow toast drops a key before a word, or hides a question that nothing says whole.
 (ert-deftest rmc-yes-no-gives-up-words-before-keys ()
   (should (equal (rmc-yes-no-tests--by-key [?y] 12) '(t "Take it?  \ny · n")))
