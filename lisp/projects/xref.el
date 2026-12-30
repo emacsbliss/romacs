@@ -1059,7 +1059,7 @@ point."
         #'xref--imenu-prev-index-position)
   (setq imenu-extract-index-name-function
         #'xref--imenu-extract-index-name)
-  (romacs-list-select-lines (lambda () (and (get-text-property (point) 'xref-item) (point))))
+  (romacs-list-select-results 'xref-item)
   (setq-local add-log-current-defun-function #'xref--add-log-current-defun)
   (setq-local revert-buffer-function #'xref--revert-buffer)
   (setq-local outline-minor-mode-cycle t)

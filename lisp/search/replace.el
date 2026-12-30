@@ -2030,7 +2030,7 @@ Alternatively, click \\[occur-mode-mouse-goto] on an item to go to it.
 
 \\{occur-mode-map}"
   (romacs-set-page-default 160)         ; Code after its line's number.
-  (romacs-list-select-lines (lambda () (and (get-text-property (point) 'occur-target) (point))))
+  (romacs-list-select-results 'occur-target)
   (setq-local revert-buffer-function #'occur-revert-function)
   (add-hook 'kill-buffer-hook #'occur--garbage-collect-revert-args nil t)
   (setq next-error-function #'occur-next-error))
@@ -2070,9 +2070,7 @@ To return to ordinary Occur mode, use \\[occur-cease-edit]."
   "First marker of the `occur-target' property value TARGETS."
   (if (consp targets)
       (caar targets)
-    ;; Tolerate an `occur-target' value that is a single marker for
-    ;; compatibility.
-    targets))
+    targets)) ; Older buffers use a single marker.
 
 (defun occur-after-change-function (beg end length)
   (save-excursion
@@ -2080,7 +2078,7 @@ To return to ordinary Occur mode, use \\[occur-cease-edit]."
     (let* ((line-beg (line-beginning-position))
 	   (targets (get-text-property line-beg 'occur-target))
            (m (occur--targets-start targets))
-	   (buf (marker-buffer m))
+	   (buf (and m (marker-buffer m)))
 	   col)
       (when (and (get-text-property line-beg 'occur-prefix)
 		 (not (get-text-property end 'occur-prefix)))
@@ -2731,7 +2729,10 @@ See also `multi-occur'."
     text))
 
 (defun occur--prefix (text face)
-  (if face (propertize text 'font-lock-face face) text))
+  (let ((prefix (propertize text 'font-lock-face face)))
+    (when (string-suffix-p ":" text)
+      (put-text-property (1- (length text)) (length text) 'display ": " prefix))
+    prefix))
 
 (defun occur--match-row (beg end targets number prefix-face match-face keep-props current)
   (let ((text (occur--line beg end keep-props current))
@@ -2744,8 +2745,7 @@ See also `multi-occur'."
           (add-face-text-property from to match-face nil text))))
     ;; Occur Edit allows insertion immediately after the protected prefix.
     (add-text-properties 0 (length prefix)
-                         '(occur-prefix t front-sticky t rear-nonsticky t read-only t)
-                         prefix)
+                         '(occur-prefix t front-sticky t rear-nonsticky t read-only t) prefix)
     (concat
      (string-replace
       "\n" (propertize (occur--prefix "\n       :" prefix-face) 'occur-target targets)

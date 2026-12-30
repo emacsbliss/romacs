@@ -16,7 +16,9 @@
   "The rows shown, first to last: the text of each and the face it has."
   (mapcar (lambda (overlay)
             (cons (buffer-substring-no-properties (overlay-start overlay) (overlay-end overlay))
-                  (overlay-get overlay 'face)))
+                  (if (derived-mode-p 'grep-mode 'xref--xref-buffer-mode 'occur-mode)
+                      (plist-get (cdr (overlay-get overlay 'romacs-block)) :face)
+                    (overlay-get overlay 'face))))
           (sort (seq-filter (lambda (overlay) (overlay-get overlay 'romacs-block)) (overlays-in (point-min) (point-max)))
                 :key #'overlay-start)))
 
@@ -215,10 +217,36 @@ heading, where another marked all of that directory."
         (forward-line)
         (run-hooks 'post-command-hook)
         (romacs-list-select-tests--rows '("hit" . romacs-list-row))
+        (when (memq mode '(grep-mode xref--xref-buffer-mode))
+          (should-not (overlay-get romacs-list--selection-ov 'face)))
         (dolist (arg '(1 -1))
           (hl-line-mode arg)
           (run-hooks 'post-command-hook)
           (romacs-list-select-tests--rows))))))
+
+(ert-deftest romacs-list-result-gaps-stay-in-the-view ()
+  (require 'grep)
+  (require 'xref)
+  (let (kill-ring kill-ring-yank-pointer interprogram-cut-function interprogram-paste-function)
+    (dolist (mode '(grep-mode xref--xref-buffer-mode occur-mode))
+      (with-temp-buffer
+        (funcall mode)
+        (let ((inhibit-read-only t))
+          (pcase mode
+            ('grep-mode (insert "main.c:3:hit\n") (compilation--ensure-parse (point-max)))
+            ('xref--xref-buffer-mode
+             (xref--insert-xrefs (list (list "main.c" (xref-make "hit" (xref-make-file-location "main.c" 3 0))))))
+            ('occur-mode
+             (let ((out (current-buffer)))
+               (with-temp-buffer (insert "\n\nhit\n") (occur-engine "hit" (list (current-buffer)) out 0 nil nil nil 'match t))))))
+        (goto-char (point-min))
+        (search-forward "3:")
+        (should (equal ": " (get-char-property (1- (point)) 'display)))
+        (kill-ring-save (- (point) 2) (pos-eol))
+        (with-temp-buffer
+          (yank)
+          (should (equal (buffer-string) "3:hit"))
+          (should-not (get-char-property 2 'display)))))))
 
 (ert-deftest romacs-list-select-whole-frame-without-header ()
   (require 'debug)

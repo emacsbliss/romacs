@@ -45,6 +45,40 @@
         (should (equal ": " (get-char-property (1- (point)) 'display)))
         (should-not (get-char-property (point) 'display))))))
 
+(ert-deftest grep-context-agrees-with-the-matching-line ()
+  (require 'grep)
+  (dolist (separator '("-" "\0"))
+    (with-temp-buffer
+      (grep-mode)
+      (let ((inhibit-read-only t))
+        (insert "file.txt" separator "6-before\nfile.txt" (if (equal separator "-") ":" separator) "7:hit-2-more\n")
+        (compilation--ensure-parse (point-max))
+        (font-lock-ensure)
+        (goto-char 1)
+        (search-forward "6-")
+        (should (equal "- " (get-char-property (1- (point)) 'display)))
+        (search-forward "7:")
+        (should (equal ": " (get-char-property (1- (point)) 'display)))
+        (search-forward "hit-2-")
+        (should-not (get-char-property (1- (point)) 'display))))))
+
+(ert-deftest grep-edit-context-has-no-source-marker ()
+  (require 'grep)
+  (with-temp-buffer
+    (grep-mode)
+    (let ((inhibit-read-only t)) (insert "file.txt-6-before\n"))
+    (grep-change-to-grep-edit-mode)
+    (goto-char (point-min))
+    (search-forward "before")
+    (delete-char -1)))
+
+(ert-deftest compile-finished-has-the-status-face ()
+  (with-temp-buffer
+    (compilation-mode)
+    (let ((inhibit-read-only t)) (insert "Compilation finished\n"))
+    (font-lock-ensure)
+    (should (eq (get-text-property 14 'face) 'compilation-mode-line-exit))))
+
 (ert-deftest compile-status-describes-the-result ()
   (dolist (case '((compilation-mode exit 0 "success")
                   (compilation-mode exit 2 "failed · exit 2")

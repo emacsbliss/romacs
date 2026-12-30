@@ -424,7 +424,7 @@ Notice that using \\[next-error] or \\[compile-goto-error] modifies
                (- mend beg 1))))))
      nil nil
      (3 '(face nil display ":"))
-     (4 '(face nil display ": ")))
+     (4 '(face nil display #(": " 1 2 (face (:inherit default :underline nil))))))
     ("^Binary file \\(.+\\) matches" 1 nil nil 0 1))
   "Regexp used to match grep hits.
 See `compilation-error-regexp-alist' for format details.")
@@ -532,7 +532,9 @@ redundant).")
      ("^.+?\\([-=\0]\\)[0-9]+\\([-=]\\).*\n"
       (0 grep-context-face)
       (1 (if (eq (char-after (match-beginning 1)) ?\0)
-             `(face nil display ,(match-string 2)))))
+             `(face nil display ,(match-string 2))) prepend)
+      (2 (unless (get-text-property (match-beginning 0) 'compilation-message)
+           `(face nil display ,(concat (match-string 2) " "))) prepend))
      ;; Hide excessive part of rgrep command
      ("^find \\(\\(?:-H \\)?\\. -type d .*\\(?:\\\\)\\|\")\"\\)\\)"
       (1 (if grep-find-abbreviate grep-find-abbreviate-properties
@@ -971,18 +973,16 @@ The value depends on `grep-command', `grep-template',
   "Sets `grep-last-buffer' and `compilation-window-height'."
   (setq grep-last-buffer (current-buffer))
   (setq-local tool-bar-map grep-mode-tool-bar-map)
-  (setq-local compilation-error-face
-              grep-hit-face)
-  (setq-local compilation-error-regexp-alist
-              grep-regexp-alist)
+  (romacs-list-select-results 'compilation-message)
+  (setq-local compilation-error-face grep-hit-face
+              compilation-error-regexp-alist grep-regexp-alist)
   (setq-local compilation-transform-file-match-alist
               (append grep-compilation-transform-finished-rules
                       compilation-transform-file-match-alist))
   (setq-local compilation-mode-line-errors grep-mode-line-matches)
   ;; compilation-directory-matcher can't be nil, so we set it to a regexp that
   ;; can never match.
-  (setq-local compilation-directory-matcher
-              (list regexp-unmatchable))
+  (setq-local compilation-directory-matcher (list regexp-unmatchable))
   (setq-local compilation-process-setup-function
               #'grep-process-setup)
   (setq-local compilation-disable-input t)
