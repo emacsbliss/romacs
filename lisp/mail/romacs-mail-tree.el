@@ -33,7 +33,7 @@
 
 (defconst romacs-mail-tree--header-hints
   '(romacs-mail-tree-show-message romacs-mail-tree-filter romacs-mail-tree-reply-sender
-    romacs-mail-tree-help romacs-mail-tree-toggle-subtree romacs-mail-tree-toggle-view)
+    romacs-mail-tree-toggle-subtree romacs-mail-tree-toggle-view romacs-mail-tree-help)
   "Commands the tree header line names as space permits, in order.")
 
 (defvar-local romacs-mail-tree--thread-id nil "Name of a mail in the thread this tree is of.")
@@ -83,12 +83,12 @@
   (if (<= room 6)
       ""
     (if (not clearable)
-        (romacs-key-hints romacs-mail-tree--header-hints 'romacs-mail-muted room)
+        (romacs-mail-view-hints romacs-mail-tree--header-hints room)
       (let* ((lead (romacs-mail-tree--clear-hint))
              (sep (propertize " · " 'face 'romacs-mail-muted))
              (rest-cmds (remq 'romacs-mail-tree-filter romacs-mail-tree--header-hints))
              (rest-room (- room (string-width lead) (string-width sep)))
-             (rest (if (> rest-room 6) (romacs-key-hints rest-cmds 'romacs-mail-muted rest-room) "")))
+             (rest (if (> rest-room 6) (romacs-mail-view-hints rest-cmds rest-room) "")))
         (cond ((> (string-width lead) room) "")
               ((string-empty-p rest) lead)
               (t (concat lead sep rest)))))))
@@ -111,8 +111,8 @@
          (avail (max 0 (- width clear-w (if (< width 50) 4 6))))
          (min-f (romacs-mail-find-min-badge-width (or (romacs-mail-tree--filter) (romacs-list-rows-filter-text))
                                                   (romacs-mail-tree--only) romacs-mail-tree--query-matches avail))
-         ;; The first four keys come before the end of a filter or subject and who wrote and when.
-         (first (seq-difference (take 4 romacs-mail-tree--header-hints) (and clearable '(romacs-mail-tree-filter))))
+         ;; The first three keys and the menu come before the end of a filter or subject and who wrote and when.
+         (first (seq-difference (append (take 3 romacs-mail-tree--header-hints) (last romacs-mail-tree--header-hints)) (and clearable '(romacs-mail-tree-filter))))
          (keep (+ (if clearable 3 0) (string-width (romacs-key-hints first 'romacs-mail-muted))))
          (beside (- avail keep 36)) ; Less than 20 would cut what narrows for keys that still do not fit.
          (filter (romacs-mail-tree--header-filter (max min-f (min 32 (- avail 38) (if (< beside 20) 32 beside)))))

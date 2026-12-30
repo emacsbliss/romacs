@@ -116,6 +116,7 @@
   "Full width names no fewer keys than a split, and the people where both fit."
   (with-temp-buffer
     (romacs-mail-tree-mode)
+    (should (equal (romacs-mail-tree--header-hints-str nil 7) "? keys"))
     (let ((rows (romacs-mail-tests--tree-rows)) (romacs-mail--conn nil))
       (seq-doseq (row rows) (puthash "tags" ["inbox"] row))
       (save-window-excursion

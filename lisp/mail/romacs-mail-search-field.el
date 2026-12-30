@@ -16,6 +16,7 @@
 ;;; Code:
 
 (require 'romacs-key-hint)
+(require 'romacs-mail-view)
 (require 'romacs-list-rows)
 (require 'romacs-mail-find)
 (require 'romacs-mail-look)
@@ -97,7 +98,7 @@ BUSY that the daemon works."
                  (romacs-mail-search-field--above (romacs-mail-icon 'search 'romacs-mail-section) base filter (and pending 'romacs-mail-count)
                                                more mark (max 0 (- width (if filter (+ clear 4) 4))))))
          (room (- width (string-width lead) 4))
-         (hints (if (> room 6) (romacs-key-hints commands 'romacs-mail-muted room) "")))
+         (hints (if (> room 6) (romacs-mail-view-hints commands room) "")))
     (romacs-key-hint-escape-percent
      (cond ((string-empty-p hints) lead) ((string-blank-p lead) (concat " " hints))
            (t (concat lead (propertize " · " 'face 'romacs-mail-muted) hints))))))

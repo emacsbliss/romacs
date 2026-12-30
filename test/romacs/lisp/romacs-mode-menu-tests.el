@@ -265,7 +265,7 @@
                  (header (romacs-key-hints romacs-mail-home--hints)))
             (should (equal (plist-get state :docstring) "Mail"))
             (should (equal (plist-get state :exit-key) "C-g"))
-            (should (string-search "? keys" header))
+            (should (string-suffix-p "? keys" header))
             (should (string-search (concat key " refresh · G sync") header))
             (should (string-search (concat key "  Refresh") text))
             (should (string-search "G  Sync" text))

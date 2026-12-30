@@ -9,6 +9,7 @@
 ;;; Code:
 
 (require 'romacs-key-hint)
+(require 'romacs-view-keys)
 (require 'romacs-mail)
 (require 'romacs-mail-find)
 (require 'romacs-mail-point)
@@ -18,6 +19,17 @@
 (defvar-local romacs-mail-context-function nil
   "Function of no argument returning what this mail view shows, for agents: a
 plist of its `:kind', a string, and what that kind has.")
+
+(defun romacs-mail-view-hints (commands room)
+  "Fit COMMANDS in ROOM columns, the menu last.
+Keep the first action, such as clearing a filter, even if it fits alone."
+  (let ((hints (romacs-view-keys-hints commands room 'romacs-mail-muted)))
+    (cond ((and room (> (string-width hints) room))
+           (romacs-key-hints commands 'romacs-mail-muted room))
+          ((and (not (string-empty-p hints)) (get-text-property 0 'romacs-pane-reserve hints))
+           (let ((first (romacs-key-hints commands 'romacs-mail-muted room)))
+             (if (string-empty-p first) hints first)))
+          (t hints))))
 
 (defun romacs-mail-view-header (line)
   "LINE as a header line that starts at the page's edge, as the rows under it."
