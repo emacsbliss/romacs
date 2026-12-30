@@ -224,5 +224,46 @@ READY, and `written' has the messages it was sent, newest first."
                                  (apply #'romacs-agent-mail-lifecycle-tests--refused "mail_tag" "action" "flag"
                                         "dry_run" (or dry :false) "messages" ["b@example.org"] wrong))))))))
 
+(ert-deftest romacs-agent-mail-lifecycle-a-draft-that-fails-is-not-left ()
+  "What was composed for a call that fails or is quit goes with it, and no
+question is asked of whoever sits there."
+  (romacs-agent-mail-lifecycle-tests--with romacs-agent-mail-lifecycle-tests--work
+    (let ((noninteractive nil) (message-auto-save-directory dir) (asked nil)
+          (text '("to" "a@example.org" "subject" "Plans" "body" "As agreed.")))
+      ;; SMELL(test-stub): the question a session with a user asks, which a batch run cannot answer.
+      (cl-letf (((symbol-function 'kill-buffer--possibly-save) (lambda (&rest _) (setq asked t))))
+        (dolist (tool '(("mail_draft" "show" :false) ("mail_send" "dry_run" t) ("mail_send")))
+          (dolist (how '(header quit))
+            (ert-info ((format "%S by %s" tool how))
+              (setq romacs-agent-mail-lifecycle-tests--drafts nil)
+              (cl-letf* ((quoting (symbol-function 'mml-quote-region))
+                         ((symbol-function 'mml-quote-region)
+                          (lambda (&rest args) (if (eq how 'quit) (signal 'quit nil) (apply quoting args)))))
+                (apply #'romacs-agent-mail-lifecycle-tests--refused (car tool)
+                       (append (cdr tool) text (and (eq how 'header) (list "headers" (romacs-mcp--object "Bad Name" "x"))))))
+              (should romacs-agent-mail-lifecycle-tests--drafts)
+              (should-not (cl-some #'buffer-live-p romacs-agent-mail-lifecycle-tests--drafts))
+              (should-not asked))))
+        (should (hash-table-p (apply #'romacs-agent-mail-lifecycle-tests--call "mail_send" "dry_run" t text)))
+        (should-not (cl-some #'buffer-live-p romacs-agent-mail-lifecycle-tests--drafts))
+        (should-not asked)))))
+
+(ert-deftest romacs-agent-mail-lifecycle-an-edit-that-fails-changes-nothing ()
+  "A draft is updated whole or left as the user has it."
+  (romacs-agent-mail-lifecycle-tests--with romacs-agent-mail-lifecycle-tests--work
+    (let* ((plan (expand-file-name "plan.txt" dir)) (draft (romacs-agent-mail-lifecycle-tests--draft plan))
+           (edit (list "action" "update" "draft" (buffer-name draft) "to" "b@example.org" "subject" "Other" "body" "Another.")))
+      (dolist (modified '(nil t))
+        (with-current-buffer draft (set-buffer-modified-p modified))
+        (let ((before (romacs-agent-mail-lifecycle-tests--state draft)))
+          (apply #'romacs-agent-mail-lifecycle-tests--refused "mail_draft" "headers" (romacs-mcp--object "Bad Name" "x") edit)
+          (should (equal before (romacs-agent-mail-lifecycle-tests--state draft)))
+          (cl-letf (((symbol-function 'mml-quote-region) (lambda (&rest _) (signal 'quit nil))))
+            (apply #'romacs-agent-mail-lifecycle-tests--refused "mail_draft" edit))
+          (should (equal before (romacs-agent-mail-lifecycle-tests--state draft)))))
+      (let ((after (apply #'romacs-agent-mail-lifecycle-tests--call "mail_draft" edit)))
+        (should (equal (list "b@example.org" "Other" (vector plan))
+                       (mapcar (lambda (key) (gethash key after)) '("to" "subject" "attachments"))))))))
+
 (provide 'romacs-agent-mail-lifecycle-tests)
 ;;; romacs-agent-mail-lifecycle-tests.el ends here

@@ -178,36 +178,45 @@
 (defvar romacs-agent-mail--forward-paths nil
   "Attachment paths fetched for the message being forwarded.")
 
+(defun romacs-agent-mail--kill-draft (buf &optional tick)
+  "Kill the compose buffer BUF, if it lives, without asking.
+With TICK, its `buffer-chars-modified-tick' once, only if unedited since."
+  (when (and (buffer-live-p buf)
+             (or (null tick) (eql tick (buffer-chars-modified-tick buf))))
+    ;; Drafts have a file to be saved in, and a modified one would ask.
+    (with-current-buffer buf (set-buffer-modified-p nil))
+    (let ((kill-buffer-query-functions nil)) (kill-buffer buf))))
+
+(defun romacs-agent-mail--compose-buffer (mode arguments orig-msg)
+  "Return a new draft of MODE to ARGUMENTS or answering ORIG-MSG.
+No window changes."
+  (unless (or orig-msg (not (member mode '("reply" "reply_all" "forward"))))
+    (user-error "%s requires a target message or thread" mode))
+  (save-window-excursion
+    (pcase mode
+      ("reply" (romacs-mail-reply orig-msg nil))
+      ("reply_all" (romacs-mail-reply orig-msg t))
+      ("forward" (romacs-mail-compose-forward orig-msg romacs-agent-mail--forward-paths))
+      ("compose" (set-buffer (romacs-agent-mail--compose-new arguments)))
+      (_ (user-error "Unknown compose mode %S; expected compose, reply, reply_all, or forward" mode)))
+    (current-buffer)))
+
 (defun romacs-agent-mail--build-compose (mode arguments &optional orig-msg)
-  "Create a styled `message-mode' buffer for MODE, ARGUMENTS, and ORIG-MSG."
+  "Create a styled `message-mode' buffer for MODE, ARGUMENTS, and ORIG-MSG.
+One that cannot be finished is killed."
   (require 'romacs-mail-send)
-  (let* ((attachments (romacs-agent-mail--validate-attachments
-                       (romacs-agent-mail--string-list arguments "attachments")))
-         (quote (not (eq (romacs-agent-mail--bool-arg arguments "quote") :false)))
-         (buf nil))
-    (save-window-excursion
-      (pcase mode
-        ("reply"
-         (unless orig-msg (user-error "reply requires a target message or thread"))
-         (romacs-mail-reply orig-msg nil)
-         (setq buf (current-buffer)))
-        ("reply_all"
-         (unless orig-msg (user-error "reply_all requires a target message or thread"))
-         (romacs-mail-reply orig-msg t)
-         (setq buf (current-buffer)))
-        ("forward"
-         (unless orig-msg (user-error "forward requires a target message or thread"))
-         (romacs-mail-compose-forward orig-msg romacs-agent-mail--forward-paths)
-         (setq buf (current-buffer)))
-        ("compose"
-         (setq buf (romacs-agent-mail--compose-new arguments)))
-        (_ (user-error "Unknown compose mode %S; expected compose, reply, reply_all, or forward" mode))))
-    (with-current-buffer buf
-      (romacs-agent-mail--apply-headers arguments)
-      (romacs-agent-mail--insert-body mode (romacs-mcp-arg arguments "body") quote)
-      (romacs-agent-mail--attach-files attachments)
-      (romacs-agent-mail--apply-crypto arguments))
-    buf))
+  (let ((attachments (romacs-agent-mail--validate-attachments
+                      (romacs-agent-mail--string-list arguments "attachments")))
+        (quote (not (eq (romacs-agent-mail--bool-arg arguments "quote") :false)))
+        (buf nil) (built nil))
+    (unwind-protect
+        (with-current-buffer (setq buf (romacs-agent-mail--compose-buffer mode arguments orig-msg))
+          (romacs-agent-mail--apply-headers arguments)
+          (romacs-agent-mail--insert-body mode (romacs-mcp-arg arguments "body") quote)
+          (romacs-agent-mail--attach-files attachments)
+          (romacs-agent-mail--apply-crypto arguments)
+          (setq built buf))
+      (unless built (romacs-agent-mail--kill-draft buf)))))
 
 (defun romacs-agent-mail--compose-attachments (buf)
   "Return vector of attachment file paths found in MML tags of BUF."
@@ -423,39 +432,39 @@ Leaves BUF untouched and returns a plist with :spool, :from, :size,
 
 (defun romacs-agent-mail--update-draft (buf arguments)
   "Update headers, body, attachments, or crypto directives on draft BUF.
-Preserves existing attachments unless `attachments' is explicitly passed."
+Preserves existing attachments unless `attachments' is explicitly passed.
+An update that fails leaves BUF as it was."
   (let* ((has-atts (not (eq (gethash "attachments" arguments :absent) :absent)))
          (attachments (and has-atts
                            (romacs-agent-mail--validate-attachments
                             (romacs-agent-mail--string-list arguments "attachments"))))
          (body (romacs-mcp-arg arguments "body")))
     (with-current-buffer buf
-      (romacs-agent-mail--apply-headers arguments)
-      (let ((kept-parts (romacs-agent-mail--extract-mml-parts))
-            (kept-secure (romacs-agent-mail--extract-mml-secure)))
-        (when (stringp body)
-          (message-goto-body)
-          (delete-region (point) (point-max))
-          (unless (string-empty-p body)
-            (romacs-agent-mail--insert-text body)))
-        (when kept-secure
-          (save-excursion (message-goto-body) (insert kept-secure)))
-        (if has-atts
-            (romacs-agent-mail--attach-files attachments)
-          (when kept-parts
-            (save-excursion
-              (goto-char (point-max))
-              (unless (bolp) (insert "\n"))
-              (dolist (p kept-parts) (insert p))))))
-      (romacs-agent-mail--apply-crypto arguments)))
+      (atomic-change-group
+        (romacs-agent-mail--apply-headers arguments)
+        (let ((kept-parts (romacs-agent-mail--extract-mml-parts))
+              (kept-secure (romacs-agent-mail--extract-mml-secure)))
+          (when (stringp body)
+            (message-goto-body)
+            (delete-region (point) (point-max))
+            (unless (string-empty-p body)
+              (romacs-agent-mail--insert-text body)))
+          (when kept-secure
+            (save-excursion (message-goto-body) (insert kept-secure)))
+          (if has-atts
+              (romacs-agent-mail--attach-files attachments)
+            (when kept-parts
+              (save-excursion
+                (goto-char (point-max))
+                (unless (bolp) (insert "\n"))
+                (dolist (p kept-parts) (insert p))))))
+        (romacs-agent-mail--apply-crypto arguments))))
   (romacs-agent-mail--compose-summary buf))
 
 (defun romacs-agent-mail--discard-draft (name)
   "Kill live draft buffer NAME and return confirmation JSON object."
-  (let ((buf (romacs-agent-mail--find-draft-buffer name)))
-    (let ((kill-buffer-query-functions nil))
-      (kill-buffer buf))
-    (romacs-mcp--object "status" "discarded" "draft" name)))
+  (romacs-agent-mail--kill-draft (romacs-agent-mail--find-draft-buffer name))
+  (romacs-mcp--object "status" "discarded" "draft" name))
 
 (provide 'romacs-agent-mail-compose)
 ;;; romacs-agent-mail-compose.el ends here

@@ -486,13 +486,6 @@ ADMIT is checked before the fetch goes out."
         nil #'identity))
       (_ (user-error "Unknown mail_draft action %S; expected create, list, get, update, or discard" action)))))
 
-(defun romacs-agent-mail--kill-draft (buf &optional tick)
-  "Kill the compose buffer BUF, if it lives, without asking.
-With TICK, its `buffer-chars-modified-tick' once, only if unedited since."
-  (when (and (buffer-live-p buf)
-             (or (null tick) (eql tick (buffer-chars-modified-tick buf))))
-    (let ((kill-buffer-query-functions nil)) (kill-buffer buf))))
-
 (defun romacs-agent-mail--sent (result encoded buf resolve)
   "Answer RESOLVE that the server took ENCODED, as the daemon's RESULT says.
 Then tag the message replied to and kill the compose buffer BUF, or have it
