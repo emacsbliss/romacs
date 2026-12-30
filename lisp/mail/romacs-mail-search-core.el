@@ -110,6 +110,19 @@ asked since nor mail that changed makes them others."
   "The whole query STATE's list is asked for, whatever became of that, or nil."
   (or (car (romacs-mail-search-state-wanted state)) (romacs-mail-search-state-base state)))
 
+(defun romacs-mail-search-core-replay (state pending recipe)
+  "What to replay for STATE on reconnect, given a PENDING view ticket and RECIPE.
+Keep a live ask limited.  Refresh other lists, including desktop views."
+  (unless pending
+    (let ((wanted (romacs-mail-search-state-wanted state)))
+      (cond ((nth 2 wanted) wanted)
+            ((or wanted recipe) 'refresh)))))
+
+(defun romacs-mail-search-core-reuse-p (state)
+  "Whether STATE already shows a settled answer for the whole query."
+  (and (romacs-mail-search-state-settled-p state)
+       (not (romacs-mail-search-state-partial state))))
+
 (defun romacs-mail-search-state-next (state)
   "The ask to make now that STATE's has its answer, or nil."
   (and (romacs-mail-search-state-stale state)
