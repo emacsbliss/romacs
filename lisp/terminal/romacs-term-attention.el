@@ -21,7 +21,6 @@
 (require 'romacs-term)
 (require 'romacs-term-events)
 (require 'romacs-list)
-(require 'romacs-key-hint)
 
 (autoload 'romacs-notify "romacs-notify")
 
@@ -382,16 +381,6 @@ session, also invoke `romacs-notify'."
   "Return the empty-state message when no terminal buffers exist."
   (propertize "No live terminals." 'face 'romacs-term-attention-detail))
 
-(defun romacs-term-attention--hints (width)
-  "Build command-resolved key hint line fitted to WIDTH columns."
-  (romacs-key-hints
-   '((romacs-term-attention-visit . "visit")
-     (romacs-term-attention-refresh . "refresh")
-     (romacs-term-attention-kill . "kill")
-     (quit-window . "quit"))
-   'romacs-term-attention-detail
-   width))
-
 (defun romacs-term-attention--redraw (&optional _refresh)
   "Redraw `*romacs-term-attention*' with all live terminals sorted by urgency."
   (romacs-list-render (current-buffer)
@@ -454,7 +443,6 @@ Honors the terminal buffer's kill confirmation when its process is running."
   (setq-local romacs-list-redraw-function #'romacs-term-attention--redraw
               romacs-list-line-function #'romacs-term-attention--format-line
               romacs-list-empty-function #'romacs-term-attention--empty
-              romacs-list-hint-function #'romacs-term-attention--hints
               romacs-list-live-function #'romacs-term-attention--live-p))
 
 ;;;###autoload

@@ -10,14 +10,15 @@
   "Alist of major modes and their header hints, most important first.")
 
 (defvar romacs-view-keys-menu nil
-  "Menu hint to append to each view's keys.")
+  "Default menu hint to append to each view's keys.")
 
-(defun romacs-view-keys-register (mode keys)
-  "Show KEYS in MODE's pane header, followed by the mode menu key.
+(defun romacs-view-keys-register (mode keys &optional menu)
+  "Show KEYS in MODE's pane header, followed by the key for MENU.
+Pass a MENU command if MODE has its own way to open the menu.
 KEYS are command and label pairs as in `romacs-key-hints'.  A derived
 mode inherits the nearest registration unless it sets its own header."
   (setf (alist-get mode romacs-view-keys--modes)
-        (append keys romacs-view-keys-menu)))
+        (append keys (if menu (list (cons menu "keys")) romacs-view-keys-menu))))
 
 (defun romacs-view-keys--current ()
   (seq-some (lambda (mode) (alist-get mode romacs-view-keys--modes))

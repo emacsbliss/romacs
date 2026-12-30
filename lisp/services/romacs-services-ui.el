@@ -17,7 +17,6 @@
 (require 'romacs-keeper)
 (require 'romacs-service)
 (require 'romacs-list)
-(require 'romacs-key-hint)
 
 (declare-function romacs-mail-connected-p "romacs-mail" ())
 (declare-function romacs-agent-host-count "romacs-agent-relay" ())
@@ -191,17 +190,6 @@ shows each as a read-only row, refreshed on each redraw.")
   "Return the empty-state message when no service or built-in daemon shows."
   (propertize "No Romacs services registered." 'face 'romacs-services-detail))
 
-(defun romacs-services--hints (width)
-  "Build command-based key hint line fitted to WIDTH columns."
-  (romacs-key-hints
-   '(romacs-services-connect
-     romacs-services-close
-     romacs-services-restart
-     revert-buffer
-     quit-window)
-   'romacs-services-detail
-   width))
-
 (defun romacs-services--redraw (&optional _refresh)
   "Redraw `*Romacs Services*': registered services, then built-in daemons."
   (romacs-list-render (current-buffer)
@@ -265,7 +253,6 @@ Rows of daemons Romacs runs itself are read-only.
   (setq-local romacs-list-redraw-function #'romacs-services--redraw
               romacs-list-line-function #'romacs-services--format-line
               romacs-list-empty-function #'romacs-services--empty
-              romacs-list-hint-function #'romacs-services--hints
               romacs-list-live-function #'romacs-services--live-p
               romacs-list-fresh-function #'romacs-services--fresh-row
               romacs-list-banner t))

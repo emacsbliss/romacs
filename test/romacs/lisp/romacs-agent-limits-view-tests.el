@@ -4,6 +4,7 @@
 (require 'ert)
 (require 'cl-lib)
 (require 'romacs-mcp)
+(require 'romacs-mode-menu)
 
 ;; Loading romacs-agent installs romacs-agent-tools: the endpoint's
 ;; registrations are left as they were.
@@ -140,7 +141,8 @@ in a private state root: claude2 spent with its token lapsed, claude at
           (dolist (key '("g" "RET" "s" "q" "n" "p"))
             (should (commandp (keymap-lookup romacs-agent-limits-mode-map key))))
           (should (string-match-p "⏸ paused · checked 2h ago" (buffer-string)))
-          (should (string-match-p "check now" (buffer-string)))
+          (let ((noninteractive nil))
+            (should (string-match-p "check now" (format-mode-line header-line-format nil nil (current-buffer)))))
           (advice-add 'romacs-agent-limits--redraw :before (lambda (&rest _) (cl-incf drawn)) '((name . count)))
           (unwind-protect
               (progn

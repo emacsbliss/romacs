@@ -247,6 +247,7 @@ Returns records (KEY-STR LABEL PREFIX-P BUCKET BINDING)."
            (let* ((vec (if prefix (vconcat prefix (vector event)) (vector event)))
                   (key-str (key-description vec)))
              (unless (or (gethash key-str seen)
+                         (eq eff this-command)
                          (eq eff #'romacs-mode-menu))
                (puthash key-str t seen)
                (cond
@@ -292,7 +293,8 @@ Returns records (KEY-STR LABEL PREFIX-P BUCKET BINDING)."
                         (romacs-mode-menu--bucket-specs entries 'keys "Keys")
                         (romacs-mode-menu--bucket-specs entries 'submenus "Submenus")))
          (map (make-sparse-keymap))
-         (title (string-trim (substring-no-properties (format-mode-line mode-name)))))
+         (name (if (stringp mode-name) mode-name (format-mode-line mode-name)))
+         (title (string-trim (substring-no-properties name))))
     (set-keymap-parent map local)
     (when specs
       (keymap-popup-attach map specs
@@ -731,7 +733,8 @@ live replacements for any curated entry shadowed by a different command."
 
 (romacs-view-keys-register
  'dired-mode '((dired-find-file . "open") (dired-mark . "mark")
-               (dired-do-rename . "rename") (dired-do-copy . "copy")))
+               (dired-do-rename . "rename") (dired-do-copy . "copy"))
+ 'dired-summary)
 (romacs-view-keys-register
  'compilation-mode '((compile-goto-error . "open") (recompile . "again")))
 (romacs-view-keys-register

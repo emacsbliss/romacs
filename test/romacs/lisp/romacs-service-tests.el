@@ -9,13 +9,13 @@
 ;; and `romacs-services-ui'.
 
 ;;; Code:
-
 (require 'ert)
 (require 'cl-lib)
 (require 'romacs-service-core)
 (require 'romacs-service)
 (require 'romacs-service-keeper)
 (require 'romacs-services-ui)
+(require 'romacs-mode-menu)
 
 ;;; Pure core tests
 
@@ -1134,8 +1134,8 @@ immediately even when an earlier `stop-timeout' left `keeper-stopping' set."
               (should (derived-mode-p 'romacs-services-mode))
               (should (string-match-p "test-ui-svc" (buffer-string)))
               (should (string-match-p "Example service" (buffer-string)))
-              (should (string-match-p "connect" (buffer-string)))
-              (should (string-match-p "restart" (buffer-string))))
+              (let ((noninteractive nil))
+                (should (string-match-p "connect.*restart" (format-mode-line header-line-format nil nil (current-buffer))))))
             ;; Sending a request updates displayed pending count from 0/0 to 1/0.
             (romacs-service-connect 'test-ui-svc)
             (should (romacs-service-test--wait (lambda () (romacs-service-connected-p 'test-ui-svc))))
