@@ -28,7 +28,8 @@
 
 (require 'rmc-card)
 
-(autoload 'romacs-truncate-middle "romacs-truncate")
+(autoload 'romacs-truncate-middle-part "romacs-truncate")
+(declare-function romacs-truncate--dots "romacs-truncate" (width))
 (declare-function romacs-chrome-root-frame "romacs-chrome" (&optional frame))
 (declare-function romacs-complete--prompt-follow "romacs-complete" (buffer))
 (declare-function romacs-complete--measure-prompt "romacs-complete-panel" (buffer column room))
@@ -312,6 +313,17 @@ HOW is as in `rmc--question'."
          (say (lambda (say) (mapcar (lambda (help) (append (mapcar say choices) help)) helps))))
     (cons (unless (memq how '(alone keys)) (funcall say named)) (unless (eq how 'alone) (funcall say key)))))
 
+(defun rmc--cut (question width)
+  "QUESTION in at most WIDTH columns, its middle elided.
+A cut over lines leaves out whole ones: never the start of one by another's end."
+  (pcase (romacs-truncate-middle-part question width)
+    (`(,from . ,to)
+     (when (string-search "\n" (substring question from to))
+       (setq from (if-let* ((line (string-match-p "\n[^\n]*\\'" (substring question 0 from)))) (1+ line) from)
+             to (or (string-search "\n" question to) to)))
+     (concat (substring question 0 from) (romacs-truncate--dots width) (substring question to)))
+    (_ question)))
+
 (defun rmc--question (prompt choices &optional room how)
   "PROMPT, the keys and names of CHOICES and the key of the help, if any.
 In ROOM, (COLUMNS ROWS), they are in rows (`rmc--lay-out').  Where it does not
@@ -325,7 +337,7 @@ say: `alone' no key, `named' all but the help's, `keys' those without names, or
     (add-face-text-property 0 (length question) 'minibuffer-prompt t question)
     (if (not columns)
         (concat question " " (propertize " " 'cursor t) (car (rmc--item-rows (caar (rmc--ways choices how)) most-positive-fixnum)))
-      (let* ((cut (lambda (width) (romacs-truncate-middle question width)))
+      (let* ((cut (lambda (width) (rmc--cut question width)))
              (fits (lambda (width) (rmc--fits-p (funcall lay (funcall cut width) 'full) columns rows))))
         (funcall lay (funcall cut (rmc--most fits (min (string-width question) (* columns rows)))) how)))))
 
