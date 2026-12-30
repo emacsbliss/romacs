@@ -702,6 +702,7 @@ macro plays, or one of which-key's explicit panels shows."
 (defun romacs-popup-which-key-show (dimensions)
   "Show which-key's buffer as a `panel' menu as wide as its text;
 DIMENSIONS is (LINES . COLUMNS), of lines that may be painted taller."
+  (set-window-margins (frame-root-window (romacs-layer--frame which-key--buffer)) nil)
   (pcase-let* ((`(,room . ,rows) (romacs-popup-room 'panel))
                (`(,columns . ,lines) (romacs-layer-text-size which-key--buffer room rows)))
     (romacs-popup-show 'panel which-key--buffer :columns columns :lines (max (car dimensions) lines))))
