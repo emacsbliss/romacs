@@ -6,8 +6,11 @@ use std::time::{Duration, Instant};
 use alacritty_terminal::event::{Event, EventListener};
 use alacritty_terminal::event_loop::PtyTap;
 use alacritty_terminal::term::{Term, TermMode};
-use alacritty_terminal::vte::ansi::Processor;
+use alacritty_terminal::grid::Dimensions;
+use alacritty_terminal::vte::ansi::{Handler, Processor};
 
+use super::geometry::Fit;
+use super::images::{Images, Showing, View};
 use super::osc::{Decoder, Osc, Scanner, Sequence};
 use super::sideband::{Shared, cursor, lock};
 
@@ -47,6 +50,21 @@ impl<U: EventListener> Tap<U> {
         }
     }
 
+    fn graphics(&self, term: &mut Term<U>, command: &[u8], allow_prune: &mut [bool; 2]) -> Option<String> {
+        self.clears(term);
+        let alternate = term.mode().contains(TermMode::ALT_SCREEN);
+        let mut side = lock(&self.shared);
+        let view = view_of(term, side.cell);
+        let outcome = side.images.execute(command, view, Instant::now(), &mut allow_prune[usize::from(alternate)]);
+        if let Some(showing) = outcome.showing {
+            lay_out(term, &mut side.images, &showing);
+            let view = view_of(term, side.cell);
+            side.images.settle(&showing, &view, &mut allow_prune[usize::from(alternate)]);
+        }
+        term.track_image_clears(side.images.newest_rows());
+        outcome.reply
+    }
+
     fn advance(&mut self, parser: &mut Processor, term: &mut Term<U>, bytes: &[u8]) {
         parser.advance(term, bytes);
         if let Some(until) = parser.sync_timeout().sync_timeout() {
@@ -76,21 +94,7 @@ impl<U: EventListener> Tap<U> {
                 }
             }
             Sequence::Graphics(payload) => {
-                self.clears(term);
-                let alt = term.mode().contains(TermMode::ALT_SCREEN);
-                let reply = {
-                    let mut side = lock(&self.shared);
-                    let reply = side.images.execute(
-                        &payload,
-                        term.grid(),
-                        alt,
-                        Instant::now(),
-                        &mut allow_prune[usize::from(alt)],
-                    );
-                    term.track_image_clears(side.images.newest_rows());
-                    reply
-                };
-                if let Some(reply) = reply {
+                if let Some(reply) = self.graphics(term, &payload, allow_prune) {
                     self.listener.send_event(Event::PtyWrite(reply));
                 }
             }
@@ -126,6 +130,53 @@ impl<U: EventListener> Tap<U> {
             }
         }
         None
+    }
+}
+
+fn view_of<U: EventListener>(term: &Term<U>, cell: [u32; 2]) -> View<'_> {
+    let alternate = term.mode().contains(TermMode::ALT_SCREEN);
+    View {
+        grid: term.grid(),
+        other: term.grid_for(!alternate),
+        alternate,
+        epoch: (term.screen_gen(), term.resets()),
+        cell,
+        wraps: term.wraps_next(),
+    }
+}
+
+/// Put SHOWING on the grid, moving the terminal under it as text would.
+fn lay_out<U: EventListener>(term: &mut Term<U>, images: &mut Images, showing: &Showing) {
+    let row_at_cursor = |term: &Term<U>, below: u32| {
+        let line = term.grid().cursor.point.line + below as usize;
+        term.grid()[line].row_stamp().0
+    };
+    let Fit { columns, rows, first_row, shown_rows, .. } = showing.fit;
+    let recorded = first_row..first_row + shown_rows;
+    if showing.still {
+        for row in recorded {
+            images.cover(showing, row, row_at_cursor(term, row));
+        }
+        return;
+    }
+    term.wrap_next();
+    for row in 0..rows {
+        let id = row_at_cursor(term, 0);
+        if recorded.contains(&row) {
+            images.cover(showing, row, id);
+        }
+        if row + 1 < rows {
+            term.linefeed();
+            // Below a scroll region the last line neither moves nor scrolls.
+            if row_at_cursor(term, 0) == id {
+                break;
+            }
+        }
+    }
+    let after = showing.column + columns as usize;
+    term.set_cursor_column(if after < term.columns() { after } else { 0 });
+    if after >= term.columns() {
+        term.linefeed();
     }
 }
 

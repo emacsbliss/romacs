@@ -72,6 +72,10 @@ fn read_size(reader: &mut Reader<'_>) -> Option<WindowSize> {
         .then_some(size)
 }
 
+fn cell_pixels(size: WindowSize) -> [u32; 2] {
+    [size.cell_width, size.cell_height].map(u32::from)
+}
+
 fn narrow<T: TryFrom<usize> + Default>(value: usize) -> T {
     T::try_from(value).unwrap_or_default()
 }
@@ -211,6 +215,7 @@ impl Terminal {
         let child = romacs_keeper::spawn::Pidfd::open(shell_pid).map_err(|e| e.to_string())?;
         let mut event_loop = EventLoop::new(term.clone(), listener.clone(), pty, true, false).map_err(|e| e.to_string())?;
         let sideband = sideband::Shared::default();
+        sideband::lock(&sideband).cell = cell_pixels(size);
         event_loop.set_tap(Box::new(Tap::new(token, sideband.clone(), listener)));
         let channel = event_loop.channel();
         let handle = event_loop.spawn();
@@ -296,7 +301,7 @@ impl Terminal {
             return;
         }
         self.size = size;
-        let lineage = sideband::lock(&self.sideband).resize(&mut term, size);
+        let lineage = sideband::lock(&self.sideband).resize(&mut term, size, cell_pixels(size));
         if let Some(publisher) = publisher {
             let (primary, alternate) = term.grids_mut();
             publisher.resized(lineage, primary, alternate);
