@@ -51,21 +51,7 @@ pub(super) fn prefix(
 
 defsubr! { name = "assoc-string", gnu = "minibuf.c:2203", effect = Settings,
 fn assoc_string(cx, key: Value, list: Value; optional fold: Value) {
-    let mut tail = list;
-    let mut seen = std::collections::HashSet::new();
-    while let Some((element, rest)) = cx.pair(tail) {
-        if !seen.insert(tail.0) { return Err(Fault::Circular(list)); }
-        // A symbol's name compares as its string (minibuf.c Fassoc_string).
-        let candidate = cx.pair(element).map_or(element, |(car, _)| car);
-        if cx.compared_text_p(candidate) {
-            // GNU checks KEY only when an element's string is compared with it.
-            if !cx.compared_text_p(key) { return Err(Fault::Wrong("stringp", key)); }
-            let (order, _) = cx.compare_text(Span::whole(candidate), Span::whole(key), fold != Value::NIL)?;
-            if order == Ordering::Equal { return Ok(element); }
-        }
-        tail = rest;
-    }
-    Ok(Value::NIL)
+    cx.quittable(|cx| cx.assoc_string(key, list, fold != Value::NIL))
 }}
 
 defsubr! { name = "string-collate-lessp", gnu = "fns.c:603", effect = Settings,

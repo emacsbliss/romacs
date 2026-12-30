@@ -968,21 +968,22 @@ If USE-CURRENT-REGION is non-nil, return the current region."
 This function could be on `eshell-output-filter-functions' or bound to
 a key."
   (interactive)
-  (save-excursion
-    (goto-char eshell-last-output-end)
-    (let ((lines (count-lines 1 (point)))
-	  (inhibit-read-only t))
-      (forward-line (- eshell-buffer-maximum-lines))
-      (beginning-of-line)
-      (let ((pos (point)))
-	(if (bobp)
-	    (if (called-interactively-p 'interactive)
+  (let ((interactive (called-interactively-p 'interactive)))
+    (save-excursion
+      (goto-char eshell-last-output-end)
+      (let ((lines (and interactive (count-lines 1 (point))))
+	    (inhibit-read-only t))
+        (forward-line (- eshell-buffer-maximum-lines))
+        (beginning-of-line)
+        (let ((pos (point)))
+	  (if (bobp)
+	      (when interactive
 		(message "Buffer too short to truncate"))
-	  (delete-region (point-min) (point))
-	  (if (called-interactively-p 'interactive)
+	    (delete-region (point-min) (point))
+	    (when interactive
 	      (message "Truncated buffer from %d to %d lines (%.1fk freed)"
 		       lines eshell-buffer-maximum-lines
-		       (/ pos 1024.0))))))))
+		       (/ pos 1024.0)))))))))
 
 (custom-add-option 'eshell-output-filter-functions
 		   'eshell-truncate-buffer)

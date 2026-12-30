@@ -573,78 +573,185 @@ According to RFC 2047, it is 76.  If it is nil, encoded-words
 will not be folded.  Too small value may cause an error.  You
 should not change this value.")
 
+(defun rfc2047--encode-word (string pos end cs encoder start)
+  "Encode STRING slice [POS, END) as an RFC 2047 encoded-word."
+  (let ((sub (substring string pos end)))
+    (concat start
+            (funcall encoder (if cs (encode-coding-string sub cs) sub))
+            "?=")))
+
+(defun rfc2047--word-fits-p (column word)
+  "Return non-nil if WORD fits on a line starting at COLUMN."
+  (<= (+ column (length word)) rfc2047-encode-max-chars))
+
+(defun rfc2047--bsearch-word (column string pos lo lo-word hi cs encoder start)
+  "Binary-search (LO, HI) for the longest slice of STRING from POS fitting on line."
+  (while (> (- hi lo) 1)
+    (let* ((mid (/ (+ lo hi) 2))
+           (mid-word (rfc2047--encode-word string pos mid cs encoder start)))
+      (if (rfc2047--word-fits-p column mid-word)
+          (setq lo mid
+                lo-word mid-word)
+        (setq hi mid))))
+  (cons lo lo-word))
+
+(defun rfc2047--check-space-dips (column string pos end word cs encoder start)
+  "Back off END when a trailing-space dip skipped a line-limit violation.
+In Q-encoding, trailing spaces expand to `=20' while interior spaces use `_',
+so a longer prefix can be shorter than a prefix ending in spaces."
+  (let ((i pos)
+        found)
+    (while (and (not found) (< i end)
+                (setq i (string-search " " string i))
+                (< i end))
+      (let ((sp-beg i))
+        (while (and (< i end) (= (aref string i) ?\s))
+          (setq i (1+ i)))
+        (when (and (< i end)
+                   (not (rfc2047--word-fits-p
+                         column (rfc2047--encode-word
+                                 string pos i cs encoder start))))
+          (let ((lo-word (if (> sp-beg pos)
+                             (rfc2047--encode-word
+                              string pos sp-beg cs encoder start)
+                           "")))
+            (setq found
+                  (if (and (> sp-beg pos)
+                           (not (rfc2047--word-fits-p column lo-word)))
+                      (rfc2047--bsearch-word
+                       column string pos pos "" sp-beg cs encoder start)
+                    (rfc2047--bsearch-word
+                     column string pos sp-beg lo-word i cs encoder start)))))))
+    (or found (cons end word))))
+
+(defun rfc2047--fit-word (column string pos cs encoder start &optional hint)
+  "Return (END . WORD) for the longest slice of STRING from POS fitting on line.
+HINT is an optional estimate of the fitting character count."
+  (let* ((str-len (length string))
+         (step (max 1 (or hint 8)))
+         (lo pos)
+         (lo-word "")
+         (hi (min str-len (+ pos step)))
+         (word (rfc2047--encode-word string pos hi cs encoder start))
+         res)
+    (if (not (rfc2047--word-fits-p column word))
+        (let ((prev (1- hi)))
+          (setq res
+                (if (and hint (> prev pos))
+                    (let ((pw (rfc2047--encode-word
+                               string pos prev cs encoder start)))
+                      (if (rfc2047--word-fits-p column pw)
+                          (cons prev pw)
+                        (rfc2047--bsearch-word
+                         column string pos pos "" prev cs encoder start)))
+                  (rfc2047--bsearch-word
+                   column string pos pos "" hi cs encoder start))))
+      (setq lo hi
+            lo-word word
+            step (if hint 1 step))
+      (while (and (< hi str-len)
+                  (rfc2047--word-fits-p column word))
+        (setq lo hi
+              lo-word word
+              hi (min str-len (+ hi step))
+              step (* 2 step)
+              word (rfc2047--encode-word string pos hi cs encoder start)))
+      (setq res (if (rfc2047--word-fits-p column word)
+                    (cons hi word)
+                  (rfc2047--bsearch-word
+                   column string pos lo lo-word hi cs encoder start))))
+    (if (memq encoder '(rfc2047-b-encode-string identity))
+        res
+      (rfc2047--check-space-dips
+       column string pos (car res) (cdr res) cs encoder start))))
+
+(defun rfc2047--strip-blank-tail (chunks)
+  "Remove a trailing superfluous blank line from reversed CHUNKS."
+  (if (and chunks (string-match "\n[ \t]+\\'" (car chunks)))
+      (let ((head (substring (car chunks) 0 (match-beginning 0))))
+        (if (string-equal head "") (cdr chunks) (cons head (cdr chunks))))
+    chunks))
+
+(defun rfc2047--extract-open-parens (chunks crest)
+  "Move trailing open parens from reversed CHUNKS onto CREST.
+Return (CHUNKS . CREST), or nil if CHUNKS does not end with open parens."
+  (when (and chunks (string-match "(+\\'" (car chunks)))
+    (let ((parens (match-string 0 (car chunks)))
+          (head (substring (car chunks) 0 (match-beginning 0))))
+      (cons (if (string-equal head "") (cdr chunks) (cons head (cdr chunks)))
+            (concat crest parens)))))
+
+(defun rfc2047--fold-overflow (chunks crest)
+  "Fold CHUNKS when column already meets `rfc2047-encode-max-chars'.
+Return (CHUNKS . NEW-COLUMN)."
+  (let ((stripped (rfc2047--strip-blank-tail chunks)))
+    (if (not (eq stripped chunks))
+        (setq chunks stripped)
+      (let ((moved (rfc2047--extract-open-parens chunks crest)))
+        (when moved
+          (setq chunks (car moved)
+                crest (cdr moved)))))
+    (cons (cons (concat "\n" crest) chunks) (length crest))))
+
+(defun rfc2047--fold-step (chunks word end pos crest)
+  "Append WORD and fold the current line for `rfc2047-encode-1'.
+Return (CHUNKS . NEW-COLUMN)."
+  (if (= end pos)
+      (let ((moved (rfc2047--extract-open-parens chunks crest)))
+        (when moved
+          (setq chunks (car moved)
+                crest (cdr moved))))
+    (setq crest " ")
+    (push word chunks))
+  (setq chunks (rfc2047--strip-blank-tail chunks))
+  (cons (cons (concat "\n" crest) chunks) (length crest)))
+
 (defun rfc2047-encode-1 (column string cs encoder start crest tail
 				&optional eword)
   "Subroutine used by `rfc2047-encode'."
-  (cond ((string-equal string "")
-	 (or eword ""))
-	((not rfc2047-encode-max-chars)
-	 (concat start
-		 (funcall encoder (if cs
-				      (encode-coding-string string cs)
-				    string))
-		 "?="))
-	((>= column rfc2047-encode-max-chars)
-	 (when eword
-	   (cond ((string-match "\n[ \t]+\\'" eword)
-		  ;; Remove a superfluous empty line.
-		  (setq eword (substring eword 0 (match-beginning 0))))
-		 ((string-match "(+\\'" eword)
-		  ;; Break the line before the open parenthesis.
-		  (setq crest (concat crest (match-string 0 eword))
-			eword (substring eword 0 (match-beginning 0))))))
-	 (rfc2047-encode-1 (length crest) string cs encoder start " " tail
-			   (concat eword "\n" crest)))
-	(t
-	 (let ((index 0)
-	       (limit (1- (length string)))
-	       (prev "")
-	       next len)
-	   (while (and prev
-		       (<= index limit))
-	     (setq next (concat start
-				(funcall encoder
-					 (if cs
-					     (encode-coding-string
-					      (substring string 0 (1+ index))
-					      cs)
-					   (substring string 0 (1+ index))))
-				"?=")
-		   len (+ column (length next)))
-	     (if (> len rfc2047-encode-max-chars)
-		 (setq next prev
-		       prev nil)
-	       (if (or (< index limit)
-		       (<= (+ len (or (string-search "\n" tail)
-				      (length tail)))
-			   rfc2047-encode-max-chars))
-		   (setq prev next
-			 index (1+ index))
-		 (if (string-match "\\`)+" tail)
-		     ;; Break the line after the close parenthesis.
-		     (setq tail (concat (substring tail 0 (match-end 0))
-					"\n "
-					(substring tail (match-end 0)))
-			   prev next
-			   index (1+ index))
-		   (setq next prev
-			 prev nil)))))
-	   (if (> index limit)
-	       (concat eword next tail)
-	     (if (= 0 index)
-		 (if (and eword
-			  (string-match "(+\\'" eword))
-		     (setq crest (concat crest (match-string 0 eword))
-			   eword (substring eword 0 (match-beginning 0)))
-		   (setq eword (concat eword next)))
-	       (setq crest " "
-		     eword (concat eword next)))
-	     (when (string-match "\n[ \t]+\\'" eword)
-	       ;; Remove a superfluous empty line.
-	       (setq eword (substring eword 0 (match-beginning 0))))
-	     (rfc2047-encode-1 (length crest) (substring string index)
-			       cs encoder start " " tail
-			       (concat eword "\n" crest)))))))
+  (cond
+   ((string-equal string "") (or eword ""))
+   ((not rfc2047-encode-max-chars)
+    (rfc2047--encode-word string 0 (length string) cs encoder start))
+   (t
+    (let ((pos 0)
+          (str-len (length string))
+          (chunks (and eword (not (string-equal eword "")) (list eword)))
+          (tail-len (or (string-search "\n" tail) (length tail)))
+          (stalls 0)
+          hint done)
+      (while (not done)
+        (if (>= column rfc2047-encode-max-chars)
+            (let ((res (rfc2047--fold-overflow chunks crest)))
+              (when (> (setq stalls (1+ stalls)) 4)
+                (error "Cannot encode word within `rfc2047-encode-max-chars'"))
+              (setq chunks (car res) column (cdr res) crest " "))
+          (let* ((fit (rfc2047--fit-word
+                       column string pos cs encoder start hint))
+                 (end (car fit))
+                 (word (cdr fit)))
+            (when (and (= end str-len)
+                       (> (+ column (length word) tail-len)
+                          rfc2047-encode-max-chars))
+              (if (string-match "\\`)+" tail)
+                  (setq tail (concat (substring tail 0 (match-end 0))
+                                     "\n "
+                                     (substring tail (match-end 0)))
+                        tail-len (match-end 0))
+                (setq end (1- str-len)
+                      word (if (> end pos)
+                               (rfc2047--encode-word
+                                string pos end cs encoder start)
+                             ""))))
+            (if (= end str-len)
+                (setq chunks (cons tail (cons word chunks)) done t)
+              (let ((res (rfc2047--fold-step chunks word end pos crest)))
+                (if (> end pos)
+                    (setq hint (- end pos) stalls 0)
+                  (when (> (setq stalls (1+ stalls)) 4)
+                    (error "Cannot encode word within `rfc2047-encode-max-chars'")))
+                (setq chunks (car res) column (cdr res) crest " " pos end))))))
+      (apply #'concat (nreverse chunks))))))
 
 (defun rfc2047-encode (b e)
   "Encode the word(s) in the region B to E.

@@ -1817,35 +1817,33 @@ its level.
 
 Uses and sets `rst-hdr-hierarchy-cache' unless IGNORE-POSITION is
 given."
-  (let* ((all-ttls (rst-all-ttls))
-	 (ignore-ttl
-	  (if ignore-position
-	      (cl-find-if
-               (lambda (ttl)
-                 (equal (rst-Ttl-contains ttl ignore-position) 0))
-	       all-ttls)))
-	 (really-ignore
-	  (if ignore-ttl
-	      (<= (cl-count-if
-                   (lambda (ttl)
-                     (rst-Ado-equal (rst-Ttl-ado ignore-ttl)
-                                 (rst-Ttl-ado ttl)))
-		   all-ttls)
-		  1)))
-	 (real-ttls (delq (if really-ignore ignore-ttl) all-ttls)))
-    (copy-sequence ; Protect cache.
-     (if (and (not ignore-position) rst-hdr-hierarchy-cache)
-	 (if (eq rst-hdr-hierarchy-cache t)
-	     nil
-	   rst-hdr-hierarchy-cache)
-       (let ((r (rst-infer-hdr-hierarchy (mapcar #'rst-Ttl-hdr real-ttls))))
-	 (setq rst-hdr-hierarchy-cache
-	       (if ignore-position
-		   ;; Clear cache reflecting that a possible update is not
-		   ;; reflected.
-		   nil
-		 (or r t)))
-	 r)))))
+  (if (and (not ignore-position) rst-hdr-hierarchy-cache)
+      (unless (eq rst-hdr-hierarchy-cache t)
+        (copy-sequence rst-hdr-hierarchy-cache))
+    (let* ((all-ttls (rst-all-ttls))
+	   (ignore-ttl
+	    (if ignore-position
+		(cl-find-if
+                 (lambda (ttl)
+                   (equal (rst-Ttl-contains ttl ignore-position) 0))
+		 all-ttls)))
+	   (really-ignore
+	    (if ignore-ttl
+		(<= (cl-count-if
+                     (lambda (ttl)
+                       (rst-Ado-equal (rst-Ttl-ado ignore-ttl)
+                                      (rst-Ttl-ado ttl)))
+		     all-ttls)
+		    1)))
+	   (real-ttls (delq (if really-ignore ignore-ttl) all-ttls))
+	   (r (rst-infer-hdr-hierarchy (mapcar #'rst-Ttl-hdr real-ttls))))
+      (setq rst-hdr-hierarchy-cache
+	    (if ignore-position
+		;; Clear cache reflecting that a possible update is not
+		;; reflected.
+		nil
+	      (or r t)))
+      (copy-sequence r))))
 
 (defun rst-all-ttls-with-level ()
   ;; testcover: ok.

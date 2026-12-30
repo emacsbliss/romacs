@@ -4,6 +4,7 @@
 
 use super::pattern::CompiledPattern;
 use super::program::{Inst, Program};
+use super::search::starts::StartAnchor;
 use memchr::memmem::FinderRev;
 use regex_automata::util::prefilter::Prefilter;
 use regex_automata::{MatchKind, Span};
@@ -36,14 +37,35 @@ impl Literals {
     /// The forward scan, made now if BUILD.
     #[inline]
     pub(crate) fn forward(&self, pattern: &CompiledPattern, build: bool) -> Option<&LiteralScan> {
+        debug_assert_eq!(pattern.program.anchor, StartAnchor::None);
         let scan = if build { self.forward.get_or_init(|| LiteralScan::of(pattern)) } else { self.forward.get()? };
+        scan.as_ref().filter(|scan| scan.ascii || pattern.multibyte() == pattern.target_multibyte())
+    }
+
+    /// The forward scan for a line-anchored pattern (`"\n" + prefix`).
+    #[inline]
+    pub(crate) fn line_forward(&self, pattern: &CompiledPattern) -> Option<&LiteralScan> {
+        debug_assert_eq!(pattern.program.anchor, StartAnchor::Line);
+        let scan = self.forward.get_or_init(|| LiteralScan::of_line(pattern));
         scan.as_ref().filter(|scan| scan.ascii || pattern.multibyte() == pattern.target_multibyte())
     }
 
     /// The backward scan, for a pattern with one literal.
     #[inline]
     pub(crate) fn backward(&self, pattern: &CompiledPattern) -> Option<&FinderRev<'static>> {
+        debug_assert_eq!(pattern.program.anchor, StartAnchor::None);
         let finder = self.backward.get_or_init(|| match prefixes(pattern)?.as_slice() {
+            [literal] if literal.len() >= 2 => Some(FinderRev::new(literal).into_owned()),
+            _ => None,
+        });
+        finder.as_ref().filter(|finder| pattern.multibyte() == pattern.target_multibyte() || finder.needle().is_ascii())
+    }
+
+    /// The backward scan for a line-anchored pattern with a single prefix (`"\n" + prefix`).
+    #[inline]
+    pub(crate) fn line_backward(&self, pattern: &CompiledPattern) -> Option<&FinderRev<'static>> {
+        debug_assert_eq!(pattern.program.anchor, StartAnchor::Line);
+        let finder = self.backward.get_or_init(|| match line_prefixes(pattern)?.as_slice() {
             [literal] if literal.len() >= 2 => Some(FinderRev::new(literal).into_owned()),
             _ => None,
         });
@@ -54,11 +76,20 @@ impl Literals {
 impl LiteralScan {
     #[cold]
     fn of(pattern: &CompiledPattern) -> Option<Self> {
-        let literals = prefixes(pattern)?;
+        Self::from_literals(&prefixes(pattern)?)
+    }
+
+    #[cold]
+    fn of_line(pattern: &CompiledPattern) -> Option<Self> {
+        Self::from_literals(&line_prefixes(pattern)?)
+    }
+
+    #[cold]
+    fn from_literals(literals: &[Vec<u8>]) -> Option<Self> {
         let longest = literals.iter().map(Vec::len).max()?;
         // The first-byte scan finds single bytes as fast.
         if longest < 2 { return None; }
-        let prefilter = Prefilter::new(MatchKind::LeftmostFirst, &literals).filter(Prefilter::is_fast)?;
+        let prefilter = Prefilter::new(MatchKind::LeftmostFirst, literals).filter(Prefilter::is_fast)?;
         Some(Self { prefilter, ascii: literals.iter().all(|literal| literal.is_ascii()), longest })
     }
 
@@ -67,6 +98,19 @@ impl LiteralScan {
     pub(crate) fn find(&self, text: &[u8], window: Span) -> Option<usize> {
         self.prefilter.find(text, window).map(|hit| hit.start)
     }
+}
+
+/// The `\n`-prefixed literals one of which precedes every non-zero match of
+/// a non-nullable case-sensitive line-anchored PATTERN, sorted.
+fn line_prefixes(pattern: &CompiledPattern) -> Option<Vec<Vec<u8>>> {
+    if pattern.program.anchor != StartAnchor::Line || pattern.program.nullable {
+        return None;
+    }
+    let mut found = prefixes(pattern)?;
+    for literal in &mut found {
+        literal.insert(0, b'\n');
+    }
+    Some(found)
 }
 
 /// The literals one of which starts every match of PATTERN, sorted.

@@ -74,6 +74,17 @@ class Parser(unittest.TestCase):
     def test_completed_unexpected_failure_is_valid(self):
         self.assertEqual(ert_report.parse_report(report([('bad', 'failed', False)]), 1)['summary']['failed'], 1)
 
+    def test_failure_diagnostics_survive_in_partial_evidence_only_when_valid(self):
+        prefix = event('selected', names=['bad', 'next']) + event('started', test='bad')
+        detail = dict(condition='error', backtrace='a\nb', truncated=False)
+        row = dict(outcome='failed', as_expected=False, **detail)
+        for field, invalid in [('condition', []), ('backtrace', None), ('truncated', 1)]:
+            with self.subTest(field=field):
+                bad = event('result', test='bad', **(row | {field: invalid}))
+                self.assertEqual(self.rejects(prefix + bad)['results'], {})
+        text = prefix + event('result', test='bad', **row) + event('started', test='next')
+        self.assertEqual(self.rejects(text, -9)['results'], {'bad': row})
+
     def test_zero_registered_is_not_success(self):
         self.rejects(report([]))
         empty = report([]).replace(event('done'), event('empty'))

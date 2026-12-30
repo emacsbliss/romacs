@@ -304,6 +304,32 @@ too, is not written.  VALUE stays as it is."
        (list kept)))))
 
 (defvar savehist--has-given-file-warning nil)
+(defun savehist--insert-history-element (elt)
+  "Insert a readable representation of history element ELT into current buffer."
+  (if (and (stringp elt) (null (object-intervals elt)))
+      (let ((print-circle nil))
+        (insert " ")
+        (prin1 elt (current-buffer)))
+    (let ((start (point)))
+      (insert " ")
+      ;; Try to print and then to read an element.
+      (condition-case nil
+          (progn
+            (prin1 elt (current-buffer))
+            (save-excursion
+              (goto-char start)
+              (read (current-buffer))))
+        (print-secret (delete-region start (point)))
+        (error
+         ;; If writing or reading gave an error, comment it out.
+         (goto-char start)
+         (insert "\n")
+         (while (not (eobp))
+           (insert ";;; ")
+           (forward-line 1))
+         (insert "\n")))
+      (goto-char (point-max)))))
+
 (defun savehist-save (&optional auto-save)
   "Save the values of minibuffer history variables.
 Unbound symbols referenced in `savehist-additional-variables' are ignored,
@@ -357,25 +383,7 @@ If AUTO-SAVE is non-nil, compare the saved contents to the one last saved,
 		(setq excess-space (point))
 		;; Print elements of VALUE one by one, carefully.
 		(dolist (elt value)
-		  (let ((start (point)))
-		    (insert " ")
-		    ;; Try to print and then to read an element.
-		    (condition-case nil
-			(progn
-			  (prin1 elt (current-buffer))
-			  (save-excursion
-			    (goto-char start)
-			    (read (current-buffer))))
-		      (print-secret (delete-region start (point)))
-		      (error
-		       ;; If writing or reading gave an error, comment it out.
-		       (goto-char start)
-		       (insert "\n")
-		       (while (not (eobp))
-			 (insert ";;; ")
-			 (forward-line 1))
-		       (insert "\n")))
-		    (goto-char (point-max))))
+		  (savehist--insert-history-element elt))
 		;; Delete the extra space before the first element.
 		(save-excursion
 		  (goto-char excess-space)

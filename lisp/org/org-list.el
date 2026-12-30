@@ -789,6 +789,14 @@ Assume point is at an item."
       (when (eq (gethash (car cell) ht missing) missing)
         (puthash (car cell) (cdr cell) ht)))))
 
+(defun org-list--next-table (prevs)
+  "Return an `eql' hash table mapping each cdr in PREVS to its first car."
+  (let ((ht (make-hash-table :test #'eql :size (length prevs)))
+        (missing (make-symbol "missing")))
+    (dolist (cell prevs ht)
+      (when (eq (gethash (cdr cell) ht missing) missing)
+        (puthash (cdr cell) (car cell) ht)))))
+
 (defun org-list-struct-assoc-end (struct end-list)
   "Associate proper ending point to items in STRUCT.
 
@@ -988,24 +996,30 @@ STRUCT is the list structure."
   "List all items in the same sub-list as ITEM.
 STRUCT is the list structure.  PREVS is the alist of previous
 items, as returned by `org-list-prevs-alist'."
-  (let ((prev-item item)
-	(next-item item)
-	before-item after-item)
-    (while (setq prev-item (org-list-get-prev-item prev-item struct prevs))
-      (push prev-item before-item))
-    (while (setq next-item (org-list-get-next-item next-item struct prevs))
-      (push next-item after-item))
+  (let* ((large (nthcdr 32 prevs))
+	 (prev-item (org-list-get-prev-item item struct prevs))
+	 (next-item (org-list-get-next-item item struct prevs))
+	 (prev-ht (and large prev-item (org-list--alist-table prevs)))
+	 (next-ht (and large next-item (org-list--next-table prevs)))
+	 before-item after-item)
+    (while prev-item
+      (push prev-item before-item)
+      (setq prev-item (if prev-ht (gethash prev-item prev-ht)
+			(org-list-get-prev-item prev-item struct prevs))))
+    (while next-item
+      (push next-item after-item)
+      (setq next-item (if next-ht (gethash next-item next-ht)
+			(org-list-get-next-item next-item struct prevs))))
     (append before-item (list item) (nreverse after-item))))
 
 (defun org-list-get-children (item _struct parents)
   "List all children of ITEM, or nil.
 STRUCT is the list structure.  PARENTS is the alist of parents,
 as returned by `org-list-parents-alist'."
-  (let (all child)
-    (while (setq child (car (rassq item parents)))
-      (setq parents (cdr (member (assq child parents) parents)))
-      (push child all))
-    (nreverse all)))
+  (let (all)
+    (dolist (cell parents (nreverse all))
+      (when (eq (cdr cell) item)
+	(push (car cell) all)))))
 
 (defun org-list-get-top-point (struct)
   "Return point at beginning of list.
@@ -1025,10 +1039,16 @@ STRUCT is the list structure."
   "Return point at beginning of sub-list ITEM belongs.
 STRUCT is the list structure.  PREVS is the alist of previous
 items, as returned by `org-list-prevs-alist'."
-  (let ((first-item item) prev-item)
-    (while (setq prev-item (org-list-get-prev-item first-item struct prevs))
-      (setq first-item prev-item))
-    first-item))
+  (let ((prev-item (org-list-get-prev-item item struct prevs)))
+    (if (not prev-item)
+	item
+      (let ((prev-ht (and (nthcdr 32 prevs) (org-list--alist-table prevs)))
+	    (first-item prev-item))
+	(while (setq prev-item
+		     (if prev-ht (gethash first-item prev-ht)
+		       (org-list-get-prev-item first-item struct prevs)))
+	  (setq first-item prev-item))
+	first-item))))
 
 (defalias 'org-list-get-first-item 'org-list-get-list-begin)
 
@@ -1036,10 +1056,16 @@ items, as returned by `org-list-prevs-alist'."
   "Return point at last item of sub-list ITEM belongs.
 STRUCT is the list structure.  PREVS is the alist of previous
 items, as returned by `org-list-prevs-alist'."
-  (let ((last-item item) next-item)
-    (while (setq next-item (org-list-get-next-item last-item struct prevs))
-      (setq last-item next-item))
-    last-item))
+  (let ((next-item (org-list-get-next-item item struct prevs)))
+    (if (not next-item)
+	item
+      (let ((next-ht (and (nthcdr 32 prevs) (org-list--next-table prevs)))
+	    (last-item next-item))
+	(while (setq next-item
+		     (if next-ht (gethash last-item next-ht)
+		       (org-list-get-next-item last-item struct prevs)))
+	  (setq last-item next-item))
+	last-item))))
 
 (defun org-list-get-list-end (item struct prevs)
   "Return point at end of sub-list ITEM belongs.
@@ -1582,14 +1608,26 @@ This function returns, destructively, the new list structure."
 	(move-marker item nil)))
      (t struct))))
 
-(defun org-list-struct-outdent (start end struct parents)
+(defun org-list--demote-bullet-key (bullet)
+  "Return `org-list-demote-modify-bullet' lookup key for BULLET."
+  (let ((case-fold-search nil))
+    (cond ((string-match "[A-Z]\\." bullet) "A.")
+	  ((string-match "[A-Z])" bullet) "A)")
+	  ((string-match "[a-z]\\." bullet) "a.")
+	  ((string-match "[a-z])" bullet) "a)")
+	  ((string-match "[0-9]\\." bullet) "1.")
+	  ((string-match "[0-9])" bullet) "1)")
+	  (t (org-trim bullet)))))
+
+(defun org-list-struct-outdent (start end _struct parents)
   "Outdent items between positions START and END.
 
 STRUCT is the list structure.  PARENTS is the alist of items'
 parents, as returned by `org-list-parents-alist'.
 
 START is included, END excluded."
-  (let* (acc
+  (let* ((acc (make-hash-table :test #'eql))
+	 (parent-ht (org-list--alist-table parents))
 	 (out (lambda (cell)
 		(let* ((item (car cell))
 		       (parent (cdr cell)))
@@ -1598,19 +1636,18 @@ START is included, END excluded."
 		   ((< item start) cell)
 		   ;; Item out of zone: follow associations in ACC.
 		   ((>= item end)
-		    (let ((convert (and parent (assq parent acc))))
-		      (if convert (cons item (cdr convert)) cell)))
+		    (let ((convert (and parent (gethash parent acc))))
+		      (if convert (cons item convert) cell)))
 		   ;; Item has no parent: error
 		   ((not parent)
 		    (error "Cannot outdent top-level items"))
 		   ;; Parent is outdented: keep association.
 		   ((>= parent start)
-		    (push (cons parent item) acc) cell)
+		    (puthash parent item acc) cell)
 		   (t
 		    ;; Parent isn't outdented: reparent to grand-parent.
-		    (let ((grand-parent (org-list-get-parent
-					 parent struct parents)))
-		      (push (cons parent item) acc)
+		    (let ((grand-parent (gethash parent parent-ht)))
+		      (puthash parent item acc)
 		      (cons item grand-parent))))))))
     (mapcar out parents)))
 
@@ -1626,8 +1663,12 @@ START is included and END excluded.
 
 STRUCT may be modified if `org-list-demote-modify-bullet' matches
 bullets between START and END."
-  (let* (acc
-	 (set-assoc (lambda (cell) (push cell acc) cell))
+  (let* ((acc (make-hash-table :test #'eql))
+	 (missing (make-symbol "missing"))
+	 (prev-ht (org-list--alist-table prevs))
+	 (struct-ht (and org-list-demote-modify-bullet
+			 (org-list--struct-table struct)))
+	 (set-assoc (lambda (cell) (puthash (car cell) (cdr cell) acc) cell))
 	 (ind
 	  (lambda (cell)
 	    (let* ((item (car cell))
@@ -1637,26 +1678,20 @@ bullets between START and END."
 	       ((< item start) cell)
 	       ((>= item end)
 		;; Item out of zone: follow associations in ACC.
-		(let ((convert (assq parent acc)))
-		  (if convert (cons item (cdr convert)) cell)))
+		(let ((convert (gethash parent acc missing)))
+		  (if (eq convert missing) cell (cons item convert))))
 	       (t
 		;; Item is in zone...
-		(let ((prev (org-list-get-prev-item item struct prevs)))
+		(let ((prev (gethash item prev-ht)))
 		  ;; Check if bullet needs to be changed.
-		  (pcase (assoc (let ((b (org-list-get-bullet item struct))
-				      (case-fold-search nil))
-				  (cond ((string-match "[A-Z]\\." b) "A.")
-					((string-match "[A-Z])" b) "A)")
-					((string-match "[a-z]\\." b) "a.")
-					((string-match "[a-z])" b) "a)")
-					((string-match "[0-9]\\." b) "1.")
-					((string-match "[0-9])" b) "1)")
-					(t (org-trim b))))
-				org-list-demote-modify-bullet)
-		    (`(,_ . ,bullet)
-		     (org-list-set-bullet
-		      item struct (org-list-bullet-string bullet)))
-		    (_ nil))
+		  (when struct-ht
+		    (let ((entry (gethash item struct-ht)))
+		      (pcase (assoc (org-list--demote-bullet-key (nth 2 entry))
+				    org-list-demote-modify-bullet)
+			(`(,_ . ,bullet)
+			 (setcar (nthcdr 2 entry)
+				 (org-list-bullet-string bullet)))
+			(_ nil))))
 		  (cond
 		   ;; First item indented but not parent: error
 		   ((and (not prev) (or (not parent) (< parent start)))
@@ -1669,7 +1704,7 @@ bullets between START and END."
 		   ;; Previous item indented: reparent like it.
 		   (t
 		    (funcall set-assoc
-			     (cons item (cdr (assq prev acc)))))))))))))
+			     (cons item (gethash prev acc))))))))))))
     (mapcar ind parents)))
 
 
@@ -2606,6 +2641,72 @@ subtree, ignoring planning line and any drawer following it."
 	    (forward-line 1)))
 	(org-update-checkbox-count-maybe 'narrow)))))
 
+(defun org-list--children-box-counts (struct)
+  "Return an `eql' hash table mapping each parent in STRUCT to (CHECKED . TOTAL)."
+  (let ((parents (org-list-parents-alist struct))
+	(counts (make-hash-table :test #'eql)))
+    (while (and parents struct)
+      (let* ((parent (cdr (pop parents)))
+	     (box (nth 4 (pop struct))))
+	(when (and parent box)
+	  (let ((cell (or (gethash parent counts)
+			  (puthash parent (cons 0 0) counts))))
+	    (when (equal box "[X]")
+	      (setcar cell (1+ (car cell))))
+	    (setcdr cell (1+ (cdr cell)))))))
+    counts))
+
+(defun org-list--subtree-box-counts (item struct)
+  "Return (CHECKED . TOTAL) checkbox counts in ITEM's subtree in STRUCT."
+  (let ((tail struct) (c-on 0) (c-all 0))
+    (while (and tail (not (eq (caar tail) item)))
+      (setq tail (cdr tail)))
+    (when tail
+      (let ((item-end (nth 6 (car tail))))
+	(setq tail (cdr tail))
+	(while (and tail (< (caar tail) item-end))
+	  (let ((box (nth 4 (pop tail))))
+	    (when box
+	      (cl-incf c-all)
+	      (when (equal box "[X]") (cl-incf c-on)))))))
+    (cons c-on c-all)))
+
+(defun org-list--count-boxes (item structs recursivep children-cache)
+  "Return (CHECKED TOTAL) checkbox counts across STRUCTS.
+If RECURSIVEP is non-nil, include boxes in sub-lists.  If ITEM is
+non-nil, count only within ITEM's subtree or direct children.
+CHILDREN-CACHE caches per-structure direct-child counts."
+  (let ((c-on 0) (c-all 0))
+    (dolist (s structs (list c-on c-all))
+      (cond
+       ((and recursivep item)
+	(let ((pair (org-list--subtree-box-counts item s)))
+	  (cl-incf c-on (car pair))
+	  (cl-incf c-all (cdr pair))))
+       (recursivep
+	(dolist (e s)
+	  (let ((box (nth 4 e)))
+	    (when box
+	      (cl-incf c-all)
+	      (when (equal box "[X]") (cl-incf c-on))))))
+       (item
+	(let* ((top (caar s))
+	       (counts (or (gethash top children-cache)
+			   (puthash top (org-list--children-box-counts s)
+				    children-cache)))
+	       (pair (gethash item counts)))
+	  (when pair
+	    (cl-incf c-on (car pair))
+	    (cl-incf c-all (cdr pair)))))
+       (t
+	(let ((struct-ht (org-list--struct-table s))
+	      (pre (org-list-prevs-alist s)))
+	  (dolist (e (org-list-get-all-items (caar s) s pre))
+	    (let ((box (nth 4 (gethash e struct-ht))))
+	      (when box
+		(cl-incf c-all)
+		(when (equal box "[X]") (cl-incf c-on)))))))))))
+
 (defun org-update-checkbox-count (&optional all)
   "Update the checkbox statistics in the current section.
 
@@ -2631,31 +2732,9 @@ portion of the buffer."
 		        (t (save-excursion
 			     (org-with-limited-levels (outline-next-heading))
 			     (point)))))
-	     (count-boxes
-	      (lambda (item structs recursivep)
-	        ;; Return number of checked boxes and boxes of all types
-	        ;; in all structures in STRUCTS.  If RECURSIVEP is
-	        ;; non-nil, also count boxes in sub-lists.  If ITEM is
-	        ;; nil, count across the whole structure, else count only
-	        ;; across subtree whose ancestor is ITEM.
-	        (let ((c-on 0) (c-all 0))
-	          (dolist (s structs (list c-on c-all))
-		    (let* ((pre (org-list-prevs-alist s))
-			   (par (org-list-parents-alist s))
-			   (items
-			    (cond
-			     ((and recursivep item) (org-list-get-subtree item s))
-			     (recursivep (mapcar #'car s))
-			     (item (org-list-get-children item s par))
-			     (t (org-list-get-all-items
-			         (org-list-get-top-point s) s pre))))
-			   (cookies (delq nil (mapcar
-					     (lambda (e)
-					       (org-list-get-checkbox e s))
-					     items))))
-		      (cl-incf c-all (length cookies))
-		      (cl-incf c-on (cl-count "[X]" cookies :test #'equal)))))))
-	     cookies-list cache)
+	     (cache (make-hash-table :test #'eql))
+	     (children-cache (make-hash-table :test #'eql))
+	     cookies-list)
         ;; Move to start.
         (cond (all (goto-char (point-min)))
 	      (within-inlinetask (org-back-to-heading t))
@@ -2687,7 +2766,7 @@ portion of the buffer."
 			        (org-with-limited-levels
 			         (outline-previous-heading))
 			        (point)))))
-	          (or (cdr (assq beg cache))
+	          (or (gethash beg cache)
 		      (save-excursion
 		        (goto-char beg)
 		        (let ((end
@@ -2711,16 +2790,14 @@ portion of the buffer."
 				        end))))))
 		          ;; Cache count for cookies applying to the same
 		          ;; area.  Then return it.
-		          (let ((count
-			         (funcall count-boxes
-				          (and (org-element-type-p
-                                                container 'item)
-					       (org-element-property
-					        :begin container))
-				          structs
-				          recursivep)))
-			    (push (cons beg count) cache)
-			    count))))))
+		          (puthash beg
+			           (org-list--count-boxes
+				    (and (org-element-type-p container 'item)
+					 (org-element-property :begin container))
+				    structs
+				    recursivep
+				    children-cache)
+			           cache))))))
 	       cookies-list))))
         ;; Apply alist to buffer.
         (dolist (cookie cookies-list)

@@ -795,61 +795,88 @@ With prefix argument ARG, move that many lines."
 
 (defun vc-dir-mark-unmark (mark-unmark-function)
   (if (use-region-p)
-      (let ((processed-line nil)
-	    (lastl (line-number-at-pos (region-end))))
-	(save-excursion
-	  (goto-char (region-beginning))
-	  (while (and (<= (line-number-at-pos) lastl)
+      (let* ((beg (region-beginning))
+             (end (region-end))
+             (cur-line 0)
+             (last-line (count-lines
+                         (save-excursion (goto-char beg)
+                                         (line-beginning-position))
+                         (save-excursion (goto-char end)
+                                         (line-beginning-position))))
+             (processed-line nil))
+        (save-excursion
+          (goto-char beg)
+          (while (and (<= cur-line last-line)
                       ;; We make sure to not get stuck processing the
                       ;; same line in an infinite loop.
-		      (not (eq processed-line (line-number-at-pos))))
-	    (setq processed-line (line-number-at-pos))
-	    (condition-case nil
-                ;; Avoid any prompting.
-                (let (vc-dir-allow-mass-mark-changes)
-		  (funcall mark-unmark-function))
-	      ;; `vc-dir-mark-file' signals an error if we try marking
-	      ;; a directory containing marked files in its tree, or a
-	      ;; file in a marked directory tree.  Just continue.
-	      (error (ewoc-goto-next vc-ewoc 1)
-                     (vc-dir-move-to-goal-column))))))
+                      (not (eq processed-line cur-line)))
+            (setq processed-line cur-line)
+            (let ((prev-pos (line-beginning-position)))
+              (condition-case nil
+                  ;; Avoid any prompting.
+                  (let (vc-dir-allow-mass-mark-changes)
+                    (funcall mark-unmark-function))
+                ;; `vc-dir-mark-file' signals an error if we try marking
+                ;; a directory containing marked files in its tree, or a
+                ;; file in a marked directory tree.  Just continue.
+                (error (ewoc-goto-next vc-ewoc 1)
+                       (vc-dir-move-to-goal-column)))
+              (let ((next-pos (line-beginning-position)))
+                (setq cur-line
+                      (+ cur-line
+                         (if (>= next-pos prev-pos)
+                             (count-lines prev-pos next-pos)
+                           (- (count-lines next-pos prev-pos))))))))))
     (funcall mark-unmark-function)))
 
 (defun vc-dir--parent (arg &optional if-marked)
   "Return the parent node of ARG.
 If IF-MARKED, return the nearest marked parent."
-  (let* ((argdir (vc-dir-node-directory arg))
-	 ;; (arglen (length argdir))
-	 (crt arg)
-	 (found nil))
+  (let ((argdir (vc-dir-node-directory arg))
+        (crt arg)
+        (found nil))
     ;; Go through the predecessors, checking if any directory that is
     ;; a parent is marked.
     (while (and (null found)
 		(setq crt (ewoc-prev vc-ewoc crt)))
-      (let ((data (ewoc-data crt))
-	    (dir (vc-dir-node-directory crt)))
-	(and (vc-dir-fileinfo->directory data)
-	     (string-prefix-p dir argdir)
+      (let* ((data (ewoc-data crt))
+             (dir (vc-dir-fileinfo->directory data)))
+	(and dir
 	     (or (not if-marked) (vc-dir-fileinfo->marked data))
+	     (string-prefix-p dir argdir)
 	     (setq found crt))))
     found))
 
 (defun vc-dir--children (arg &optional only-marked)
   "Return a list of children of ARG.  If ONLY-MARKED, only those marked."
-  (let* ((argdir-re (concat "\\`"
-                            (regexp-quote (vc-dir-node-directory arg))))
-	 (is-child t)
-	 (crt arg)
-	 (found nil))
+  (let ((argdir (vc-dir-node-directory arg))
+        (is-child t)
+        (crt arg)
+        (found nil))
     (while (and is-child
 		(setq crt (ewoc-next vc-ewoc crt)))
-      (if (string-match argdir-re (vc-dir-node-directory crt))
+      (if (string-prefix-p argdir (vc-dir-node-directory crt))
 	  (when (or (not only-marked)
                     (vc-dir-fileinfo->marked (ewoc-data crt)))
 	    (push crt found))
 	;; We are done, we got to an entry that is not a child of `arg'.
 	(setq is-child nil)))
     found))
+
+(defun vc-dir--unmark-parent-or-error (parent)
+  "Unmark PARENT directory node if allowed, else signal `user-error'."
+  (let ((name (vc-dir-fileinfo->name (ewoc-data parent))))
+    ;; The user seems to want to mark an entry whose directory is
+    ;; already marked.  As the file is already implicitly marked for
+    ;; most VCS, they may not really intend this.
+    (when (or (not vc-dir-allow-mass-mark-changes)
+              (and (eq vc-dir-allow-mass-mark-changes 'ask)
+                   (not (y-or-n-p
+                         (format "`%s' is already marked; unmark it?"
+                                 name)))))
+      (user-error "`%s' is already marked" name))
+    (setf (vc-dir-fileinfo->marked (ewoc-data parent)) nil)
+    parent))
 
 (defun vc-dir-mark-file (&optional arg)
   ;; Mark ARG or the current file and move to the next line.
@@ -876,19 +903,8 @@ Replace marks on subitems with marking `%s' itself?"
                (dolist (child children)
                  (setf (vc-dir-fileinfo->marked (ewoc-data child)) nil)
                  (push child to-inval)))
-      (when-let* ((parent (vc-dir--parent crt t))
-                  (name (vc-dir-fileinfo->name (ewoc-data parent))))
-        ;; The user seems to want to mark an entry whose directory is
-        ;; already marked.  As the file is already implicitly marked for
-        ;; most VCS, they may not really intend this.
-        (when (or (not vc-dir-allow-mass-mark-changes)
-                  (and (eq vc-dir-allow-mass-mark-changes 'ask)
-                       (not (y-or-n-p
-                             (format "`%s' is already marked; unmark it?"
-                                     name)))))
-          (user-error "`%s' is already marked" name))
-        (setf (vc-dir-fileinfo->marked (ewoc-data parent)) nil)
-        (push parent to-inval)))
+      (when-let* ((parent (vc-dir--parent crt t)))
+        (push (vc-dir--unmark-parent-or-error parent) to-inval)))
     (setf (vc-dir-fileinfo->marked file) t)
     (apply #'ewoc-invalidate vc-ewoc to-inval)
     (unless (or arg (mouse-event-p last-command-event))
@@ -902,6 +918,40 @@ Otherwise mark the file on the current line and move to the next
 line."
   (interactive)
   (vc-dir-mark-unmark 'vc-dir-mark-file))
+
+(defun vc-dir--mark-files-with-state (state)
+  "Mark all unmarked files in `vc-ewoc' whose state is `eq' to STATE."
+  (let ((crt (ewoc-nth vc-ewoc 0))
+        marked-stack to-inval)
+    (unwind-protect
+        (while crt
+          (let ((crt-data (ewoc-data crt)))
+            (cond
+             ((vc-dir-fileinfo->directory crt-data)
+              (when (vc-dir-fileinfo->marked crt-data)
+                (let ((node-dir (vc-dir-node-directory crt)))
+                  (while (and marked-stack
+                              (not (string-prefix-p (caar marked-stack)
+                                                    node-dir)))
+                    (pop marked-stack))
+                  (push (cons node-dir crt) marked-stack))))
+             ((and (not (vc-dir-fileinfo->marked crt-data))
+                   (eq (vc-dir-fileinfo->state crt-data) state))
+              (when marked-stack
+                (let ((node-dir (vc-dir-node-directory crt)))
+                  (while (and marked-stack
+                              (not (string-prefix-p (caar marked-stack)
+                                                    node-dir)))
+                    (pop marked-stack)))
+                (when marked-stack
+                  (push (vc-dir--unmark-parent-or-error (cdar marked-stack))
+                        to-inval)
+                  (pop marked-stack)))
+              (setf (vc-dir-fileinfo->marked crt-data) t)
+              (push crt to-inval))))
+          (setq crt (ewoc-next vc-ewoc crt)))
+      (when to-inval
+        (apply #'ewoc-invalidate vc-ewoc (nreverse to-inval))))))
 
 (defun vc-dir-mark-all-files (arg)
   "Mark all files with the same state as the current one.
@@ -935,27 +985,20 @@ share the same state."
 	   (data (ewoc-data crt)))
       (if (vc-dir-fileinfo->directory data)
 	  ;; It's a directory, mark child files.
-	  (let (crt-data)
+	  (let ((to-inval (list crt))
+                crt-data)
             ;; First, if the directory itself is marked, unmark it,
             ;; since we don't allow both a directory and its children to
             ;; be marked.
             (setf (vc-dir-fileinfo->marked data) nil)
-	    (ewoc-invalidate vc-ewoc crt)
 	    (while (and (setq crt (ewoc-next vc-ewoc crt))
 			(setq crt-data (ewoc-data crt))
 			(not (vc-dir-fileinfo->directory crt-data)))
 	      (setf (vc-dir-fileinfo->marked crt-data) t)
-	      (ewoc-invalidate vc-ewoc crt)))
+	      (push crt to-inval))
+            (apply #'ewoc-invalidate vc-ewoc (nreverse to-inval)))
 	;; It's a file
-	(let ((state (vc-dir-fileinfo->state data)))
-	  (setq crt (ewoc-nth vc-ewoc 0))
-	  (while crt
-	    (let ((crt-data (ewoc-data crt)))
-	      (when (and (not (vc-dir-fileinfo->marked crt-data))
-			 (eq (vc-dir-fileinfo->state crt-data) state)
-			 (not (vc-dir-fileinfo->directory crt-data)))
-		(vc-dir-mark-file crt)))
-	    (setq crt (ewoc-next vc-ewoc crt))))))))
+	(vc-dir--mark-files-with-state (vc-dir-fileinfo->state data))))))
 
 (defun vc-dir-mark-by-regexp (regexp &optional unmark)
   "Mark all files that match REGEXP.
@@ -979,21 +1022,22 @@ If UNMARK (interactively, the prefix), unmark instead."
 MARK-FILES should be a list of absolute filenames.
 Directories must have trailing slashes."
   ;; Filter out subitems that would be implicitly marked.
-  (setq mark-files (sort mark-files))
-  (let ((next mark-files))
+  (let ((targets (make-hash-table :test #'equal :size (length mark-files)))
+        (next (sort mark-files)))
     (while next
-      (when (string-suffix-p "/" (car next))
-        (while (string-prefix-p (car next) (cadr next))
-          (rplacd next (cddr next))))
-      (setq next (cdr next))))
-
-  (ewoc-map
-   (lambda (filearg)
-     (when (member (expand-file-name (vc-dir-fileinfo->name filearg))
-                   mark-files)
-       (setf (vc-dir-fileinfo->marked filearg) t)
-       t))
-   vc-ewoc))
+      (let ((head (car next)))
+        (puthash head t targets)
+        (when (string-suffix-p "/" head)
+          (while (and (cadr next) (string-prefix-p head (cadr next)))
+            (setq next (cdr next)))))
+      (setq next (cdr next)))
+    (ewoc-map
+     (lambda (filearg)
+       (when (gethash (expand-file-name (vc-dir-fileinfo->name filearg))
+                      targets)
+         (setf (vc-dir-fileinfo->marked filearg) t)
+         t))
+     vc-ewoc)))
 
 (defun vc-dir-mark-state-files (states)
   "Mark files that are in the state specified by the list in STATES."
@@ -1015,6 +1059,29 @@ Directories must have trailing slashes."
   (interactive)
   (vc-dir-mark-state-files 'unregistered))
 
+(defun vc-dir--unmark-from-parent (crt file parent all-children)
+  "Unmark PARENT and mark file nodes in ALL-CHILDREN outside CRT's subtree.
+Return the list of nodes to invalidate."
+  (let ((subtree-set
+         (when (vc-dir-fileinfo->directory file)
+           (let* ((kids (vc-dir--children crt))
+                  (ht (make-hash-table :test #'eq :size (1+ (length kids)))))
+             (puthash crt t ht)
+             (dolist (k kids) (puthash k t ht))
+             ht)))
+        (to-inval (list parent)))
+    (setf (vc-dir-fileinfo->marked (ewoc-data parent)) nil)
+    (dolist (child all-children)
+      (let ((data (ewoc-data child)))
+        ;; Mark only file children, not directory children.
+        (unless (vc-dir-fileinfo->directory data)
+          (setf (vc-dir-fileinfo->marked data)
+                (if subtree-set
+                    (not (gethash child subtree-set))
+                  (not (eq child crt))))
+          (push child to-inval))))
+    to-inval))
+
 (defun vc-dir-unmark-file ()
   ;; Unmark the current file and move to the next line.
   (let* ((crt (ewoc-locate vc-ewoc))
@@ -1034,18 +1101,8 @@ Directories must have trailing slashes."
                           (format "\
 Replace mark on `%s' with marks on all subitems but this one?"
                                   (vc-dir-fileinfo->name file)))))
-            (let ((subtree (if (vc-dir-fileinfo->directory file)
-                               (cons crt (vc-dir--children crt))
-                             (list crt (vc-dir--parent crt)))))
-              (setf (vc-dir-fileinfo->marked (ewoc-data parent)) nil)
-              (push parent to-inval)
-              (dolist (child all-children)
-                (let ((data (ewoc-data child)))
-                  ;; Mark only file children, not directory children.
-                  (unless (vc-dir-fileinfo->directory data)
-                    (setf (vc-dir-fileinfo->marked data)
-                          (not (memq child subtree)))
-                    (push child to-inval))))))
+            (setq to-inval
+                  (vc-dir--unmark-from-parent crt file parent all-children)))
         ;; The current item is a directory that's not marked, implicitly
         ;; or explicitly, but it has marked items below it.
         ;; Offer to unmark those.

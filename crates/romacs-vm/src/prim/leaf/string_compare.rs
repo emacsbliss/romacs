@@ -15,12 +15,6 @@ pub(crate) struct Span {
     pub(crate) end: usize,
 }
 
-impl Span {
-    pub(crate) fn whole(text: Value) -> Self {
-        Self { text, start: 0, end: usize::MAX }
-    }
-}
-
 /// COUNT of VIEW's characters after its first SKIPPED.
 fn after(view: StrView<'_>, skipped: usize, count: usize) -> impl Iterator<Item = u32> + '_ {
     codes(view, skipped.saturating_add(count)).skip(skipped)
@@ -140,5 +134,229 @@ impl Leaf<'_> {
         let upcase = table.reader(self.vm);
         let (order, matched, _) = self.text_parting(a, b, matched, |code| upcase.character(code, multibyte))?;
         Ok((order, matched))
+    }
+
+    /// `Fassoc_string`: O(1)-space cycle detection via `TailWalk`, quit polling
+    /// via `Steps`, delayed `key` validation, lazily hoisted case setup, and
+    /// byte-slice comparison when representations agree.
+    pub(crate) fn assoc_string(&mut self, key: Value, list: Value, fold: bool) -> std::result::Result<Value, Fault> {
+        let mut tail = list;
+        let mut walk = crate::tails::TailWalk::new(list);
+        let mut steps = crate::quit::Steps::default();
+        let mut key_checked = false;
+        let mut case = None;
+        while let Some((element, rest)) = self.pair(tail) {
+            if steps.tick() { self.native_poll()?; }
+            let candidate = self.pair(element).map_or(element, |(car, _)| car);
+            if self.compared_text_p(candidate) {
+                if !key_checked {
+                    if !self.compared_text_p(key) { return Err(Fault::Wrong("stringp", key)); }
+                    key_checked = true;
+                }
+                if self.assoc_equal(candidate, key, fold, &mut case)? { return Ok(element); }
+            }
+            tail = rest;
+            if walk.cycle(tail) { return Err(Fault::Circular(list)); }
+        }
+        Ok(Value::NIL)
+    }
+
+    fn assoc_equal(
+        &mut self,
+        a: Value,
+        b: Value,
+        fold: bool,
+        case: &mut Option<(super::casing::CaseTable, bool)>,
+    ) -> std::result::Result<bool, Fault> {
+        if a == b { return Ok(true); }
+        let mut skip = 0usize;
+        loop {
+            let outcome = self.with_compared(a, skip, |va, sa| {
+                self.with_compared(b, skip, |vb, sb| {
+                    compare_assoc_views((va, sa), (vb, sb), skip, fold, *case, self.vm)
+                })
+            })???;
+            match outcome {
+                AssocOutcome::Equal => return Ok(true),
+                AssocOutcome::Different => return Ok(false),
+                AssocOutcome::Poll(at) => {
+                    self.native_poll()?;
+                    skip = at;
+                }
+                AssocOutcome::NeedCase(at) => {
+                    *case = Some((self.case_table(false)?, self.buffer_multibyte()?));
+                    skip = at;
+                }
+            }
+        }
+    }
+}
+
+enum AssocOutcome {
+    Equal,
+    Different,
+    NeedCase(usize),
+    Poll(usize),
+}
+
+/// Chunked `memcmp` over two views sharing multibyteness, character count and
+/// byte length. Returns `None` if a chunk differs and `fold` must inspect it.
+fn bytes_equal_polled(
+    va: StrView<'_>,
+    vb: StrView<'_>,
+    skip: usize,
+    fold: bool,
+    vm: &crate::Vm,
+) -> Option<AssocOutcome> {
+    const PART: usize = crate::quit::KERNEL_CHUNK;
+    let mut off = 0usize;
+    while off < va.bytes.len() {
+        if off != 0 && vm.native_stop_due() {
+            let delta = if !va.multibyte || va.bytes.len() == va.chars {
+                off
+            } else {
+                let mut b = off;
+                while b > 0 && va.bytes[b] & 0xc0 == 0x80 { b -= 1; }
+                va.bytes[..b].iter().filter(|&&byte| byte & 0xc0 != 0x80).count()
+            };
+            return Some(AssocOutcome::Poll(skip + delta));
+        }
+        let end = va.bytes.len().min(off + PART);
+        if va.bytes[off..end] != vb.bytes[off..end] {
+            return (!fold).then_some(AssocOutcome::Different);
+        }
+        off = end;
+    }
+    Some(AssocOutcome::Equal)
+}
+
+fn parting_polled(
+    mut a: impl Iterator<Item = u32>,
+    mut b: impl Iterator<Item = u32>,
+    skip: usize,
+    fold: bool,
+    case: Option<(super::casing::CaseTable, bool)>,
+    vm: &crate::Vm,
+) -> std::result::Result<AssocOutcome, Fault> {
+    const PART: usize = crate::quit::KERNEL_CHUNK;
+    let upcase = case.map(|(t, mb)| (t.reader(vm), mb));
+    let (mut matched, mut chunk) = (skip, 0usize);
+    loop {
+        if chunk == PART {
+            if vm.native_stop_due() { return Ok(AssocOutcome::Poll(matched)); }
+            chunk = 0;
+        }
+        match (a.next(), b.next()) {
+            (Some(x), Some(y)) if x == y => {}
+            (Some(x), Some(y)) if fold => {
+                let Some((ref reader, mb)) = upcase else {
+                    return Ok(AssocOutcome::NeedCase(matched));
+                };
+                if reader.character(x, mb)? != reader.character(y, mb)? {
+                    return Ok(AssocOutcome::Different);
+                }
+            }
+            (None, None) => return Ok(AssocOutcome::Equal),
+            _ => return Ok(AssocOutcome::Different),
+        }
+        matched += 1;
+        chunk += 1;
+    }
+}
+
+fn compare_assoc_views(
+    (va, sa): (StrView<'_>, usize),
+    (vb, sb): (StrView<'_>, usize),
+    skip: usize,
+    fold: bool,
+    case: Option<(super::casing::CaseTable, bool)>,
+    vm: &crate::Vm,
+) -> std::result::Result<AssocOutcome, Fault> {
+    let (rem_a, rem_b) = (va.chars.saturating_sub(sa), vb.chars.saturating_sub(sb));
+    if !fold && rem_a != rem_b {
+        return Ok(AssocOutcome::Different);
+    }
+    if sa == 0 && sb == 0 && va.multibyte == vb.multibyte && va.chars == vb.chars {
+        if va.bytes.len() == vb.bytes.len() {
+            if let Some(outcome) = bytes_equal_polled(va, vb, skip, fold, vm) {
+                return Ok(outcome);
+            }
+        } else if !fold {
+            return Ok(AssocOutcome::Different);
+        }
+    }
+    parting_polled(after(va, sa, usize::MAX), after(vb, sb, usize::MAX), skip, fold, case, vm)
+}
+
+#[cfg(test)]
+mod assoc_tests {
+    use super::{Fault, Leaf};
+    use crate::{QuitSignal, Value, Vm};
+
+    #[test]
+    fn assoc_string_covers_cycles_early_match_dotted_lazy_key_raw_bytes_and_custom_fold() {
+        let mut vm = Vm::new();
+        // Dotted tail, delayed key validation, raw byte vs multibyte raw byte vs Latin-1.
+        let res = vm.eval_source_raw(r#"(list
+            (assoc-string "z" '(("a" . 1) ("b" . 2) . not-a-list))
+            (assoc-string 123 '(1 2 (3 . 4)))
+            (condition-case e (assoc-string 123 '(1 "a")) (error (list (car e) (nth 1 e) (nth 2 e))))
+            (and (assoc-string (unibyte-string 233) (list (list (string-to-multibyte (unibyte-string 233))))) t)
+            (assoc-string (unibyte-string 233) '(("é" . 1))))"#).unwrap();
+        assert_eq!(vm.display(res).unwrap(), "(nil nil (wrong-type-argument stringp 123) t nil)");
+        // Circular list: early match before cycle succeeds; miss signals (circular-list <original-list>).
+        let circ = vm.eval_source_raw(r#"(let* ((loop (list '("b" . 2) '("c" . 3)))
+              (head (cons '("a" . 1) loop)))
+            (setcdr (cdr loop) loop)
+            (list (assoc-string "a" head)
+                  (condition-case e (assoc-string "z" head) (circular-list (eq (car (cdr e)) head)))))"#).unwrap();
+        assert_eq!(vm.display(circ).unwrap(), "((\"a\" . 1) t)");
+        // Custom upcase folding and unequal-length malformed case-table semantics (R4-F1).
+        let fold = vm.eval_source_raw(r#"(with-temp-buffer
+            (let* ((d (copy-sequence (standard-case-table)))
+                   (u (copy-sequence (char-table-extra-slot d 0))))
+              (aset u ?a ?Z)
+              (set-char-table-extra-slot d 0 u)
+              (set-case-table d)
+              (list (assoc-string "Z" '(("a" . hit)) t)
+                    (assoc-string "A" '(("a" . hit)) t))))"#).unwrap();
+        assert_eq!(vm.display(fold).unwrap(), "((\"a\" . hit) nil)");
+        let malformed = vm.eval_source_raw(r#"(with-temp-buffer
+            (let* ((d (copy-sequence (standard-case-table)))
+                   (u (copy-sequence (char-table-extra-slot d 0))))
+              (aset u ?a #x400000)
+              (set-char-table-extra-slot d 0 u)
+              (set-case-table d)
+              (list (condition-case e (assoc-string "X" '("ab" "X") t) (error e))
+                    (assoc-string "X" '("ba" "X") t)
+                    (assoc-string "b" '("ba" "b") t))))"#).unwrap();
+        assert_eq!(vm.display(malformed).unwrap(), "((wrong-type-argument characterp 4194304) \"X\" \"b\")");
+    }
+
+    #[test]
+    fn assoc_string_polls_quit_across_long_lists_and_long_strings() {
+        let mut vm = Vm::new();
+        let signal = std::sync::Arc::new(QuitSignal::new());
+        vm.share_quit_signal(signal.clone());
+        vm.enter_busy();
+        let quit = vm.eval_source_raw("'quit").unwrap();
+        // Quit during long list walk.
+        let list = vm.eval_source_raw(r#"(make-list 20000 "x")"#).unwrap();
+        let key = vm.eval_source_raw(r#""z""#).unwrap();
+        assert!(signal.interrupt());
+        let outcome = Leaf::new(&mut vm).quittable(|cx| cx.assoc_string(key, list, false));
+        assert!(matches!(outcome, Err(Fault::Signal(cond, _)) if cond == quit));
+        // Quit during long folded string comparison (R4-F3).
+        let long_key = vm.eval_source_raw("(make-string 100000 ?a)").unwrap();
+        let long_list = vm.eval_source_raw("(list (make-string 100000 ?A))").unwrap();
+        assert!(signal.interrupt());
+        let outcome = Leaf::new(&mut vm).quittable(|cx| cx.assoc_string(long_key, long_list, true));
+        assert!(matches!(outcome, Err(Fault::Signal(cond, _)) if cond == quit));
+        // Quit during long exact byte comparison (fold = false).
+        let exact_list = vm.eval_source_raw("(list (make-string 100000 ?a))").unwrap();
+        assert!(signal.interrupt());
+        let outcome = Leaf::new(&mut vm).quittable(|cx| cx.assoc_string(long_key, exact_list, false));
+        assert!(matches!(outcome, Err(Fault::Signal(cond, _)) if cond == quit));
+        let _ = Value::NIL;
     }
 }

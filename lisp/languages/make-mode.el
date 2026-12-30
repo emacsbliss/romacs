@@ -1050,23 +1050,26 @@ Anywhere else just self-inserts."
     (setq makefile-need-target-pickup nil
 	  makefile-target-table nil
 	  makefile-has-prereqs nil)
-    (save-excursion
-      (goto-char (point-min))
-      (while (makefile-match-dependency nil)
-	(goto-char (match-beginning 1))
-	(while (let ((target-name
-		      (buffer-substring-no-properties (point)
-						      (progn
-							(skip-chars-forward "^ \t:#")
-							(point))))
-		     (has-prereqs
-		      (not (looking-at ":[ \t]*$"))))
-		 (if (makefile-remember-target target-name has-prereqs)
-		     (message "Picked up target \"%s\" from line %d"
-			      target-name (line-number-at-pos)))
-		 (skip-chars-forward " \t")
-		 (not (or (eolp) (eq (char-after) ?:)))))
-	(forward-line)))
+    (let ((seen (make-hash-table :test #'equal)))
+      (save-excursion
+        (goto-char (point-min))
+        (while (makefile-match-dependency nil)
+	  (goto-char (match-beginning 1))
+	  (while (let ((target-name
+		        (buffer-substring-no-properties
+                         (point)
+                         (progn (skip-chars-forward "^ \t:#") (point))))
+		       (has-prereqs
+		        (not (looking-at ":[ \t]*$"))))
+                   (unless (zerop (length target-name))
+                     (unless (gethash target-name seen)
+                       (puthash target-name t seen)
+                       (push (list target-name) makefile-target-table))
+                     (when has-prereqs
+                       (push target-name makefile-has-prereqs)))
+		   (skip-chars-forward " \t")
+		   (not (or (eolp) (eq (char-after) ?:)))))
+	  (forward-line))))
     (message "Read targets OK")))
 
 (defun makefile-pickup-macros ()
@@ -1075,18 +1078,19 @@ Anywhere else just self-inserts."
   (when makefile-need-macro-pickup
     (setq makefile-need-macro-pickup nil
 	  makefile-macro-table nil)
-    (save-excursion
-      (goto-char (point-min))
-      (while (re-search-forward makefile-macroassign-regex nil t)
-	(goto-char (match-beginning 1))
-	(let ((macro-name (buffer-substring-no-properties (point)
-							  (progn
-							    (skip-chars-forward "^ \t:#=*")
-							    (point)))))
-	  (if (makefile-remember-macro macro-name)
-	      (message "Picked up macro \"%s\" from line %d"
-		       macro-name (line-number-at-pos))))
-	(forward-line)))
+    (let ((seen (make-hash-table :test #'equal)))
+      (save-excursion
+        (goto-char (point-min))
+        (while (re-search-forward makefile-macroassign-regex nil t)
+	  (goto-char (match-beginning 1))
+	  (let ((macro-name (buffer-substring-no-properties
+                             (point)
+                             (progn (skip-chars-forward "^ \t:#=*") (point)))))
+            (unless (or (zerop (length macro-name))
+                        (gethash macro-name seen))
+              (puthash macro-name t seen)
+              (push (list macro-name) makefile-macro-table)))
+	  (forward-line))))
     (message "Read macros OK")))
 
 (defun makefile-pickup-everything (arg)

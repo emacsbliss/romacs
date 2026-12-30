@@ -73,6 +73,13 @@ pub(crate) fn read_refs(r: &mut Reader) -> Result<Vec<Ref>> {
     (0..n).map(|_| read_ref(r)).collect()
 }
 
+/// Bucket in `ConstantPool::Hashed`: avoids a `Vec` for non-colliding hashes.
+pub(crate) enum Bucket { One(Value), Many(Vec<Value>) }
+
+/// Per-function constant deduplication storage (`compiled_lisp/unit.rs`).
+pub(crate) enum ConstantPool { Small(Vec<Value>), Hashed(HashMap<u64, Bucket>) }
+impl Default for ConstantPool { fn default() -> Self { Self::Small(Vec::new()) } }
+
 /// What an encoding makes of the values, symbols and functions a function
 /// names.
 pub(crate) trait CodeRefs {
@@ -81,7 +88,7 @@ pub(crate) trait CodeRefs {
     fn value(&mut self, v: Value) -> Result<Ref>;
     /// V as a constant of the function being encoded, whose earlier
     /// constants are CONSTS: by default V itself.
-    fn constant(&mut self, consts: &mut Vec<Value>, v: Value) -> Result<Ref> {
+    fn constant(&mut self, consts: &mut ConstantPool, v: Value) -> Result<Ref> {
         let _ = consts;
         self.value(v)
     }
@@ -152,7 +159,7 @@ fn encode_body(refs: &mut impl CodeRefs, f: &Function, deps: &mut Deps) -> Resul
         body.byte(u8::from(m));
     }
     body.n(f.code.len());
-    let mut consts = vec![];
+    let mut consts = ConstantPool::default();
     for &op in &f.code {
         write_op(refs, &mut body, op, &mut consts, deps)?;
     }
@@ -281,7 +288,7 @@ fn instruction(out: &mut Writer, tag: u8, operands: &[usize]) {
     }
 }
 
-fn write_op(refs: &mut impl CodeRefs, out: &mut Writer, op: Op, consts: &mut Vec<Value>, deps: &mut Deps) -> Result<()> {
+fn write_op(refs: &mut impl CodeRefs, out: &mut Writer, op: Op, consts: &mut ConstantPool, deps: &mut Deps) -> Result<()> {
     let mut symbol = |slot| local_symbol(refs, slot, deps);
     match op {
         Op::Const(dst, value) => {

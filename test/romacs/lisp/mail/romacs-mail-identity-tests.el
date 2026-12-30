@@ -57,8 +57,8 @@ a daemon with an empty index that the editor finds by itself."
                       (romacs-mail-disconnect))
                     (setq romacs-mail--was-connected t)
                     (romacs-mail-connect)
-                    (should (romacs-mail-e2e--wait #'romacs-mail-connected-p))
-                    (romacs-mail-e2e--wait #'ignore 0.2)))
+                    (should (romacs-mail-e2e--wait (lambda () (and (romacs-mail-connected-p) (null (romacs-mail--conn-queued romacs-mail--conn))
+                                                                   (zerop (hash-table-count (romacs-mail--conn-pending romacs-mail--conn)))))))))
                (ignore #'rebuild)
                (save-window-excursion
                  (delete-other-windows)
