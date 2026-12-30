@@ -321,6 +321,13 @@ no event says so."
 
 (require 'romacs-agent-test-attached)
 
+(defun romacs-agent-task-status-tests--codex-turn (child seq method status)
+  "Feed CHILD a Codex turn notification at SEQ."
+  (let* ((turn (romacs-mcp--object "id" "t2" "status" status))
+         (params (romacs-mcp--object "threadId" "s" "turn" turn))
+         (out (romacs-mcp--object "method" method "params" params)))
+    (romacs-agent--record child (romacs-mcp--object "seq" seq "out" out))))
+
 (ert-deftest romacs-agent-task-status-interrupt-before-confirmation ()
   (dolist (driver '(codex agy claude))
     (romacs-agent-task-status-tests--with
@@ -345,11 +352,7 @@ no event says so."
                 (should (= (length (romacs-agent-queue child)) 2))))
             (should (eq (confirmed) (if (eq driver 'codex) :false :null)))
             (when (eq driver 'codex)
-              (romacs-agent--record
-               child (romacs-mcp--object
-                      "seq" 4 "out" (romacs-mcp--object
-                                     "method" "turn/started" "params"
-                                     (romacs-mcp--object "threadId" "s" "turn" (romacs-mcp--object "id" "t2")))))
+              (romacs-agent-task-status-tests--codex-turn child 4 "turn/started" "inProgress")
               (should (eq (confirmed) t)))
             (should-not (gethash "turnConfirmed" (nth 2 (funcall surfaces))))
             (unless (eq driver 'agy)
@@ -358,7 +361,10 @@ no event says so."
                 (should (if (eq driver 'codex)
                             (equal (gethash "method" control) "turn/interrupt")
                           (equal (gethash "subtype" (gethash "request" control)) "interrupt")))
-                (should-not (gethash "deliveryReason" cut))))))))))
+                (should-not (gethash "deliveryReason" cut))))
+            (when (eq driver 'codex)
+              (romacs-agent-task-status-tests--codex-turn child 5 "turn/completed" "interrupted")
+              (should (eq (confirmed) :null)))))))))
 
 (ert-deftest romacs-agent-task-status-starting-interrupt ()
   (romacs-agent-task-status-tests--with
