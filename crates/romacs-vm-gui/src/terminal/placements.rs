@@ -283,6 +283,7 @@ impl Screen {
         while let Some(serial) = self.after(0) {
             self.end(serial, rasters);
         }
+        self.waiting.clear();
         self.changed.clear();
     }
 
@@ -317,6 +318,7 @@ impl Screen {
     /// All text is read again, and until then it takes no room.
     pub(super) fn reflow(&mut self, rows: &[ReflowedRow], kept: usize, rasters: &mut Rasters) {
         self.revision += 1;
+        self.waiting.clear();
         if self.cells.is_empty() || rows.is_empty() {
             return;
         }

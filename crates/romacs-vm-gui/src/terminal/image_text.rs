@@ -509,3 +509,19 @@ fn an_image_whose_text_is_gone_makes_room_after_a_new_width() {
     let seen = Seen::of(&mut h);
     assert_eq!([19, 20].map(|at| seen.line(at).len()), [0, 1], "only the image that no text has shown is kept for it");
 }
+
+#[test]
+fn no_line_waits_for_an_image_after_a_reset_or_a_new_width() {
+    let waiting = |h: &Harness| lock(&h.tap.shared).images.waiting();
+    for (id, then) in [(5, 0), (0, 0)] {
+        let mut h = terminal();
+        h.send(&(line(id, 0, 1) + "\r\n").repeat(40));
+        h.capture();
+        assert_eq!(waiting(&h), if id == 0 { 0 } else { 40 }, "nothing can be sent as image 0");
+        h.dimensions(100, 24);
+        assert_eq!(waiting(&h), then);
+        h.capture();
+        h.send("\x1bc");
+        assert_eq!(waiting(&h), then);
+    }
+}

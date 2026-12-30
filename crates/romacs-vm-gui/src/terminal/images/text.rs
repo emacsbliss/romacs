@@ -77,16 +77,18 @@ fn ids(grid: &Grid<Cell>, lines: Range<Line>) -> impl Iterator<Item = u64> + '_ 
 }
 
 /// What the text of ROW shows on SCREEN, and the images it names in vain: ones
-/// that are not there, or not that large.
+/// that are not there, or not that large. None can be sent as image 0.
 fn named<'a>(screen: &Screen, row: impl IntoIterator<Item = &'a Cell>) -> (Vec<Named>, Vec<u32>) {
     let (mut cells, mut missing) = (Vec::new(), Vec::new());
     for Tile { column, image, placement, image_row, image_column } in placeholders::resolve(row) {
         let placed = screen.named(Name { image, name: placement });
         if let Some((serial, fit)) = placed.filter(|(_, fit)| image_column < fit.columns && image_row < fit.rows) {
             cells.push(Named { column, serial, source: fit.tile(image_column, image_row) });
-        } else if !missing.contains(&image) {
+        } else if image != 0 {
             missing.push(image);
         }
     }
+    missing.sort_unstable();
+    missing.dedup();
     (cells, missing)
 }

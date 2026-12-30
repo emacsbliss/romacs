@@ -222,6 +222,19 @@ fn a_placement_for_text_does_not_look_for_the_text() {
     }
 }
 
+/// A line may name another missing image in each of its cells.
+#[test]
+fn a_wide_line_of_missing_images_costs_what_its_cells_do() {
+    let publish = |columns: u32| {
+        let mut h = terminal();
+        h.dimensions(columns as usize, 24);
+        h.send(&(1..=columns).map(|id| super::text::line(id, 0, 1)).collect::<String>());
+        cost_of(|| drop(h.capture())) / u64::from(columns)
+    };
+    let (narrow, wide) = (publish(200), publish(4_000));
+    assert!(wide * 2 < narrow * 3, "{narrow} instructions a cell, then {wide}");
+}
+
 /// A session that attaches has every line read, most of them of pictures that
 /// there is no room for. Finding that out once is enough.
 #[test]
