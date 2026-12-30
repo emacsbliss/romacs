@@ -3423,12 +3423,15 @@ and the position in MAX."
           (diff-syntax-fontify-props nil text line-nb))
       (let ((key (diff--syntax-file-key file)))
         (with-current-buffer (get-buffer-create " *diff-syntax-file*")
+          (widen)
           (let ((init-file
                  (unless (and key (equal diff--syntax-file-attributes key))
-                   (setq diff--syntax-file-attributes nil)
-                   (fundamental-mode)
-                   (erase-buffer)
-                   (insert-file-contents file)
+                   (let ((inhibit-read-only t))
+                     (setq diff--syntax-file-attributes nil
+                           buffer-read-only nil)
+                     (fundamental-mode)
+                     (erase-buffer)
+                     (insert-file-contents file))
                    file)))
             (prog1 (diff-syntax-fontify-props init-file text line-nb)
               (when init-file
@@ -3439,11 +3442,14 @@ and the position in MAX."
   (let ((key (and file (expand-file-name file))))
     (with-current-buffer (get-buffer-create " *diff-syntax-hunk*")
       (let ((cache-hit (and key (equal diff--syntax-hunk-file key))))
-        (unless cache-hit
-          (setq diff--syntax-hunk-file nil)
-          (fundamental-mode))
-        (erase-buffer)
-        (insert text)
+        (let ((inhibit-read-only t))
+          (widen)
+          (unless cache-hit
+            (setq diff--syntax-hunk-file nil
+                  buffer-read-only nil)
+            (fundamental-mode))
+          (erase-buffer)
+          (insert text))
         (when cache-hit
           (setq font-lock-fontified nil)
           (syntax-ppss-flush-cache -1))

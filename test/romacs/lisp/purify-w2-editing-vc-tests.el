@@ -17,7 +17,7 @@
 
 (ert-deftest purify-w2-font-lock-apply-highlight-forms ()
   (with-temp-buffer
-    (insert "quoted bare nilval expr strface faceprop")
+    (insert "quoted bare nilval kwface expr strface faceprop")
     ;; Quoted symbol literal
     (goto-char (point-min))
     (should (re-search-forward "quoted"))
@@ -33,6 +33,10 @@
     (should (re-search-forward "nilval"))
     (font-lock-apply-highlight '(0 nil))
     (should-not (get-text-property (match-beginning 0) 'face))
+    ;; Bare keyword self-evaluates (must not signal void-variable)
+    (should (re-search-forward "kwface"))
+    (font-lock-apply-highlight '(0 :foo))
+    (should (eq (get-text-property (match-beginning 0) 'face) :foo))
     ;; Arbitrary expression falls back to eval
     (should (re-search-forward "expr"))
     (font-lock-apply-highlight '(0 (if t 'font-lock-warning-face 'bold)))
@@ -332,6 +336,74 @@
                                   (overlays-in (point-min) (point-max))))))))
       (when (get-buffer " *diff-syntax-hunk*")
         (kill-buffer " *diff-syntax-hunk*")))))
+
+(ert-deftest purify-w2-diff-read-only-and-narrowing-reuse ()
+  (let* ((dir (make-temp-file "purify-w2-diff-ro-" t))
+         (patch-src (expand-file-name "change.patch" dir))
+         (el-src (expand-file-name "code.el" dir))
+         (diff-default-read-only t)
+         (patch-diff (concat "--- change.patch\n+++ change.patch\n"
+                             "@@ -1,2 +1,2 @@\n --- a\n-+++ b\n++++ c\n"
+                             "@@ -4,2 +4,2 @@\n -old\n-+new1\n++new2\n"))
+         (el-diff (concat "--- code.el\n+++ code.el\n"
+                          "@@ -1,1 +1,1 @@\n-(defun ok () 1)\n+(defun ok () 2)\n")))
+    (unwind-protect
+        (progn
+          (with-temp-file patch-src
+            (insert "--- a\n+++ c\n\n-old\n+new2\n"))
+          (with-temp-file el-src
+            (insert "(defun ok () 2)\n"))
+          (dolist (buf '(" *diff-syntax-file*" " *diff-syntax-hunk*"))
+            (when (get-buffer buf) (kill-buffer buf)))
+          ;; Branch 3 (hunk-only): .patch with diff-default-read-only t across
+          ;; multiple hunks, then read-only text prop + narrowing, then .el.
+          (with-temp-buffer
+            (setq default-directory (file-name-as-directory dir))
+            (insert patch-diff)
+            (diff-mode)
+            (setq-local diff-vc-backend nil)
+            (setq-local diff-default-directory nil)
+            (setq-local diff-font-lock-syntax 'hunk-only)
+            (purify-w2-diff--fontify-all-hunks))
+          (with-current-buffer " *diff-syntax-hunk*"
+            (let ((inhibit-read-only t))
+              (put-text-property (point-min) (point-max) 'read-only t)
+              (narrow-to-region (point-min) (min (point-max) (1+ (point-min))))))
+          (with-temp-buffer
+            (setq default-directory (file-name-as-directory dir))
+            (insert el-diff)
+            (diff-mode)
+            (setq-local diff-vc-backend nil)
+            (setq-local diff-default-directory nil)
+            (setq-local diff-font-lock-syntax 'hunk-only)
+            (purify-w2-diff--fontify-all-hunks)
+            (should (> (length (overlays-in (point-min) (point-max))) 0)))
+          ;; Branch 2 (non-VC file): .patch with diff-default-read-only t,
+          ;; then read-only text prop + narrowing, then .el.
+          (with-temp-buffer
+            (setq default-directory (file-name-as-directory dir))
+            (insert patch-diff)
+            (diff-mode)
+            (setq-local diff-vc-backend nil)
+            (setq-local diff-default-directory (file-name-as-directory dir))
+            (setq-local diff-font-lock-syntax 'hunk-also)
+            (purify-w2-diff--fontify-all-hunks))
+          (with-current-buffer " *diff-syntax-file*"
+            (let ((inhibit-read-only t))
+              (put-text-property (point-min) (point-max) 'read-only t)
+              (narrow-to-region (point-min) (min (point-max) (1+ (point-min))))))
+          (with-temp-buffer
+            (setq default-directory (file-name-as-directory dir))
+            (insert el-diff)
+            (diff-mode)
+            (setq-local diff-vc-backend nil)
+            (setq-local diff-default-directory (file-name-as-directory dir))
+            (setq-local diff-font-lock-syntax 'hunk-also)
+            (purify-w2-diff--fontify-all-hunks)
+            (should (> (length (overlays-in (point-min) (point-max))) 0))))
+      (dolist (buf '(" *diff-syntax-file*" " *diff-syntax-hunk*"))
+        (when (get-buffer buf) (kill-buffer buf)))
+      (delete-directory dir t))))
 
 ;;; M3-3: vc-dir.el
 

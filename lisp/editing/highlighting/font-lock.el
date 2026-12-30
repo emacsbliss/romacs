@@ -1654,6 +1654,7 @@ HIGHLIGHT should be of the form MATCH-HIGHLIGHT, see `font-lock-keywords'."
 	    (error "No match %d in highlight %S" match highlight))
       (let* ((form (nth 1 highlight))
              (val (cond
+                   ((or (booleanp form) (keywordp form)) form)
                    ((symbolp form) (symbol-value form))
                    ((and (consp form) (eq (car form) 'quote)
                          (consp (cdr form)) (null (cddr form)))
