@@ -100,6 +100,22 @@
                   (should (equal title (if (< n 3) "A\n" "B\n")))
                 (setq title line)))))))))
 
+(ert-deftest romacs-complete-note-column-across-pages ()
+  (pcase-dolist (`(,width ,column) '((51 18) (81 26)))
+    (with-temp-buffer
+      (let ((romacs-complete-count 3)
+            (minibuffer-completion-table '("cat" "sparrow" "dog" "red squirrel" "blackbird"
+                                           "great spotted woodpecker" "fox" "barn owl" "grey heron"))
+            (completion-extra-properties (list :annotation-function (lambda (_) "note"))))
+        (cl-letf (((symbol-function 'romacs-complete--window-width) (lambda () width)))
+          (romacs-complete--update)
+          (dotimes (i romacs-complete--total)
+            (romacs-complete--goto i)
+            (dolist (line (romacs-complete--panel-lines))
+              (let* ((index (get-text-property 0 'romacs-complete-index line))
+                     (name (aref romacs-complete--candidates index)))
+                (should (= (string-search "note" line) (max column (+ 2 (string-width name)))))))))))))
+
 (ert-deftest romacs-complete-note-column-stays-until-new-input ()
   (with-temp-buffer
     (let ((romacs-complete-count 2)

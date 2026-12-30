@@ -128,6 +128,11 @@ is a field, where such text would look marked."
            (cl-position 0 romacs-complete--lines
                         :key (lambda (line) (get-text-property 0 'romacs-complete-index line))))))
 
+(defun romacs-complete--has-notes-p ()
+  "Does this table supply notes for the panel?"
+  (or (romacs-complete--metadata-get 'annotation-function)
+      (romacs-complete--metadata-get 'affixation-function)))
+
 (defun romacs-complete--panel-lines ()
   "Prepare and fit the reader's visible rows, holding them still during a press."
   (let* ((held (romacs-gesture-shows-p (list romacs-complete--candidates)))
@@ -140,7 +145,9 @@ is a field, where such text would look marked."
                           (if (romacs-complete--text) (list (default-font-width)) 1))))
          (layout (romacs-complete--layout
                   rows romacs-complete-count romacs-complete--index width indent hint
-                  (and held romacs-complete--titles-above))))
+                  (and held romacs-complete--titles-above) nil
+                  (and (not romacs-complete--note-column) (romacs-complete--has-notes-p)
+                       romacs-complete--candidates))))
     (setq romacs-complete--current-line (car layout)
           romacs-complete--titles-above (cadr layout))
     (cddr layout)))
@@ -246,9 +253,7 @@ as `face-remapping-alist' has it, or nil: its candidates' does so too."
   "Size the layer before fitting its first rows, even after an interrupted opening."
   (unless romacs-complete--panel-columns
     (setq romacs-complete--panel-columns
-          (if (or (romacs-complete--metadata-get 'annotation-function)
-                  (romacs-complete--metadata-get 'affixation-function))
-              100 60))
+          (if (romacs-complete--has-notes-p) 100 60))
     (when (and (minibufferp) (not (romacs-complete--given)) (romacs--minibuffer-host))
       (romacs-complete--refit-panel (romacs-complete--frame) 0))))
 

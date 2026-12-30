@@ -135,10 +135,8 @@ Without a choice, TAB and the first forward step use the first visible row."
 (defun romacs-capf--fit (rows available gutter)
   "Fit all names and GUTTER, sampling notes only from visible ROWS."
   (when (and (not romacs-capf--width) (seq-some #'consp rows))
-    (let ((name (- (romacs-complete--column rows) 2)) (note 0))
-      (mapc (lambda (item)
-              (setq name (max name (string-width (if (consp item) (car item) item)))))
-            romacs-complete--candidates)
+    (let ((name (- (romacs-complete--column rows romacs-complete--candidates) 2))
+          (note 0))
       (dolist (row rows)
         (when-let* (((consp row)) (suffix (nth 3 row)))
           (setq note (max note (string-width (string-trim (romacs-complete--display-string suffix)))))))
