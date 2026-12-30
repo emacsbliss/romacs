@@ -295,8 +295,9 @@ its frame, or nil."
 
 (defun rmc--hide-card (buffer)
   "Show the keys of BUFFER's question with it again, and hide its card."
-  (when-let* ((card (buffer-local-value 'rmc--card buffer))) (funcall (nth 3 card) nil))
-  (romacs-popup-hide buffer))
+  (unwind-protect
+      (when-let* ((card (buffer-local-value 'rmc--card buffer))) (funcall (nth 3 card) nil))
+    (romacs-popup-hide buffer)))
 
 (defun rmc--follow-question (buffer)
   "Until BUFFER is killed, move its card with the question.

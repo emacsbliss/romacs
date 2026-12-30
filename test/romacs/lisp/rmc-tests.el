@@ -149,6 +149,18 @@ and after a question within; the prompt stays whole."
             (should (equal (car seen) (list nil full))))
         (define-key map [f9] nil)))))
 
+(ert-deftest rmc-card-goes-though-its-prompt-cannot-refit ()
+  "An error while the prompt takes its keys back leaves no card over them."
+  (let ((map (current-global-map)))
+    (define-key map [f9] (lambda () (interactive)
+                           (cl-letf (((symbol-function 'romacs-complete--prompt-follow) (lambda (_) (error "No refit"))))
+                             (should-error (rmc--hide-card (seq-find (lambda (b) (buffer-local-value 'rmc--card b)) (buffer-list)))))))
+    (unwind-protect
+        (should (equal (mapcar #'cddr (nth 2 (rmc-tests--ask [?? f8 f9 f8 ?n] "Which?" rmc-tests--choices)))
+                       '((("a  all   Every one of them\nn  none  Leave them as they are") "Which? ")
+                         (nil "Which?  a all · n none · ? help "))))
+      (define-key map [f9] nil))))
+
 (ert-deftest rmc-dialog-answers-its-help-keys-unopened ()
   "A dialog whose help was not asked for at once explains itself too."
   (let ((use-dialog-box-override t) (help-char ?\C-h))
