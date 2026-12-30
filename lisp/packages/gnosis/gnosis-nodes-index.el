@@ -111,7 +111,7 @@ FILE, so an ordinary save cannot silently recreate the deleted file.")
                    (save-excursion
                      (goto-char (point-min))
                      (or (looking-at-p "-----BEGIN PGP MESSAGE-----")
-                         (re-search-forward "[\0\200-\237]" nil t))))
+                         (re-search-forward "[\0\200-\377]" nil t))))
           (error "Journal still contains encrypted data"))
         (gnosis-org-get-buffer-info journal))
     (gnosis-org-get-file-info file)))
