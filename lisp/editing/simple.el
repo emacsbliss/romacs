@@ -2297,8 +2297,12 @@ This is used by the \\<minibuffer-local-must-match-map>\\[execute-extended-comma
   :doc "Local keymap added to the current map when reading an extended command."
   "M-X" #'execute-extended-command-cycle)
 
+(defvar-local read-extended-command--notes nil)
+
 (define-minor-mode read-extended-command-mode
-  "Minor mode used for completion in `read-extended-command'.")
+  "Minor mode used for completion in `read-extended-command'."
+  :lighter nil
+  (setq read-extended-command--notes (and read-extended-command-mode (make-hash-table :test #'equal))))
 
 (defun read-extended-command (&optional prompt)
   "Read and return name of command to invoke via `execute-extended-command'.
@@ -2376,12 +2380,7 @@ mode when reading the command name."
 	         (format "%d " (car current-prefix-arg)))
 	        ((integerp current-prefix-arg)
 	         (format "%d " current-prefix-arg)))
-	       ;; This isn't strictly correct if `execute-extended-command'
-	       ;; is bound to anything else (e.g. [menu]).
-	       ;; It could use (key-description (this-single-command-keys)),
-	       ;; but actually a prompt other than "M-x" would be confusing,
-	       ;; because "M-x" is a well-known prompt to read a command
-	       ;; and it serves as a shorthand for "Extended command: ".
+	       ;; Keep the familiar M-x prompt even when invoked from a menu.
                (or prompt "M-x "))
        (lambda (string pred action)
          (if (and suggest-key-bindings (eq action 'metadata))
@@ -2496,30 +2495,30 @@ or (if one of MODES is a minor mode), if it is switched on in BUFFER."
     (and (get-text-property (point) 'button)
          (eq (get-text-property (point) 'category) category))))
 
+(defun read-extended-command--note (fun)
+  (let* ((alias (symbol-function fun))
+         (renamed (and alias (symbolp alias) (eq (get alias 'completion-predicate) 'ignore)))
+         (target (or (and alias (symbolp alias) (not renamed) alias) (car (get fun 'byte-obsolete-info))))
+         (binding (where-is-internal (if renamed alias fun) overriding-local-map t))
+         (doc (unless target
+                (let ((def (indirect-function fun)))
+                  (if (autoloadp def) (nth 2 def) (ignore-errors (documentation fun 'raw))))))
+         (note (if target (format "(%s)" target)
+                 (when (stringp doc)
+                   (let ((line (substring doc 0 (string-search "\n" doc))))
+                     (if (string-match-p "\\\\[[<=]" line) (substitute-command-keys line)
+                       (substitute-quotes line)))))))
+    (concat (when note (propertize (concat "  " note) 'face 'romacs-ui-muted))
+            (when (vectorp binding)
+              (propertize (concat "  " (key-description binding)) 'face 'romacs-popup-key)))))
+
 (defun read-extended-command--affixation (command-names)
-  (with-selected-window (or (minibuffer-selected-window) (selected-window))
-    (mapcar
-     (lambda (command-name)
-       (let* ((fun (and (stringp command-name) (intern-soft command-name)))
-              (alias (symbol-function fun))
-              ;; A command with a new name (romacs-names.el): the old one
-              ;; is not shown, but keys are bound to it.
-              (renamed (and alias (symbolp alias)
-                            (eq (get alias 'completion-predicate) 'ignore)))
-              (binding (where-is-internal (if renamed alias fun)
-                                          overriding-local-map t))
-              (obsolete (get fun 'byte-obsolete-info))
-              (suffix (cond ((and (symbolp alias) (not renamed))
-                             (format " (%s)" alias))
-                            (obsolete
-                             (format " (%s)" (car obsolete)))
-                            ((and binding (not (stringp binding)))
-                             (format " (%s)" (key-description binding)))
-                            (t ""))))
-         (put-text-property 0 (length suffix)
-                            'face 'completions-annotations suffix)
-         (list command-name "" suffix)))
-     command-names)))
+  "Reuse the invoking window's notes for this read, with fresh match faces."
+  (let ((notes (or read-extended-command--notes (make-hash-table :test #'equal))))
+    (with-selected-window (or (minibuffer-selected-window) (selected-window))
+      (cl-loop for name in command-names
+               collect (list name "" (or (gethash name notes)
+                                         (puthash name (read-extended-command--note (intern-soft name)) notes)))))))
 
 (defcustom suggest-key-bindings t
   "Non-nil means show the equivalent keybinding when \

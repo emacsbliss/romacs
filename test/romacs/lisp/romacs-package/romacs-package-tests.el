@@ -224,6 +224,99 @@ A worker needs a world to adopt: harness/packages_live.py runs the session."
         (should (= (count-lines (point-min) (point-max)) 1))
         (should (equal (funcall shown) '(?I package-mark-install-line)))))))
 
+(ert-deftest romacs-package-menu-narrow-window-keeps-the-description ()
+  (romacs-package-tests--with-archive
+    (with-temp-buffer
+      (package-menu-mode)
+      (let (width)
+        (cl-letf (((symbol-function 'window-body-width) (lambda (&rest _) width)))
+          (cl-flet ((shown (columns)
+                      (setq width columns)
+                      (package-menu--generate nil '(simple-single))
+                      (let ((text (concat (nth 2 header-line-format) (buffer-string))))
+                        (mapcar (lambda (said) (and (string-search said text) t))
+                                '("Archive" "test" "Version" "1.3" "Status" "available" "A single-file package")))))
+            (should (equal (shown 120) '(t t t t t t t)))
+            (should (equal (shown 95) '(nil nil t t t t t)))
+            (should (equal (shown 80) '(nil nil nil nil t t t)))
+            ;; What is not shown still sorts, and is back with the room.
+            (tabulated-list--sort-by-column-name "Version")
+            (should (equal (shown 120) '(t t t t t t t)))))))))
+
+(defvar hl-line-overlay)
+
+(ert-deftest romacs-package-menu-chooses-its-columns-again-with-its-width ()
+  "An open menu that is split and joined leaves columns out and has them back;
+its marks, its point and the row it shows as selected stay."
+  (romacs-package-tests--with-archive
+    (save-window-excursion
+      (switch-to-buffer (generate-new-buffer "*menu*"))
+      (unwind-protect
+          (let ((width 120))
+            (cl-letf (((symbol-function 'window-body-width) (lambda (&rest _) width)))
+              (package-menu-mode)
+              (package-menu--generate nil '(simple-single simple-depend multi-file))
+              (package-menu-mark-install)
+              (romacs-list-highlight)
+              (let ((id (tabulated-list-get-id)))
+                (cl-flet ((resized (columns archive)
+                            (setq width columns)
+                            (romacs-list--resized (selected-window))
+                            (should (eq archive (and (string-search "Archive" (nth 2 header-line-format)) t)))
+                            (should (eq (tabulated-list-get-id) id))
+                            (should (= (overlay-start hl-line-overlay) (pos-bol)))
+                            (should (> (overlay-end hl-line-overlay) (pos-eol)))
+                            (should (= (char-after (point-min)) ?I))
+                            (should (seq-some (lambda (overlay) (overlay-get overlay 'romacs-list-marked))
+                                              (overlays-at (point-min))))))
+                  (resized 54 nil)
+                  (resized 120 t)))))
+        (kill-buffer)))))
+
+(ert-deftest romacs-package-menu-column-is-back-as-wide-as-it-was ()
+  "A column the user widened, left out in a narrow window, keeps that width."
+  (romacs-package-tests--with-archive
+    (with-temp-buffer
+      (let ((width 120))
+        (cl-letf (((symbol-function 'window-body-width) (lambda (&rest _) width)))
+          (package-menu-mode)
+          (package-menu--generate nil '(simple-single))
+          (search-forward "1.3")
+          (backward-char)
+          (tabulated-list-widen-current-column 3)
+          (let ((wide (nth 1 (aref tabulated-list-format 1))))
+            (should (= wide (+ package-version-column-width 3)))
+            (setq width 54)
+            (romacs-package--fit)
+            (should (= (nth 1 (aref tabulated-list-format 1)) 0))
+            (romacs-package--fit)
+            (setq width 120)
+            (romacs-package--fit)
+            (should (= (nth 1 (aref tabulated-list-format 1)) wide))))))))
+
+(ert-deftest romacs-package-menu-restores-many-marks-in-one-pass ()
+  "A new width finds the rows of all the marks without a search for each."
+  (with-temp-buffer
+    (let ((width 120) (calls 0))
+      (cl-letf (((symbol-function 'window-body-width) (lambda (&rest _) width)))
+        (package-menu-mode)
+        (setq tabulated-list-entries
+              (cl-loop for i below 200 for name = (format "pack%03d" i)
+                       collect (list (package-desc-create :name (intern name) :version '(1 2))
+                                     (vector (list name) "1.2" "obsolete" "gnu" "A package"))))
+        (package-menu--display nil nil)
+        (goto-char (point-min))
+        (while (not (eobp)) (package-menu--put-mark (if (= 0 (% (line-number-at-pos) 2)) "D" "I")))
+        (setq width 54)
+        (let ((search (symbol-function 'text-property-any)))
+          (cl-letf (((symbol-function 'text-property-any) (lambda (&rest args) (cl-incf calls) (apply search args))))
+            (romacs-package--fit)))
+        (should (< calls 10))
+        (goto-char (point-min))
+        (dotimes (i 200)
+          (should (= (char-after) (if (= 0 (% i 2)) ?I ?D)))
+          (forward-line))))))
+
 ;; The commands that mark stay on the last row, and the loop that calls them
 ;; ends past it.
 (ert-deftest romacs-package-menu-marks-an-upgrade-on-the-last-row ()

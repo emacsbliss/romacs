@@ -14,6 +14,8 @@
 
 (declare-function romacs-click-menu-read "romacs-click-menu" (menu position))
 
+(declare-function rmc--question "rmc" (prompt choices &optional room how))
+
 ;; What the key reader gives a click bound to a keymap.
 (autoload 'romacs-click-menu "romacs-click-menu" "Show the clicked keymap as a menu." t)
 
@@ -66,18 +68,18 @@ is free of its words' first ones, then of all its letters, else a digit."
   "Ask QUESTION in the minibuffer, showing ITEMS, a dialog's, and the key
 of each.  The value of the one whose key is typed.  An item's own key is
 that item's, whichever comes first."
-  (let* ((own (delq nil (mapcar #'romacs-menu--own-key items)))
-         (answers nil)
-         (shown (mapcar (lambda (item)
-                          (if (stringp item) item
-                            (let ((key (or (romacs-menu--own-key item) (romacs-menu--key (car item) (append own (mapcar #'car answers))))))
-                              (push (cons key (cdr item)) answers)
-                              (concat "(" (propertize (single-key-description key) 'face 'help-key-binding) ") " (car item)))))
-                        (remq nil items)))
-         (enable-recursive-minibuffers t))
-    (cdr (assq (read-char-from-minibuffer (concat (string-trim-right question) " " (mapconcat #'identity shown "  ") " ")
-                                          (mapcar #'car answers))
-               answers))))
+  (require 'rmc)
+  (let ((taken (delq nil (mapcar #'romacs-menu--own-key items)))
+        (said (string-join (cons (string-trim-right question) (seq-filter #'stringp items)) " "))
+        (enable-recursive-minibuffers t)
+        (answers nil))
+    (pcase-dolist ((and item `(,label . ,value)) (seq-filter #'consp items))
+      (let ((key (or (romacs-menu--own-key item) (romacs-menu--key label taken))))
+        (push key taken)
+        (push (list key (substring-no-properties label) value) answers)))
+    (setq answers (nreverse answers))
+    (nth 2 (assq (read-char-from-minibuffer (concat (rmc--question said answers nil 'named) " ") (mapcar #'car answers))
+                 answers))))
 
 (defun x-popup-dialog (position contents &optional _header)
   "Pop up a dialog box and return user's selection.

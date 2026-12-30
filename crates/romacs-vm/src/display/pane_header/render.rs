@@ -229,12 +229,12 @@ impl PieceOut {
     }
 
     /// How many blanks open its text where it opens a band's right side:
-    /// those its first plain pieces hold, none on a pill.
+    /// those in plain text and variable segments, none on a pill.
     fn opening_blank(&self) -> usize {
         if self.pill.is_some() { return 0; }
         let blank = self.text.len() - self.text.trim_start_matches(' ').len();
         let mut plain = 0;
-        for c in &self.clicks { match c { ClickPiece::Plain(n) if plain < blank => plain += n, _ => break } }
+        for c in &self.clicks { match c { ClickPiece::Plain(n) | ClickPiece::Var(_, _, n) if plain < blank => plain += n, _ => break } }
         blank.min(plain)
     }
 
@@ -297,7 +297,10 @@ fn assemble(pieces: &[PieceOut], columns: usize, palette: Vec<Face>, rule: Optio
         clicks.extend(p.clicks.iter().filter_map(|&c| {
             let cut = left.min(c.len());
             left -= cut;
-            (c.len() > cut).then(|| c.cut(c.len() - cut))
+            (c.len() > cut).then(|| match c {
+                ClickPiece::Var(slot, start, n) => ClickPiece::Var(slot, start + cut, n - cut),
+                _ => c.cut(c.len() - cut),
+            })
         }));
     }
     HeaderBand { text: TextSlice { extends: vec![], utf8, face_runs, raw: vec![] }, faces: palette,
@@ -431,7 +434,7 @@ impl Vm {
         let icon = &bar.icons[ICON_BRANCH];
         if !icon.is_empty() { out.push_plain(&format!("{icon} "), dim); }
         out.text.push_str(&branch);
-        out.clicks.push(ClickPiece::Var(self.known_slot(Known::VcMode), branch.len()));
+        out.clicks.push(ClickPiece::Var(self.known_slot(Known::VcMode), 0, branch.len()));
         Ok(())
     }
 
@@ -705,7 +708,7 @@ impl Vm {
                 let n = self.append_lisp_str(val, def, bar, &mut piece)?;
                 if n > 0 {
                     piece.pill = pill.as_deref().and_then(|bg| bar.palette.pill(self, self.face_table(bar.table), bg, pill_text.as_deref()));
-                    piece.clicks.push(ClickPiece::Var(*slot, n));
+                    piece.clicks.push(ClickPiece::Var(*slot, 0, n));
                 }
                 piece
             }

@@ -67,6 +67,23 @@
         (should (string-match-p "First +Second" (buffer-string)))
         (should (string-search "C-g  cancel" (buffer-string)))))))
 
+(ert-deftest keymap-popup-input-short-room-has-no-blank-line-above-the-footer ()
+  "In a room of few rows that line is one more key's."
+  (keymap-popup-input--with-source
+    (dolist (rows '(5 12))
+      (let ((map (make-sparse-keymap)) (keys (mapcar #'char-to-string (number-sequence ?a ?t)))
+            (keymap-popup-backend #'keymap-popup-backend-side-window))
+        (dolist (key keys) (keymap-set map key #'ignore))
+        (keymap-popup-attach map (cons :group (cons "Keys" (mapcan (lambda (key) (list key (list (concat "Do " key) #'ignore))) keys)))
+                             :exit-key "C-g" :description "Menu")
+        (cl-letf (((symbol-function 'keymap-popup--room) (lambda (&rest _) (cons 20 rows))))
+          (keymap-popup map))
+        (with-current-buffer (keymap-popup--popup-buffer)
+          (goto-char (point-min))
+          (re-search-forward "^.*1/[0-9]+ ")
+          (should (<= (line-number-at-pos) rows))
+          (should (eq (= rows 12) (string-empty-p (buffer-substring (pos-bol 0) (pos-eol 0))))))))))
+
 (ert-deftest keymap-popup-input-native-prefix-control ()
   (keymap-popup-input--with-source
     (let ((observed nil) (map (make-sparse-keymap)))

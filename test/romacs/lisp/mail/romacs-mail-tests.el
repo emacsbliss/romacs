@@ -3073,13 +3073,13 @@ what that says without its quotes."
 
 (ert-deftest romacs-mail-find-asks-again-for-people-not-found ()
   "The daemon finds nobody until it has read its address book: that is not
-remembered past the text it was the answer for, people found are."
+remembered past the text it was the answer for, people found are.  A failure is told once."
   (with-temp-buffer
-    (let ((table (romacs-mail-find--table)) (asked nil) (fields nil) (book nil))
-      (cl-letf (((symbol-function 'romacs-mail-request)
+    (let ((table (romacs-mail-find--table)) (asked nil) (fields nil) (book nil) (told nil))
+      (cl-letf (((symbol-function 'romacs-layer-notify) (lambda (text &rest _) (push text told)))
+                ((symbol-function 'romacs-mail-request)
                  (lambda (_ params answer)
-                   (push (gethash "text" params) asked)
-                   (push (gethash "field" params) fields)
+                   (push (gethash "text" params) asked) (push (gethash "field" params) fields)
                    (if (eq book 'failed) (funcall answer nil (romacs-agent-rpc-object "message" "gone"))
                      (funcall answer (romacs-agent-rpc-object "addresses" (vconcat book)) nil)))))
         (cl-flet ((typed (query)
@@ -3099,7 +3099,7 @@ remembered past the text it was the answer for, people found are."
           (setq book 'failed)
           (should (equal (typed "to:bob") '("bob")))
           (should (equal (typed "to:bob ") nil))
-          (should (equal (typed "to:bob") '("bob"))))))))
+          (should (equal (list (typed "to:bob") told) '(("bob") ("gone")))))))))
 
 ;; Red when a style of the user's is tried too while Mail's own has no answer
 ;; yet: it asks the daemon again, for less than was typed.

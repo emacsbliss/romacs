@@ -1536,10 +1536,9 @@ page's size, (COLUMNS . LINES), as the session's `:pages' and `:size'."
                     hint))
          (title (and title (romacs-grid-cut title (if columns (- columns (if hint (+ 3 (string-width hint)) 0))
                                                      most-positive-fixnum))))
-         ;; The chrome a page shares its rows with: the title and a blank
-         ;; line, a blank line and the footer.
-         (chrome (+ (if title 2 0) 2))
-         (rows (and (cdr room) (max 1 (- (cdr room) chrome))))
+         ;; Beside a page: the title, its rule, the footer, and a blank line if there is room.
+         (gap (if (and (cdr room) (< (cdr room) 8)) 0 1))
+         (rows (and (cdr room) (max 1 (- (cdr room) (if title 2 0) gap 1))))
          (menu (keymap-popup--active-get buf :keymap))
          (pages (keymap-popup--pages rendered-rows rows columns menu))
          ;; Keep the page across refreshes of the same menu.
@@ -1556,7 +1555,7 @@ page's size, (COLUMNS . LINES), as the session's `:pages' and `:size'."
     (keymap-popup--set-session buf :page-menu menu :page page :pages (length pages)
                                :size (cons width
                                            (+ (apply #'max (mapcar #'length pages))
-                                              (if title 2 0) (if footer 2 0))))
+                                              (if title 2 0) (if footer (1+ gap) 0))))
     (with-current-buffer buf
       (let ((inhibit-read-only t))
         (erase-buffer)
@@ -1580,7 +1579,7 @@ page's size, (COLUMNS . LINES), as the session's `:pages' and `:size'."
         ;; Every page as tall as the tallest, so the footer stays put.
         (insert (string-join (nth page pages) "\n") "\n"
                 (make-string (- (apply #'max (mapcar #'length pages)) (length (nth page pages))) ?\n))
-        (when footer (insert "\n" footer "\n"))
+        (when footer (insert (make-string gap ?\n) footer "\n"))
         (goto-char (point-min))
         (when window (set-window-start window (point-min)))))
     ;; A draw's record, once its rows are written: what a key acts on.
@@ -1854,8 +1853,7 @@ wrap: a page is laid out to fit, so a row is a line."
 (defun keymap-popup--fit-layer (buf)
   "Refit BUF's panel to its pages once it shows (its first render runs
 before it does)."
-  (when-let* ((frame (keymap-popup--session-get buf :frame))
-              ((frame-live-p frame)))
+  (when (frame-live-p (keymap-popup--session-get buf :frame))
     (keymap-popup--place-layer buf)))
 
 (defun keymap-popup--hide-layer (buf)
