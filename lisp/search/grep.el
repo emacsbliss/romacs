@@ -392,10 +392,7 @@ Notice that using \\[next-error] or \\[compile-goto-error] modifies
               ;; messages such as "foo: Is a directory."
               "\\(?1:[^\0\n]+\\)\\(?3:\0\\)\\(?2:[0-9]+\\)"
               "\\|"
-              ;; Fallback if `--null' is not used, use a tight regexp
-              ;; to handle weird file names (with colons in them) as
-              ;; well as possible.  E.g., use [1-9][0-9]* rather than
-              ;; [0-9]+ so as to accept ":034:" in file names.
+              ;; Without --null, reject ":034:" as a line number.
               "\\(?1:"
               "\\(?:[a-zA-Z]:\\)?" ; Allow "C:..." for w32.
               "[^\n:]+?[^\n/:]\\):[\t ]*\\(?2:[1-9][0-9]*\\)[\t ]*"
@@ -411,14 +408,16 @@ Notice that using \\[next-error] or \\[compile-goto-error] modifies
                   (- (next-single-property-change start 'font-lock-face nil (pos-eol)) (match-end 0) 1)))))
      nil nil
      (3 '(face nil display ":"))
-     (4 (when (or (match-beginning 3)
-                  (save-excursion
-                    (goto-char (match-beginning 4))
-                    (not (looking-at-p ".*:[ \t]*[1-9][0-9]*[ \t]*:"))))
-          '(face nil display #(": " 1 2 (face (:inherit default :underline nil)))))))
+     (4 (grep--line-separator)))
     ("^Binary file \\(.+\\) matches" 1 nil nil 0 1))
-  "Regexp used to match grep hits.
-See `compilation-error-regexp-alist' for format details.")
+  "Grep hits in `compilation-error-regexp-alist' format.")
+
+;;;###autoload
+(defun grep--line-separator ()
+  ;; A second :NUMBER: can share the colon just before point.
+  (when (or (match-beginning 3)
+            (not (looking-at-p "\\(?:.*:\\)?[ \t]*[1-9][0-9]*[ \t]*:")))
+    '(face nil display #(": " 1 2 (face (:inherit default :underline nil))))))
 
 (defvar grep-first-column 0		; bug#10594
   "Value to use for `compilation-first-column' in grep buffers.")
