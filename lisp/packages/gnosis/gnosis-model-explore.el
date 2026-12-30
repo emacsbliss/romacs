@@ -145,7 +145,6 @@ or nil for every mesh in the bone colour."
 
 (defvar-keymap gnosis-model-explore-mode-map
   :doc "Keys of a Gnosis model explorer, over the camera keys."
-  "C-x M-l" #'romacs-link-copy "C-x M-b" #'romacs-link-backlinks
   "F" #'gnosis-model-explore-save-find
   "N" #'gnosis-model-explore-save-name
   "A" #'gnosis-model-explore-author

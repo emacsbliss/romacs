@@ -312,7 +312,6 @@
 
 (defvar-keymap romacs-agent-research-mode-map
   :doc "Keys for browsing and updating the project research journal."
-  "C-x M-l" #'romacs-link-copy "C-x M-b" #'romacs-link-backlinks
   "RET" #'romacs-agent-research-open
   "/" #'romacs-agent-research-filter
   "h" #'romacs-agent-research-history
