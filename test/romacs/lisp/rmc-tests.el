@@ -20,6 +20,9 @@
   "The rows a card has room for under a question at the frame's top.
 A batch frame, 25 rows of a pixel, has none.")
 
+(defvar rmc-tests--card-columns 60
+  "The columns of a card's window, which a batch frame has not.")
+
 (defun rmc-tests--cards ()
   "The texts of the cards that show."
   (mapcar (lambda (layer) (with-current-buffer (plist-get layer :buffer) (buffer-string)))
@@ -53,7 +56,7 @@ What is hidden is not in it, the strings are."
   "Type KEYS at QUESTION, the arguments of `read-multiple-choice'.
 Return (ANSWER BEFORE DURING AFTER), the last three `rmc-tests--state':
 DURING those at each <f8>, the oldest first."
-  (let ((map (make-sparse-keymap)) (old (current-global-map)) answer before during)
+  (let ((map (make-sparse-keymap)) (old (current-global-map)) (body (symbol-function 'window-body-width)) answer before during)
     (set-keymap-parent map old)
     (define-key map [f7] (lambda () (interactive)
                            (setq answer (condition-case nil (apply #'read-multiple-choice question) (quit 'quit)))))
@@ -63,6 +66,9 @@ DURING those at each <f8>, the oldest first."
       (split-window-right)
       (setq before (rmc-tests--state))
       (cl-letf (((symbol-function 'display-graphic-p) #'always)
+                ((symbol-function 'window-body-width)
+                 (lambda (&optional window how)
+                   (if (and window (buffer-local-value 'rmc--card (window-buffer window))) rmc-tests--card-columns (funcall body window how))))
                 ((symbol-function 'frame-creation-function) #'romacs--create-frame)
                 ((symbol-function 'romacs-chrome-bottom)
                  (lambda (&rest _) (+ (romacs-chrome-top) rmc--card-gap rmc--card-air romacs-layer-margin (* 2 romacs-layer--toast-padding) rmc-tests--rows))))
@@ -354,6 +360,35 @@ mark and them, in one piece, until the help turns."
       (define-key map [f9] nil))
     (let ((full "Which? |a all · n none") (refusal (concat " " (romacs-icon 'agent-failed) " not a choice")))
       (should (equal (reverse said) `((,full "") (,full ,refusal) (,full ,refusal) (,full "")))))))
+
+;; Red when a card's foot too short for the words cuts them, or an older refusal stays there.
+(ert-deftest rmc-refusal-is-said-once-and-whole ()
+  (let ((map (current-global-map)) (rmc-tests--card-columns 60) said)
+    (define-key map [f9] (lambda () (interactive)
+                           (let ((card (seq-find (lambda (b) (buffer-local-value 'rmc--card b)) (buffer-list))))
+                             (push (cons (rmc-tests--plain (rmc-tests--shown))
+                                         (with-current-buffer card
+                                           (mapconcat (lambda (over) (or (overlay-get over 'after-string) "")) (overlays-in (point-min) (point-max)))))
+                                   said))))
+    (define-key map [f10] (lambda () (interactive) (setq rmc-tests--card-columns 27)))
+    (define-key map [f11] (lambda () (interactive) (insert "draft")))
+    (define-key map [f12] (lambda () (interactive) (delete-minibuffer-contents)))
+    (unwind-protect
+        (cl-flet ((ask (columns keys)
+                    (setq said nil)
+                    (cl-letf (((symbol-function 'romacs-popup-room) (lambda (_) (cons columns 30))))
+                      (let ((rmc-tests--rows 2)) (rmc-tests--ask keys "Which?" '((?a "all") (?n "none")) "1\n2\n3")))
+                    (reverse said)))
+          (pcase (ask 28 [?? ?z f9 f10 ?z f9 ?n])
+            (`((,wide . ,foot) (,narrow . ,none))
+             (should-not (string-search "\u2717" wide)) (should (string-search "not a choice" foot))
+             (should (equal narrow (concat wide " " (romacs-icon 'agent-failed)))) (should (equal none ""))))
+          (setq rmc-tests--card-columns 60)
+          (pcase (ask 41 [?? f11 ?z f9 f12 ?z f9 ?n])
+            (`((,_ . ,foot) (,alone . ,none))
+             (should (string-search "not a choice" foot))
+             (should (string-suffix-p "not a choice" alone)) (should (equal none "")))))
+      (dolist (key '([f9] [f10] [f11] [f12])) (define-key map key nil)))))
 
 (ert-deftest rmc-card-page-ends-between-choices ()
   "A choice and what it does are on one page, and no row is left out."

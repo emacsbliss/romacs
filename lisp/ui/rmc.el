@@ -462,18 +462,19 @@ answer's text, holds both.  Else in the mark alone, or in neither if REFUSED is
 (defun rmc--refusal-said () "That mark and what it means." (concat (rmc--refusal-mark) " " rmc--refusal))
 
 (defun rmc--card-foot (card)
-  "Where the row that turns the pages of CARD, a buffer or nil, begins, or nil."
-  (and card (with-current-buffer card (text-property-any (point-min) (point-max) 'rmc-turn t))))
+  "Where CARD, a buffer or nil, turns its pages in a row with room for a refusal."
+  (when-let* ((window (and card (get-buffer-window card t))) (end (with-current-buffer card (point-max)))
+              (turn (text-property-any 1 end 'rmc-turn t card)))
+    (and (> (window-body-width window) (+ (- end turn) rmc--refusal-room)) turn)))
 
 (defun rmc--refuse-in-card (said card)
   "End the foot of CARD (`rmc--card-foot') in a refusal, unless SAID does."
+  (when card (with-current-buffer card (remove-overlays nil nil 'evaporate t)))
   (when-let* ((turn (and (not (string-suffix-p rmc--refusal said)) (rmc--card-foot card))))
     (with-current-buffer card
-      (remove-overlays turn (point-max) 'evaporate t)
       (let ((over (make-overlay turn (point-max) nil nil t)))
         (overlay-put over 'evaporate t)
-        ;; A layer's last column is its continuation glyph's.
-        (overlay-put over 'after-string
+        (overlay-put over 'after-string ; A layer's last column is its continuation glyph's.
                      (concat (propertize " " 'display `(space :align-to (- right ,rmc--refusal-room))) (rmc--refusal-said)))))))
 
 (defun rmc--fits-p (text columns rows)
