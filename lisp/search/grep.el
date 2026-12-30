@@ -625,7 +625,7 @@ Set up `compilation-exit-message-function' and run `grep-setup-hook'."
    ((not (eq status 'exit)) (cons msg code))
    ((or (> code 1) (and (= code 1) (buffer-modified-p)))
     (cons msg (concat (when-let* ((hits (grep--match-count))) (concat hits " · "))
-                      (propertize "failed" 'face 'compilation-mode-line-fail))))
+                      (propertize "failed" 'face 'compilation-mode-line-fail 'romacs-pane-reserve t))))
    ((not (buffer-modified-p)) '("finished with no matches found\n" . "no matches"))
    (t (let ((hits (or (grep--match-count) "matches")))
         (cons (format "finished with %s found\n" hits) hits)))))

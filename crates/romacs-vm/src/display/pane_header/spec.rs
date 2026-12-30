@@ -36,11 +36,12 @@ pub(super) enum Builtin {
     State, Position, Selection, Buffer, ModeIcon, BufferName, Narrow, Modified,
     Vc, MajorMode, Process, MinorModes, GlobalMode, CentreAlign, RightAlign, Tab, HeaderLine,
 }
+pub(super) const PROCESS_PRIORITY: i64 = 55;
 pub(super) const BUILTINS: [(&str, Builtin, Option<i64>); 17] = [
     ("state", Builtin::State, None), ("position", Builtin::Position, Some(80)), ("selection", Builtin::Selection, Some(75)),
     ("buffer", Builtin::Buffer, None), ("mode-icon", Builtin::ModeIcon, None), ("buffer-name", Builtin::BufferName, None),
     ("narrow", Builtin::Narrow, None), ("modified", Builtin::Modified, None), ("vc", Builtin::Vc, Some(60)),
-    ("major-mode", Builtin::MajorMode, None), ("process", Builtin::Process, Some(55)), ("minor-modes", Builtin::MinorModes, Some(50)),
+    ("major-mode", Builtin::MajorMode, None), ("process", Builtin::Process, Some(PROCESS_PRIORITY)), ("minor-modes", Builtin::MinorModes, Some(50)),
     ("global-mode", Builtin::GlobalMode, Some(40)), ("centre-align", Builtin::CentreAlign, None), ("right-align", Builtin::RightAlign, None),
     ("tab", Builtin::Tab, None), ("header-line", Builtin::HeaderLine, Some(85)),
 ];

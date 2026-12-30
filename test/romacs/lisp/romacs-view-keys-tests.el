@@ -98,6 +98,9 @@
             (should (string-search "open" hints))
             (should (string-search "again" hints))
             (should (string-suffix-p "? keys" hints))
+            (let ((raw (romacs-view-keys--header)))
+              (should-not (get-text-property 0 'romacs-pane-reserve raw))
+              (should (get-text-property (string-search "? keys" raw) 'romacs-pane-reserve raw)))
             (should (eq (get-text-property 0 'face hints) 'help-key-binding))))))))
 
 (ert-deftest romacs-view-keys-registered-commands-have-keys ()

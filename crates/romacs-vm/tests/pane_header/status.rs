@@ -19,7 +19,7 @@ fn a_visit_keeps_the_return_status_and_menu() {
     eval(&mut vm, r#"(progn (setq romacs-pane-header-segments '((return :var back) tab right-align process header-line))
         (rename-buffer "*compilation*")
         (setq-local back "C-c C-c back  " mode-name "Compilation" buffer-read-only t
-                    romacs-pane-header--mode-icon "⚙ " header-line-format (list (propertize "?" 'face 'help-key-binding) " keys")))"#);
+                    romacs-pane-header--mode-icon "⚙ " header-line-format (list (propertize "?" 'face 'help-key-binding 'romacs-pane-reserve t) " keys")))"#);
     for (width, status) in [(40, "failed"), (57, "1 error · 1 warning"), (72, "1 error · 1 warning")] {
         eval(&mut vm, &format!("(progn (delete-other-windows) (split-window-right {width}) (setq-local mode-line-process \"{status}\"))"));
         for placement in ["embed", "below"] {
@@ -84,13 +84,44 @@ fn a_menu_survives_whole_and_a_visit_url_yields() {
         (setq-local mode-name "Compilation" buffer-read-only t romacs-pane-header--mode-icon "⚙ "
             mode-line-process "failed · 1 error · 1 warning"
             header-line-format (list (propertize "RET" 'face 'help-key-binding) " open · "
-                                     (propertize "?" 'face 'help-key-binding) " keys"))
+                                     (propertize "?" 'face 'help-key-binding 'romacs-pane-reserve t) " keys"))
         (split-window-right 27))"#);
     let text = shown(&mut vm);
     assert!(text.ends_with("failed  ? keys"), "{text}");
+    eval(&mut vm, r#"(setq-local mode-line-process
+        (list :propertize (concat "3 matches · " (propertize "failed" 'romacs-pane-reserve t)) 'help-echo "Failed"))"#);
+    let text = shown(&mut vm);
+    assert!(text.ends_with("failed  ? keys") && !text.contains("matches"), "{text}");
     eval(&mut vm, r#"(progn (delete-other-windows) (split-window-right 72)
         (setq-local back "C-c C-c back  " mode-line-process " Normal"
                     header-line-format (concat "https://" (make-string 90 ?a))))"#);
     let text = shown(&mut vm);
     assert!(text.contains("*compilation*") && text.contains("Normal  https://") && text.ends_with('…'), "{text}");
+}
+
+#[test]
+fn ranked_search_and_selection_precede_shortcuts() {
+    let mut vm = session("pill");
+    eval(&mut vm, r#"(progn (setq romacs-pane-header-segments '(tab right-align
+        (search :var hit :priority 90) (selection :var size :priority 75) header-line))
+        (rename-buffer "*Help*")
+        (setq-local mode-name "Help" hit "  1/7" size "  4L 200c"
+          header-line-format (list (propertize "RET" 'face 'help-key-binding) " open · m mark · R rename · "
+                                   (propertize "? keys" 'face 'help-key-binding 'romacs-pane-reserve t)))
+        (split-window-right 55))"#);
+    let text = shown(&mut vm);
+    assert!(text.contains("1/7  4L 200c") && text.ends_with("? keys"), "{text}");
+}
+
+#[test]
+fn a_key_face_does_not_make_cancel_the_menu() {
+    let mut vm = session("pill");
+    eval(&mut vm, r#"(progn (setq romacs-pane-header-segments '(tab right-align header-line))
+        (rename-buffer "*vc-message*")
+        (setq-local mode-name "Text"
+          header-line-format (list (propertize "C-c C-c" 'face 'help-key-binding) " commit · "
+                                   (propertize "C-c C-k" 'face 'help-key-binding) " cancel"))
+        (split-window-right 40))"#);
+    let text = shown(&mut vm);
+    assert!(text.ends_with("C-c C-c commit"), "{text}");
 }

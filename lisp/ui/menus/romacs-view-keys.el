@@ -36,7 +36,7 @@ mode inherits the nearest registration unless it sets its own header."
          (gap (propertize " · " 'face 'romacs-ui-muted))
          (limit (and room (- room (string-width menu) (if (equal menu "") 0 3))))
          (actions (romacs-key-hints (butlast keys) 'romacs-ui-muted limit)))
-    (string-join (delete "" (list actions menu)) gap)))
+    (string-join (delete "" (list actions (propertize menu 'romacs-pane-reserve t))) gap)))
 
 (defvar compilation-locs)
 

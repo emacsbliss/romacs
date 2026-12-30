@@ -54,6 +54,9 @@
                         grep-num-matches-found 0)
             (set-buffer-modified-p (and count t)))
           (compilation-handle-exit state code "finished")
+          (when (and (eq mode 'grep-mode) (string-suffix-p "failed" expected))
+            (let ((label (cadr mode-line-process)))
+              (should (get-text-property (string-search "failed" label) 'romacs-pane-reserve label))))
           (should (equal (string-trim (format-mode-line mode-line-process)) expected)))))))
 
 (ert-deftest compile-status-keeps-custom-counts ()
