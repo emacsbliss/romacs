@@ -279,6 +279,36 @@ and the months either side."
           (keymap-popup-dismiss)
           (romacs-floater-dismiss (get-buffer calendar-buffer)))))))
 
+(ert-deftest romacs-calendar-floater-menu-checks-conditions-at-the-date ()
+  (require 'romacs-popup)
+  (romacs-calendar-floater-tests--on (12 3 2026)
+    (save-window-excursion
+      (let ((home (selected-window)) (map (make-sparse-keymap))
+            (romacs-floater-outside-display-function #'ignore)
+            (keymap-popup-backend #'keymap-popup-backend-side-window))
+        (calendar)
+        (set-window-buffer (split-window home) calendar-buffer)
+        (keymap-set map "f" #'calendar-forward-day)
+        (keymap-popup-attach map '("f" ("Tomorrow" calendar-forward-day
+                                         :if (lambda () (derived-mode-p 'calendar-mode))
+                                         :inapt-if (lambda () (not (derived-mode-p 'calendar-mode))))))
+        (unwind-protect
+            (progn
+              (romacs-popup-take-keys (get-buffer calendar-buffer))
+              (with-current-buffer calendar-buffer (keymap-popup map))
+              (should (eq (selected-window) home))
+              (execute-kbd-macro (kbd "f"))
+              (should (equal (calendar-cursor-to-date) '(12 4 2026)))
+              (with-current-buffer calendar-buffer (keymap-popup map))
+              (let* ((menu (keymap-popup--popup-buffer))
+                     (at (with-current-buffer menu (goto-char (point-min)) (1- (search-forward "Tomorrow"))))
+                     (pos (list (get-buffer-window menu) at '(2 . 1) 0)))
+                (execute-kbd-macro (vector (list 'down-mouse-1 pos) (list 'mouse-1 pos))))
+              (should (equal (calendar-cursor-to-date) '(12 5 2026)))
+              (should (eq (selected-window) home)))
+          (keymap-popup-dismiss)
+          (romacs-floater-dismiss (get-buffer calendar-buffer)))))))
+
 (ert-deftest romacs-calendar-floater-prefix-keys-through-popup ()
   "Prefix bindings (`C-x ]', `C-x [', `g d') run through popup key dispatch;
 an unbound completion (`C-x C-f') dismisses the floater and replays all keys."
