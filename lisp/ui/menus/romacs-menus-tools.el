@@ -91,7 +91,7 @@
   dired-diff "Diff file"
   :group "List"
   revert-buffer "Refresh listing"
-  quit-window "Close")
+  quit-window "Close view")
 
 (keymap-popup-annotate ibuffer-mode-map
   :description "Ibuffer"
@@ -114,7 +114,7 @@
   ibuffer-visit-buffer-other-window "Visit other window"
   ibuffer-jump-to-buffer "Jump to buffer"
   ibuffer-update "Refresh buffer list"
-  quit-window "Close")
+  quit-window "Close view")
 (defvaralias 'romacs-menus-ibuffer-map 'ibuffer-mode-map
   "Curated menu on the Ibuffer keymap.")
 
@@ -158,7 +158,7 @@
   compilation-next-file "Next diagnostic file"
   compilation-previous-file "Previous diagnostic file"
   scroll-up-command "Scroll output forward"
-  quit-window "Close")
+  quit-window "Close view")
 (defvaralias 'romacs-menus-compilation-map 'compilation-mode-map
   "Curated menu on the Compilation keymap.")
 
@@ -178,7 +178,7 @@
   compilation-previous-file "Previous matching file"
   next-error-follow-minor-mode "Toggle source following"
   grep-change-to-grep-edit-mode "Edit matching lines"
-  quit-window "Close")
+  quit-window "Close view")
 (defvaralias 'romacs-menus-grep-map 'grep-mode-map
   "Curated menu on the Grep keymap.")
 
@@ -193,7 +193,7 @@
   :group "List"
   occur-edit-mode "Edit matching lines"
   revert-buffer "Refresh matches"
-  quit-window "Close")
+  quit-window "Close view")
 (defvaralias 'romacs-menus-occur-map 'occur-mode-map
   "Curated menu on the Occur keymap.")
 
@@ -214,7 +214,7 @@
   scroll-up-command "Scroll help forward"
   scroll-down-command "Scroll help backward"
   help-customize "Customize this option"
-  quit-window "Close")
+  quit-window "Close view")
 (defvaralias 'romacs-menus-help-mode-map 'help-mode-map
   "Curated menu on the Help keymap.")
 
