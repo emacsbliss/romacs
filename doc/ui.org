@@ -97,6 +97,7 @@ A module says what it has.  The shared parts show it.
 - Nobody confirms what they cannot see.  A question takes the rows it
   needs, up to its pane's room.  A cut one keeps its start and its answer
   keys, and names the key that shows it whole.
+  A single-key prompt with display text of its own is shown as given.
 - The question stands alone when the help table on this page shows every
   choice.  Otherwise the choices stand named beside or below the question.
   Only when no named form fits do the keys stand alone.
