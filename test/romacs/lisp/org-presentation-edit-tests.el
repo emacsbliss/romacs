@@ -87,6 +87,31 @@
         (should (equal (nth 1 (shown)) "…"))
         (should (equal (buffer-string) note))))))
 
+(ert-deftest org-presentation-edit-drawer-mark-in-every-view ()
+  "One mark for a drawer, however many windows show it, moved in once."
+  (let ((org-startup-folded 'nofold) (window-min-width 2)
+        (note "* Entry\n:PROPERTIES:\n:ID: a\n:END:\nText\n:PROPERTIES:\n:ID: b\n:END:\n"))
+    (org-presentation-edit-tests--with note
+      (cl-flet ((marks ()
+                  (run-hook-with-args 'pre-redisplay-functions (selected-window))
+                  (cl-loop for ov in (overlays-at 10) when (overlay-get ov 'display)
+                           collect (and (overlay-get ov 'before-string) t))))
+        ;; A drawer where Org reads no properties keeps its name.
+        (org-fold-hide-drawer-all)
+        (should (equal (org-presentation-edit-tests--drawers) '("…" nil)))
+        (delete-other-windows)
+        (dotimes (_ 3)
+          (should (equal (marks) '(t)))
+          (split-window nil nil t)
+          (romacs-org-table-refresh)
+          (romacs-org-chrome-refresh-headings))
+        ;; `org-indent-mode' moves the line itself, some time after it is on.
+        (unwind-protect
+            (progn (org-indent-mode 1)
+                   (should (equal (marks) '(nil))))
+          (org-indent-mode -1))
+        (should (equal (marks) '(t)))))))
+
 (ert-deftest org-presentation-edit-clone-edits-its-own-line ()
   "The line at point is shown as its text in its own buffer and no other."
   (org-presentation-edit-tests--with "#+filetags: :one:two:\n* Head\n"

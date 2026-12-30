@@ -345,31 +345,28 @@ buffer's own, and so is this."
   (let ((label (romacs-org-chrome--overlay
                 bol eol 'heading 12 'display (propertize "…" 'face 'romacs-ui-muted)
                 'keymap romacs-org-chrome-drawer-map 'mouse-face 'highlight)))
-    (unless (or (get-text-property bol 'line-prefix) (org-before-first-heading-p))
+    ;; That mode moves the whole line in, now or once it gets to it.
+    (unless (or (bound-and-true-p org-indent-mode) (org-before-first-heading-p))
       (overlay-put label 'before-string (propertize " " 'display (romacs-org-chrome--title-indent))))))
 
-(defun romacs-org-chrome--label-drawers (windows)
-  "Mark the folded properties drawers WINDOWS show, not those in a fold."
+(defun romacs-org-chrome--label-drawers (ranges)
+  "Mark the folded properties drawers in RANGES, not those in a fold."
   (let ((case-fold-search t))
-    (dolist (window windows)
-      (pcase-dolist (`(,beg . ,end) (romacs-org-viewport-ranges window))
-        (goto-char beg)
-        (while (re-search-forward "^[ \t]*:PROPERTIES:[ \t]*$" end t)
-          (when (and (org-invisible-p (point) t) (not (org-invisible-p (pos-bol))))
-            (romacs-org-chrome--label-drawer (pos-bol) (point))))))))
+    (pcase-dolist (`(,beg . ,end) ranges)
+      (goto-char beg)
+      (while (re-search-forward "^[ \t]*:PROPERTIES:[ \t]*$" end t)
+        (when (and (org-invisible-p (point) t) (not (org-invisible-p (pos-bol)))
+                   (org-at-property-drawer-p))
+          (romacs-org-chrome--label-drawer (pos-bol) (pos-eol)))))))
 
-(defun romacs-org-chrome--decorate (windows active &optional from to)
-  "Style headings shown by WINDOWS, highlighting ACTIVE, optionally in FROM..TO."
-  (let ((seen (make-hash-table :test #'eql)))
-    (dolist (window windows)
-      (pcase-dolist (`(,beg . ,end) (romacs-org-viewport-ranges window))
-        (setq beg (max beg (or from beg)) end (min end (or to end)))
-        (when (< beg end)
-          (pcase-dolist (`(,bol ,stars-end ,eol ,level) (romacs-org-chrome--headings-in beg end))
-            (unless (gethash bol seen)
-              (puthash bol t seen)
-              (when from (remove-overlays bol eol 'romacs-org-chrome 'heading))
-              (romacs-org-chrome--style-heading bol stars-end eol level active))))))))
+(defun romacs-org-chrome--decorate (ranges active &optional from to)
+  "Style the headings in RANGES, highlighting ACTIVE, optionally in FROM..TO."
+  (pcase-dolist (`(,beg . ,end) ranges)
+    (setq beg (max beg (or from beg)) end (min end (or to end)))
+    (when (< beg end)
+      (pcase-dolist (`(,bol ,stars-end ,eol ,level) (romacs-org-chrome--headings-in beg end))
+        (when from (remove-overlays bol eol 'romacs-org-chrome 'heading))
+        (romacs-org-chrome--style-heading bol stars-end eol level active)))))
 
 (defun romacs-org-chrome-refresh-headings ()
   "Rebuild heading overlays in the views showing the current buffer."
@@ -377,10 +374,11 @@ buffer's own, and so is this."
   (let ((windows (get-buffer-window-list nil nil t)))
     (when (and windows romacs-org-chrome-headings)
       (org-with-wide-buffer
-       (let ((section (romacs-org-chrome--l1-section)))
+       (let ((section (romacs-org-chrome--l1-section))
+             (shown (romacs-org-viewport-shown windows)))
          (romacs-org-chrome--cache-active-l1 section)
-         (romacs-org-chrome--decorate windows (car section))
-         (romacs-org-chrome--label-drawers windows))))))
+         (romacs-org-chrome--decorate shown (car section))
+         (romacs-org-chrome--label-drawers shown))))))
 
 ;;;; Study polish: dimmed emphasis markers, done-item dimming & pathway arrows
 
@@ -568,7 +566,7 @@ Inserted text between them need not have been fontified yet."
            (goto-char bol)
            (when (looking-at "^\\(\\*+\\) ")
              (romacs-org-chrome--decorate
-              (get-buffer-window-list nil nil t) active bol
+              (romacs-org-viewport-shown (get-buffer-window-list nil nil t)) active bol
               (romacs-org-chrome--subtree-end bol (- (match-end 1) (match-beginning 1)))))))
       (romacs-org-chrome-refresh-headings)))
   (when (and (org-display-headings--active-p) (memq state '(children subtree)))
@@ -686,6 +684,7 @@ Org may share one display table among buffers, so hide it in a private copy."
   '((clone-indirect-buffer-hook org-display-headings--setup 90)
     (org-cycle-hook romacs-org-chrome--on-cycle 90)
     (romacs-org-viewport-change-hook romacs-org-chrome-refresh-headings nil)
+    (org-indent-mode-hook romacs-org-chrome-refresh-headings nil)
     (org-after-todo-state-change-hook romacs-org-chrome--on-todo-change nil)
     (org-checkbox-statistics-hook romacs-org-chrome--on-checkbox nil)
     (post-command-hook romacs-org-chrome--post-command nil)
