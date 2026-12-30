@@ -27,19 +27,30 @@
     (should (eq (key-binding "?") 'ignore))))
 
 (ert-deftest romacs-view-keys-question-mark-opens-every-menu ()
-  "In each mode with a menu or header keys whose `?' is no text."
-  (mapc #'require '(ibuffer proced bookmark xref debug info package vc-dir romacs-browser
-                    romacs-services-ui romacs-term-attention romacs-agent-limits-view))
-  (let ((others '((vc-dir-mode . vc-dir-toggle-hints)        ; Its only key.
-                  (romacs-browser-mode . romacs-browser-send-key)))) ; The page's.
+  "In a buffer of each mode with a menu or header keys, unless `?' is text there."
+  (mapc #'require '(ibuffer proced bookmark xref debug info package vc-dir log-edit image-mode
+                    romacs-browser-mode romacs-services-ui romacs-term-attention
+                    romacs-agent-limits-view))
+  (defvar use-vc-backend)
+  (defvar image-mode-map)
+  (let ((use-vc-backend 'Git)
+        (others '((vc-dir-mode . vc-dir-toggle-hints)             ; Its only key.
+                  (romacs-browser-mode . romacs-browser-send-key) ; The page's.
+                  (romacs-term-mode . self-insert-command))))     ; The program's.
     (dolist (mode (append '(package-menu-mode) (mapcar #'car romacs-view-keys--modes)
                           (hash-table-keys romacs-mode-menu--modes)))
-      (let* ((map (intern-soft (format "%s-map" mode)))
-             (command (and (boundp map) (lookup-key (symbol-value map) "?")))
-             (menu (caar (last (alist-get mode romacs-view-keys--modes)))))
-        (ert-info ((symbol-name mode))
-          (should (memq command (list nil 'self-insert-command 'org-self-insert-command 'romacs-mode-menu
-                                      menu (alist-get mode others)))))))))
+      (when (fboundp mode)              ; Markdown's modes may not be installed.
+        (with-temp-buffer
+          (if (eq mode 'image-mode)     ; It needs a display.
+              (progn (use-local-map image-mode-map) (setq buffer-read-only t))
+            (delay-mode-hooks (funcall mode)))
+          (ert-info ((symbol-name mode))
+            (should (memq (key-binding "?")
+                          (cond ((assq mode others) (list (alist-get mode others)))
+                                ((or buffer-read-only (derived-mode-p 'special-mode))
+                                 (list (or (caar (last (alist-get mode romacs-view-keys--modes)))
+                                           'romacs-mode-menu)))
+                                (t '(self-insert-command org-self-insert-command)))))))))))
 
 (ert-deftest romacs-view-keys-respect-local-header ()
   (with-temp-buffer
