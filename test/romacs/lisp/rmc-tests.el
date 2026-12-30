@@ -54,7 +54,7 @@ DURING those at each <f8>, the oldest first."
       (cl-letf (((symbol-function 'display-graphic-p) #'always)
                 ((symbol-function 'frame-creation-function) #'romacs--create-frame)
                 ((symbol-function 'romacs-chrome-bottom)
-                 (lambda (&rest _) (+ (romacs-chrome-top) (* 2 rmc--card-gap) (* 2 (romacs-popup--padding 'card)) rmc-tests--rows))))
+                 (lambda (&rest _) (+ (romacs-chrome-top) rmc--card-gap romacs-layer-margin (* 2 (romacs-popup--padding 'card)) rmc-tests--rows))))
         (unwind-protect
             (progn (use-global-map map)
                    (execute-kbd-macro (vconcat [f7] keys)))
@@ -421,6 +421,28 @@ killed by hand leave each other's help alone."
                 (should (= (seq-count (lambda (text) (string-search "Inner?" text)) texts) 1)))
               (should-not (texts))))
         (define-key map [f9] nil)))))
+
+(ert-deftest rmc-card-hangs-from-under-its-question ()
+  "No text shows between the two: the question is over the card's edge."
+  (let ((map (current-global-map)) (raise (symbol-function 'raise-frame)) (show (symbol-function 'romacs-popup-show)) events)
+    (define-key map [f9] (lambda () (interactive)
+                           (let ((read-char-choice-use-read-key t)) (read-multiple-choice "Inner?" rmc-tests--choices))))
+    (unwind-protect
+        (cl-letf (((symbol-function 'romacs-popup-show)
+                   (lambda (&rest args)
+                     (push (cons 'card (< (cdr (plist-get (cddr args) :anchor))
+                                          (nth 3 (car (rmc--boxes (romacs-chrome-root-frame))))))
+                           events)
+                     (apply show args)))
+                  ((symbol-function 'raise-frame)
+                   (lambda (&optional frame)
+                     (push (cons 'raised (eq frame (car (rmc--askers (romacs-chrome-root-frame))))) events)
+                     (funcall raise frame))))
+          (rmc-tests--ask [f9 ?? ?n ?a] "Outer?" rmc-tests--choices))
+      (define-key map [f9] nil))
+    ;; Above it, then the question above that.
+    (should (equal (seq-drop-while (lambda (event) (not (eq (car event) 'card))) (reverse events))
+                   '((card . t) (raised . t))))))
 
 (ert-deftest rmc-card-covers-a-waiting-prompt-but-no-question ()
   "The card's side and rows, 25 pixels each with 24 round them."

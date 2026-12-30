@@ -102,16 +102,19 @@
 (defvar romacs-layer--question)
 (defvar romacs-layer--toasts)
 (defvar romacs-layer-toast-lines)
+(defvar romacs-layer-margin)
 
-(defconst rmc--card-gap 8 "Pixels between a question and the card by it.")
+(defconst rmc--card-gap -10
+  "Pixels between a question and the card by it: the card hangs from under the
+question, by the round of a corner, so that no text shows between the two.")
 
 (defvar-local rmc--card nil
   "What this buffer's card says, (HELP KEY PAGE SAY REFUSED).
 HELP is (WHOLE CHOICES . TEXT), any of them nil, WHOLE the question where
-it shows cut; KEY the key that turns the
-pages or nil; PAGE the one shown; REFUSED the last key, if it answers nothing.  SAY is a function that shows the question
-alone with t, else with its keys, where it owns the prompt, and returns
-non-nil if that changed it.")
+it shows cut; KEY the key that turns the pages or nil; PAGE the one shown;
+REFUSED the last key, if it answers nothing.  SAY is a function that shows
+the question alone with t, else with its keys, where it owns the prompt, and
+returns non-nil if that changed it.")
 
 (defun rmc--card-p ()
   "Whether help shows in a card: on a display with layers."
@@ -179,24 +182,28 @@ row left by MOST there is none."
                  ,@(when refused (list (funcall muted (format "%s is not a choice" (key-description (vector refused)))))))))
     (append shown (and foot (length< shown most) (list (string-join foot (funcall muted " · ")))))))
 
-(defun rmc--boxes (root)
-  "The boxes on ROOT of the question and of the prompt it was asked in.
+(defun rmc--askers (root)
+  "The frames on ROOT of the question and of the prompt it was asked in.
 A question with a toast of its own can have one, else nil.  Else it is in the
-minibuffer's layer or, with none, the middle of ROOT's top."
-  (let* ((toast (seq-some (lambda (toast) (and (romacs-layer--question-p toast) (romacs-layer--frame-of (car toast) root)))
-                          romacs-layer--toasts))
-         (host (romacs--minibuffer-host root))
-         (boxes (mapcar #'romacs-layer--box (seq-filter (lambda (frame) (and frame (frame-visible-p frame))) (list toast host)))))
-    (or boxes
-        (let ((middle (/ (frame-native-width root) 2)) (top (romacs-chrome-top root)))
-          (list (list middle top middle top))))))
+minibuffer's layer, if that shows."
+  (let ((toast (seq-some (lambda (toast) (and (romacs-layer--question-p toast) (romacs-layer--frame-of (car toast) root)))
+                         romacs-layer--toasts))
+        (host (romacs--minibuffer-host root)))
+    (seq-filter (lambda (frame) (and frame (frame-visible-p frame))) (list toast host))))
+
+(defun rmc--boxes (root)
+  "The boxes on ROOT of `rmc--askers', with none the middle of ROOT's top."
+  (or (mapcar #'romacs-layer--box (rmc--askers root))
+      (let ((middle (/ (frame-native-width root) 2)) (top (romacs-chrome-top root)))
+        (list (list middle top middle top)))))
 
 (defun rmc--card-place (question prompt room edges line rows)
   "Where a card of ROWS goes by QUESTION: (BELOW MOST . EDGE), or nil for nowhere.
 It is BELOW or above EDGE, the edge of a box.  MOST is the rows it may have
 there, each LINE pixels, between EDGES pixels of its own.  QUESTION and
 PROMPT, one in the card's way that waits or nil, are boxes; ROOM is the (TOP
-. BOTTOM) between the frame's chrome.  QUESTION is never covered.  Where
+. BOTTOM) between the frame's chrome, whose end it keeps off.  QUESTION is
+never covered.  Where
 neither side has two rows clear of PROMPT, the card goes over PROMPT."
   (pcase-let* ((`(,_ ,top ,_ ,bottom) question) (`(,ceiling . ,floor) room)
                (`(,_ ,start ,_ ,end) (or prompt (list 0 0 0 0)))
@@ -204,7 +211,7 @@ neither side has two rows clear of PROMPT, the card goes over PROMPT."
                (edge (if (< top start) (max bottom end) bottom))
                (least (min 2 rows))
                (fit (lambda (pixels) (/ (max 0 (- pixels edges)) line)))
-               (under (lambda (edge) (funcall fit (- floor edge (* 2 rmc--card-gap)))))
+               (under (lambda (edge) (funcall fit (- floor romacs-layer-margin edge rmc--card-gap))))
                (over (lambda (ceiling) (funcall fit (- top rmc--card-gap ceiling))))
                (clear-under (funcall under edge))
                (clear-over (funcall over (if (< top start) ceiling (max ceiling end))))
@@ -242,13 +249,14 @@ It is at least as wide as the question.  PLACE is `rmc--card-place''s."
        (room (cons (romacs-chrome-top root) (romacs-chrome-bottom root (romacs--minibuffer-host root))))
        ;; As wide on every page.
        (width (max (- right left) (+ edges (* cw (1+ (apply #'max (mapcar #'romacs-layer--toast-width rows)))))))
-       (left (max 0 (min (/ (- (+ left right) width) 2) (- (max right (- (frame-native-width root) rmc--card-gap)) width))))
+       (left (max 0 (min (/ (- (+ left right) width) 2) (- (max right (- (frame-native-width root) romacs-layer-margin)) width))))
        (prompt (and prompt (< left (nth 2 prompt)) (< (car prompt) (+ left width)) prompt)))
     `(,rows ,left ,width . ,(rmc--card-place question prompt room edges (frame-char-height root) (length rows)))))
 
 (defun rmc--place-card (buffer plan)
   "Show the page of BUFFER's `rmc--card' as PLAN, a `rmc--card-plan', says.
-Return its frame, or nil where there is no room."
+The question is over its edge (`rmc--card-gap').  Return its frame, or nil
+where there is no room."
   (pcase-let* ((`(,_ ,key ,page ,_ ,refused) (buffer-local-value 'rmc--card buffer))
                (`(,rows ,left ,width ,below ,most . ,edge) plan)
                (root (romacs-chrome-root-frame)) (cw (frame-char-width root))
@@ -258,10 +266,11 @@ Return its frame, or nil where there is no room."
         (let ((inhibit-read-only t)) (erase-buffer) (insert (string-join (rmc--card-page rows page most key refused) "\n")) (goto-char (point-min))))
       ;; Rows with glyphs of another font can be taller than the frame's.
       (let ((lines (cdr (romacs-layer-text-size buffer (/ width cw) most root))))
-        (romacs-popup-show 'card buffer :columns (/ (- width edges) (float cw)) :lines lines
-                           :anchor (cons (romacs-popup-clear-drawers root left width)
-                                         (if below (+ edge rmc--card-gap)
-                                           (- edge rmc--card-gap edges (* (frame-char-height root) lines)))))))))
+        (prog1 (romacs-popup-show 'card buffer :columns (/ (- width edges) (float cw)) :lines lines
+                                  :anchor (cons (romacs-popup-clear-drawers root left width)
+                                                (if below (+ edge rmc--card-gap)
+                                                  (- edge rmc--card-gap edges (* (frame-char-height root) lines)))))
+          (when-let* ((asker (car (rmc--askers root)))) (raise-frame asker)))))))
 
 (defun rmc--hide-card (buffer)
   "Show the keys of BUFFER's question with it again, and hide its card."
