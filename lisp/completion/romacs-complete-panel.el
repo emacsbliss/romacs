@@ -109,9 +109,6 @@ the name keeps the default face.")
   "In a minibuffer over a box it is given, a field, the columns its rows stand
 in, for their text to start where what is typed does.")
 
-(defvar-local romacs-complete--count-ov nil
-  "Overlay showing the number of candidates.")
-
 ;; Romacs: the rows shown, for the layer's size and for agents and tests.
 (defvar-local romacs-complete--current-line nil
   "The row of the shown candidates the current one is on, or nil.")
@@ -219,12 +216,13 @@ only at their ends, so one wider than ROOM columns is cut in its middle."
   (format (concat romacs-complete-group-format "\n") title))
 
 (defun romacs-complete--display-count ()
-  "Update count overlay `romacs-complete--count-ov'."
-  (move-overlay romacs-complete--count-ov (point-min) (point-min))
-  (overlay-put romacs-complete--count-ov 'before-string
-               (if romacs-complete-count-format
-                   (propertize (romacs-complete--format-count) 'face 'romacs-complete-prompt)
-                 "")))
+  "Align the prompt with candidate names and the count with the right edge."
+  (let ((category (romacs-complete--metadata-get 'category)))
+    (romacs-complete--align-count
+     (and (romacs-icons-p 'completion) (not (bound-and-true-p nerd-icons-completion-mode))
+          (romacs-icons-for-completion category (if (and (eq category 'multi-category) (> romacs-complete--total 0))
+                                                    (aref romacs-complete--candidates 0) ""))
+          "  "))))
 
 (defun romacs-complete--prompt-selection ()
   "Highlight the prompt if selected, but for one in a box it was given: that
@@ -312,7 +310,7 @@ While a button is down on a row no row moves."
       (setq romacs-complete--titles-above above
             lines (nthcdr above (nreverse (nthcdr (- extra above) lines)))
             romacs-complete--current-line (and (>= romacs-complete--index 0) (- curr-line above))))
-    (let ((width (- (romacs-complete--window-width) 4)))
+    (let ((width (- (romacs-complete--window-width) (if (romacs-complete--given) 4 1))))
       (cl-loop for line on lines
                do (pcase (car line)
                     (`(,index ,cand ,prefix ,suffix)
@@ -343,10 +341,13 @@ While a button is down on a row no row moves."
   "A note without a candidate index, with a way out for free input."
   (let* ((label (concat (make-string romacs-complete-indent ?\s) "No match"))
          (hint (and (memq minibuffer--require-match '(nil confirm confirm-after-completion))
-                    (romacs-key-hints romacs-complete--input-hints 'shadow
-                                      (- (romacs-complete--window-width) (string-width label) 4)))))
-    (concat (propertize label 'face 'shadow)
-            (when (and hint (not (string-empty-p hint))) (concat "  " hint)) "\n")))
+                    (romacs-key-hints romacs-complete--input-hints 'romacs-ui-muted
+                                      (- (romacs-complete--window-width) (string-width label) 4))))
+         (line (concat (propertize label 'face 'romacs-ui-muted)
+                       (when (and hint (not (string-empty-p hint))) (concat "  " hint)) "\n")))
+    (when-let* ((key (text-property-any 0 (length line) 'face 'help-key-binding line)))
+      (put-text-property key (next-single-property-change key 'face line) 'face 'romacs-popup-key line))
+    line))
 
 (defun romacs-complete--lay-out ()
   "Show as many candidates as the panel has room for, the current one of them."
@@ -410,10 +411,8 @@ as `face-remapping-alist' has it, or nil: its candidates' does so too."
   romacs-complete--layer)
 
 (defun romacs-complete--panel-width (room column)
-  "The floating panel's text width in pixels, with ROOM pixels across the
-frame and COLUMN-pixel characters: `romacs-complete-center-width' of the
-room, at least 60 columns, never more than the room: a narrow frame or a
-large font gets a panel as wide as the frame."
+  "The panel's width for COLUMN-pixel characters, at least 60 columns
+where ROOM pixels allow."
   (min room (max (* 60 column)
                  (min (- room (* 4 column))
                       (round (* romacs-complete-center-width room))))))
@@ -742,7 +741,8 @@ show, of a mark or a selected row."
     (unless (equal (frame-position frame) (cons left top))
       (set-frame-position frame left top))
     (unless (and (= (frame-text-width frame) width) (= (frame-text-height frame) height))
-      (set-frame-size frame width height t))
+      (set-frame-size frame width height t)
+      (when romacs-complete--count-ov (romacs-complete--display-count)))
     (let ((ground (romacs-complete--ground left (+ width (* 2 border)) rows)))
       (unless (equal (frame-parameter frame 'romacs-layer-ground) ground)
         (set-frame-parameter frame 'romacs-layer-ground ground)))))
