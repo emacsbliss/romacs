@@ -382,6 +382,40 @@ before the part comes it writes no file."
                    (romacs-mcp--object "folders" ["Work/Inbox" "Work/New"]) nil)
           (should (string-search "folder:Work/Inbox or folder:Work/New" (asked))))))))
 
+(ert-deftest romacs-agent-mail-lifecycle-folders-being-read-are-not-known-yet ()
+  "Until the session's own reading of new folders ends, the old are not used:
+not when mail changed meanwhile, nor when an earlier reading ends first."
+  (romacs-agent-mail-lifecycle-tests--with romacs-agent-mail-lifecycle-tests--work
+    (dolist (arguments '(("mail_search") ("mail_tag" "action" "flag" "dry_run" t)))
+      (let ((romacs-mail--folders '("Work/Inbox")) (romacs-mail--tag-counts nil) (romacs-mail--tags-stale nil)
+            (romacs-mail-tags-functions nil) (romacs-mail-changed-functions '(romacs-mail--tags-changed)))
+        (cl-flet ((asks () (apply #'romacs-agent-mail-lifecycle-tests--call (car arguments) "account" "Work" (cdr arguments))
+                    (car (pop romacs-agent-mail-lifecycle-tests--asked)))
+                  (changed () (romacs-mail--handle-event "changed" (romacs-mcp--object)))
+                  (reading () (romacs-mail-known-tags) (nth 2 (pop romacs-agent-mail-lifecycle-tests--asked)))
+                  (read-by (reply &rest folders) (funcall reply (romacs-mcp--object "tags" [] "folders" (vconcat folders)) nil)))
+          (ert-info ((car arguments) :prefix "Tool: ")
+            (changed)
+            (let ((first (reading)))
+              (should (equal "tags" (asks)))
+              ;; It is read once, however often one looks.
+              (should-not (reading))
+              (changed)
+              (let ((second (reading)))
+                (read-by first "Work/Inbox")
+                (should (equal "tags" (asks)))
+                (read-by second "Work/Inbox" "Work/New")))
+            (should (equal "search" (asks)))
+            (should (equal '("Work/Inbox" "Work/New") (romacs-mail-known-folders)))
+            (changed)
+            (let ((last (reading)))
+              (changed)
+              (read-by last "Work/Inbox")
+              (should (equal "tags" (asks)))
+              (funcall (reading) nil (romacs-mail--error "closed" "Closed"))
+              (should (equal "tags" (asks)))
+              (should (reading)))))))))
+
 (ert-deftest romacs-agent-mail-lifecycle-a-read-keeps-to-its-size ()
   "Once the bodies of one answer are as long as they may be, the next is empty."
   (romacs-agent-mail-lifecycle-tests--with romacs-agent-mail-lifecycle-tests--work

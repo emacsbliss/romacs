@@ -69,31 +69,32 @@ field stays where it is from one to the other.  A subject of 75 is whole there."
   "Every folder `folder:' takes, as the daemon's `tags' last said.")
 
 (defvar romacs-mail--tags-stale t
-  "Non-nil when mail changed since the tags were last read.")
+  "Nil when the tags and folders are as last read, t when mail changed since.
+While they are read anew, a list that is that reading's own.")
 
 (defvar romacs-mail-tags-functions nil
   "Functions called with no argument once the tags were read anew.")
 
 (defun romacs-mail-tags-refresh (&optional done)
   "Read every tag and folder from the daemon.
-Then run `romacs-mail-tags-functions', and call DONE, if given, with the
-error or nil."
-  (setq romacs-mail--tags-stale nil)
-  (romacs-mail-request
-   "tags" (romacs-agent-rpc-object "utc_offset" (romacs-mail-utc-offset))
-   (lambda (result err)
-     (if (or err (not (hash-table-p result)))
-         (setq romacs-mail--tags-stale t)
-       (setq romacs-mail--tag-counts
-             (mapcar (lambda (h) (cons (gethash "tag" h) (gethash "threads" h)))
-                     (gethash "tags" result))
-             romacs-mail--folders (append (gethash "folders" result) nil))
-       (run-hooks 'romacs-mail-tags-functions))
-     (when done (funcall done err)))))
+Then run `romacs-mail-tags-functions', and DONE, if given, with the error."
+  (let ((reading (setq romacs-mail--tags-stale (list 'reading))))
+    (romacs-mail-request
+     "tags" (romacs-agent-rpc-object "utc_offset" (romacs-mail-utc-offset))
+     (lambda (result err)
+       (let ((read (and (not err) (hash-table-p result))))
+         ;; What changed or was asked meanwhile is newer than this.
+         (when (eq romacs-mail--tags-stale reading) (setq romacs-mail--tags-stale (not read)))
+         (when read
+           (setq romacs-mail--tag-counts
+                 (mapcar (lambda (h) (cons (gethash "tag" h) (gethash "threads" h))) (gethash "tags" result))
+                 romacs-mail--folders (append (gethash "folders" result) nil))
+           (run-hooks 'romacs-mail-tags-functions)))
+       (when done (funcall done err))))))
 
 (defun romacs-mail-known-tags ()
   "Every tag of the index as last read, reading them anew when mail changed."
-  (when romacs-mail--tags-stale (romacs-mail-tags-refresh))
+  (when (eq romacs-mail--tags-stale t) (romacs-mail-tags-refresh))
   (mapcar #'car romacs-mail--tag-counts))
 
 (defun romacs-mail--tags-changed (_params)

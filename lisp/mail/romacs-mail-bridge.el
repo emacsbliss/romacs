@@ -46,7 +46,8 @@ Compare it by `eq': what a daemon numbers is its own, and another's differs."
 
 (defun romacs-mail-known-folders ()
   "Return cached daemon mail folders list, or nil when not fetched yet.
-Nil too when mail changed since: it can be in a folder that is new."
+Nil too when mail changed since, until they were read anew: it can be in a
+folder that is new."
   (and (boundp 'romacs-mail--folders) (not romacs-mail--tags-stale) romacs-mail--folders))
 
 (defun romacs-mail-decode-body (msg &optional no-decrypt)
