@@ -169,8 +169,8 @@ include is \"none\"."
   "PAGE's READ (`romacs-browser-read''s) as an object, whether it loads
 as its STATE says; JSON null for what READ has as nil."
   (romacs-agent-browser--with-read
-   (romacs-mcp--object "page" page "url" (romacs-agent-browser--clip-url (plist-get read :url))
-                       "title" (romacs-agent-browser--title (plist-get read :title) state)
+   (romacs-mcp--object "page" page "url" (or (romacs-agent-browser--clip-url (or (plist-get read :url) (plist-get state :url))) :null)
+                       "title" (or (romacs-agent-browser--title (plist-get read :title) state) :null)
                        "loading" (if (plist-get state :loading) t :false))
    read))
 
@@ -406,6 +406,7 @@ is in; the refs it gave stay."
     (romacs-agent-browser--keep page buffer owner)
     (romacs-agent-browser--listen)
     (let ((watch (romacs-agent-browser--watch page 'session nil :read read
+                                              :target (romacs-agent-browser--clip-url url)
                                               :new-document (romacs-agent-browser--new-document-p url nil)
                                               :label "browser_open")))
       (condition-case err (when show (romacs-agent-browser--show page))
@@ -431,32 +432,28 @@ is in; the refs it gave stay."
 
 (defun romacs-agent-browser--snapshot-answer (page result)
   "Return PAGE's RESULT with any late events since the last answer."
-  (let ((answer (romacs-agent-browser--read-object page (romacs-browser-page-state page) result))
+  (let ((answer (romacs-agent-browser--read-object page (romacs-agent-browser--state page) result))
         (earlier (romacs-agent-browser--take-late page)))
     (when earlier (puthash "earlier" (string-join earlier "\n") answer))
     answer))
 
-(defun romacs-agent-browser--found-p (result)
-  "Whether RESULT has a matching element or all the requested words."
-  (and (not (plist-get result :error))
-       (or (> (or (plist-get result :elementCount) 0) 0)
-           (and (not (plist-get result :matchBy)) (> (or (plist-get result :matchCount) 0) 0)))))
-
 (defun romacs-agent-browser--await-match (page read ms)
   "Defer PAGE's READ until it matches or MS milliseconds elapse."
-  (let* ((next (float-time))
-         (end (+ next (/ ms 1000.0))))
+  (let* ((next (float-time)) (end (+ next (/ ms 1000.0))) last)
     (romacs-mcp-defer
      (lambda ()
-       (when (>= (float-time) next)
-         (let ((result (romacs-browser-read page read romacs-agent-browser--read-seconds)))
-           (cond ((romacs-agent-browser--found-p result)
-                  (list (romacs-agent-browser--snapshot-answer page result)))
-                 ((>= (float-time) end)
-                  (list (romacs-agent-browser--snapshot-answer page (plist-put result :timedOut t))))
-                 (t (setq next (min end (+ (float-time) romacs-agent-browser--look-again)))
-                    (romacs-mcp-deferred-retime next)
-                    nil)))))
+       (let* ((now (float-time))
+              (state (romacs-agent-browser--state page)))
+         (when (or (>= now next) (romacs-agent-browser--terminal nil state))
+           (let* ((result (and (< now end) (not (romacs-agent-browser--terminal nil state))
+                               (romacs-agent-browser--attempt #'romacs-browser-read page read
+                                                              (min (- end now) romacs-agent-browser--read-seconds))))
+                  (gone (romacs-agent-browser--terminal nil (romacs-agent-browser--state page))))
+             (when (and (consp result) (keywordp (car result))) (setq last result))
+             (pcase (romacs-agent-browser--match-step result last gone end (float-time))
+               (`(finish ,value) (list (romacs-agent-browser--snapshot-answer page value)))
+               (`(failed ,type . ,args) (signal type args))
+               (`(retry ,at) (setq next at) (romacs-mcp-deferred-retime at) nil))))))
      next)))
 
 (defun romacs-agent-browser--snapshot (arguments)
@@ -678,7 +675,7 @@ unless all are there."
 
 (defconst romacs-agent-browser--inline
   "The answer reads the page too when include, find or section is given, as browser_snapshot does (include none reads nothing); else an answer about a new document has its outline, and one about a dialog it opened the elements, the dialog's \
-first; dialog names the dialog open. Anything a page did after an earlier answer comes as earlier: what it did, after which answer. "
+first; dialog names the dialog open. If a page is still loading after 30 s, the answer skips the read. Use browser_snapshot to read what is available. Anything a page did after an earlier answer comes as earlier: what it did, after which answer. "
   "How a tool's description says its answer reads the page.")
 
 (romacs-mcp-register-instance-tool "browser_open"
