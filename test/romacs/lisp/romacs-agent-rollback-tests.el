@@ -621,5 +621,137 @@ the messages that waited go on."
                                                             "prompt" (vector (romacs-mcp--object "type" "text" "text" "review it"))))))
                    "review it"))))
 
+(defun romacs-agent-rollback-tests--at (where function body)
+  "Call BODY, and FUNCTION as its rollback first gets to WHERE.
+That is `read', when the journal is read for the second time, or the git
+command it names, once that has run."
+  (let ((read (symbol-function 'romacs-agent--journal-records)) (git (symbol-function 'romacs-agent-rollback--git)) (reads 0))
+    (cl-flet ((come-to (here) (when (eq where here) (funcall (prog1 function (setq where nil))))))
+      ;; SMELL(test-stub): each stands for one slow enough that another turn runs in it.
+      (cl-letf (((symbol-function 'romacs-agent--journal-records)
+                 (lambda (session) (prog1 (funcall read session) (when (= (cl-incf reads) 2) (come-to 'read)))))
+                ;; SMELL(test-stub): the same.
+                ((symbol-function 'romacs-agent-rollback--git)
+                 (lambda (&rest args) (prog1 (apply git args) (come-to (intern (nth 2 args)))))))
+        (funcall body)))))
+
+(ert-deftest romacs-agent-rollback-restores-no-file-once-its-hold-is-lost ()
+  "A run that ends, or a turn that begins, as the project is read takes the
+session from the rollback: its files stay, and no note says otherwise."
+  (dolist (where '(read read-tree))
+    (dolist (what '(exit running other))
+      (ert-info ((format "%s %s" where what))
+        (romacs-agent-rollback-tests--apart
+         (lambda ()
+           (romacs-agent-rollback-tests--project
+             (let ((other (list 20)))
+               (should (equal (romacs-agent-rollback-tests--at
+                               where
+                               (lambda ()
+                                 (pcase what
+                                   ('exit (romacs-agent--raise session '(:type exit :seq 9 :status 1)))
+                                   ('running (romacs-agent--set-run-state session 'running))
+                                   ('other (romacs-agent-rollback--hold session other))))
+                               (lambda () (romacs-agent-rollback-tests--run session 20 :files t)))
+                              '(:error "The session moved on meanwhile: roll it back again")))
+               ;; Another's hold is not this one's to end.
+               (should (eq (romacs-agent-rollback--holder session) (and (eq what 'other) other))))
+             (should (equal (file "a.txt") "three\n"))
+             (should-not written)
+             (should-not (cl-some #'romacs-agent--rollback-note-p (romacs-agent--journal-records session))))))))))
+
+(ert-deftest romacs-agent-rollback-deletes-no-file-once-its-hold-is-lost ()
+  "A run that begins as git puts files back, or as one is deleted, may have
+made the next itself.  With none to delete, no note is written either."
+  (pcase-dolist (`(,request ,text) '((10 "one\n") (20 "two\n")))
+    (romacs-agent-rollback-tests--apart
+     (lambda ()
+       (romacs-agent-rollback-tests--project
+         (should (equal (romacs-agent-rollback-tests--at
+                         'checkout-index
+                         (lambda ()
+                           (romacs-agent--raise session '(:type exit :seq 9 :status 1))
+                           (put "new.txt" "the next run's\n"))
+                         (lambda () (romacs-agent-rollback-tests--run session request :files t)))
+                        '(:error "The session moved on meanwhile: roll it back again")))
+         ;; Git had put back what it does.
+         (should (equal (file "a.txt") text))
+         (should (equal (file "new.txt") "the next run's\n"))
+         (should-not written)
+         (should-not (cl-some #'romacs-agent--rollback-note-p (romacs-agent--journal-records session)))))))
+  (romacs-agent-rollback-tests--apart
+   (lambda ()
+     (romacs-agent-rollback-tests--project
+       (put "more.txt" "the next run's\n")
+       (let ((token (list 10)) (delete (symbol-function 'delete-file)))
+         (romacs-agent-rollback--hold session token)
+         ;; SMELL(test-stub): a delete slow enough that another turn runs in it.
+         (cl-letf (((symbol-function 'delete-file)
+                    (lambda (name &rest args)
+                      (apply delete name args)
+                      (when (equal (file-name-nondirectory name) "new.txt") (romacs-agent-rollback--hold session nil)))))
+           (should-error (romacs-agent-rollback--restore
+                          session (list :root repo :start (nth 2 (car (romacs-agent-diff--checkpoints session)))
+                                        :touched '("new.txt" "more.txt"))
+                          token)
+                         :type 'user-error)))
+       (should-not (file "new.txt"))
+       (should (equal (file "more.txt") "the next run's\n"))))))
+
+(ert-deftest romacs-agent-rollback-quit-as-it-reads-the-project-ends-its-hold ()
+  (dolist (where '(snapshot read read-tree))
+    (ert-info ((format "%s" where))
+      (romacs-agent-rollback-tests--apart
+       (lambda ()
+         (romacs-agent-rollback-tests--project
+           (let* ((released 0) (reached nil)
+                  (quit (lambda (&rest _) (setq reached (or reached (romacs-agent-rollback--holder session))) (signal 'quit nil)))
+                  (snapshot (symbol-function 'romacs-agent-diff--snapshot)))
+             ;; SMELL(test-stub): what waited is let go once.
+             (cl-letf (((symbol-function 'romacs-agent--dispatch) (lambda (_) (cl-incf released)))
+                       ;; SMELL(test-stub): quit as its process is made.
+                       ((symbol-function 'romacs-agent-diff--snapshot) (if (eq where 'snapshot) quit snapshot)))
+               (romacs-agent-rollback-tests--at
+                where quit
+                (lambda ()
+                  (condition-case nil (romacs-agent-rollback session 20 #'ignore :files t) (quit nil))
+                  ;; The next in line comes once the rollback's has been told.
+                  (condition-case nil (romacs-agent-rollback-tests--checkpoint session 20 'now) (quit nil)))))
+             (should reached)
+             (should-not (romacs-agent-rollback--holder session))
+             (should (= released 1)))
+           (should (equal (file "a.txt") "three\n"))
+           (should-not written)
+           ;; It can be asked again.
+           (should (equal (romacs-agent-rollback-tests--run session 20 :files t) '(:done 1)))
+           (should (equal (file "a.txt") "two\n"))))))))
+
+(ert-deftest romacs-agent-rollback-quit-as-it-is-noted-ends-with-its-note ()
+  "The harness has rolled back: quit before its note is held, the hold ends;
+after, the note is still to be journaled, and ends it as ever."
+  (dolist (held '(nil t))
+    (ert-info ((format "%s" held))
+      (romacs-agent-rollback-tests--apart
+       (lambda ()
+         (romacs-agent-rollback-tests--with ()
+           (romacs-agent-rollback-tests--journal session (romacs-agent-rollback-tests--prompt 20 "two"))
+           (let ((outcome nil) (romacs-agent--held-notes (make-hash-table :test #'equal))
+                 (romacs-agent--notes-host (lambda (_) (signal 'quit nil))) (note (symbol-function 'romacs-agent--note)))
+             ;; SMELL(test-stub): a harness that answers later.
+             (cl-letf (((symbol-function 'romacs-agent--line) (lambda (_ object &rest _) (push object written)))
+                       ;; SMELL(test-stub): what it is asked is nothing here.
+                       ((symbol-function 'romacs-agent--claude-rollback) (lambda (&rest _) (romacs-mcp--object)))
+                       ;; SMELL(test-stub): quit in it first or last.
+                       ((symbol-function 'romacs-agent--note) (if held note (lambda (&rest _) (signal 'quit nil)))))
+               (romacs-agent-rollback session 20 (lambda (result) (setq outcome result)))
+               (should (romacs-agent-rollback--holder session))
+               (should (eq (condition-case nil (romacs-agent--raise session '(:type reverted)) (quit 'quit)) 'quit)))
+             (should-not outcome)
+             (should (eq (and (romacs-agent-rollback--holder session) t) held))
+             (when held
+               (romacs-test-notes-host session)
+               (should (equal outcome '(:done 1)))
+               (should-not (romacs-agent-rollback--holder session))))))))))
+
 (provide 'romacs-agent-rollback-tests)
 ;;; romacs-agent-rollback-tests.el ends here

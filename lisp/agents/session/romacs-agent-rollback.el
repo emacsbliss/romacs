@@ -71,9 +71,11 @@ no start checkpoint."
           (list :root root :start (nth 2 first) :touched touched
                 :clobbered (seq-filter (lambda (name) (gethash name elsewhere)) touched))))))))
 
-(defun romacs-agent-rollback--restore (session plan)
+(defun romacs-agent-rollback--restore (session plan token)
   "Put PLAN's touched files back as they were in its start tree: through a
-private index in SESSION's directory; a file that tree has not is deleted."
+private index in SESSION's directory; a file that tree has not is deleted.
+Each step can wait, so SESSION must be TOKEN's still right before git
+writes and before each file goes: another run's are never taken for these."
   (let* ((root (plist-get plan :root)) (tree (plist-get plan :start))
          (names (plist-get plan :touched))
          (index (make-temp-name (expand-file-name "rollback-index-" (romacs-agent-dir session))))
@@ -82,13 +84,16 @@ private index in SESSION's directory; a file that tree has not is deleted."
                                         "\0" t)))
          (delete-by-moving-to-trash nil))
     (unwind-protect
-        (when kept
-          (romacs-agent-rollback--git root index "read-tree" tree)
-          (apply #'romacs-agent-rollback--git root index "checkout-index" "-f" "--" kept))
+        (progn
+          (when kept (romacs-agent-rollback--git root index "read-tree" tree))
+          (romacs-agent-rollback--check-held session token)
+          (when kept (apply #'romacs-agent-rollback--git root index "checkout-index" "-f" "--" kept)))
       (when (file-exists-p index) (delete-file index)))
     (dolist (name (cl-set-difference names kept :test #'equal))
       (let ((file (expand-file-name name root)))
-        (when (or (file-exists-p file) (file-symlink-p file)) (delete-file file))))
+        (when (or (file-exists-p file) (file-symlink-p file))
+          (romacs-agent-rollback--check-held session token)
+          (delete-file file))))
     names))
 
 (defun romacs-agent-rollback--turns (records request)
@@ -106,6 +111,23 @@ REQUEST's own record: (REQUESTS . RECORD)."
 (defun romacs-agent-rollback--free-p (session)
   "Whether SESSION runs no turn, and has none cut short to take up."
   (and (romacs-agent--harness-free-p session) (not (romacs-agent-interrupted session))))
+
+(defun romacs-agent-rollback--check-held (session token)
+  "Signal a `user-error' unless SESSION is still TOKEN's to roll back.
+Another turn can run in whatever waited: a run that ended took the hold with it."
+  (unless (and (romacs-agent-rollback--free-p session) (eq (romacs-agent-rollback--holder session) token))
+    (user-error "The session moved on meanwhile: roll it back again")))
+
+(defun romacs-agent-rollback--holding (session token function)
+  "Call FUNCTION, a step of the rollback TOKEN holds SESSION for.
+One that fails or is quit ends the hold, unless its note is on its way to
+the journal: then that record, still to come, does."
+  (let ((done nil))
+    (unwind-protect (prog1 (funcall function) (setq done t))
+      (unless (or done (cl-some (lambda (note) (and (equal (gethash "type" note) "rollback")
+                                                    (equal (gethash "to" note) (car token))))
+                                (gethash (romacs-agent-id session) romacs-agent--held-notes)))
+        (romacs-agent-rollback--release session token)))))
 
 (defun romacs-agent-rollback--check (session)
   "Signal a `user-error' saying why when SESSION cannot roll back now.
@@ -145,16 +167,11 @@ and its text.  A `user-error' says why when it cannot go back there."
 REQUEST and OPTIONS are its own.  Another turn can run while the journal
 is read, so SESSION is looked at again after.  The hold is let go when
 this refuses, fails or is quit."
-  (let ((asked nil))
-    (romacs-agent-rollback--hold session token)
-    (unwind-protect
-        (let ((read (romacs-agent-rollback--asked session request options)))
-          ;; A run that ended meanwhile took the hold with it.
-          (unless (and (romacs-agent-rollback--free-p session)
-                       (eq (romacs-agent-rollback--holder session) token))
-            (user-error "The session moved on meanwhile: roll it back again"))
-          (setq asked read))
-      (unless asked (romacs-agent-rollback--release session token)))))
+  (romacs-agent-rollback--hold session token)
+  (romacs-agent-rollback--holding
+   session token (lambda ()
+                   (prog1 (romacs-agent-rollback--asked session request options)
+                     (romacs-agent-rollback--check-held session token)))))
 
 (defun romacs-agent-rollback--files-plan (session records turns now options)
   "What rolling SESSION's files back to TURNS' start does with NOW, the
@@ -189,19 +206,22 @@ longer its conversation's, or one with no checkpoint when :files."
                        (funcall then outcome)))
                (commit (lambda (plan) (romacs-agent-rollback--commit session token records request (car turns)
                                                                      prompt plan then))))
-    (if (not (plist-get options :files))
-        (funcall commit nil)
-      (romacs-agent-diff--snapshot
-       session request 'now
-       (lambda (now _root)
-         ;; Read now, behind every snapshot queued before this one: the
-         ;; last turn's end checkpoint among them.
-         (condition-case err
-             (let ((outcome (romacs-agent-rollback--files-plan session records turns now options)))
-               (if (eq (car outcome) :plan)
-                   (funcall commit (nth 1 outcome))
-                 (funcall then outcome)))
-           (error (funcall then (list :error (error-message-string err))))))))))
+    (cl-flet ((read-now (now _root)
+                ;; Read now, behind every snapshot queued before this one: the
+                ;; last turn's end checkpoint among them.
+                (condition-case err
+                    (let ((outcome (romacs-agent-rollback--files-plan session records turns now options)))
+                      (if (eq (car outcome) :plan)
+                          (funcall commit (nth 1 outcome))
+                        (funcall then outcome)))
+                  (error (funcall then (list :error (error-message-string err)))))))
+      (romacs-agent-rollback--holding
+       session token
+       (lambda ()
+         (if (not (plist-get options :files)) (funcall commit nil)
+           (romacs-agent-diff--snapshot
+            session request 'now
+            (lambda (now root) (romacs-agent-rollback--holding session token (lambda () (read-now now root)))))))))))
 
 (defun romacs-agent-rollback--holder (session)
   "The token of the rollback holding SESSION, or nil."
@@ -228,7 +248,7 @@ rollback failed).  The waiter goes either way."
                             (remove-hook 'romacs-agent-event-functions waiter))
                            ((and (eq seen session) (funcall match event))
                             (remove-hook 'romacs-agent-event-functions waiter)
-                            (funcall then event))))))
+                            (romacs-agent-rollback--holding session token (lambda () (funcall then event))))))))
     (add-hook 'romacs-agent-event-functions waiter)))
 
 (defun romacs-agent-rollback--note (session records request turns prompt plan)
@@ -249,7 +269,8 @@ PROMPT, and PLAN's files when given, under the hold TOKEN; THEN as
 In this order: the files (the step likeliest to fail, and safe to take
 again); the harness's own rollback, answered; the journal's note, the
 rollback's commit point; a relaunch, which reads the note.  A failure
-before the note leaves the conversation as it was, to try again."
+before the note leaves the conversation as it was, to try again: so does
+the hold gone, looked for before each file changes and before the note."
   (let* ((fail (lambda (why) (funcall then (list :error why))))
          (how nil))
     (cl-labels
@@ -273,7 +294,8 @@ before the note leaves the conversation as it was, to try again."
       (condition-case err
           (progn
             (setq how (funcall (romacs-agent--harness-get session :rollback) session records request))
-            (when plan (romacs-agent-rollback--restore session plan))
+            (when plan (romacs-agent-rollback--restore session plan token))
+            (romacs-agent-rollback--check-held session token)
             (if (eq (car-safe how) 'relaunch)
                 (note)
               ;; The harness says when it has rolled back, or why not.

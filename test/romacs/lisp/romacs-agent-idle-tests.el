@@ -196,5 +196,54 @@ at first only in the worker's, and at first of all in none."
       (should-not (romacs-agent--apply-record-events session
                                                      (romacs-agent--decode-driver-record session 'out (funcall start "t1")))))))
 
+(let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
+  (require 'romacs-agent-test-stored))
+
+(ert-deftest romacs-agent-idle-tick-waits-for-work-below-a-worker-not-loaded ()
+  "A worker known by its row alone can have one of its own at work here."
+  (romacs-agent-test-with-store
+    (romacs-agent-idle-tests--with ()
+      (let ((romacs-agent-ui--unloaded-waiting (make-hash-table :test #'equal))
+            (leaf (romacs-agent--make :id "leaf" :harness 'claude :state 'running :caught-up t :options '(:parent "worker"))))
+        (romacs-agent-test-write-row (romacs-agent--make :id "worker" :harness 'claude :state 'idle :options '(:parent "i")))
+        (puthash "leaf" leaf romacs-agent--sessions)
+        (puthash "worker" (list leaf) romacs-agent--children)
+        (cl-letf (((symbol-function 'float-time) (lambda (&optional _) 4550.0)))
+          (should (romacs-agent-index-session "worker"))
+          (should-not (romacs-agent-ui--workers-live-p session))
+          (romacs-agent-idle--tick)
+          (should-not sent)
+          ;; Nor is there a leaf to ask: the worker's row alone tells of it.
+          (romacs-agent-ui--put-unloaded-waiting "worker" t)
+          (romacs-agent-ui--summarize-children session)
+          (remhash "leaf" romacs-agent--sessions)
+          (romacs-agent-idle--tick)
+          (should-not sent)
+          (romacs-agent-ui--put-unloaded-waiting "worker" nil)
+          (romacs-agent-ui--summarize-children session)
+          (setf (romacs-agent-state leaf) 'idle)
+          (puthash "leaf" leaf romacs-agent--sessions)
+          (romacs-agent-idle--tick)
+          (should (equal sent '("/compact"))))))))
+
+(ert-deftest romacs-agent-idle-tick-ends-where-parents-go-round ()
+  "Links that go round are followed once, and hold up no thread off them."
+  (romacs-agent-test-with-store
+    (romacs-agent-idle-tests--with ()
+      (cl-flet ((add (id parent state)
+                  (puthash id (romacs-agent--make :id id :harness 'claude :state state :caught-up t :options (list :parent parent))
+                           romacs-agent--sessions)))
+        (let ((one (add "one" "two" 'idle)) (two (add "two" "one" 'idle)))
+          (add "leaf" "two" 'running)
+          (puthash "i" (list one) romacs-agent--children)
+          (puthash "one" (list two) romacs-agent--children)
+          (puthash "two" (list one) romacs-agent--children)
+          (cl-letf (((symbol-function 'float-time) (lambda (&optional _) 4550.0)))
+            (romacs-agent-idle--tick)
+            (should (equal sent '("/compact")))
+            (setf (romacs-agent-options one) '(:parent "i") sent nil)
+            (romacs-agent-idle--tick)
+            (should-not sent)))))))
+
 (provide 'romacs-agent-idle-tests)
 ;;; romacs-agent-idle-tests.el ends here
