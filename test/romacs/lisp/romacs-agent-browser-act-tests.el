@@ -83,5 +83,39 @@
                                  (act "action" "click" "ref" (ref "Noop"))))
                    '("fields" "fields" "fields" "nothing")))))
 
+(ert-deftest romacs-agent-browser-native-fields-in-an-editor-on-cef ()
+  (romacs-agent-browser-tests--on-form
+      "<div contenteditable=true>doc <input id=prop name=Prop value=old><textarea id=area name=Area>old</textarea></div>"
+    (act "fill" (vector (vector (ref "Prop") "new") (vector (ref "Area") "newa")))
+    (should (equal (romacs-agent-browser-tests--value page "[prop.value,window.area?.value].join()") "new,newa"))))
+
+(ert-deftest romacs-agent-browser-field-unlocks-on-focus-on-cef ()
+  (romacs-agent-browser-tests--on-form "<input name=Login readonly onfocus='this.readOnly=false'>"
+    (let ((answer (act "action" "type" "ref" (ref "Login") "text" "me")))
+      (should (string-match-p "text Login = me" (gethash "fields" answer))))))
+
+(ert-deftest romacs-agent-browser-repeated-focus-forwarding-on-cef ()
+  (romacs-agent-browser-tests--on-form
+      "<div role=combobox tabindex=0 aria-label=Wrap onfocus='inside.focus()'><input id=inside></div>
+<input name=Search onfocus='overlay.hidden=false;overlay.focus()'><input id=overlay hidden>"
+    (dolist (key '("a" "b")) (act "action" "press" "ref" (ref "Wrap") "text" key))
+    (dolist (text '("one" "two")) (act "action" "type" "ref" (ref "Search") "text" text))
+    (should (equal (romacs-agent-browser-tests--value page "[inside.value,overlay.value].join()") "ab,two"))))
+
+(ert-deftest romacs-agent-browser-clears-only-the-nested-editor-on-cef ()
+  (romacs-agent-browser-tests--on-form
+      "<div id=outer contenteditable=true>parent<span contenteditable=true aria-label=Inner>child</span></div>"
+    (act "action" "type" "ref" (ref "Inner") "text" "")
+    (should (equal (romacs-agent-browser-tests--value page "outer.innerText") "parent"))))
+
+(ert-deftest romacs-agent-browser-reports-partial-fill-on-cef ()
+  (romacs-agent-browser-tests--on-form
+      "<input name=First><input name=Day type=date><input name=Last><button>Send</button>"
+    (let* ((fill (vector (vector (ref "First") "Ada") (vector (ref "Day") "tomorrow") (vector (ref "Last") "Li")))
+           (err (should-error (act "fill" fill "action" "click" "ref" (ref "Send")) :type 'user-error))
+           (message (error-message-string err)))
+      (should (string-match-p (format "set.*%d.*not done.*%d.*click" (ref "First") (ref "Last")) message))
+      (should (string-match-p "YYYY-MM-DD" message)))))
+
 (provide 'romacs-agent-browser-act-tests)
 ;;; romacs-agent-browser-act-tests.el ends here

@@ -71,8 +71,9 @@
   const buttonLike = (el) => el.tagName === 'INPUT' && /^(button|submit|reset|image)$/.test(el.type);
   const fileInput = (el) => el.tagName === 'INPUT' && el.type === 'file';
   const field = (el) => /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) && !buttonLike(el);
-  const textField = (el) => el.tagName === 'TEXTAREA' || el.isContentEditable ||
-    (el.tagName === 'INPUT' && !buttonLike(el) && !SETTABLE.test(el.type) && !/^(checkbox|radio|file)$/.test(el.type));
+  const textField = (el) => el.tagName === 'INPUT' ?
+    !buttonLike(el) && !SETTABLE.test(el.type) && !/^(checkbox|radio|file)$/.test(el.type) :
+    el.tagName === 'TEXTAREA' || (el.tagName !== 'SELECT' && el.isContentEditable);
   const role = (el) => {
     const r = el.getAttribute('role');
     if (r && TEXT_ROLES.has(r)) return r;
@@ -569,16 +570,21 @@
   };
   const focus = (el, select) => {
     const before = document.activeElement;
+    // Forwarding can end at the same field on every press.
+    let received = false;
+    const hear = () => { received = true; };
+    el.addEventListener('focus', hear);
+    try { el.focus(); } finally { el.removeEventListener('focus', hear); }
     const target = () => {
       const at = document.activeElement;
-      if (at === el || (el.isContentEditable && at?.isContentEditable && at.contains(el))) return el;
-      return at !== before && at !== document.body ? at : null;
+      if (at === el || (!field(el) && el.isContentEditable && at?.isContentEditable && at.contains(el))) return el;
+      return at !== document.body && (received || at !== before || el.contains(at)) ? at : null;
     };
-    el.focus();
     if (select) {
-      const field = target() || el;
-      if (field.isContentEditable) getSelection().selectAllChildren(field);
-      else if (textField(field)) field.select();
+      const to = target() || el;
+      if (!textField(to)) return null;
+      if (field(to)) to.select();
+      else getSelection().selectAllChildren(to);
     }
     return target();
   };
@@ -594,7 +600,9 @@
     el.value = value;
     if (value === '' || el.value) return changed(el);
     el.value = old;
-    return {error: 'bad-value'};
+    const formats = {date: 'YYYY-MM-DD', time: 'HH:MM', 'datetime-local': 'YYYY-MM-DDTHH:MM',
+                     month: 'YYYY-MM', week: 'YYYY-Www', number: '4.5'};
+    return {error: 'bad-value', format: formats[el.type]};
   };
   const choose = (el, value) => {
     const options = [...el.options];
@@ -605,7 +613,7 @@
     return changed(el);
   };
   const fill = (el, value) => {
-    if (el.matches(':disabled')) return {error: 'locked'};
+    if (el.matches(':disabled')) return {error: 'disabled'};
     if (el.tagName === 'SELECT') return typeof value === 'boolean' ? {error: 'not-a-checkbox'} : choose(el, String(value));
     if (el.tagName === 'INPUT' && /^(checkbox|radio)$/.test(el.type)) {
       const want = value === true || /^(true|on|yes|1|checked)$/i.test(String(value));
@@ -613,17 +621,18 @@
       return filled(el);
     }
     if (typeof value === 'boolean') return {error: 'not-a-checkbox'};
-    if (el.readOnly && !/^(color|range)$/.test(el.type)) return {error: 'locked'};
-    if (el.tagName === 'INPUT' && SETTABLE.test(el.type)) return setValue(el, value);
+    if (el.tagName === 'INPUT' && SETTABLE.test(el.type))
+      return el.readOnly && !/^(color|range)$/.test(el.type) ? {error: 'read-only'} : setValue(el, value);
     if (!textField(el)) return {error: 'not-a-field'};
-    const field = focus(el, value !== '');
-    if (!field || !textField(field)) return noFocus();
-    if (field.readOnly || field.matches(':disabled')) return {error: 'locked'};
-    if (value !== '') return {type: true, ref: refOf(field)};
-    if (!field.isContentEditable) return setValue(field, '');
-    field.textContent = '';
-    field.dispatchEvent(new Event('input', {bubbles: true}));
-    return filled(field);
+    const to = focus(el, true);
+    if (!to || !textField(to)) return noFocus();
+    if (to.matches(':disabled')) return {error: 'disabled', ref: refOf(to)};
+    if (to.readOnly) return {error: 'read-only', ref: refOf(to)};
+    if (value !== '') return {type: true, ref: refOf(to)};
+    if (field(to)) return setValue(to, '');
+    to.textContent = '';
+    to.dispatchEvent(new Event('input', {bubbles: true}));
+    return filled(to);
   };
   window.__romacsRead = {
     token,

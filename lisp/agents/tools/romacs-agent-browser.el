@@ -120,13 +120,15 @@ in its order, each VALUE as the page takes it."
   "The key presses TEXT, keys in `kbd' notation, makes."
   (mapcar #'romacs-agent-browser-key-press (romacs-agent-browser-keys text)))
 
-(defun romacs-agent-browser--stopped-note (left action acted)
-  "What a note says of an act a dialog stopped, with the fill steps LEFT,
-and ACTION, not ACTED, still to do; nil when it stopped nothing."
-  (let ((steps (append (mapcar (lambda (step) (format "fill %d" (car step))) left)
-                       (and action (not acted) (list action)))))
-    (and steps (format "A dialog interrupted %s%s" (car steps)
-                       (if (cdr steps) (format "; not done: %s" (string-join (cdr steps) ", ")) "")))))
+(defun romacs-agent-browser--stopped-note (left action acted &optional done)
+  "Report steps DONE and LEFT, including ACTION unless already ACTED."
+  (let* ((name (lambda (step) (format "fill %d" (car step))))
+         (steps (append (mapcar name left) (and action (not acted) (list action))))
+         (rest (if done steps (cdr steps))))
+    (when steps
+      (concat (if done (format "Already set: %s" (mapconcat name done ", "))
+                (format "A dialog interrupted %s" (car steps)))
+              (and rest (format "; not done: %s" (string-join rest ", ")))))))
 
 (defun romacs-agent-browser--read-options (arguments default)
   "The `romacs-browser-read' options ARGUMENTS ask for with include, find,
@@ -479,10 +481,10 @@ is in; the refs it gave stay."
   (let ((did (romacs-browser-read-act page ref action value)))
     (pcase (plist-get did :error)
       ((guard (plist-get did :gone)) (user-error "Element %s is gone: take a new browser_snapshot" ref))
-      ("no-focus" (user-error "Element %s did not take focus. Focus is on %s%s" ref (or (plist-get did :focus) "nothing")
-                              (if (eq action 'focus) ". To send the keys there, press without ref" "")))
-      ("locked" (user-error "Element %s is disabled or read-only" ref))
-      ("bad-value" (user-error "Element %s rejected %s and kept its previous value" ref value))
+      ("no-focus" (user-error "Element %s did not take focus. Focus is on %s. To send keys there, press without ref"
+                              ref (or (plist-get did :focus) "nothing")))
+      ((or "disabled" "read-only") (user-error "Element %s is %s" (or (plist-get did :ref) ref) (plist-get did :error)))
+      ("bad-value" (user-error "Element %s rejected %s and kept its previous value. Use %s" ref value (plist-get did :format)))
       ("disabled-option" (user-error "Option %s of element %s is disabled" value ref))
       ("no-option" (user-error "Element %s has no option %s: %s" ref value (string-join (plist-get did :options) ", ")))
       ("not-a-checkbox" (user-error "Element %s takes text, not true or false" ref))
@@ -538,8 +540,7 @@ lines of the fields it set, and :note."
              (dolist (press presses) (romacs-agent-browser--press page press)))))
 
 (defun romacs-agent-browser--act (arguments)
-  "Fill the fields and do the act ARGUMENTS name, and answer once what it
-did is in."
+  "Fill the fields and do the act ARGUMENTS name, then report the result."
   (let* ((page (romacs-agent-browser--page arguments))
          (action (romacs-mcp-arg arguments "action"))
          (ref (romacs-mcp-arg arguments "ref"))
@@ -548,22 +549,24 @@ did is in."
          (fill (romacs-mcp-arg arguments "fill"))
          (question (romacs-mcp-arg arguments "dialog")))
     (romacs-agent-browser--check-act action ref text fill question)
-    (let ((left (romacs-agent-browser--fill-steps fill))
-          (presses (and (equal action "press") (romacs-agent-browser--presses text)))
-          (read (romacs-agent-browser--read-options arguments nil)))
+    (let* ((steps (romacs-agent-browser--fill-steps fill)) (left steps)
+           (presses (and (equal action "press") (romacs-agent-browser--presses text)))
+           (read (romacs-agent-browser--read-options arguments nil)))
       (romacs-agent-browser--listen)
       (let ((before (romacs-agent-browser--head page 1))
-            (since (float-time))
-            (fields nil) (did nil) (acted nil) (asked nil))
-        (condition-case nil
+            (since (float-time)) fields did acted asked)
+        (condition-case err
             (progn
               (while left
                 (push (romacs-agent-browser--fill-one page (caar left) (cdar left)) fields)
                 (pop left))
               (setq since (float-time))
-              (when action
-                (setq acted t did (romacs-agent-browser--perform page action ref text presses files))))
-          (romacs-browser-asking (setq asked t)))
+              (when action (setq acted t did (romacs-agent-browser--perform page action ref text presses files))))
+          (romacs-browser-asking (setq asked t))
+          (user-error
+           (unless fields (signal (car err) (cdr err)))
+           (user-error "%s. %s" (error-message-string err)
+                       (romacs-agent-browser--stopped-note left action nil (seq-take steps (length fields))))))
         (romacs-agent-browser--wait
          (romacs-agent-browser--watch page 'act (romacs-agent-browser--act-start action did asked)
                                       :before before :since since :question question
