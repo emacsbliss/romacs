@@ -304,10 +304,10 @@
            (sock-dir (romacs-test-socket-directory "bliss"))
            (sock (expand-file-name "host.sock" sock-dir))
            srv)
-      (make-directory d1 t)
-      (make-directory d2 t)
       (unwind-protect
           (progn
+            (make-directory d1 t)
+            (make-directory d2 t)
             (romacs-agent--manifest session nil)
             (setq srv (make-network-process :name "srv" :family 'local :server t :service sock :noquery t))
             (setf (romacs-agent-host-socket session) sock)
