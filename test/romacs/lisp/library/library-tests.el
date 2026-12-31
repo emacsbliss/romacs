@@ -453,6 +453,31 @@ KNOWN is as `library-query-parse' takes it, by default the database's."
     (library-forget-source "Steam")
     (should (equal (sort (library-tests--titles "") #'string<) '("Game 1" "book"))))))
 
+(ert-deftest library-forget-source-stops-when-the-library-changes ()
+  "What is left to forget in later turns is left if the source is back or the
+database is another, and the screens hear of what went."
+  (library-tests--here
+   (library-tests--with nil nil
+    (let* ((told 0) (library-refresh-hook (list (lambda () (setq told (1+ told)))))
+           (first library-database) (other (expand-file-name "other.sqlite" library-tests--root)))
+      (cl-flet ((fill (n) (library--write-batch
+                           (library-scan-batch
+                            (cl-loop for i below n collect
+                                     (library-scan-entry (list (format "steam://rungameid/%d" i) (format "Game %d" i)) '("Steam" :type game))))))
+                (left () (caar (library--select "SELECT count(*) FROM items"))))
+        (fill 500)
+        (library-forget-source "Steam")
+        (let ((library-sources '(("Steam" :type game)))) (library-tests--await (lambda () (= told 1))))
+        (should (equal (left) 300))
+        (let ((library-database other)) (fill 3))
+        (library-forget-source "Steam")
+        (let ((library-database other))
+          (library-tests--await (lambda () (= told 2)))
+          (should (equal (left) 3)))
+        (should (equal (left) 100))
+        (library-forget-source "Steam")
+        (should (equal (list (left) told library-database) (list 0 3 first))))))))
+
 ;;;; What comes late
 
 (defmacro library-tests--held (held &rest body)

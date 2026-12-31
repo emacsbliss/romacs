@@ -259,8 +259,20 @@ No file is touched.  What you opened, linked, tagged or added stays."
          (user-error "Not a source taken from `library-sources': %s" source))
         ;; The scan has the sources as they were and would write the items again.
         (library--scan (user-error "The Library is being looked at: try again when it is done")))
-  (library--do "DELETE FROM items WHERE source = ? AND digest IS NULL" source)
-  (run-hooks 'library-refresh-hook))
+  (library--forget source (expand-file-name library-database)))
+
+(defun library--forget (source database)
+  "Delete the items of SOURCE in DATABASE nobody used, a few in a turn.
+Stop if the session has another database or SOURCE by then, or a scan."
+  (let ((more nil))
+    (unwind-protect
+        (if (or library--scan (assoc source library-sources)
+                (not (equal database (expand-file-name library-database))))
+            (message "Library: not all of %s is forgotten: its sources changed" source)
+          (library--do "DELETE FROM items WHERE path IN (SELECT path FROM items WHERE source = ? AND digest IS NULL LIMIT 200)" source)
+          (setq more (library--select "SELECT 1 FROM items WHERE source = ? AND digest IS NULL LIMIT 1" source)))
+      (if more (run-with-timer 0.005 nil #'library--forget source database)
+        (run-hooks 'library-refresh-hook)))))
 
 (defun library-refreshing-p ()
   "Whether the sources are being looked at now."
