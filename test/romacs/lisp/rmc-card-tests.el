@@ -366,7 +366,10 @@ SAY takes how it is said, of PROMPT and CHOICES."
             (ert-info ((format "%S in %S of %S: %s" (substring prompt 0 (min 60 (length prompt))) high columns said))
               (should (rmc--fits-p said columns high))
               (should-not (string-search " 0 more" said))
-              (should (seq-every-p (lambda (choice) (or (eq (car choice) 'help) (string-search (string (car choice)) said) (string-search "?" said))) choices))
+              (if (eq choices nameless) (should (seq-every-p (lambda (key) (string-search key said)) '("y" "n")))
+                ;; After its cursor every key that answers, or where none has room the help's.
+                (let ((keys (split-string (rmc-tests--plain (substring said (rmc--cursor said))) "[ ·\n]+" t)))
+                  (should (member (seq-intersection '("y" "n" "r" "?") keys) '(("y" "n" "r" "?") ("y" "n" "r") ("?"))))))
               (dolist (most '(2 3))
                 (let* ((told (rmc-card-tests--told say asked (and (eq choices named) named) columns most)) (card (rmc-card-tests--solid told))
                        (pieces (mapcar (lambda (piece) (rmc-card-tests--solid (list piece))) (or (rmc-card-tests--names prompt) (split-string asked "\n")))))
