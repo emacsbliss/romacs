@@ -143,7 +143,8 @@
 
 (defvar-local vc-log-track-caps nil "Lanes and last child indices for excluded parents.")
 (defvar-local vc-log-track-sparse nil "Whether the backend omits commits.")
-(defvar-local vc-log-track--moving nil "Window using the feed projection during rapid motion.")
+(defvar-local vc-log-track--moving nil "Window holding its lane choices during motion.")
+(defvar-local vc-log-track--paged nil "Window already fitted to one new page in this burst.")
 (defvar-local vc-log-track--shown nil "One (WINDOW VIEW . STRIPS) per window displaying the log.")
 
 (cl-defstruct (vc-log-track--view (:constructor vc-log-track--view) (:copier nil))
@@ -244,6 +245,13 @@
         (when (eq lane node) (setq lane first))
         (setq previous record)))))
 
+(defun vc-log-track--near-p (view start height)
+  "Whether START moved less than half of HEIGHT from VIEW's first row."
+  (or (= start (vc-log-track--view-start view))
+      (when-let* ((old (vc-log-track--view-first view))
+                  (new (get-text-property start 'romacs-list-row)))
+        (< (* 2 (abs (- (aref new 5) (aref old 5)))) height))))
+
 (defun vc-log-track--continuation-p (view style tick)
   "Whether STYLE still fits VIEW, including a page appended at TICK."
   (and view (equal style (vc-log-track--view-style view))
@@ -285,27 +293,31 @@
          (chosen (save-excursion (goto-char (window-point window)) (pos-bol)))
          (entry (assq window vc-log-track--shown))
          (old (cadr entry))
-         (reuse (vc-log-track--continuation-p old style tick)))
+         (moving (and (not sparse) (eq window vc-log-track--moving)))
+         (near (and old (vc-log-track--near-p old start height)))
+         (reuse (and near (vc-log-track--continuation-p old style tick))))
     (cond
      ((and reuse (eq chosen (vc-log-track--view-chosen old))
            (eq start (vc-log-track--view-start old)) (eq tick (vc-log-track--view-tick old))) nil)
-     ((and reuse (not sparse) (eq window vc-log-track--moving))
+     ((and reuse moving)
       (vc-log-track--extend entry start height tick))
      (t
       (when entry
         (mapc #'delete-overlay (cddr entry))
         (setq vc-log-track--shown (delq entry vc-log-track--shown)))
-      (save-excursion
-        (let* ((rows (vc-log-track--rows start (1+ height)))
-               (width (and rows (vc-log-track-width (aref (cadar rows) 7))))
-               (previous (and reuse (< start (vc-log-track--view-end old))
-                              (< (vc-log-track--view-start old) (point)) old))
-               (slots (and rows (not sparse) (vc-log-track--columns rows chosen width previous)))
-               (view (vc-log-track--view :start start :end (point) :tick tick :first (cadar rows)
-                                         :style style :chosen chosen :slots slots)))
-          (setq entry (list window view))
-          (push entry vc-log-track--shown)
-          (when rows (vc-log-track--show entry rows slots chosen sparse))))))))
+      ;; Fit the first page immediately.  On auto-repeat use the underlying
+      ;; rows until idle, except where that would expose excluded ancestry.
+      (unless (and moving (not near) (not vc-log-track-caps) (eq window vc-log-track--paged))
+        (when (and moving old (not near)) (setq vc-log-track--paged window))
+        (save-excursion
+          (let* ((rows (vc-log-track--rows start (1+ height)))
+                 (width (and rows (vc-log-track-width (aref (cadar rows) 7))))
+                 (slots (and rows (not sparse) (vc-log-track--columns rows chosen width (and reuse old))))
+                 (view (vc-log-track--view :start start :end (point) :tick tick :first (cadar rows)
+                                           :style style :chosen chosen :slots slots)))
+            (setq entry (list window view))
+            (push entry vc-log-track--shown)
+            (when rows (vc-log-track--show entry rows slots chosen sparse)))))))))
 
 (defun vc-log-track--update (&optional window start)
   "Refresh each window independently.  WINDOW may be scrolling to START."
@@ -321,7 +333,9 @@
 (defun vc-log-track-motion (window)
   "Hold the projection in WINDOW until called with nil on idle."
   (setq vc-log-track--moving window)
-  (unless window (vc-log-track--update)))
+  (unless window
+    (setq vc-log-track--paged nil)
+    (vc-log-track--update)))
 
 (defun vc-log-track--copy-cells (text from at glyph)
   "Copy the part of GLYPH at AT included in TEXT starting at FROM."
