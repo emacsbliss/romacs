@@ -4,8 +4,9 @@
 //! beside the code (`threaded/code.rs`): the checked operation, a kernel's
 //! other cases, a primitive call's target and a direct kernel's cell
 //! version. A slow path finds an instruction's `Cold` by the index it
-//! carries (`Engine::cold`); validation alone writes an `Inst`
-//! (`code::validate`), from the operation it checked.
+//! carries (`Engine::cold`). Validation alone writes a `Code`'s `Inst`s
+//! (`code::validate`), from the operations it checked. The only others are
+//! the static `K_CODE`'s, which `Inst::k` builds (`threaded/continuation.rs`).
 use super::{audited, sealed, Engine, Handler, Op, Vm, K_FUNCTION, K_RES};
 use crate::Value;
 

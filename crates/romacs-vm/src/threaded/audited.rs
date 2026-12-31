@@ -17,15 +17,18 @@
 //! - I2 and I5, windows: a view borrows its `Regs` and the `Hot` exclusively,
 //!   so nothing else reads or writes the file while it lives.
 //! - I3, validated code: only `threaded/code.rs` builds a `Code`. It keeps
-//!   registers inside a nonempty frame and branches inside the code,
-//!   which ends with `terminator`. Since `Lowered` has no handler field,
-//!   validation alone installs each typed handler and any kernel from the
-//!   checked operation and its target. A handler's `Pc` offers only the operands its kind
-//!   names (`Bytes`, `Wides`, `Kernel`, `Branch`, `Map`, `Vars`, `Prim`,
+//!   registers inside a nonempty frame and branches inside the code, which
+//!   ends with `terminator`. Since `Lowered` has no handler field, validation
+//!   alone installs a `Code`'s typed handlers and kernels, from the checked
+//!   operation and its target. A handler's `Pc` offers only the operands its
+//!   kind names (`Bytes`, `Wides`, `Kernel`, `Branch`, `Map`, `Vars`, `Prim`,
 //!   `Closure`, `Direct`), and validation writes each of those from that
 //!   operation: registers of the frame, an argument window inside the frame,
 //!   a validated closure site, a symbol slot (an index the VM's safe code
 //!   checks), and for a `Kernel` or `Direct` the fallback or kernel it runs.
+//!   One typed handler runs outside a `Code`: the static `K_CODE`
+//!   (`threaded/continuation.rs`) installs `t_return` through `Inst::k`, on
+//!   `K_RES`, a register of every continuation's frame.
 //! - I4, instruction pointers: a `Pc` points into a `Code` that outlives the
 //!   handler holding it: code is replaced or cleared only while no engine
 //!   runs it (`Program::retire_code`, `lower_function`), and `Hot` reaches
