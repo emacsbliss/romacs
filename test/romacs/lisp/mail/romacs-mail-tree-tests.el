@@ -162,14 +162,15 @@
 
 (ert-deftest romacs-mail-tree-unread-fold-without-room-for-a-graph ()
   "A tiny split must keep the unread count and leave room for the snippet."
-  (let* ((rows (romacs-mail-tests--tree-rows))
-         (ctx '(:now 1764990000 :narrow t :room 14 :char-px 10 :root 1))
-         (cells (romacs-mail-tree--format-row (aref rows 0) ctx (aref (romacs-mail-tree--topology rows) 0) '(4 . 2)))
-         (text (aref cells 4)))
-    (should (<= (string-width text) 14))
-    (should (string-search "4 replies folded" (get-text-property (string-search "4" text) 'help-echo text)))
-    (should (string-search (concat (romacs-mail-glyph 'unread) " 2") text))
-    (should (string-search "Start" text))))
+  (romacs-mail-test-buffers--excursion
+    (let* ((rows (romacs-mail-tests--tree-rows))
+           (ctx '(:now 1764990000 :narrow t :room 14 :char-px 10 :root 1))
+           (cells (romacs-mail-tree--format-row (aref rows 0) ctx (aref (romacs-mail-tree--topology rows) 0) '(4 . 2)))
+           (text (aref cells 4)))
+      (should (<= (string-width text) 14))
+      (should (string-search "4 replies folded" (get-text-property (string-search "4" text) 'help-echo text)))
+      (should (string-search (concat (romacs-mail-glyph 'unread) " 2") text))
+      (should (string-search "Start" text)))))
 
 (ert-deftest romacs-mail-tree-unread-survives-search-and-read ()
   "A search hit stays marked when reading it clears the unread dot."
