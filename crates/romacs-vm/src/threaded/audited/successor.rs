@@ -2,7 +2,8 @@
 //! one, for any handler, and its branch, for a branching op's alone. No step
 //! takes a distance from its caller. The arithmetic itself is safe, but
 //! `audited::call` and `Next::into_lend` rest on where it lands: each step
-//! below says why that is an instruction of the same validated code.
+//! below says why that is an instruction of the same code, validated or the
+//! static `K_CODE`. The register an unless tests is here too, beside its branch.
 use super::{Branch, Map, Next, Pc, Unless, UnlessWide, Wide};
 use std::marker::PhantomData;
 
@@ -17,8 +18,8 @@ impl<'f, K> Pc<'f, K> {
 }
 
 /// `branch` for each KIND, whose handlers validation installs for a branching
-/// op alone (`code::install_typed`). Not a trait, which a handler could
-/// implement for a kind of its own.
+/// op alone (`code::install_typed`) and `K_CODE` not at all. Not a trait, which
+/// a handler could implement for a kind of its own.
 macro_rules! branching {
     ($($kind:ident),* $(,)?) => {$(
         impl<'f> Pc<'f, $kind> {

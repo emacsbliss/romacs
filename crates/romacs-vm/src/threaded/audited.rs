@@ -174,9 +174,9 @@ pub(super) struct Wide<'f>(usize, Brand<'f>);
 
 /// Where an instruction goes. It can only be dispatched to, so a handler
 /// takes one step at most and reads nothing through it. Its pointer is always
-/// an instruction of the live validated code its `Pc` is in (I3, I4), perhaps
-/// the terminator: `successor` alone steps to one and proves each step, and
-/// `Pc::into_lend` names the `Pc`'s own.
+/// a live instruction of its `Pc`'s own code (I3, I4), validated and perhaps
+/// the terminator, or the static `K_CODE`: `successor` alone steps to one and
+/// proves each step, and `Pc::into_lend` names the `Pc`'s own.
 #[repr(transparent)]
 pub(super) struct Next<'f>(*const Inst, Brand<'f>);
 
@@ -401,14 +401,14 @@ impl<'f> Next<'f> {
     fn into_raw(self) -> *const Inst {
         self.0
     }
-    /// Hand a validated successor pointer into orchestration's `lend::Pc`,
+    /// Hand a successor's pointer into orchestration's `lend::Pc`,
     /// bounded by this handler call's brand `'f`.
     #[inline]
     fn into_lend(self) -> lend::LendPc<'f> {
-        // UNSAFE(a validated instruction crosses from typed handlers into orchestration's lend::Pc)
-        // SAFETY: I3, I4 and I7: a Next's pointer is an instruction of live validated
-        // code, perhaps its terminator, for this handler call's brand `'f`: `successor`
-        // proved its step there, or it is a Pc's own (`Pc::into_lend`).
+        // UNSAFE(an instruction crosses from typed handlers into orchestration's lend::Pc)
+        // SAFETY: I3, I4 and I7: a Next's pointer is a live instruction, for this handler
+        // call's brand `'f`, of validated code, perhaps its terminator, or of the static
+        // `K_CODE`: `successor` proved its step, or it is a Pc's own (`Pc::into_lend`).
         unsafe { lend::LendPc::new(self.0) }
     }
 }
@@ -438,7 +438,7 @@ impl<'f, K> Pc<'f, K> {
     pub(super) fn is_back(self, to: &Next<'f>) -> bool {
         to.0 <= self.0
     }
-    /// Hand a validated instruction pointer into orchestration's `lend::Pc`,
+    /// Hand this instruction's pointer into orchestration's `lend::Pc`,
     /// bounded by this handler call's brand `'f`.
     #[inline]
     fn into_lend(self) -> lend::LendPc<'f> {
@@ -584,11 +584,11 @@ impl<'f> Pc<'f, Call> {
 fn call(handler: Handler, hot: Hot<'_, '_, '_>, r: Regs<'_>, at: *const Inst) -> Value {
     let r = r.into_raw();
     // UNSAFE(a Handler is an unsafe fn pointer: the threaded engine's calling convention)
-    // SAFETY: I1, I3, I4, I7: R is the running frame, made only by `enter`,
-    // and AT an instruction of its function's live validated code, which is
-    // what every `Handler` requires: a `Pc`'s of the same call, or a `Next`'s,
-    // which safe arithmetic made and `successor` proved to land there (the
-    // instruction after, the terminator included, or a checked branch).
+    // SAFETY: I1, I3, I4, I7: R is the running frame, made only by `enter`, and
+    // AT a live instruction of the code running in it, validated or `K_CODE`: a
+    // `Pc`'s of the same call, or a `Next`'s, whose step `successor` proved.
+    // HANDLER suits AT's operands and successors: it is AT's own (by `next`),
+    // its validated `Cold::kernel` or a general path of its kind.
     unsafe { handler(hot.e, r, at) }
 }
 /// Run TO in the same frame.
@@ -752,8 +752,10 @@ macro_rules! handlers {
                 unsafe(link_section = concat!(".text.vm2.", stringify!($name)))
             )]
             /// # Safety
-            /// R is the running engine's current frame (`Engine::regs`) and PC an
-            /// instruction of the validated code of the function running in it.
+            /// R is the running engine's current frame (`Engine::regs`) and PC a live
+            /// instruction of the code running in it, validated or `K_CODE`, with this
+            /// kind's operands and successors: this is its own handler, its validated
+            /// `Cold::kernel` or a general path of its kind.
             // UNSAFE(the Handler signature: raw frame and instruction pointers, the threaded calling convention)
             pub(super) unsafe fn $name(e: Eng<'_, '_>, r: *mut Value, pc: *const Inst) -> Value {
                 enter::<$kind, _>(e, r, pc, super::hot::$name)
