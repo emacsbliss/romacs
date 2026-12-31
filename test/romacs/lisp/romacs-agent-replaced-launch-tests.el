@@ -307,7 +307,6 @@ supervisor is awaited, neither meets that launch nor is told of the session."
          (romacs-agent-replaced-tests--owning
           (lambda (own)
             (let* ((id (romacs-agent-id session)) (timers nil) (told nil) (hosts 0) (notes nil) (server nil)
-                   (romacs-agent--note-hosts (make-hash-table :test #'equal))
                    (romacs-agent--notes-host (lambda (_) (cl-incf hosts)))
                    (romacs-agent-event-functions (list (lambda (_ event) (push (plist-get event :type) told)))))
               (cl-letf (((symbol-function 'run-at-time) (lambda (&rest args) (push args timers) (timer-create))))
@@ -342,7 +341,6 @@ the session; the next speaks for it from the moment it is asked."
       (lambda (own)
         (let* ((id (romacs-agent-id session)) (timers nil) (told nil) (old nil) (new nil)
                (attached "{\"attached\":1,\"notesOnly\":true}") (send (symbol-function 'process-send-string))
-               (romacs-agent--note-hosts (make-hash-table :test #'equal))
                (romacs-agent-event-functions (list (lambda (_ event) (push (plist-get event :type) told)))))
           (cl-letf (((symbol-function 'run-at-time) (lambda (&rest args) (push args timers) (timer-create))))
             (puthash id (list (romacs-mcp--object "type" "plan" "on" :false "romacsNote" "n1")) romacs-agent--held-notes)
