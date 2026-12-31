@@ -402,3 +402,26 @@ fn branch_nodes_meet_the_rail_without_drawing_through_a_ring() {
         assert_eq!(pixel(&ring, x, y), 0);
     }
 }
+
+#[test]
+fn adjacent_rails_cover_each_device_row_exactly_once() {
+    use super::{GeometricCellBox, snap_pixel};
+    use romacs_display_protocol::{px, types::Rect};
+
+    for scale in [1.0, 1.25, 1.5, 1.75] {
+        let snap = |y| px::position(snap_pixel(y * scale));
+        for start in [-1.0, 0.0, 1.0, 2.0] {
+            let mut rows = Vec::new();
+            for (ch, y) in [('│', start), ('\u{F5FA}', start + 25.0)] {
+                let cell = Rect::new(0.0, y, 10.0, 25.0);
+                let baseline = y + 17.0;
+                let b = GeometricCellBox::for_char_inset(ch, cell, baseline, (0.0, 0.0, 0.0), scale).unwrap();
+                let bitmap = rasterize_geometric_sprite(ch, b.width, b.height).unwrap();
+                let top = snap(baseline) - b.ascent;
+                let x = row_lit_cols(&bitmap, 0)[0];
+                rows.extend(col_lit_rows(&bitmap, x).into_iter().map(|dy| top + i32::try_from(dy).unwrap()));
+            }
+            assert_eq!(rows, (snap(start)..snap(start + 50.0)).collect::<Vec<_>>(), "{scale}x at {start}");
+        }
+    }
+}

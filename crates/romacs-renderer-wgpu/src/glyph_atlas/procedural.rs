@@ -4,7 +4,7 @@ use super::geometric::{self, GeometricCellBox};
 use super::{GlyphKey, GlyphPixelKind, RasterizeResult, WgpuGlyphAtlas};
 use romacs_display_protocol::{BoxVerticalEdges, DeviceScale, px};
 use romacs_display_protocol::face::{BoxLineWidth, BoxType, Face};
-use romacs_display_protocol::types::FaceId;
+use romacs_display_protocol::types::{FaceId, Rect};
 
 /// Logical `(left, right, vertical)` box-border insets painted by
 /// `box_tessellation` for `face` and `edges` at `scale_factor`.
@@ -58,10 +58,10 @@ impl GlyphKey {
         face_id: FaceId,
         font_size_bits: u32,
         box_context: (Option<&Face>, BoxVerticalEdges),
-        logical_cell: (f32, f32, f32, f32),
+        logical_cell: (Rect, f32, f32),
     ) -> Self {
         let (face, edges) = box_context;
-        let (width, height, ascent, scale_factor) = logical_cell;
+        let (cell, baseline, scale_factor) = logical_cell;
         let insets = box_border_insets(face, edges, scale_factor);
         Self {
             charcode: c as u32,
@@ -69,7 +69,8 @@ impl GlyphKey {
             font_size_bits,
             cell_box: GeometricCellBox::for_char_inset(
                 c,
-                (width, height, ascent),
+                cell,
+                baseline,
                 insets,
                 scale_factor,
             ),

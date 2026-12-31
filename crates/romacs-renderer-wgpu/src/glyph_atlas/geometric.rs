@@ -5,6 +5,7 @@
 //! and branch nodes (`U+F5EE..=U+F60D`)
 //! into pixel-exact 8-bit grayscale coverage bitmaps aligned to exact cell edges.
 
+use romacs_display_protocol::types::Rect;
 use romacs_display_protocol::{Color, px};
 
 mod blocks;
@@ -30,43 +31,41 @@ pub(crate) struct GeometricCellBox {
     pub(crate) ascent: i32,
 }
 
+/// V's nearest whole pixel, a half rounding up: moved by whole pixels, it
+/// moves by as many (`f32::round` takes a negative half away from zero,
+/// so a row drawn from its own origin would snap apart from the frame).
+pub(crate) fn snap_pixel(v: f32) -> f32 {
+    (v + 0.5).floor()
+}
+
 impl GeometricCellBox {
-    /// Converts logical layout cell dimensions minus `(left, right, vertical)`
-    /// box-border insets into a discrete physical-pixel cell box so procedural
-    /// geometric sprites stay inside a face's `:box` border.
+    /// Snap the edges in the same coordinates as the pen. A 25px row at
+    /// 1.25x spans 31 or 32 device pixels depending on where it starts.
     #[must_use]
     pub(crate) fn for_char_inset(
         c: char,
-        logical_cell: (f32, f32, f32),
+        cell: Rect,
+        baseline: f32,
         box_insets: (f32, f32, f32),
-        scale_factor: f32,
+        scale: f32,
     ) -> Option<Self> {
-        let (logical_width, logical_height, logical_ascent) = logical_cell;
-        let (left_inset, right_inset, vert_inset) = box_insets;
-        if !is_geometric_char(c)
-            || !scale_factor.is_finite()
-            || scale_factor <= 0.0
-            || !logical_width.is_finite()
-            || !logical_height.is_finite()
-            || !logical_ascent.is_finite()
-        {
+        if !is_geometric_char(c) || !scale.is_finite() || scale <= 0.0 || !baseline.is_finite() {
             return None;
         }
-        let inner_width = logical_width - left_inset - right_inset;
-        let inner_height = logical_height - 2.0 * vert_inset;
-        let inner_ascent = logical_ascent - vert_inset;
-        let width = cell_size((inner_width * scale_factor).round());
-        let height = cell_size((inner_height * scale_factor).round());
+        let (left_inset, right_inset, vertical) = box_insets;
+        let edge = |v| snap_pixel(v * scale);
+        let left = edge(cell.x + left_inset);
+        let top = edge(cell.y + vertical);
+        let width = cell_size(edge(cell.right() - right_inset) - left);
+        let height = cell_size(edge(cell.bottom() - vertical) - top);
         if width == 0 || height == 0 {
             return None;
         }
-        let bearing_x = cell_offset(left_inset * scale_factor);
-        let ascent = cell_offset(inner_ascent * scale_factor);
         Some(Self {
             width,
             height,
-            bearing_x,
-            ascent,
+            bearing_x: cell_offset(left - edge(cell.x)),
+            ascent: cell_offset(edge(baseline) - top),
         })
     }
 }
