@@ -282,6 +282,71 @@ own.  It neither writes in the user's nor ends it."
           (should (length= romacs-agent-mail-lifecycle-tests--drafts 1))
           (should-not (cl-some #'buffer-live-p romacs-agent-mail-lifecycle-tests--drafts)))))))
 
+(defun romacs-agent-mail-lifecycle-tests--side-hook ()
+  "A hook function that writes a draft to side@example.org, but not for its own."
+  (let ((inside nil))
+    (lambda ()
+      (unless inside
+        (setq inside t)
+        (romacs-mail-compose "side@example.org" "Side")
+        (message-goto-body)
+        (insert "Not saved.")
+        (setq inside nil)))))
+
+(defun romacs-agent-mail-lifecycle-tests--live (address)
+  "The live drafts to ADDRESS as (TEXT MODIFIED UNDO), UNDO if it can be undone."
+  (cl-loop for draft in romacs-agent-mail-lifecycle-tests--drafts
+           for said = (and (buffer-live-p draft) (romacs-agent-mail--compose-summary draft))
+           when (and said (equal address (gethash "to" said)))
+           collect (list (gethash "body" said) (buffer-modified-p draft)
+                         (and (buffer-local-value 'buffer-undo-list draft) t))))
+
+(ert-deftest romacs-agent-mail-lifecycle-a-draft-of-a-hook-is-another ()
+  "Where a hook of the user's writes a draft as one is made for a call, the
+call goes on with its own.  The hook's is left to the user, as is one saved
+that `message' would go on in for it."
+  (pcase-dolist (`(,hook . ,naming) '((message-setup-hook . unsent) (message-setup-hook . standard) (message-setup-hook . nil)
+                                      (message-header-setup-hook . unsent) (message-mode-hook . unsent) (message-mode-hook . standard)))
+    (romacs-agent-mail-lifecycle-tests--with romacs-agent-mail-lifecycle-tests--work
+      (let* ((name (if (eq naming 'standard) "*mail message*<9>" "*mail to side@example.org*"))
+             (saved (let ((message-generate-new-buffers (lambda (&rest _) (generate-new-buffer-name name))))
+                      (romacs-agent-mail-lifecycle-tests--draft (expand-file-name "plan.txt" dir))))
+             (before (romacs-agent-mail-lifecycle-tests--state saved))
+             (message-generate-new-buffers naming) (bad (list "headers" (romacs-mcp--object "Bad Name" "x"))))
+        (cl-progv (list hook) (list (append (symbol-value hook) (list (romacs-agent-mail-lifecycle-tests--side-hook))))
+          (dolist (tool `(("mail_send" "dry_run" t) ("mail_send" ,@bad) ("mail_draft" "show" :false)))
+            (ert-info ((format "%S %S %S" hook naming tool))
+              (setq romacs-agent-mail-lifecycle-tests--drafts nil)
+              (let ((answer (apply #'romacs-agent-mail-lifecycle-tests--call (car tool) "to" "original@example.org" "body" "Mine." (cdr tool)))
+                    (sides (romacs-agent-mail-lifecycle-tests--live "side@example.org")))
+                (unless (member "headers" tool) (should (equal "original@example.org" (gethash "to" answer))))
+                (should sides)
+                (dolist (side sides) (should (equal '("Not saved." t t) side)))
+                (should (equal (and (equal "mail_draft" (car tool)) '("Mine.\n"))
+                               (mapcar #'car (romacs-agent-mail-lifecycle-tests--live "original@example.org"))))
+                (when (equal "mail_draft" (car tool))
+                  (should (eq #'romacs-mail-send-it
+                              (buffer-local-value 'message-send-mail-function (get-buffer (gethash "draft" answer))))))
+                (romacs-agent-mail-lifecycle-tests--end-drafts))
+              (should (buffer-live-p saved))
+              (should (equal before (romacs-agent-mail-lifecycle-tests--state saved)))))
+          (setq romacs-agent-mail-lifecycle-tests--drafts (list saved)))))))
+
+(ert-deftest romacs-agent-mail-lifecycle-an-answer-goes-to-whom-it-answers ()
+  "Also where a hook of the user's writes to another as the answer is made."
+  (romacs-agent-mail-lifecycle-tests--with romacs-agent-mail-lifecycle-tests--work
+    (let* ((file (expand-file-name "mail" dir)) (message-setup-hook (list (romacs-agent-mail-lifecycle-tests--side-hook)))
+           (mail (romacs-mcp--object "mail" "a@example.org" "path" file "body" "As agreed." "tags" [] "attachments" [])))
+      (write-region "From: original@example.org\nTo: me@example.org\nSubject: Plans\n\nAs agreed.\n" nil file nil 'silent)
+      (pcase-dolist (`(,mode ,to ,subject) '(("reply" "original@example.org" "Re: Plans") ("reply_all" "original@example.org" "Re: Plans")
+                                             ("forward" :null "[original@example.org] Plans")))
+        (ert-info (mode :prefix "Mode: ")
+          (let ((said (romacs-agent-mail--compose-summary
+                       (romacs-agent-mail--build-compose mode (romacs-mcp--object "body" "Mine.") mail))))
+            (should (equal (list to subject) (list (gethash "to" said) (gethash "subject" said))))
+            (should (equal '(("Not saved." t t)) (romacs-agent-mail-lifecycle-tests--live "side@example.org")))
+            (romacs-agent-mail-lifecycle-tests--end-drafts)))))))
+
 (ert-deftest romacs-agent-mail-lifecycle-an-edit-that-fails-changes-nothing ()
   "A draft is updated whole or left as the user has it."
   (romacs-agent-mail-lifecycle-tests--with romacs-agent-mail-lifecycle-tests--work

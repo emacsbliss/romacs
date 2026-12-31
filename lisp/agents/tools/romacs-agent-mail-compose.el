@@ -190,22 +190,38 @@ With TICK, its `buffer-chars-modified-tick' once, only if unedited since."
     (with-current-buffer buf (set-buffer-modified-p nil))
     (let ((kill-buffer-query-functions nil)) (kill-buffer buf))))
 
-(defun romacs-agent-mail--new-draft-name (naming made)
-  "A `message-generate-new-buffers' that makes the buffer it names.
+(defvar romacs-agent-mail--draft nil
+  "The draft that is being made for a call, once it has a buffer.")
+
+(defconst romacs-agent-mail--draft-hooks
+  '(message-mode-hook message-signature-setup-hook message-header-setup-hook message-setup-hook)
+  "What `message' runs in a draft as it makes it, going on in the current buffer.")
+
+(defun romacs-agent-mail--back-to-draft ()
+  "Have `message' go on in the draft it makes, whatever a hook went to."
+  (when (buffer-live-p romacs-agent-mail--draft) (set-buffer romacs-agent-mail--draft)))
+(put 'romacs-agent-mail--back-to-draft 'permanent-local-hook t) ; `message-mode' leaves it there.
+
+(defun romacs-agent-mail--draft-namer (naming)
+  "A `message-generate-new-buffers' that makes each buffer it names.
 NAMING, the user's own, says the name, also when that is a draft to go on
-with: the buffer is new.  MADE is called with it before it is set up."
+with: the buffer is new.  Only the first is the call's, and any after it one
+that a hook of the user's writes meanwhile."
   (lambda (&rest about)
     (let* ((name (let ((message-generate-new-buffers naming)) (apply #'message-buffer-name about)))
            (buf (generate-new-buffer (string-trim-right name "<[0-9]+>"))))
-      (funcall made buf)
+      (unless romacs-agent-mail--draft
+        (setq romacs-agent-mail--draft buf)
+        (with-current-buffer buf
+          (dolist (hook romacs-agent-mail--draft-hooks) (add-hook hook #'romacs-agent-mail--back-to-draft 100 t))))
       (buffer-name buf))))
 
-(defun romacs-agent-mail--compose-buffer (mode arguments orig-msg made)
+(defun romacs-agent-mail--compose-buffer (mode arguments orig-msg)
   "Return a new draft of MODE to ARGUMENTS or answering ORIG-MSG.
-MADE is called with it first, while it is empty.  No window changes."
+It is `romacs-agent-mail--draft' from when it is empty.  No window changes."
   (unless (or orig-msg (not (member mode '("reply" "reply_all" "forward"))))
     (user-error "%s requires a target message or thread" mode))
-  (let ((message-generate-new-buffers (romacs-agent-mail--new-draft-name message-generate-new-buffers made))
+  (let ((message-generate-new-buffers (romacs-agent-mail--draft-namer message-generate-new-buffers))
         (message-mail-user-agent nil)
         ;; A buffer that is there already would be shown in another window.
         (display-buffer-overriding-action '(display-buffer-same-window)))
@@ -216,7 +232,10 @@ MADE is called with it first, while it is empty.  No window changes."
         ("forward" (romacs-mail-compose-forward orig-msg romacs-agent-mail--forward-paths))
         ("compose" (set-buffer (romacs-agent-mail--compose-new arguments)))
         (_ (user-error "Unknown compose mode %S; expected compose, reply, reply_all, or forward" mode)))
-      (current-buffer))))
+      (unless (eq (current-buffer) romacs-agent-mail--draft)
+        (user-error "Another draft, %s, came in the way of this one; nothing was done" (buffer-name)))
+      (dolist (hook romacs-agent-mail--draft-hooks) (remove-hook hook #'romacs-agent-mail--back-to-draft t))
+      romacs-agent-mail--draft)))
 
 (defun romacs-agent-mail--build-compose (mode arguments &optional orig-msg)
   "Create a styled `message-mode' buffer for MODE, ARGUMENTS, and ORIG-MSG.
@@ -225,15 +244,15 @@ One that cannot be finished is killed."
   (let ((attachments (romacs-agent-mail--validate-attachments
                       (romacs-agent-mail--string-list arguments "attachments")))
         (quote (not (eq (romacs-agent-mail--bool-arg arguments "quote") :false)))
-        (buf nil) (built nil))
+        (romacs-agent-mail--draft nil) (built nil))
     (unwind-protect
-        (with-current-buffer (romacs-agent-mail--compose-buffer mode arguments orig-msg (lambda (made) (setq buf made)))
+        (with-current-buffer (romacs-agent-mail--compose-buffer mode arguments orig-msg)
           (romacs-agent-mail--apply-headers arguments)
           (romacs-agent-mail--insert-body mode (romacs-mcp-arg arguments "body") quote)
           (romacs-agent-mail--attach-files attachments)
           (romacs-agent-mail--apply-crypto arguments)
-          (setq built buf))
-      (unless built (romacs-agent-mail--kill-draft buf)))))
+          (setq built romacs-agent-mail--draft))
+      (unless built (romacs-agent-mail--kill-draft romacs-agent-mail--draft)))))
 
 (defun romacs-agent-mail--compose-attachments (buf)
   "Return vector of attachment file paths found in MML tags of BUF."
@@ -355,7 +374,8 @@ Leaves BUF untouched and returns a plist with :spool, :from, :size,
     (unwind-protect
         (with-current-buffer work
           (insert raw-text)
-          (message-mode)
+          ;; A hook in it can write another draft, which is to be a new one.
+          (let ((message-generate-new-buffers 'unsent)) (save-current-buffer (message-mode)))
           (let ((message-confirm-send nil)
                 (message-interactive nil)
                 (inhibit-message t)
