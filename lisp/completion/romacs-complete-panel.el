@@ -316,7 +316,8 @@ given: as many as its border has under the last."
   (if (romacs-complete--given) (romacs-complete--border frame) 0))
 
 (defun romacs-complete--row-cut (edge &optional above)
-  "Pixels from EDGE to the end of the line it cuts, or its start if ABOVE."
+  "Pixels from EDGE to the end of the line it cuts, or its start if ABOVE.
+Return nil without a layout, so the next placement measures again."
   (let* ((source (minibuffer-selected-window))
          (bounds (and source (window-pixel-edges source)))
          ;; Keep the source column for side-by-side panes.  Across a split
@@ -326,11 +327,17 @@ given: as many as its border has under the last."
                      (and (< 0 edge (frame-native-height)) (window-at-x-y (/ (frame-native-width) 2) edge))
                    source))
          (y (and window (- edge (nth 1 (if crossed (window-pixel-edges window) bounds)))))
-         (posn (and y (< 0 y (window-pixel-height window)) (posn-at-x-y 0 y window)))
-         (in (cdr (posn-object-x-y posn))) (height (cdr (posn-object-width-height posn))))
-    (if (and in height (null (posn-area posn)) (< 0 in height))
-        (if above in (- height in))
-      0)))
+         (posn (and y (< 0 y (window-pixel-height window))
+                    (condition-case err
+                        (posn-at-x-y 0 y window)
+                      (error
+                       (unless (equal err '(error "Romacs VM posn-at-x-y in a displayed window is unsupported"))
+                         (signal (car err) (cdr err))))))))
+    (when posn
+      (let ((in (cdr (posn-object-x-y posn))) (height (cdr (posn-object-width-height posn))))
+        (if (and in height (null (posn-area posn)) (< 0 in height))
+            (if above in (- height in))
+          0)))))
 
 (defvar-local romacs-complete--snapped-top nil
   "Requested and actual top, held while previews change the text underneath.")
@@ -338,9 +345,11 @@ given: as many as its border has under the last."
 (defun romacs-complete--snap-top (top minimum)
   "Move TOP up to a line boundary once, keeping the header clear."
   (unless (eq top (car romacs-complete--snapped-top))
-    (let ((start (- top (romacs-complete--row-cut top t))))
-      (setq romacs-complete--snapped-top (cons top (if (>= start minimum) start top)))))
-  (cdr romacs-complete--snapped-top))
+    (setq romacs-complete--snapped-top
+          (when-let* ((cut (romacs-complete--row-cut top t))
+                      (start (- top cut)))
+            (cons top (if (>= start minimum) start top)))))
+  (or (cdr romacs-complete--snapped-top) top))
 
 (defvar-local romacs-complete--snapped-bottom nil
   "Bottom edge and the extra space to keep below the last candidate.")
@@ -349,8 +358,9 @@ given: as many as its border has under the last."
   "End below the line cut by EDGE if less than CH pixels will do.
 Keep the same space while previews change the text in ROOT."
   (unless (eq edge (car romacs-complete--snapped-bottom))
-    (setq romacs-complete--snapped-bottom (cons edge (romacs-complete--row-cut edge))))
-  (let ((space (cdr romacs-complete--snapped-bottom)))
+    (setq romacs-complete--snapped-bottom
+          (when-let* ((cut (romacs-complete--row-cut edge))) (cons edge cut))))
+  (let ((space (or (cdr romacs-complete--snapped-bottom) 0)))
     (if (and (< space ch) (<= (+ edge space romacs-layer-margin) (frame-native-height root))) space 0)))
 
 (defun romacs-complete--cut-air (frame rows height)
@@ -540,7 +550,7 @@ is always there."
                        (+ (* rows (romacs-complete--row-height root)) (romacs-complete--input-height frame rows)
                           (if (> rows 0) (romacs-complete--over-rows frame) 0)))))
        (list left top (- width borders)
-             (min (+ tall (if (> rows 0) (romacs-complete--row-cut (+ top tall borders)) 0))
+             (min (+ tall (or (and (> rows 0) (romacs-complete--row-cut (+ top tall borders))) 0))
                   (romacs-complete--below frame root)))))))
 
 (defun romacs-complete--placement (frame rows)

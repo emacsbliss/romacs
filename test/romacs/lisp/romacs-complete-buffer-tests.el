@@ -719,6 +719,25 @@
       (should (equal (buffer-string) "is:unread from:alice tag:inbox"))
       (should (= (point) 21)))))
 
+(ert-deftest romacs-complete-layer-retries-edges-after-layout-arrives ()
+  (with-temp-buffer
+    (let ((failure '(error "Romacs VM posn-at-x-y in a displayed window is unsupported")))
+      (cl-letf (((symbol-function 'minibuffer-selected-window) #'selected-window)
+                ((symbol-function 'window-pixel-edges) (lambda (_) '(0 0 800 600)))
+                ((symbol-function 'window-pixel-height) (lambda (_) 600))
+                ((symbol-function 'frame-native-height) (lambda (_) 600))
+                ((symbol-function 'posn-at-x-y)
+                 (lambda (_ y window)
+                   (when failure (signal (car failure) (cdr failure)))
+                   (list window 1 (cons 0 y) 0 nil 1 '(0 . 0) nil '(0 . 5) '(10 . 20)))))
+        (should (= (romacs-complete--snap-top 105 0) 105))
+        (should (= (romacs-complete--bottom-space 205 20 nil) 0))
+        (setq failure nil)
+        (should (= (romacs-complete--snap-top 105 0) 100))
+        (should (= (romacs-complete--bottom-space 205 20 nil) 15))
+        (setq failure '(error "Unexpected measurement failure"))
+        (should-error (romacs-complete--row-cut 305))))))
+
 (ert-deftest romacs-complete-layer-stays-inside-its-frame ()
   "A window at the frame's top under a 3-line (81 px) minibuffer window
 puts the layer's top above the frame; it is kept inside, as the right
