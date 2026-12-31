@@ -527,7 +527,7 @@ fn chrome_colours_follow_the_theme() {
         // Ported schemes: their own accent on the edge, the selected row
         // their glass tinted toward it, the match text at its floor there,
         // the glass their background lifted.
-        r##"(catppuccin-latte) "#eff1f5" "#c8bfe9" "#6f04cf" "#8839ef" "#d5d7df" "#8839ef" "#dddfe3""##,
+        r##"(catppuccin-latte) "#eff1f5" "#c5bce6" "#6b10c6" "#8839ef" "#d5d7df" "#8839ef" "#dddfe3""##,
         r##"(tokyonight-night) "#1a1b26" "#38415a" "#8aaffd" "#7aa2f7" "#2f3141" "#7aa2f7" "#272834""##,
         r##"(default) "#000000" "#362816" "#d48a20" "#d48a20" "#201e18" "#d48a20" "#11100d""##,
         // Rum's error colour, then the third party's.
