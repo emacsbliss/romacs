@@ -218,16 +218,18 @@ handles any error there too."
     (condition-case err (funcall launch)
       ((error quit)
        ;; One replaced as it was launched has no say in the next.
-       (when (romacs-agent--attempt-current-p session token)
-         (romacs-agent--set-resuming session nil)
-         (if (romacs-agent--checking-p session)
-             (romacs-agent--fail-check session (error-message-string err))
-           ;; An asynchronous check returned from `romacs-agent--begin-run'
-           ;; before the launch could fail.  Retire its lease here too.
-           (romacs-agent--void-run session)
-           (romacs-agent--launch-failed session err)))
-       (when (and now (not (and romacs-agent--defer-check-error (eq (romacs-agent-state session) 'unstarted))))
-         (signal (car err) (cdr err)))))))
+       (let ((checking (and (romacs-agent--attempt-current-p session token)
+                            (romacs-agent--checking-p session))))
+         (when (romacs-agent--attempt-current-p session token)
+           (romacs-agent--set-resuming session nil)
+           (if checking
+               (romacs-agent--fail-check session (error-message-string err))
+             ;; An asynchronous check returned from `romacs-agent--begin-run'
+             ;; before the launch could fail.  Retire its lease here too.
+             (romacs-agent--void-run session)
+             (romacs-agent--launch-failed session err)))
+         (when (and now (not (and romacs-agent--defer-check-error checking)))
+           (signal (car err) (cdr err))))))))
 
 (defun romacs-agent--turn-write-failed (session lease err)
   "Report an asynchronous per-turn failure ERR for SESSION under LEASE."
