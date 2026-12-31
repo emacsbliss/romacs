@@ -109,6 +109,7 @@
 (ert-deftest romacs-agent-browser-a-hidden-page-answers-its-questions ()
   (should (romacs-agent-browser--question-answer '(:type alert) nil))
   (should (romacs-agent-browser--question-answer '(:type before-unload) nil))
+  (should-not (romacs-agent-browser--question-answer '(:type before-unload) "dismiss"))
   (should-not (romacs-agent-browser--question-answer '(:type confirm) nil))
   (should (romacs-agent-browser--question-answer '(:type confirm) "accept"))
   (should-not (romacs-agent-browser--question-answer '(:type prompt) "dismiss"))
@@ -327,8 +328,7 @@ no list of types; the handler still takes an object."
                    '("number" "string" "boolean")))))
 
 (ert-deftest romacs-agent-browser-a-download-is-told-once-while-it-runs ()
-  "Its id is forgotten once it ends or a page dies: a new browser counts
-ids from 1 again."
+  "An interruption after page death ends the download without reporting it twice."
   (let ((romacs-agent-browser--late (make-hash-table))
         (romacs-agent-browser--last (make-hash-table))
         (romacs-agent-browser--owners (make-hash-table))
@@ -336,13 +336,10 @@ ids from 1 again."
         (romacs-agent-browser--watches nil))
     (puthash 6 "agent" romacs-agent-browser--owners)
     (romacs-agent-browser--hear 6 'download '(:download 1 :path "/d/a" :status progress))
-    (romacs-agent-browser--hear 6 'download '(:download 1 :path "/d/a" :status complete))
-    (should-not (gethash 1 romacs-agent-browser--downloads))
-    (romacs-agent-browser--hear 6 'download '(:download 2 :path "/d/b" :status progress))
     (romacs-agent-browser--hear 6 'dead nil)
-    (should (hash-table-empty-p romacs-agent-browser--downloads))
-    (romacs-agent-browser--hear 6 'download '(:download 1 :path "/d/c" :status complete))
-    (should (equal (gethash 6 romacs-agent-browser--late) '("download: /d/a" "download: /d/b" "download: /d/c")))))
+    (romacs-agent-browser--hear 6 'download '(:download 1 :path "/d/a" :status interrupted))
+    (should (equal (gethash 6 romacs-agent-browser--late) '("download: /d/a")))
+    (should (hash-table-empty-p romacs-agent-browser--downloads))))
 
 (ert-deftest romacs-agent-browser-what-comes-late-is-told-apart ()
   "A page's events go to the answer a tool waits on it for; with none,
@@ -360,6 +357,7 @@ tell none."
     (romacs-agent-browser--hear 6 'popup '(:popup-page 10 :url "https://x"))
     (romacs-agent-browser--hear 6 'download '(:download 4 :path "/d/a"))
     (romacs-agent-browser--hear 6 'download '(:download 4 :path "/d/a" :status complete))
+    (should (hash-table-empty-p romacs-agent-browser--downloads))
     (should (equal (gethash 6 romacs-agent-browser--late)
                    '("after browser_act click 3: opened page 10 https://x" "after browser_act click 3: download: /d/a")))
     (romacs-agent-browser--hear 6 'mailto '(:url "mailto:a@example.org"))
@@ -448,10 +446,11 @@ meanwhile."
   (gethash "value" (romacs-agent-browser-tests--call #'romacs-agent-browser--eval "page" page "expression" expression)))
 
 (defmacro romacs-agent-browser-tests--on-cef (files &rest body)
-  "Run BODY with `url', a function of a file's name, over FILES, an
-alist (NAME . HTML), on the system's CEF; skip without it."
+  "Run BODY with `url', a function from a file's name, over FILES, (NAME . HTML)...,
+on the system's CEF.  Skip without it, and in a live session, whose pages it would close."
   (declare (indent 1))
-  `(let* ((romacs-browser-helper-program (romacs-test-cef-required))
+  `(let* ((romacs-browser-helper-program
+           (progn (unless noninteractive (ert-skip "A live session")) (romacs-test-cef-required)))
           (dir (make-temp-file "romacs-agent-browser" t))
           (url (lambda (name) (concat "file://" (expand-file-name name dir))))
           (romacs-browser-cef-path (list (romacs-test-cef-directory)))
