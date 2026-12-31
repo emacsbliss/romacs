@@ -19,6 +19,11 @@
 
 (autoload 'romacs-icons-for-command "romacs-icons")
 
+;; Built-in deletion commands can occur in click menus before a view loads.
+(dolist (command '(delete-file delete-directory dired-do-delete dired-do-flagged-delete
+                   bookmark-bmenu-execute-deletions))
+  (put command 'romacs-danger t))
+
 (defvar romacs-menu-icon-column nil
   "Non-nil while drawing a menu whose actions have different icons.")
 

@@ -34,7 +34,8 @@
                      vc-ops-tag-delete vc-ops-stash-drop vc-status-discard
                      vc-review-drop vc-review-delete-branch vc-review-change-drop
                      vc-status-worktrees-drop vc-status-worktrees-remove vc-review-remove-worktree
-                     romacs-mail-delete))
+                     romacs-mail-delete dired-do-delete dired-do-flagged-delete
+                     bookmark-bmenu-execute-deletions delete-file delete-directory))
     (should (get command 'romacs-danger))))
 
 (ert-deftest romacs-menus-push-warns-when-forced ()
