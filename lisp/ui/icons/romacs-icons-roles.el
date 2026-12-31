@@ -54,13 +54,14 @@ off one place's."
   "The surfaces every list of `romacs-icons-surfaces' was made knowing:
 one it leaves out is off.")
 
-(defcustom romacs-icons-surfaces '(dired ibuffer completion vc menu list)
+(defcustom romacs-icons-surfaces '(dired ibuffer completion vc menu list toast question)
   "The places icons show in while `romacs-icons-mode' is on: `dired',
 beside each file; `ibuffer', beside each buffer; `completion', beside
 files, buffers, modes and commands as completion offers them; `vc', in the
 views of version control (change views, branches, worktrees); `menu',
 beside each action of a menu; `list', beside the rows of other lists, as
-packages.  Leave out one of the first four to turn it off.  Turn any
+packages; `toast' and `question', before a notice's and a question's words,
+for what it is about.  Leave out one of the first four to turn it off.  Turn any
 other off with (not SURFACE), as (not menu): one this list does not name
 shows icons.  The empty list turns every place off."
   :type '(repeat (choice symbol (list (const not) symbol)))
@@ -111,13 +112,23 @@ Romacs Icons: the font is there and wanted."
   (and (romacs-icons-show-p surface) (eq romacs-icons-source 'romacs) (not romacs-icons-ascii)
        (romacs-icons-font-p)))
 
+(defun romacs-icons--rest (icon)
+  "The blank after ICON that ends its two columns.  A symbol the text's font
+lacks comes from another, often nearly two columns wide, so what is left is
+measured; Romacs Icons and ASCII are one column."
+  (let ((blank (make-string (max 0 (- 2 (string-width icon))) ?\s)))
+    (if (or (romacs-icons-p) (string-empty-p blank) (< (aref icon 0) 128) (not (display-graphic-p)))
+        blank
+      (propertize blank 'display `(space :width (,(max 1 (- (* 2 (frame-char-width)) (string-pixel-width icon)))))))))
+
 (defun romacs-icons-cell (icon surface)
   "ICON, a string or nil, as a column of SURFACE: two columns wide, blank
 for nil, so that the text after it starts at one place in every row.  The
 empty string while SURFACE shows no icons (`romacs-icons-show-p')."
   (cond ((not (romacs-icons-show-p surface)) "")
         ((null icon) "  ")
-        (t (concat (truncate-string-to-width icon 2) (make-string (max 0 (- 2 (string-width icon))) ?\s)))))
+        ((string-empty-p icon) "  ")
+        (t (concat (if (> (string-width icon) 2) (truncate-string-to-width icon 2) icon) (romacs-icons--rest icon)))))
 
 ;;;; Roles
 
@@ -271,7 +282,7 @@ for nil and for a name Romacs Icons lacks."
     (commit-release "nf-md-rocket_launch_outline" nil nil romacs-icons-green)
     ;; A package's state, package-STATUS for each of `package-menu-status-faces'.
     (package-installed "nf-md-check_circle_outline" nil nil romacs-icons-green) (package-dependency "nf-md-link_variant" nil nil romacs-icons-dim)
-    (package-built-in "nf-md-cube_outline" nil nil romacs-icons-dim) (package-available "nf-md-package_variant_closed" nil nil romacs-icons-dim)
+    (package-built-in "nf-md-cube_outline" nil nil romacs-icons-dim) (package-available "nf-md-cloud_download_outline" nil nil romacs-icons-cyan)
     (package-new "nf-md-star_outline" nil nil romacs-icons-blue) (package-held "nf-md-pin_outline" nil nil romacs-icons-yellow)
     (package-disabled "nf-md-minus_circle_outline" nil nil romacs-icons-yellow) (package-obsolete "nf-md-archive_outline" nil nil romacs-icons-yellow)
     (package-avail-obso "nf-md-archive_outline" nil nil romacs-icons-dim) (package-unsigned "nf-md-shield_alert_outline" nil nil romacs-icons-yellow)
@@ -299,13 +310,30 @@ FACE its hue (`romacs-icons-for-role').  A role left out has its default
                          (append roles romacs-icons-default-roles))))
          (run-hooks 'romacs-icons-refresh-hook)))
 
+(defconst romacs-icons--old-names '((vc-branch . branch) (agent-search . search) (agent-warning . warning))
+  "Roles that became one with another: (OLD . NEW), for who still asks for OLD.")
+
+(defun romacs-icons--role (name)
+  "The entry of role NAME in `romacs-icons-alist', or nil: that of its new
+name where only that has one."
+  (or (assq name romacs-icons-alist) (assq (cdr (assq name romacs-icons--old-names)) romacs-icons-alist)))
+
+(defun romacs-icons--text (entry)
+  "The string ENTRY, (NAME CODEPOINT TEXT ASCII), shows as here, or nil."
+  (cond (romacs-icons-ascii (nth 3 entry))
+        ((and (nth 1 entry) (romacs-icons-p)) (string (nth 1 entry)))
+        (t (nth 2 entry))))
+
 (defun romacs-icon-text (name)
   "The icon of role NAME (`romacs-icons-roles') as a string without a face,
 or nil where it has none here."
-  (when-let* ((entry (assq name romacs-icons-alist)))
-    (cond (romacs-icons-ascii (nth 3 entry))
-          ((and (nth 1 entry) (romacs-icons-p)) (string (nth 1 entry)))
-          (t (nth 2 entry)))))
+  (romacs-icons--text (romacs-icons--role name)))
+
+(defun romacs-icons-shipped-text (name)
+  "As `romacs-icon-text', but as Romacs has NAME, whatever the user made of
+it: for a sign that has to show something."
+  (when-let* ((entry (assq name romacs-icons-default-roles)))
+    (romacs-icons--text `(,name ,(romacs-icons--codepoint (nth 1 entry)) ,@(nthcdr 2 entry)))))
 
 (defun romacs-icon (name &optional face)
   "The icon of role NAME (`romacs-icon-text') in FACE, or nil for none."
@@ -316,7 +344,22 @@ or nil where it has none here."
   "The icon of role NAME in its own hue, or nil where it has none here and
 while icons are off (`romacs-icons-show-p')."
   (when (romacs-icons-show-p)
-    (romacs-icon name (nth 4 (assq name romacs-icons-alist)))))
+    (romacs-icon name (nth 4 (romacs-icons--role name)))))
+
+;;;###autoload
+(defun romacs-icons-lead (name text surface)
+  "TEXT led by the icon of role NAME, where SURFACE shows icons as glyphs
+\(`romacs-icons-p'); TEXT as it is elsewhere, its words say it all."
+  (if-let* (((romacs-icons-p surface)) (icon (romacs-icons-for-role name)))
+      (concat (romacs-icons-cell icon surface) text)
+    text))
+
+;;;###autoload
+(defun romacs-icons-question (kind question)
+  "QUESTION, a prompt, led by the icon of its KIND, a role: `file' about what
+is on disk, `lock', `delete' for what does not come back, `agent' for what an
+agent asks or loses.  A plain yes or no has none and does not come here."
+  (romacs-icons-lead kind question 'question))
 
 ;;;; Glyphs by name
 

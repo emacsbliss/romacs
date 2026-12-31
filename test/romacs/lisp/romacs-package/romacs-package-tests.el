@@ -302,6 +302,37 @@ its marks, its point and the row it shows as selected stay."
                   (resized 120 t)))))
         (kill-buffer)))))
 
+(ert-deftest romacs-package-menu-icons-are-drawn-beside-the-names ()
+  "They follow the options with marks and point kept, and are no part of a
+row's text, of its button or of the room a name has."
+  (require 'romacs-icons-roles)
+  (romacs-package-tests--with-archive
+    (with-temp-buffer
+      (let ((romacs-icons--font t) (mode romacs-icons-mode) (wide (make-symbol (make-string package-name-column-width ?w)))
+            (icon (lambda () (jit-lock-fontify-now) (get-text-property (+ (pos-bol) 2) 'display))))
+        (unwind-protect
+            (cl-letf (((symbol-function 'window-body-width) (lambda (&rest _) 120)))
+              (romacs-icons-mode 1)
+              (package-menu-mode)
+              (push (list wide (package-desc-create :name wide :version '(1) :summary "s" :archive "test")) package-archive-contents)
+              (package-menu--generate nil (list 'simple-single 'simple-depend wide))
+              (goto-char (point-min))
+              (search-forward (symbol-name wide))
+              (should (looking-at-p " +1 "))
+              (goto-char (point-min))
+              (search-forward "simple-single")
+              (let ((id (tabulated-list-get-id)))
+                (save-excursion (package-menu-mark-install))
+                (dolist (shown '(t nil t))
+                  (romacs-icons-mode (if shown 1 -1))
+                  (should (eq (tabulated-list-get-id) id))
+                  (should (equal (and shown (substring-no-properties (romacs-icons-for-role 'package-available)))
+                                 (when-let* ((drawn (funcall icon))) (substring-no-properties drawn))))
+                  (should (string-match-p (if shown "\\`I   simple-single " "\\`I simple-single ")
+                                          (buffer-substring-no-properties (pos-bol) (pos-eol))))
+                  (should (equal (button-label (button-at (+ (pos-bol) (if shown 4 2)))) "simple-single")))))
+          (romacs-icons-mode (if mode 1 -1)))))))
+
 (ert-deftest romacs-package-menu-keeps-manual-name-width ()
   (romacs-package-tests--with-archive
     (with-temp-buffer

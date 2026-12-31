@@ -4285,7 +4285,7 @@ Instead, just auto-save the buffer and then bury it."
   (interactive nil message-mode)
   (when (or (not (buffer-modified-p))
 	    (not message-kill-buffer-query)
-	    (yes-or-no-p "Message modified; kill anyway? "))
+	    (yes-or-no-p (romacs-icons-question 'delete "Message modified; kill anyway? ")))
     (let ((actions message-kill-actions)
 	  (draft-article message-draft-article)
 	  (auto-save-file-name buffer-auto-save-file-name)
@@ -4304,8 +4304,8 @@ Instead, just auto-save the buffer and then bury it."
 		   ;; that the user can see the question by raising the
 		   ;; current frame:
 		   (raise-frame)
-		   (yes-or-no-p (format "Remove the backup file%s? "
-					(if modified " too" "")))))
+		   (yes-or-no-p (romacs-icons-question 'delete (format "Remove the backup file%s? "
+					                               (if modified " too" ""))))))
 	(ignore-errors
 	  (delete-file auto-save-file-name))
 	(let ((message-draft-article draft-article))
@@ -6158,7 +6158,7 @@ moved to the beginning."
 	  (when (and (buffer-modified-p)
 		     (not (prog1
 			      (y-or-n-p
-			       "Message already being composed; erase? ")
+			       (romacs-icons-question 'delete "Message already being composed; erase? "))
 			    (message nil))))
 	    (error "Message being composed")))
       (funcall (or switch-function 'pop-to-buffer-same-window)

@@ -15833,7 +15833,7 @@ changes from another.  I believe the procedure must be like this:
 2. Pull changes from the other machine, resolve conflicts
 3. \\[org-revert-all-org-buffers]"
   (interactive)
-  (unless (yes-or-no-p "Revert all Org buffers from their files? ")
+  (unless (yes-or-no-p (romacs-icons-question 'file "Revert all Org buffers from their files? "))
     (user-error "Abort"))
   (save-excursion
     (save-window-excursion

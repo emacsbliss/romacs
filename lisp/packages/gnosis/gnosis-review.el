@@ -3092,7 +3092,7 @@ From a summary, require its original database and unchanged checkpoint."
   (when gnosis-review--running (user-error "Finish the active review first"))
   (let* ((owner (gnosis-review--summary-owner))
          (target (gnosis-review--action-target owner)))
-    (when (y-or-n-p "Discard batch progress (keep accepted grades)? ")
+    (when (y-or-n-p (romacs-icons-question 'delete "Discard batch progress (keep accepted grades)? "))
       (gnosis-sqlite-with-transaction (car target)
         (gnosis-review--check-summary-owner owner)
         (gnosis-review--check-action-target target)

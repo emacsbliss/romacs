@@ -136,6 +136,20 @@
       (setq buffer-file-name nil)
       (should (string-prefix-p (string (romacs-icons-glyph "nf-dev-rust") ?\s) romacs-pane-header--mode-icon)))))
 
+(ert-deftest romacs-pane-header-icon-follows-the-files-name ()
+  (let ((romacs-icons--font t) (dir (make-temp-file "romacs-header-" t)))
+    (unwind-protect
+        (romacs-pane-header-test--with-mode
+          (with-temp-buffer
+            (text-mode)
+            (set-visited-file-name (expand-file-name "note.txt" dir) t)
+            (let ((before romacs-pane-header--mode-icon))
+              (set-visited-file-name (expand-file-name "README.txt" dir) t)
+              (should-not (equal romacs-pane-header--mode-icon before))
+              (should (equal romacs-pane-header--mode-icon (concat (romacs-icons-for-file "README.txt") " "))))
+            (set-buffer-modified-p nil)))
+      (delete-directory dir t))))
+
 (ert-deftest romacs-pane-header-refreshes-diagnostics-on-icon-change ()
   (let ((before romacs-icons-ascii))
     (unwind-protect

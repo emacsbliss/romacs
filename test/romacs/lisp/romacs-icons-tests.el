@@ -24,7 +24,7 @@
   (let (missing)
     (dolist (rows (seq-difference (romacs-icons--tables) (list romacs-icons-command-things romacs-icons-command-owners)))
       (dolist (row rows)
-        (unless (romacs-icons--codepoint (nth 1 row))
+        (unless (romacs-icons--string row)
           (push (nth 1 row) missing))))
     (should-not missing)))
 
@@ -291,7 +291,7 @@
 ;; replaces the defface's, so the bundled themes' say it too.
 (ert-deftest romacs-icons-hue-faces-inherit-the-icon-face ()
   (require 'romacs-theme)
-  (should (equal (get 'romacs-icon 'face-defface-spec) '((t))))
+  (should (equal (get 'romacs-icon 'face-defface-spec) '((t :weight normal))))
   (dolist (hue '(red orange yellow green cyan blue magenta dim))
     (let* ((face (intern (format "romacs-icons-%s" hue)))
            (spec (get face 'face-defface-spec)))
@@ -320,6 +320,61 @@
       (should (equal (funcall widths) '(2)))
       (let ((romacs-icons-surfaces '((not completion)))) (should (equal (funcall widths) '(0)))))))
 
+(ert-deftest romacs-icons-a-question-and-a-notice-lead-with-their-kind ()
+  "Only as a glyph: the words of a question never change for a symbol."
+  (romacs-icons-tests--shown
+   (let ((lock (romacs-icons-question 'lock "Edit it?")))
+     (should (romacs-icons-tests--is (substring lock 0 1) "nf-md-lock_outline"))
+     (should (equal (substring-no-properties lock 1) " Edit it?")))
+   (should (equal (romacs-icons-question 'no-such-role "Edit it?") "Edit it?"))
+   (dolist (off '((romacs-icons-mode . nil) (romacs-icons-source . text) (romacs-icons-ascii . t)
+                  (romacs-icons-surfaces . ((not question) (not toast)))))
+     (cl-progv (list (car off)) (list (cdr off))
+       (should (equal (romacs-icons-question 'delete "Delete it?") "Delete it?"))
+       (should (equal (romacs-icons-lead 'delete "" 'toast) ""))))))
+
+(ert-deftest romacs-icons-real-questions-lead-with-their-kind ()
+  "What the callers ask, as it is asked: a call that lost its icon shows here."
+  (require 'dired-aux)
+  (require 'rmc)
+  (require 'vc-ops-branch)
+  (let* ((asked nil) (file (make-temp-file "romacs-icons-"))
+         (is (lambda (name words)
+               (let ((question (pop asked)))
+                 (should (romacs-icons-tests--is (substring question 0 1) name))
+                 (should (string-search words question))))))
+    (unwind-protect
+        (romacs-icons-tests--shown
+         (cl-letf (((symbol-function 'y-or-n-p) (lambda (question) (push question asked) nil))
+                   ((symbol-function 'discard-input) #'ignore)
+                   ((symbol-function 'read-multiple-choice) (lambda (question &rest _) (push question asked) '(?p "proceed")))
+                   ((symbol-function 'vc-ops-ask) (lambda (_ question _) (push question asked)))
+                   ((symbol-function 'vc-ops-step)
+                    (lambda (_ _ _ then &rest _) (funcall then '(:branches ((:name "topic" :id "abc" :ahead 2))) nil))))
+           (dired--compress-over-p file)
+           (funcall is "nf-md-file_outline" "already exists")
+           (let ((noninteractive nil)) (ask-user-about-lock file "someone"))
+           (funcall is "nf-md-lock_outline" "is locked by someone")
+           (vc-ops--delete-step "/r" "topic" #'ignore)
+           (funcall is "nf-md-trash_can_outline" "topic has 2 commits HEAD lacks")))
+      (delete-file file))))
+
+(ert-deftest romacs-icons-a-notice-leads-with-its-kind-while-icons-show ()
+  "An error has the icon of errors, and none where the options say so."
+  (require 'romacs-layer)
+  (let ((shown (lambda (kind)
+                 (let ((romacs-layer--toasts nil))
+                   (unwind-protect
+                       (progn (romacs-layer-toast "News" kind)
+                              (substring-no-properties (string-trim (nth 1 (car romacs-layer--toasts)))))
+                     (romacs-layer-toast-clear))))))
+    (cl-letf (((symbol-function 'display-graphic-p) #'always) ((symbol-function 'frame-creation-function) #'romacs--create-frame))
+      (romacs-icons-tests--shown
+       (dolist (kind '(agent error))
+         (should (equal (funcall shown kind) (concat (romacs-icon-text kind) " News")))
+         (let ((romacs-icons-mode nil)) (should (equal (funcall shown kind) "News")))
+         (let ((romacs-icons-surfaces '((not toast)))) (should (equal (funcall shown kind) "News"))))))))
+
 ;;;; Commands, and an icon's column
 
 (ert-deftest romacs-icons-a-mode-asked-for-too-early-is-asked-again ()
@@ -344,13 +399,21 @@ its name stood for another act."
                       '((dired) (dired-other-window) (dired-do-delete) (dired-do-flagged-delete) (dired-do-copy) (dired-do-rename)
                         (dired-kill-subdir) (dired-summary) (describe-mode) (flymake-goto-prev-error) (help-goto-previous-page)
                         (ibuffer-filter-by-mode) (eshell-kill-process) (message-kill-buffer) (diff-kill-ring-save)
-                        (tab-bar-close-tab) (kmacro-start-macro) (org-edit-src-abort) (org-return)))))
+                        (tab-bar-close-tab) (kmacro-start-macro) (org-edit-src-abort) (org-return)
+                        ;; `scroll-down' goes back in the text, and a page of a document on.
+                        (Info-scroll-down) (Info-scroll-up) (documents-scroll-down-page)
+                        (ibuffer-do-delete) (bookmark-bmenu-execute-deletions) (orgtbl-tab)
+                        ;; The verb of an owner nobody named, and a mode files open in.
+                        (f90-comment-region) (lua-kill-process) (pascal-mode) (auto-fill-mode)))))
     (should (equal read
                    '((dired . open) (dired-other-window . window) (dired-do-delete . delete) (dired-do-flagged-delete . delete)
                      (dired-do-copy . copy) (dired-do-rename . rename)
                      (dired-kill-subdir . hide) (dired-summary . dired) (describe-mode . help) (flymake-goto-prev-error . previous) (help-goto-previous-page . previous)
                      (ibuffer-filter-by-mode . filter) (eshell-kill-process . stop) (message-kill-buffer . delete) (diff-kill-ring-save . copy)
-                     (tab-bar-close-tab . close) (kmacro-start-macro . record) (org-edit-src-abort . close) (org-return . newline))))))
+                     (tab-bar-close-tab . close) (kmacro-start-macro . record) (org-edit-src-abort . close) (org-return . newline)
+                     (Info-scroll-down . previous) (Info-scroll-up . next) (documents-scroll-down-page . next)
+                     (ibuffer-do-delete . delete) (bookmark-bmenu-execute-deletions . delete) (orgtbl-tab . table)
+                     (f90-comment-region . comment) (lua-kill-process . stop) (pascal-mode . file) (auto-fill-mode . toggle))))))
 
 (defun romacs-icons-tests-command (name &optional role)
   "The command NAME, whose own icon is ROLE's."
@@ -397,6 +460,14 @@ its name stood for another act."
      (should (equal (romacs-icons-for-command 'vc-status-refresh) (romacs-icons-for-role 'refresh)))
      (let ((romacs-icons-command-owners nil)) (should-not (romacs-icons-for-command 'vc-status)))
      (should-not (romacs-icons-for-command 'vc-status t))
+     ;; What is said of a mode's command itself comes before the mode's icon.
+     (dolist (role '(nil search))
+       (let ((romacs-icons-command-actions `((,role emacs-lisp-mode))))
+         (should (equal (romacs-icons-for-command 'emacs-lisp-mode) (romacs-icons-for-role role)))))
+     ;; A mode files open in is a kind of file, also once its name was read.
+     (should (eq (romacs-icons-command-role 'romacs-icons-tests-odd-mode) 'toggle))
+     (let ((auto-mode-alist (cons '("\\.odd\\'" . romacs-icons-tests-odd-mode) auto-mode-alist)))
+       (should (eq (romacs-icons-command-role 'romacs-icons-tests-odd-mode) 'file)))
      (should-not (romacs-icons-for-command (lambda () (interactive))))
      (should-not (romacs-icons-for-command nil)))))
 
@@ -436,7 +507,13 @@ its name stood for another act."
          (setopt romacs-icons-roles '((save "nf-oct-star" nil nil) (copy nil nil nil)))
          (should (romacs-icons-tests--is (romacs-icons-for-role 'save) "nf-oct-star"))
          (should-not (romacs-icons-for-role 'copy))
-         (should (romacs-icons-tests--is (romacs-icons-for-role 'delete) "nf-md-trash_can_outline")))
+         (should (romacs-icons-tests--is (romacs-icons-for-role 'delete) "nf-md-trash_can_outline"))
+         ;; A role's icon is that of the modes about it too, and of the name it had.
+         (setopt romacs-icons-roles '((search "nf-oct-star" nil nil) (vc-branch "nf-oct-flame" nil nil)))
+         (should (romacs-icons-tests--is (romacs-icons-for-mode 'grep-mode) "nf-oct-star"))
+         (should (romacs-icons-tests--is (romacs-icon-text 'agent-search) "nf-oct-star"))
+         (should (romacs-icons-tests--is (romacs-icon-text 'agent-warning) "nf-md-alert_outline"))
+         (should (romacs-icons-tests--is (romacs-icon-text 'vc-branch) "nf-oct-flame")))
       (setopt romacs-icons-roles roles))))
 
 ;;; romacs-icons-tests.el ends here

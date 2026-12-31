@@ -168,7 +168,7 @@ tasks are still at work: their results wait for it."
 (defun romacs-agent-chat-stop ()
   "Stop the session."
   (interactive nil romacs-agent-log-mode)
-  (when (yes-or-no-p "Stop this agent session? ") (romacs-agent-stop (romacs-agent-menu--session))))
+  (when (yes-or-no-p (romacs-icons-question 'agent "Stop this agent session? ")) (romacs-agent-stop (romacs-agent-menu--session))))
 
 (defun romacs-agent-chat-resume () "Resume the session." (interactive nil romacs-agent-log-mode) (romacs-agent-resume (romacs-agent-menu--session)))
 

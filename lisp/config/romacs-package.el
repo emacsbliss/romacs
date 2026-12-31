@@ -316,6 +316,7 @@ worker, whose errors are the caller's, and goes on when it has them."
 
 (defun romacs-package--size-menu (_remember suffix)
   "Fit names and SUFFIX to the listing until the user resizes the column."
+  (setq tabulated-list-padding (romacs-package--padding))
   (let ((column (aref tabulated-list-format 0)))
     (when (= (cadr column) (or romacs-package--fitted-width package-name-column-width))
       ;; Leave a space and two cells for the sort triangle in a fallback font.
@@ -362,24 +363,67 @@ the same.  One that is back is as wide as it was."
       (if-let* ((mark (gethash (tabulated-list-get-id) marks))) (package-menu--put-mark mark)
         (forward-line)))))
 
+(defun romacs-package--redraw ()
+  "Draw the package menu again, its header too, and keep its marks."
+  (let ((marks (romacs-package--marks)))
+    (tabulated-list-init-header)
+    (tabulated-list-print t)
+    (unless (hash-table-empty-p marks)
+      (romacs-package--mark-again marks)
+      (romacs-list-highlight))))
+
 (defun romacs-package--fit ()
   "Draw the package menu again if its window has room for other columns now.
 The marks stay, as a draw leaves them out."
   (let ((shown (mapcar #'cadr tabulated-list-format)))
     (romacs-package--fit-columns)
     (unless (equal shown (mapcar #'cadr tabulated-list-format))
-      (let ((marks (romacs-package--marks)))
-        (tabulated-list-init-header)
-        (tabulated-list-print t)
-        (unless (hash-table-empty-p marks)
-          (romacs-package--mark-again marks)
-          (romacs-list-highlight))))))
+      (romacs-package--redraw))))
 
 (defun romacs-package--follow-width ()
   "Choose the package menu's columns again as its window's width changes."
   (setq romacs-list-fit-function #'romacs-package--fit))
 
 (add-hook 'package-menu-mode-hook #'romacs-package--follow-width)
+
+;;;; The menu's icons
+
+;; The icon of a package's state is drawn over a blank before its name, as in
+;; Dired: the name, its button and what a copied row says are text alone.
+
+(defun romacs-package--padding ()
+  "The columns before a package's name: its mark's two, then its icon's two."
+  (if (romacs-icons-p 'list) 4 2))
+
+(defun romacs-package--show-icons (start end)
+  "Draw the icon of each package whose row is between START and END.
+Say which rows those are, whole ones, so that none is done for each part."
+  (save-excursion
+    (let ((start (progn (goto-char start) (pos-bol))) (end (progn (goto-char end) (if (bolp) end (pos-bol 2)))))
+      (when (and (romacs-icons-p 'list) (= tabulated-list-padding 4))
+        (goto-char start)
+        (while (< (point) end)
+          (when-let* ((entry (tabulated-list-get-entry))
+                      (icon (romacs-icons-for-role (intern-soft (concat "package-" (aref entry 2))))))
+            (put-text-property (+ (point) 2) (+ (point) 3) 'display icon))
+          (forward-line 1)))
+      `(jit-lock-bounds ,start . ,end))))
+
+(defun romacs-package--follow-icons ()
+  "Draw this package menu's icons as its rows show."
+  (jit-lock-register #'romacs-package--show-icons))
+
+(defun romacs-package--icons-changed ()
+  "Draw every package menu again, with icons or without as they are wanted now."
+  (dolist (buffer (buffer-list))
+    (with-current-buffer buffer
+      (when (derived-mode-p 'package-menu-mode)
+        (setq tabulated-list-padding (romacs-package--padding))
+        (romacs-package--fit-columns)
+        (romacs-package--redraw)))))
+
+(add-hook 'package-menu-mode-hook #'romacs-package--follow-icons)
+(add-hook 'romacs-icons-refresh-hook #'romacs-package--icons-changed)
 (advice-add 'package-menu--display :before #'romacs-package--size-menu)
 
 (dolist (command '(package-install package-upgrade package-upgrade-all package-vc-install

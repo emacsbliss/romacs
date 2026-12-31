@@ -242,12 +242,13 @@ it; a role left out draws its default."
 
 (defun romacs-agent-glyph (role)
   "The text of ROLE's mark, as `romacs-agent-glyph-alist' says, else its
-default, also where the icon named there is no more.  It has no face:
-whoever draws it gives one."
+default, also where the icon named there is no more or shows nothing here.
+It has no face: whoever draws it gives one."
   (let ((marks (delq nil (list (alist-get role romacs-agent-glyph-alist)
                                (nth 1 (assq role romacs-agent-glyphs--roles))))))
     (unless marks (error "No mark has the role %S" role))
     (or (seq-some (lambda (mark) (if (stringp mark) mark (romacs-icon-text mark))) marks)
+        (romacs-icons-shipped-text (car (last marks)))
         (error "No icon has the role %S" (car marks)))))
 
 (defun romacs-agent-glyph-face (role)

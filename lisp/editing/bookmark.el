@@ -1595,7 +1595,7 @@ confirmation."
   ;; is quite different, by contrast: the user got to this point by a
   ;; sequence of keystrokes unlikely to be typed by chance.
   (when (or no-confirm
-            (yes-or-no-p "Permanently delete all bookmarks? "))
+            (yes-or-no-p (romacs-icons-question 'delete "Permanently delete all bookmarks? ")))
     (bookmark-maybe-load-default-file)
     (dolist (bm bookmark-alist)
       (bookmark--remove-fringe-mark bm))
@@ -2468,7 +2468,7 @@ If `bookmark-menu-confirm-deletion' is non-nil, prompt for
 confirmation first."
   (interactive nil bookmark-bmenu-mode)
   (if (and bookmark-menu-confirm-deletion
-           (not (yes-or-no-p "Delete selected bookmarks? ")))
+           (not (yes-or-no-p (romacs-icons-question 'delete "Delete selected bookmarks? "))))
       (message "Bookmarks not deleted.")
     (let ((reporter (make-progress-reporter "Deleting bookmarks..."))
           (o-point  (point))
