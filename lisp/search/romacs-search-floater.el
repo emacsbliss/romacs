@@ -102,6 +102,13 @@ to TO, and whether it is
 the CURRENT one, or a REPEAT of the line above it."
   number context (columns 0) text from to current repeat)
 
+(defun romacs-search-floater--padding (start end)
+  "Where a result's line number displays an extra space between START and END."
+  (cl-loop for at = (text-property-not-all start end 'display nil)
+           while at
+           when (member (get-text-property at 'display) '(": " "- " "= ")) return (1+ at)
+           do (setq start (next-single-property-change at 'display nil end))))
+
 (defun romacs-search-floater--text (start end room)
   "The line START is on as (TEXT FROM TO): about ROOM columns of it, with
 the match up to END at FROM to TO."
@@ -111,8 +118,14 @@ the match up to END at FROM to TO."
          (match (min end eol))
          (left (romacs-search-floater--left indent start match eol room))
          (cut (if (> left indent) (truncate-string-ellipsis) ""))
-         (text (concat cut (romacs-search-floater--plain (buffer-substring left (min eol (+ left room 1))))))
-         (shift (- (length cut) left)))
+         (right (min eol (+ left room 1)))
+         (text (concat cut (romacs-search-floater--plain (buffer-substring left right))))
+         (shift (- (length cut) left))
+         (pad (romacs-search-floater--padding left right)))
+    (when pad
+      (setq text (concat (substring text 0 (+ shift pad)) " " (substring text (+ shift pad))))
+      (cond ((>= start pad) (incf start) (incf match))
+            ((> match pad) (incf match))))
     (list text (min (length text) (+ start shift)) (min (length text) (+ match shift)))))
 
 (defun romacs-search-floater--left (indent start end eol room)
@@ -138,7 +151,9 @@ match ends within them, else what leaves the match its columns."
     (while (< at (length text))
       (let ((next (next-single-property-change at 'face text (length text))))
         (when-let* ((face (get-text-property at 'face text)))
-          (put-text-property at next 'face face plain))
+          ;; A result list's own hit may be longer than the new search.
+          (unless (memq 'match (ensure-list face))
+            (put-text-property at next 'face face plain)))
         (setq at next)))
     plain))
 
@@ -299,8 +314,8 @@ index of lines, which the mode line reads, where a window shows it."
          (context (and (> columns 2) (propertize (romacs-truncate-middle (romacs-search-floater-row-context row) (- columns 2))
                                                  'face 'romacs-search-context)))
          (room (- width (string-width number) columns)))
-    (add-face-text-property (romacs-search-floater-row-from row) (romacs-search-floater-row-to row)
-                            'romacs-search-match nil text)
+    (put-text-property (romacs-search-floater-row-from row) (romacs-search-floater-row-to row)
+                       'face 'romacs-search-match text)
     (when (> (string-width text) room) (setq text (romacs-truncate text room)))
     (let ((line (concat rule number text
                         (and context (concat (make-string (- width (string-width number) (string-width text) (string-width context)) ?\s) context)))))

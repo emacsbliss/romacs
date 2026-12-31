@@ -289,6 +289,21 @@ heading, where another marked all of that directory."
           (should-not (assq 'match face-remapping-alist))))
     (disable-theme 'romacs-list-test-match)))
 
+(ert-deftest romacs-list-search-excerpt-of-a-hit ()
+  (require 'romacs-search-floater)
+  (with-temp-buffer
+    (insert (occur--prefix "     10:" nil) (propertize "Chapter" 'face 'match))
+    (pcase-let* ((`(,text ,from ,to) (romacs-search-floater--text (- (point) 7) (- (point) 3) 60))
+                 (row (make-romacs-search-floater-row :text text :from from :to to :number 1))
+                 (line (romacs-search-floater--line row 1 60))
+                 (face (get-text-property (string-search "Chapter" line) 'face line)))
+      (should (memq 'romacs-search-match face))
+      (should-not (memq 'match face))
+      (let ((tail (get-text-property (string-search "ter" line) 'face line)))
+        (should-not (memq 'match tail))
+        (should-not (memq 'romacs-search-match tail)))
+      (should (string-search "10: Chapter" line)))))
+
 (ert-deftest romacs-list-search-and-region-cover-filled-hits ()
   (require 'grep)
   (require 'hl-line)
