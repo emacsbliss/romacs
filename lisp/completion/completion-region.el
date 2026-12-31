@@ -490,12 +490,14 @@ Only roll back our own change, even if a later change hook signals."
 
 (defun romacs-capf--place (window)
   "WINDOW, its buffer, its point, the state of the text and whose completion it is.
-That ends with the major mode, as the card does (`romacs-capf--hooks')."
+That ends with the major mode, as the card does (`romacs-capf--hooks').
+Last is whether an open card's keys have no newer ones over them, which they would cover once back."
   (with-current-buffer (window-buffer window)
     (list window (current-buffer) (window-point window) (buffer-chars-modified-tick)
           ;; Copied, as either can be edited in place; the buffer's own leaves the rest to the default by its t.
           (copy-tree (list completion-at-point-functions (default-value 'completion-at-point-functions)))
-          (or romacs-capf--life (setq romacs-capf--life (make-symbol "life"))))))
+          (or romacs-capf--life (setq romacs-capf--life (make-symbol "life")))
+          (not (seq-some #'keymapp (cdr (memq romacs-capf--map (reverse overriding-terminal-local-map))))))))
 
 (defun romacs-capf--again ()
   "Return a function that opens the card again as it is, if nothing has changed.

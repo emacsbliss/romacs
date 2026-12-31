@@ -202,14 +202,16 @@ When the message overlay goes away, restore the count at once."
   "The `cursor-type' of this reader, in a list, while a question hides it.")
 
 (defun romacs-complete--question ()
-  "Hide the caret of the reader that waits under a question that has the next key."
+  "Hide the caret and the key of the reader that waits under a question by key."
   (when-let* (((romacs-layer-question-reads-p)) (window (active-minibuffer-window)))
     (with-current-buffer (window-buffer window)
       (when (and romacs-complete--count-ov (not romacs-complete--caret))
         (let ((reader (current-buffer)) (caret (list cursor-type)))
           (when (rmc-after-question (lambda () (romacs-complete--go-on reader caret)))
             (setq romacs-complete--caret caret)
-            (setq-local cursor-type nil)))))))
+            (setq-local cursor-type nil)
+            (when (and (not romacs-complete--candidates) (romacs-complete--unmatched-p))
+              (with-selected-window window (romacs-complete--lay-out)))))))))
 
 (defun romacs-complete--go-on (reader caret)
   "Give READER its CARET back after a question, and show what came meanwhile.

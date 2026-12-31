@@ -268,6 +268,29 @@ Nil is for no card.  Fail if one shows while a question waits."
       (should-not (string-prefix-p "a\n" (buffer-string)))
       (should-not overriding-terminal-local-map))))
 
+;; Red when a list that comes back takes Return from the image that the user selected over it.
+(ert-deftest completion-question-gives-no-list-back-over-newer-keys ()
+  (require 'romacs-attach)
+  (completion-question-tests--with-source
+    (let ((overriding-terminal-local-map nil))
+      (romacs-attach-tray-setup :redisplay #'ignore)
+      (setq-local romacs-attach-items (list (list :id 1 :path "sample.png")))
+      (local-set-key [f7] #'romacs-attach-edit)
+      (insert "a")
+      (completion-at-point)
+      (execute-kbd-macro (kbd "C-n <f7>"))
+      (should (romacs-capf--chosen-p))
+      (should (eq (key-binding "\r") #'romacs-attach-edit-view))
+      ;; As a timer asks.
+      (let ((unread-command-events (list ?\r)))
+        (should (equal (cadr (read-multiple-choice "Go on?" '((?\r "go") (?n "no")))) "go")))
+      (should (romacs-attach-editing-p))
+      (should (eq (key-binding "\r") #'romacs-attach-edit-view))
+      (should-not romacs-capf--source)
+      (execute-kbd-macro "q")
+      (should-not (romacs-attach-editing-p))
+      (should-not overriding-terminal-local-map))))
+
 ;; Red when a prompt over a question that waits has no completion of its own, or that takes the
 ;; place of the list which the question closed.
 (ert-deftest completion-question-gives-a-later-prompt-its-card ()
@@ -393,6 +416,28 @@ Nil is for no card.  Fail if one shows while a question waits."
               (condition-case nil (execute-kbd-macro [f7 f9 ?\r f8 ?\C-g]) (quit nil)))
           (romacs-complete-mode (if on 1 -1))))
       (should (equal (mapcar #'car during) '(t nil))))))
+
+;; Red when a reader without a match, which waits under a question, still names the key for its text.
+(ert-deftest completion-question-hides-the-key-of-a-reader-without-a-match ()
+  (completion-question-tests--with-source
+    (let* ((on romacs-complete-mode) mini names
+           (look (lambda () (interactive)
+                   (push (and (string-search "use typed text" (with-current-buffer mini (apply #'concat romacs-complete--lines))) t) names)))
+           (map (define-keymap "<f9>" (local-key-binding [f9]) "<f8>" look))
+           (completion-question-tests--waiting look))
+      (local-set-key [f7] (lambda () (interactive)
+                            (minibuffer-with-setup-hook
+                                (:append (lambda ()
+                                           (setq mini (current-buffer))
+                                           (use-local-map (make-composed-keymap map (current-local-map)))))
+                              (completing-read "Pick: " '("one")))))
+      (unwind-protect
+          (progn
+            (romacs-complete-mode 1)
+            (condition-case nil (execute-kbd-macro [f7 ?z f8 f9 ?\r f8 ?\C-g]) (quit nil)))
+        (unless on (romacs-complete-mode -1)))
+      (should (equal answer "go"))
+      (should (equal (nreverse names) '(t nil t))))))
 
 (provide 'completion-question-tests)
 ;;; completion-question-tests.el ends here

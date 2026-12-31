@@ -173,9 +173,11 @@ is a field, where such text would look marked."
   "The reader's commands for accepting free input, for `romacs-key-hints'.")
 
 (defun romacs-complete--no-match ()
-  "A note without a candidate index, with a way out for free input."
+  "A note without a candidate index, with a way out for free input.
+Under a question that has the next key it names none."
   (let* ((label (concat (make-string romacs-complete-indent ?\s) "No match"))
          (hint (and (memq minibuffer--require-match '(nil confirm confirm-after-completion))
+                    (not (romacs-layer-question-reads-p))
                     (romacs-key-hints romacs-complete--input-hints 'romacs-ui-muted
                                       (- (romacs-complete--window-width) (string-width label) 4))))
          (line (concat (propertize label 'face 'romacs-ui-muted)
