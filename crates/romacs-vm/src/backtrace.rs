@@ -83,12 +83,14 @@ pub(super) fn skip(natives: &[Activation], frames: &[Frame], mut at: Cursor, mut
     debug_assert!(at.natives <= natives.len(), "a cursor within the stack");
     for (j, frame) in frames[..at.frames].iter().enumerate().rev() {
         let Some((floor, derived)) = frame.floor() else { continue };
-        let run = at.natives.saturating_sub(floor);
-        if run > n {
-            return Some(Cursor { frames: j + 1, natives: at.natives - n });
+        if at.natives > floor {
+            let run = at.natives - floor;
+            if run > n {
+                return Some(Cursor { frames: j + 1, natives: at.natives - n });
+            }
+            at.natives = floor;
+            n -= run;
         }
-        at.natives -= run;
-        n -= run;
         if derived && frame.listed() {
             let Some(rest) = n.checked_sub(1) else { return Some(Cursor { frames: j + 1, natives: at.natives }) };
             n = rest;
