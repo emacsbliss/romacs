@@ -45,7 +45,7 @@
 
 (defun romacs-link-read--path-p (input directory)
   "Whether INPUT looks like a path or names a file in local DIRECTORY.
-Leave DIRECTORY nil when building rows to avoid probing stored titles."
+Leave DIRECTORY nil to skip file existence checks."
   (setq input (substring input 0 (string-search "::" input)))
   (or (file-name-absolute-p input) (string-prefix-p "./" input) (string-prefix-p "../" input)
       (and (string-search "/" input) (not (string-match-p "[[:space:]]" input)))
@@ -91,7 +91,7 @@ A stored TARGET is a pair of link and title, a type is a string."
                      (type (car parts)) (title (romacs-link-read--stored-title entry type (cdr parts)))
                      (name (string-clean-whitespace (substring-no-properties (or title link)))))
           ;; A typed literal and the chosen label must have distinct answers.
-          (when (romacs-link-read--literal-p name types) (setq name (concat name " (stored)")))
+          (when (romacs-link-read--literal-p name types default-directory) (setq name (concat name " (stored)")))
           (push (row name type "Stored" (cons link (and title (string-trim title)))) stored)))
       (nconc (nreverse stored) (nreverse kinds)))))
 
@@ -107,10 +107,12 @@ A stored TARGET is a pair of link and title, a type is a string."
 
 (cl-defstruct romacs-link-page
   "One complete answer, replaced as a unit at the next key or refresh."
-  input rows kinds default pending create)
+  input rows kinds default pending create failed)
 
 (cl-defstruct (romacs-link-read--reader (:conc-name romacs-link-read--))
   types directory base page timer unseen accepted
+  (warmers (append (delq nil (mapcar (lambda (entry) (plist-get (cdr entry) :find)) romacs-link-types))
+                   (delq nil (mapcar (lambda (entry) (plist-get (cdr entry) :prepare)) romacs-link-types))))
   (cache (make-hash-table)) (labels (make-hash-table :test #'equal)) errors)
 
 (defun romacs-link-read--input (reader)
@@ -146,7 +148,10 @@ A stored TARGET is a pair of link and title, a type is a string."
                                    (romacs-link-read--highlight name (or (romacs-link-read--input reader) ""))
                                  (cadr (assoc name (romacs-link-read--rows reader))))))
           (affixation-function . ,(lambda (names)
-                                    (when names (setf (romacs-link-read--unseen reader) nil))
+                                    (when (romacs-link-read--unseen reader)
+                                      (setf (romacs-link-read--unseen reader)
+                                            (seq-remove (lambda (row) (member (car row) names))
+                                                        (romacs-link-read--unseen reader))))
                                     (mapcar (lambda (name) (romacs-link-read--line reader name)) names))))
       (complete-with-action action (romacs-link-read--rows reader) string predicate))))
 
@@ -176,16 +181,18 @@ A LATE label must not equal the field, which completion promotes."
       (let ((target (nth 3 row)))
         (when (and (consp target) (stringp (car target))) (puthash (car target) t seen))))
     (dolist (hit hits) (cl-incf (gethash (cadr hit) counts 0)))
-    (pcase-dolist (`(,link ,title ,note ,icon) hits)
+    (pcase-dolist (`(,link ,title ,note ,icon . ,aliases) hits)
       (unless (gethash link seen)
         (let* ((name (string-clean-whitespace (substring-no-properties title)))
                (qualify (or (assoc name used) (> (gethash title counts) 1)
                             (and late (equal name (romacs-link-page-input page)))
-                            (romacs-link-read--literal-p name (romacs-link-read--types reader))))
+                            (romacs-link-read--literal-p name (romacs-link-read--types reader)
+                                                        (romacs-link-read--directory reader))))
                (base (if qualify (concat name " — " (or note group)) name))
                (label (romacs-link-read--label base used added)))
           (puthash link t seen)
-          (push (list label heading icon (cons link title) (unless qualify note) (plist-get result :accept)) added))))
+          (push (list label heading icon (cons link title) (unless qualify note)
+                      (plist-get result :accept) (car aliases)) added))))
     (when-let* ((more (plist-get result :more)))
       (push (list (romacs-link-read--label (concat "More in " group "…") used added)
                   heading (propertize "›" 'face 'romacs-ui-accent) more) added))
@@ -196,13 +203,14 @@ A LATE label must not equal the field, which completion promotes."
   (let ((group (plist-get source :group)))
     (condition-case err
         (let ((result (if resume (funcall resume)
-                        (funcall (plist-get source :find) (string-trim (romacs-link-page-input page))
+                        (funcall (plist-get source :find) (romacs-link-page-input page)
                                  (plist-get source :limit) (romacs-link-read--cache reader)))))
           (romacs-link-read--found reader page group result resume)
           (when (plist-get result :create) (setf (romacs-link-page-create page) (plist-get source :create)))
           (when-let* ((next (plist-get result :next)))
             (push (cons source next) (romacs-link-page-pending page))))
       (error
+       (setf (romacs-link-page-failed page) t)
        (unless (member group (romacs-link-read--errors reader))
          (push group (romacs-link-read--errors reader))
          (message "%s: %s" group (error-message-string err)))))))
@@ -213,11 +221,12 @@ A LATE label must not equal the field, which completion promotes."
     (seq-find (lambda (row)
                 (let ((target (nth 3 row)))
                   (and (consp target) (stringp (cdr target))
-                       (equal key (romacs-search-fold (cdr target)))))) rows)))
+                       (or (equal key (romacs-search-fold (cdr target)))
+                           (and (nth 6 row) (equal key (romacs-search-fold (nth 6 row)))))))) rows)))
 
 (defun romacs-link-read--finish (page &optional late)
   "Choose the default once.  Add closing actions only when PAGE is complete."
-  (let* ((words (string-trim (romacs-link-page-input page)))
+  (let* ((words (romacs-link-page-input page))
          (rows (romacs-link-page-rows page))
          (kinds (romacs-link-page-kinds page))
          (kind (assoc-string words kinds t))
@@ -238,33 +247,33 @@ A LATE label must not equal the field, which completion promotes."
     (when ready
       (setq kinds (romacs-link-page-kinds page))
       (unless (romacs-link-page-default page)
-        (setf (romacs-link-page-default page) (or (car rows) (car kinds) new)))
+        (setf (romacs-link-page-default page) (or (car rows) (car kinds) (unless (romacs-link-page-failed page) new))))
       (setq rows (append rows (and new (list new)) kinds)))
     (setf (romacs-link-page-rows page) rows)
     page))
 
 (defun romacs-link-read--start (reader input literal)
   "Build a whole first page for INPUT in READER.  LITERAL skips catalogs."
-  (let* ((words (string-trim input)) (key (romacs-search-fold words))
-         (empty (string-empty-p words))
+  (let* ((key (romacs-search-fold input)) (empty (string-empty-p input))
          (saved (gethash input (romacs-link-read--labels reader)))
          (page (make-romacs-link-page :input input))
          stored kinds)
-    (dolist (row (romacs-link-read--base reader))
-      (let ((target (nth 3 row)) (match (string-search key (romacs-search-fold (car row)))))
-        (if (stringp target) (when match (push row kinds))
-          (when (or match (string-search key (romacs-search-fold (car target))))
-            (push (if (and literal (equal input (car row)))
-                      (cons (romacs-link-read--label (concat input " (stored)") (romacs-link-read--base reader)) (cdr row))
-                    row) stored)))))
-    (setq stored (cl-remove-duplicates (nreverse stored) :key (lambda (r) (car (nth 3 r))) :test #'equal :from-end t))
-    (when-let* ((exact (and (not empty) (romacs-link-read--exact stored words))))
-      (setq stored (cons exact (delq exact stored))))
-    (setf (romacs-link-page-rows page) (cond (saved (list saved)) (empty stored) (t (take 3 stored)))
-          (romacs-link-page-kinds page) (unless saved (nreverse kinds)))
-    (unless (or saved literal empty)
-      (dolist (entry romacs-link-types)
-        (when (plist-get (cdr entry) :find) (romacs-link-read--ask reader page (cdr entry)))))
+    (cond
+     (saved (setf (romacs-link-page-rows page) (list saved)))
+     ((or empty (not (string-empty-p key)))
+      (dolist (row (romacs-link-read--base reader))
+        (let ((target (nth 3 row)) (match (string-search key (romacs-search-fold (car row)))))
+          (if (stringp target) (when match (push row kinds))
+            (when (or match (string-search key (romacs-search-fold (car target))))
+              (push row stored)))))
+      (setq stored (cl-remove-duplicates (nreverse stored) :key (lambda (r) (car (nth 3 r))) :test #'equal :from-end t))
+      (when-let* ((exact (and (not empty) (romacs-link-read--exact stored input))))
+        (setq stored (cons exact (delq exact stored))))
+      (setf (romacs-link-page-rows page) (if empty stored (take 3 stored))
+            (romacs-link-page-kinds page) (nreverse kinds))
+      (unless (or literal empty)
+        (dolist (entry romacs-link-types)
+          (when (plist-get (cdr entry) :find) (romacs-link-read--ask reader page (cdr entry)))))))
     (romacs-link-read--finish page)))
 
 (defun romacs-link-read--cancel (reader)
@@ -274,10 +283,11 @@ A LATE label must not equal the field, which completion promotes."
     (setf (romacs-link-read--timer reader) nil)))
 
 (defun romacs-link-read--warm (reader)
-  "Prepare snapshots after the first paint.  Retry errors at first use."
-  (dolist (entry romacs-link-types)
-    (when-let* (((not (input-pending-p))) ((plist-get (cdr entry) :snapshot)) (find (plist-get (cdr entry) :find)))
-      (ignore-errors (funcall find nil 0 (romacs-link-read--cache reader))))))
+  "Prepare one source after paint.  Retry errors at first use."
+  (let ((task (pop (romacs-link-read--warmers reader))))
+    (ignore-errors
+      (if (functionp task) (funcall task nil 0 (romacs-link-read--cache reader))
+        (require task)))))
 
 (defun romacs-link-read--refresh (buffer)
   "Request a fresh layout in BUFFER when the panel is installed."
@@ -291,47 +301,57 @@ A LATE label must not equal the field, which completion promotes."
     (romacs-link-read--ask reader page (car work) (cdr work))
     (romacs-link-read--finish page t)
     (when (and (eq old (romacs-link-read--page reader))
-               (equal (romacs-link-page-input page) (minibuffer-contents-no-properties))
+               (equal (romacs-link-page-input page) (string-trim (minibuffer-contents-no-properties)))
                (not (input-pending-p)))
       (setf (romacs-link-read--page reader) page)
       (when (or (not (romacs-link-page-pending page))
                 (not (equal (romacs-link-page-rows page) (romacs-link-page-rows old))))
-        (when (and (not (romacs-link-page-rows old)) (bound-and-true-p romacs-complete-mode))
-          (setf (romacs-link-read--unseen reader) t))
+        (when (bound-and-true-p romacs-complete-mode)
+          (setf (romacs-link-read--unseen reader)
+                (append (romacs-link-read--unseen reader)
+                        (nthcdr (length (romacs-link-page-rows old)) (romacs-link-page-rows page)))))
         (romacs-link-read--refresh buffer)))))
 
-(defun romacs-link-read--later (reader &optional phase)
-  "Wait for idle once, then leave a real delay between stretches of READER."
-  (let* ((buffer (current-buffer))
-         (run (lambda ()
-                (setf (romacs-link-read--timer reader) nil)
-                (when-let* ((window (active-minibuffer-window)) ((eq buffer (window-buffer window))))
-                  (with-current-buffer buffer
-                    (when (equal (romacs-link-read--input reader) (minibuffer-contents-no-properties))
-                      (unless (input-pending-p)
-                        (if (eq phase 'warm) (romacs-link-read--warm reader)
-                          (romacs-link-read--resume reader buffer)))
-                      (romacs-link-read--schedule reader 'again)))))))
-    (setf (romacs-link-read--timer reader)
-          (pcase phase
-            ('warm (run-with-idle-timer 0.06 nil run))
-            ('again (run-at-time 0.006 nil run))
-            (_ (run-with-idle-timer 0.006 nil run))))))
+(defun romacs-link-read--tick (reader buffer)
+  "Do at most one unit of work in READER's BUFFER while it is active."
+  (setf (romacs-link-read--timer reader) nil)
+  (when-let* ((window (active-minibuffer-window)) ((buffer-live-p buffer)))
+    (if (eq buffer (window-buffer window))
+        (with-current-buffer buffer
+          (when (equal (romacs-link-read--input reader) (string-trim (minibuffer-contents-no-properties)))
+            (let ((search (romacs-link-read--next reader)))
+              (unless (input-pending-p)
+                (if search (romacs-link-read--resume reader buffer)
+                  (romacs-link-read--warm reader)))
+              ;; After a search finishes, wait for idle before warming again.
+              (romacs-link-read--schedule reader (or (not search) (romacs-link-read--next reader))))))
+      ;; A nested quit or error need not run the outer post-command hook.
+      (with-current-buffer (window-buffer window)
+        (add-hook 'minibuffer-exit-hook
+                  (lambda ()
+                    (when (buffer-live-p buffer)
+                      (with-current-buffer buffer (romacs-link-read--schedule reader t))))
+                  nil t)))))
 
-(defun romacs-link-read--schedule (reader &optional phase)
-  "Resume READER after an inner prompt closes or its next stretch falls due."
-  (when (and (romacs-link-read--next reader) (not (romacs-link-read--timer reader)))
-    (romacs-link-read--later reader phase)))
+(defun romacs-link-read--schedule (reader &optional again)
+  "Wait for idle once, then leave a real delay between stretches of READER."
+  (let ((search (romacs-link-read--next reader)))
+    (when (and (not (romacs-link-read--timer reader))
+               (or search (and (minibufferp) (romacs-link-read--warmers reader))))
+      (setf (romacs-link-read--timer reader)
+            (funcall (if again #'run-at-time #'run-with-idle-timer)
+                     (if (or search again) 0.006 0.06) nil #'romacs-link-read--tick reader (current-buffer))))))
 
 (defun romacs-link-read--matches (reader input)
   "Serve the last complete page of READER until a new page for INPUT is ready."
-  (let ((literal (romacs-link-read--literal-p (string-trim input) (romacs-link-read--types reader)
-                                              (romacs-link-read--directory reader))))
+  (let* ((input (string-trim input))
+         (literal (and (not (gethash input (romacs-link-read--labels reader)))
+                       (romacs-link-read--literal-p input (romacs-link-read--types reader)
+                                                    (romacs-link-read--directory reader)))))
     (unless (equal input (romacs-link-read--input reader))
       (let ((page (romacs-link-read--start reader input literal)))
         (romacs-link-read--cancel reader)
-        (setf (romacs-link-read--page reader) page (romacs-link-read--unseen reader) nil)
-        (when (string-empty-p input) (romacs-link-read--later reader 'warm))))
+        (setf (romacs-link-read--page reader) page (romacs-link-read--unseen reader) nil)))
     (let ((first (romacs-link-page-default (romacs-link-read--page reader)))
           (rows (romacs-link-read--rows reader)))
       (setq-local romacs-complete-loading (and (romacs-link-read--next reader) t)
@@ -339,9 +359,7 @@ A LATE label must not equal the field, which completion promotes."
                   minibuffer-default (unless literal (car first)))
       (romacs-link-read--schedule reader)
       (dolist (row rows)
-        (when (or (and (nth 5 row) (not (equal (car row) (cdr (nth 3 row)))))
-                  (functionp (nth 3 row)))
-          (puthash (car row) row (romacs-link-read--labels reader))))
+        (puthash (car row) row (romacs-link-read--labels reader)))
       (mapcar #'car rows))))
 
 (defun romacs-link-read--reject (reader reason &optional missing)
@@ -358,10 +376,11 @@ A LATE label must not equal the field, which completion promotes."
 
 (defun romacs-link-read--validate (reader choice)
   "Check CHOICE while READER can still keep the user in the list."
-  (let* ((row (assoc choice (romacs-link-read--rows reader)))
+  (let* ((row (assoc (string-trim choice) (romacs-link-read--rows reader)))
          (accept (nth 5 row)))
     (cond
-     ((or (romacs-link-read--unseen reader) (and (not row) (romacs-link-read--next reader)))
+     ((or (memq row (romacs-link-read--unseen reader))
+          (and (not row) (or (romacs-link-read--unseen reader) (romacs-link-read--next reader))))
       (romacs-link-read--reject reader "Still searching…"))
      (accept
       (let ((current (condition-case err (funcall accept (car (nth 3 row)))
@@ -372,7 +391,7 @@ A LATE label must not equal the field, which completion promotes."
 
 (defun romacs-link-read--target (input rows types)
   "Resolve INPUT from ROWS, a colon prefix in TYPES, or a literal link."
-  (let* ((target (nth 3 (assoc input rows)))
+  (let* ((input (string-trim input)) (target (nth 3 (assoc input rows)))
          (type (or target (and (string-suffix-p ":" input) (car (member-ignore-case (substring input 0 -1) types))))))
     (cond
      ((functionp target) (funcall target))
@@ -402,7 +421,6 @@ Stored titles and destinations remain searchable even for literal input."
           (unwind-protect
               (minibuffer-with-setup-hook
                   (lambda ()
-                    (add-hook 'post-command-hook (lambda () (romacs-link-read--schedule reader)) nil t)
                     (setq-local completion-styles-alist (cons (list 'romacs-link #'ignore matches) completion-styles-alist)
                                 completion-styles '(romacs-link)))
                 (org-completing-read "Insert link: " (romacs-link-read--table reader)

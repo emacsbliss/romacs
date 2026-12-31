@@ -59,7 +59,7 @@ The index links a heading to its nearest parent with an ID in the same file."
           (or (and-let* ((dir (file-name-directory file)))
                 (file-name-nondirectory (directory-file-name dir)))
               (file-name-base file))
-          'scratch)))
+          'scratch title)))
 
 (defun gnosis-nodes-find-links (words limit cache)
   "Find LIMIT notes for WORDS in one decoded title snapshot in CACHE."
@@ -68,7 +68,7 @@ The index links a heading to its nearest parent with an ID in the same file."
                    (romacs-link-title-table (sqlite-select db "SELECT id,title,file FROM nodes")
                                             (lambda (row) (gnosis-sqlite--decode (cadr row)))))))
       (when words
-        (let ((hits (romacs-link-title-matches table words (1+ limit))))
+        (let ((hits (romacs-link-title-matches table (string-replace " › " ":" words) (1+ limit))))
           (list :rows (mapcar #'gnosis-nodes--link-row (take limit hits)) :accept #'gnosis-nodes--link-current
                 :create t :more (and (length> hits limit) (lambda () (gnosis-nodes-pick-link nil nil words)))))))))
 
