@@ -156,7 +156,18 @@
            (job (romacs-mcp--call (romacs-mcp--object "name" "watch") t)))
       (should (equal seen '(t nil)))
       (funcall (nth 4 job))
-      (should-not romacs-agent-browser--watches))))
+      (should-not romacs-agent-browser--watches)))
+  (romacs-agent-browser-line--with-page
+    (let ((watch (symbol-function 'romacs-agent-browser--watch)) (quit-flag nil))
+      ;; SMELL(test-stub): Quit just after the real watch joins the line, before cleanup owns it.
+      (cl-letf (((symbol-function 'romacs-agent-browser--watch)
+                 (lambda (&rest args)
+                   (prog1 (apply watch args) (setq quit-flag t) (romacs--maybe-quit)))))
+        (condition-case nil
+            (let* ((inhibit-quit nil) (job (romacs-agent-browser-line--click 1)))
+              (when (consp job) (funcall (nth 3 job))))
+          (quit nil))
+        (should-not romacs-agent-browser--watches)))))
 
 (ert-deftest romacs-agent-browser-line-caller-lost-during-input ()
   "An active peer can disappear before MCP has registered deferred cleanup."
@@ -192,7 +203,21 @@
       (funcall (nth 3 b))
       (should (equal sent '((1 . 1))))
       (should (= (length romacs-agent-browser--watches) 1))
-      (funcall (nth 3 a)))))
+      (funcall (nth 3 a))))
+  ;; The timer's with-local-quit would turn a quit into a pending poll.
+  (require 'romacs-browser-show)
+  (romacs-agent-browser-line--with-page
+    (let* ((romacs-mcp-serving t) (romacs-mcp--active '(:peer mine))
+           (act (romacs-agent-browser-line--click 4))
+           (args (romacs-mcp--object "page" 1))
+           (jobs (list (romacs-agent-browser--show-tool args) (romacs-agent-browser--close args)))
+           (request (list :message args)) (inhibit-quit t) (quit-flag nil))
+      (funcall (nth 3 act))
+      (cl-letf (((symbol-function 'romacs-browser-show-page-in-buffer) #'always)
+                ((symbol-function 'romacs-browser-read-head) (lambda (&rest _) (signal 'quit nil)))
+                ((symbol-function 'kill-buffer) (lambda (_) (signal 'quit nil))))
+        (dolist (job jobs)
+          (should (eq (cadr (romacs-mcp--poll-answer request (nth 1 job))) 'user-error)))))))
 
 (ert-deftest romacs-agent-browser-line-history-on-promotion ()
   "Back need not be available until the previous act has navigated."
@@ -453,7 +478,15 @@
             (if asked
                 (progn (should (string-match-p "asks the user" (gethash "note" answer)))
                        (should-not (gethash "text" answer)))
-              (should (equal (gethash "text" answer) "new")))))))))
+              (should (equal (gethash "text" answer) "new"))))))))
+  (romacs-agent-browser-line--with-page
+    (let ((watch (romacs-agent-browser--watch 1 'act 0 :read '(:include "text"))) (reads 0))
+      (setq now 11.0)
+      (cl-letf (((symbol-function 'romacs-browser-read-head)
+                 (lambda (&rest _) (romacs-agent-browser--unwatch watch) '(:quiet 900 :url "u")))
+                ((symbol-function 'romacs-browser-read) (lambda (&rest _) (cl-incf reads) '(:text "unused"))))
+        (romacs-agent-browser--answer watch)
+        (should (zerop reads))))))
 
 (ert-deftest romacs-agent-browser-line-fill-navigates ()
   "The fill itself starts a document, before the final action or settle read."
@@ -464,7 +497,18 @@
       (should-not (funcall (nth 1 job)))
       (setq state '(:url "v" :title "B" :navigations 1))
       (should (equal (gethash "title" (car (funcall (nth 1 job)))) "B"))
-      (funcall (nth 3 job)))))
+      (funcall (nth 3 job))))
+  ;; An alert during the fill may shorten that step, never the following click.
+  (romacs-agent-browser-line--with-page
+    (puthash 1 (cons (current-buffer) now) romacs-agent-browser--opened)
+    (setq effect (lambda ()
+                   (when (equal sent '((1 . 2)))
+                     (romacs-agent-browser--claim-question 1 '(:type alert :prompt 9 :message "Hi"))
+                     (setq now 10.5))))
+    (cl-letf (((symbol-function 'romacs-browser-answer) #'ignore))
+      (let ((job (romacs-agent-browser--act (romacs-mcp--object "page" 1 "fill" [[2 "a"]] "action" "click" "ref" 4))))
+        (should (= (nth 2 job) (+ now romacs-agent-browser--click-start)))
+        (funcall (nth 3 job))))))
 
 (ert-deftest romacs-agent-browser-line-wait-for-own-act-only ()
   "Calls on a second connection of the same session must wait for the act."
@@ -500,7 +544,10 @@
                 (setq effect (lambda () (romacs-agent-browser--hear 1 'title '(:title "new"))))
                 (funcall (nth 1 act))
                 (setq now 19.0)
-                (funcall (nth 3 act))
+                (let ((romacs-mcp--deferred (list (list nil 2 (nth 1 (car own)) t (nth 2 (car own)))))
+                      (romacs-mcp--deferred-woken nil) (timer-list nil))
+                  (funcall (nth 3 act))
+                  (should romacs-mcp--deferred-woken))
                 (dolist (job own) (should (funcall (nth 1 job))))
                 (should (equal sent '(1 (1 . 4) 2 1))))))
         (mapc #'delete-process romacs-mcp--peers)))))
@@ -511,12 +558,18 @@
     (romacs-agent-browser-line--with-page
       (let* ((romacs-mcp-serving t) (romacs-mcp--active '(:peer mine))
              (act (romacs-agent-browser-line--click 4))
-             (read (romacs-agent-browser--await-match 1 '(:find "x") 100)))
+             (read (romacs-agent-browser--await-match 1 '(:find "x") 100))
+             (close (and dead (romacs-agent-browser--close (romacs-mcp--object "page" 1)))))
         (should (= (nth 2 read) 10.1))
         (if dead (setq state '(:dead t)) (setq now 10.1))
         (should (string-match-p (if dead "died" "Timed out")
                                 (cadr (should-error (funcall (nth 1 read)) :type 'user-error))))
-        (funcall (nth 3 act))))))
+        (funcall (nth 3 act))
+        (when close
+          (with-temp-buffer
+            (let ((buffer (current-buffer)))
+              (should (gethash "closed" (car (funcall (nth 1 close)))))
+              (should-not (buffer-live-p buffer)))))))))
 
 (ert-deftest romacs-agent-browser-line-a-question-leaves-admission-free ()
   "A question inside the first input must let another client get its reply."

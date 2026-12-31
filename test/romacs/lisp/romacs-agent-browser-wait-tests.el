@@ -22,6 +22,10 @@
       (let ((watch (romacs-agent-browser--watch 1 'act 0 :read '(:include "text"))))
         (should-not (romacs-agent-browser--answer watch))
         (should (= (plist-get (cdr watch) :deadline) 1.1))
+        ;; An unrelated page wakes all deferred calls before the retry.
+        (setq now 1.05)
+        (should-not (romacs-agent-browser--answer watch))
+        (should (= tries 1))
         (setq now 1.3)
         (should (equal (gethash "text" (car (romacs-agent-browser--answer watch))) "ready"))
         (setq now 2.0)

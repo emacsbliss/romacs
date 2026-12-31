@@ -391,25 +391,23 @@ is in; the refs it gave stay."
     (romacs-agent-browser--after-acts
      (list page) end
      (lambda ()
-       (condition-case nil
-           (if (zerop ms)
-               (let ((result (condition-case nil
-                                 (romacs-browser-read page read (max 0.001 (- end (float-time))))
-                               (romacs-browser-asking
-                                (list :error (or (romacs-agent-browser--question-note page)
-                                                 "A page question interrupted the read. Try browser_snapshot."))))))
-                 (list (romacs-agent-browser--snapshot-answer page result wanted)))
-             (let* ((now (float-time)) (gone (romacs-agent-browser--terminal nil (romacs-agent-browser--state page))))
-               (when (or gone (>= now next))
-                 (let* ((timeout (romacs-agent-browser--look-time end now romacs-agent-browser--read-seconds))
-                        (result (unless gone (romacs-agent-browser--attempt #'romacs-browser-read page read timeout))))
-                   (setq gone (romacs-agent-browser--terminal nil (romacs-agent-browser--state page)))
-                   (when (and (consp result) (keywordp (car result))) (setq last result))
-                   (pcase (romacs-agent-browser--match-step result last gone end (float-time) now)
-                     (`(finish ,value) (list (romacs-agent-browser--snapshot-answer page value wanted)))
-                     (`(failed ,type . ,args) (signal type args))
-                     (`(retry ,at) (setq next at) (romacs-mcp-deferred-retime at) nil))))))
-         (quit (user-error "Browser snapshot interrupted")))))))
+       (if (zerop ms)
+           (let ((result (condition-case nil
+                             (romacs-browser-read page read (max 0.001 (- end (float-time))))
+                           (romacs-browser-asking
+                            (list :error (or (romacs-agent-browser--question-note page)
+                                             "A page question interrupted the read. Try browser_snapshot."))))))
+             (list (romacs-agent-browser--snapshot-answer page result wanted)))
+         (let* ((now (float-time)) (gone (romacs-agent-browser--terminal nil (romacs-agent-browser--state page))))
+           (when (or gone (>= now next))
+             (let* ((timeout (romacs-agent-browser--look-time end now romacs-agent-browser--read-seconds))
+                    (result (unless gone (romacs-agent-browser--attempt #'romacs-browser-read page read timeout))))
+               (setq gone (romacs-agent-browser--terminal nil (romacs-agent-browser--state page)))
+               (when (and (consp result) (keywordp (car result))) (setq last result))
+               (pcase (romacs-agent-browser--match-step result last gone end (float-time) now)
+                 (`(finish ,value) (list (romacs-agent-browser--snapshot-answer page value wanted)))
+                 (`(failed ,type . ,args) (signal type args))
+                 (`(retry ,at) (setq next at) (romacs-mcp-deferred-retime at) nil))))))))))
 
 (defun romacs-agent-browser--snapshot (arguments)
   "Read the page ARGUMENTS name, optionally waiting for a find match."
@@ -540,6 +538,7 @@ On interruption report only keys whose key-down was never sent."
             (pop left))
           (romacs-agent-browser--put watch :since (float-time) :popped nil)
           (when action
+            (romacs-agent-browser--put watch :until-start nil)
             (romacs-agent-browser--step-page watch)
             (setq acted t did (romacs-agent-browser--perform page action ref text presses files))))
       (user-error
@@ -658,7 +657,8 @@ unless all are there."
          (romacs-agent-browser--forget page))
        (list (if many
                  (romacs-mcp--object "pages" (vconcat pages) "closed" t)
-               (romacs-mcp--object "page" (car pages) "closed" t)))))))
+               (romacs-mcp--object "page" (car pages) "closed" t))))
+     nil (null (cdr pages)))))
 
 ;;;; The tools
 
