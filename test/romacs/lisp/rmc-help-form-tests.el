@@ -260,9 +260,17 @@ at the last key."
 (ert-deftest rmc-help-of-a-locked-file-says-who-has-the-lock ()
   (let ((noninteractive nil) (rmc-tests--rows 60) (max-mini-window-height 2)
         (rmc-tests--asker (lambda (&rest args) (condition-case nil (apply #'ask-user-about-lock args) (file-locked 'locked)))))
-    (cl-letf (((symbol-function 'discard-input) #'ignore) ((symbol-function 'romacs-popup-room) (lambda (_) '(28 . 30))))
-      (let ((said (rmc-tests--ask [?? f8 ?q] "/srv/Seminar on series and limits.org" "editor-in-chief@laboratory")))
-        (should (string-match-p "limits\\.org\nLocked by[ \n]editor-in-chief" (car (nth 2 (car (nth 2 said))))))))))
+    (cl-letf* (((symbol-function 'discard-input) #'ignore) (columns nil) ((symbol-function 'romacs-popup-room) (lambda (_) (cons columns 30)))
+               (say (lambda (file owner keys) (car (nth 2 (rmc-tests--ask keys file owner))))))
+      ;; Who differ by their host alone, and one longer than a row.
+      (dolist (owner '("editor@research-eu (pid 1234)" "editor@research-us (pid 1234)" "editor-in-chief@laboratory (pid 1234)"))
+        (setq columns 28)
+        (should (string-search (concat "Locked by " owner)
+                               (string-replace "\n" " " (car (nth 2 (funcall say "/srv/Seminar on series and limits.org" owner [?? f8 ?q]))))))
+        (setq columns 100)
+        (should (string-search (concat "notes.org is locked by " owner "; edit") (nth 3 (funcall say "/srv/notes.org" owner [f8 ?q]))))
+        (setq columns 34 max-mini-window-height 3)
+        (should (string-search (if (< (length owner) 30) owner "editor-in-chief") (string-replace "\n" " " (nth 3 (funcall say "/srv/doc.md" owner [f8 ?q])))))))))
 
 ;; Red when the question of a locked file names keys without what they do, or answers otherwise.
 (ert-deftest rmc-question-of-a-locked-file-names-its-answers ()
