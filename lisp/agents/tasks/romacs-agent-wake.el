@@ -272,22 +272,25 @@ returns an unheld item whose validator will ask again."
              (not (romacs-agent--end-in-flight-p child seq parent))
              (not (and (nth 4 (car (romacs-agent-ends child))) (romacs-agent--worker-pending-p child)))
              (not (gethash child romacs-agent-tools--wait-claims)))
-    (setq romacs-mcp-deferred-finish-function
-          (lambda (sent)
-            (unwind-protect
-                (when (and sent (equal parent (plist-get (romacs-agent-options child) :parent)))
-                  (romacs-agent-tools--answer child seq)
-                  (romacs-agent-settle-delivered child seq parent))
-              (remhash child romacs-agent-tools--wait-claims)
-              ;; Another parent can have adopted CHILD during the reply.
-              (when-let* ((id (plist-get (romacs-agent-options child) :parent))
-                          ((gethash id romacs-agent-tools--pending))
-                          (waiting (romacs-agent-get id t)))
-                (romacs-agent-tools--wake-soon waiting)))))
+    (let ((end (and (romacs-agent--check-error child) (assq seq (romacs-agent-ends child)))))
+      (setq romacs-mcp-deferred-finish-function
+            (lambda (sent)
+              (unwind-protect
+                  (when (and sent (romacs-agent--current-end-p child end)
+                             (equal parent (plist-get (romacs-agent-options child) :parent)))
+                    (romacs-agent-tools--answer child seq)
+                    (romacs-agent-settle-delivered child seq parent))
+                (remhash child romacs-agent-tools--wait-claims)
+                ;; Another parent can have adopted CHILD during the reply.
+                (when-let* ((id (plist-get (romacs-agent-options child) :parent))
+                            ((gethash id romacs-agent-tools--pending))
+                            (waiting (romacs-agent-get id t)))
+                  (romacs-agent-tools--wake-soon waiting))))))
     (puthash child seq romacs-agent-tools--wait-claims)))
 
 (defun romacs-agent-tools--delivered-ends (parent ends)
   "Record the ENDS written to PARENT before retiring successful tasks."
+  (setq ends (cl-remove-if-not (lambda (item) (romacs-agent--current-end-p (car item) (cdr item))) ends))
   (romacs-agent-tools--receive-ends ends)
   (dolist (end ends)
     (romacs-agent-settle-delivered (car end) (cadr end) parent)))
@@ -344,7 +347,7 @@ with the ready part, or go back too when nothing can be sent."
          (ready nil) (held nil) (recheck nil))
     (dolist (entry (car state))
       (pcase-let ((`(,child . ,end) entry))
-        (when (and (romacs-agent-tools--wanted-p child (car end))
+        (when (and (romacs-agent--current-end-p child end) (romacs-agent-tools--wanted-p child (car end))
                    (equal id (plist-get (romacs-agent-options child) :parent)))
           (pcase (or (not (romacs-agent--goes-on-p parent)) (romacs-agent--wake-blocked-p child end blocked))
             ('recheck (setq recheck t) (push entry held))

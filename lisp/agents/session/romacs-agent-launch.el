@@ -749,7 +749,12 @@ is moved."
     (romacs-agent--relaunch-over session)
     (romacs-agent--rearm-switch session)
     (romacs-agent--rehome session)
-    (romacs-agent--refork session)
+    ;; Fold the old journal before deriving the brief.  With login checks
+    ;; only the validated source may advance the fork after they pass.
+    (if (and (plist-get (romacs-agent-options session) :fork)
+             romacs-agent-before-launch-functions (romacs-agent--launch-checks))
+        (romacs-agent--fold-unseen session)
+      (romacs-agent--refork session))
     (let ((brief (romacs-agent--resume-brief session message)))
       (romacs-agent--check-launch session lease)
       ;; A lost host may have left no exit record before this reset.
