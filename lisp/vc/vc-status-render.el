@@ -169,7 +169,7 @@ Return nil when DATA is nil."
                                          'face 'vc-status-worktree-owner)))
                    (propertize (format "%d %s" total (if (= total 1) "worktree" "worktrees"))
                                'face 'vc-status-label)))
-       " · "))))
+       "  "))))
 
 (defconst vc-status-render--header-yields
   '((menu files root worktrees lines branch) (menu files root worktrees lines)

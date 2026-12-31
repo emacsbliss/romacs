@@ -652,8 +652,7 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
   (romacs-mail-show-flat (romacs-mail-tree--thread) t))
 
 (romacs-mode-menu-define-default romacs-mail-tree-mode-map
-  "Mail Tree" :description "Mail Tree" :exit-key "C-g"
-  :parent romacs-list-rows-mode-map
+  "Mail Tree" :description "Mail Tree" :exit-key "C-g" :parent romacs-list-rows-mode-map
   :group "Move"
   "n" ("Next matching" romacs-mail-tree-next-matching)
   "p" ("Previous matching" romacs-mail-tree-previous-matching)
@@ -702,6 +701,7 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
   "g" ("Refresh" romacs-mail-tree-refresh)
   "?" ("Keys" romacs-mail-tree-help)
   "q" ("Close view" quit-window))
+(keymap-set romacs-mail-tree-mode-map "<remap> <romacs-mail-tree-mode-map-popup>" #'romacs-mode-menu)
 (put 'romacs-mail-tree-toggle-subtree :advertised-binding [9])
 (keymap-set romacs-mail-tree-mode-map "l" #'romacs-mail-tree-filter)
 (keymap-set romacs-mail-tree-mode-map "<remap> <isearch-forward>" #'isearch-forward)

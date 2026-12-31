@@ -21,8 +21,7 @@ KEYS come most important first.  MENU opens the mode's menu, or is nil for
 (defvar-local romacs-view-keys--generation nil
   "The key bindings that the columns' hints were made for, or nil for none.")
 
-(defvar romacs-view-keys-menu nil
-  "Default menu hint to append to each view's keys.")
+(defvar romacs-view-keys-menu)
 
 (defun romacs-view-keys-register (mode keys &optional menu)
   "Show KEYS in MODE's pane header, followed by the key for MENU.
@@ -50,7 +49,7 @@ which wins whichever comes first."
 (defun romacs-view-keys--current ()
   "Return this view's hints, the menu's last."
   (when-let* ((hints (romacs-menu-registry-find romacs-view-keys--modes (derived-mode-all-parents major-mode))))
-    (append (car hints) (if (cdr hints) (list (cons (cdr hints) "keys")) romacs-view-keys-menu))))
+    (append (car hints) (if (cdr hints) (list (cons (cdr hints) "keys")) (or romacs-view-keys-menu '(nil))))))
 
 (defun romacs-view-keys-binding (command)
   "Return the key description for COMMAND if advertised in this view's header."
@@ -79,7 +78,7 @@ Escape percent signs in the hints.  PREFIX is already header text."
                 (max 0 (- (window-width (unless (eq (window-buffer) (current-buffer)) (get-buffer-window)))
                           (string-width prefix))))))
     (concat prefix (romacs-key-hint-escape-percent
-                    (romacs-view-keys-hints (append keys (or romacs-view-keys-menu '(romacs-view-keys-no-menu))) room)))))
+                    (romacs-view-keys-hints (append keys (or romacs-view-keys-menu '(nil))) room)))))
 
 (defvar compilation-locs)
 

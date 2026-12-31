@@ -12,6 +12,23 @@
 (define-derived-mode romacs-view-keys-test-help-mode help-mode "Child"
   (setq-local header-line-format "Columns"))
 
+(ert-deftest romacs-view-keys-keep-an-early-menu-setting ()
+  (dolist (setting '(nil ((ignore . "custom"))))
+    (let ((romacs-view-keys-menu setting))
+      (load "romacs-mode-menu" nil t)
+      (should (equal romacs-view-keys-menu setting)))))
+
+(ert-deftest romacs-view-keys-without-a-menu-reserve-no-action ()
+  (let ((romacs-view-keys--modes (romacs-menu-registry-make)) (romacs-view-keys-menu nil))
+    (with-temp-buffer
+      (romacs-view-keys-test-mode)
+      (local-set-key "m" #'dired-mark)
+      (romacs-view-keys-register 'romacs-view-keys-test-mode '((dired-mark . "mark")))
+      (dolist (line (list (romacs-view-keys--header)
+                          (romacs-view-keys-after "" '((dired-mark . "mark")))))
+        (should (string-search "mark" line))
+        (should-not (text-property-not-all 0 (length line) 'romacs-pane-reserve nil line))))))
+
 (ert-deftest romacs-view-keys-automatic-menu ()
   (with-temp-buffer
     (romacs-view-keys-test-mode)
@@ -143,7 +160,7 @@
       (cl-letf (((symbol-function 'window-width) (lambda (&rest _) 20)))
         (let ((line (funcall (nth 2 view))))
           (ert-info ((symbol-name (car view)))
-            (should (string-suffix-p " · ? keys" line))
+            (should (string-suffix-p "  ? keys" line))
             (should (get-text-property (- (length line) 6) 'romacs-pane-reserve line))))))))
 
 (ert-deftest romacs-view-keys-status-keeps-repository-before-actions ()
@@ -154,7 +171,7 @@
       (let* ((parent "/tmp/other/worktrees/")
              (root (concat parent name "/"))
              (data (list :branch name :ahead 4 :files '((:file "x" :section unstaged :added 120 :deleted 34))))
-             (before (vc-status-render-header-line root data nil nil nil (romacs-view-keys-after " · " nil))))
+             (before (vc-status-render-header-line root data nil nil nil (romacs-view-keys-after "  " nil))))
         (setq vc-change--change (vc-change--make :root root :backend-name 'Git) vc-status--data data)
         (let ((after (vc-status--header-line)))
           (cl-flet ((fit (line width)
@@ -166,7 +183,7 @@
             (cl-loop for width from 20 to 120 do
                      (let ((was (essential (fit before width))) (now (fit after width)))
                        (ert-info ((format "%s at %d" name width))
-                         (should (string-prefix-p (string-remove-suffix " · ? keys" was) (essential now)))
+                         (should (string-prefix-p (string-remove-suffix "  ? keys" was) (essential now)))
                          (when (= width 80) (should (string-search "RET visit" now)))
                          (should (string-suffix-p "? keys" now))
                          (when (string-search "  1 file" now) (should (string-search parent now)))

@@ -87,14 +87,10 @@ Preserves native `g' and `G' bindings."
 
 (defvar-keymap romacs-evil-views-mail-map
   :doc "Mail search, tree and thread views with jump on `J' and tag menu on `K'.
-Preserves `g' (refresh) and `G' (sync) and routes help popups through
-`romacs-mode-menu'."
+Preserves `g' (refresh) and `G' (sync)."
   :parent romacs-evil-views-map
   "J" #'romacs-mail-jump
-  "K" #'romacs-mail-tag-jump
-  "<remap> <romacs-mail-search-mode-map-popup>" #'romacs-mode-menu
-  "<remap> <romacs-mail-tree-mode-map-popup>" #'romacs-mode-menu
-  "<remap> <romacs-mail-show-mode-map-popup>" #'romacs-mode-menu)
+  "K" #'romacs-mail-tag-jump)
 
 (defvar-keymap romacs-evil-views-page-map
   :doc "Navigation over what is on a page (`h'/`j'/`k'/`l', `$' and `G')."
@@ -105,17 +101,14 @@ Preserves `g' (refresh) and `G' (sync) and routes help popups through
 
 (defvar-keymap romacs-evil-views-mail-home-map
   :doc "Mail's home, a page with saved search on `J'.
-Preserves `g' (refresh) and `G' (sync) and routes help popups through
-`romacs-mode-menu'."
+Preserves `g' (refresh) and `G' (sync)."
   :parent romacs-evil-views-page-map
   "G" #'romacs-mail-sync
-  "J" #'romacs-mail-jump
-  "<remap> <romacs-mail-home-mode-map-popup>" #'romacs-mode-menu)
+  "J" #'romacs-mail-jump)
 
 (defvar-keymap romacs-evil-views-status-map
   :doc "Navigation in VC status with Discard moved from `k' to `x'."
   :parent romacs-evil-views-bottom-map
-  "<remap> <vc-status-mode-map-popup>" #'romacs-mode-menu
   "x" #'vc-status-discard)
 
 (defvar-keymap romacs-evil-views-change-map

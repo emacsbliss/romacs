@@ -319,13 +319,7 @@ every ref's name besides."
 (defconst vc-log-graph--hints
   '((vc-log-graph-show-commit . "change") (vc-log-graph-describe . "message")
     (vc-log-filter-map-popup . "search") (romacs-list-rows-filter . "filter")
-    (vc-log-graph-mark . "mark") (vc-log-graph-show-marked . "marked → here")
-    (vc-log-graph-copy-id . "copy id") (vc-log-graph-refresh . "refresh")
-    (vc-ops-branch-map-popup . "branch") (vc-ops-cherry-pick-map-popup . "pick")
-    (vc-ops-revert-map-popup . "revert") (vc-ops-reset-map-popup . "reset")
-    (vc-ops-rebase-map-popup . "rebase") (vc-ops-merge-map-popup . "merge")
-    (vc-ops-tag-map-popup . "tag") (vc-ops-bisect-map-popup . "bisect") (vc-ops-stash-map-popup . "stash")
-    (vc-ops-fetch-map-popup . "fetch") (vc-ops-pull-map-popup . "pull") (vc-ops-push-map-popup . "push"))
+    (vc-log-graph-mark . "mark"))
   "The commands the header hints at.")
 
 (defun vc-log-graph--status ()
@@ -346,7 +340,7 @@ The pane's name tells the root."
          (title (concat " " (vc-icon-space 'commit)
                         (propertize (string-replace "%" "%%" (or vc-log-graph--title "")) 'face 'vc-change-title)
                         (if badges (concat "  " badges) "")
-                        (vc-log-graph--status) (propertize " · " 'face 'vc-log-graph-hint))))
+                        (vc-log-graph--status) "  ")))
     (romacs-view-keys-after title vc-log-graph--hints)))
 
 (defun vc-log-graph--empty ()
