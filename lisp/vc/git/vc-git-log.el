@@ -4,23 +4,20 @@
 
 ;;; Commentary:
 ;; The backend of the log graph (vc-log-graph.el) and commit inspector
-;; (vc-commit.el).  One `git log --graph' streams a line per commit, and
-;; one per stretch of graph between them; a line is read
-;; (`vc-git-log-graph-parse') only once it is shown.  Git colours the
-;; graph's lanes in six colours pinned here, each read back as a lane
-;; number: the graph is git's own, re-faced by the view.
+;; (vc-commit.el).  Split ancestry from the rest of each line as it
+;; arrives.  Decode decorations, author and subject only for requested rows.
 
 ;;; Code:
 
 (require 'vc-git)
+(require 'vc-git-change-parse)
 
-(defconst vc-git--log-format "%x00%H%x00%h%x00%P%x00%D%x00%aN%x00%at%x00%s"
-  "A commit's fields after its graph, each after a NUL: id, short id,
-parents, refs, author, time and subject.")
+(defconst vc-git--log-format "%H%x00%P%x00%h%x00%D%x00%aN%x00%at%x00%s"
+  "Full id and parents, then the fields for display, separated by NUL.")
 
 (defconst vc-git--commit-info-format
   "%H%x00%h%x00%P%x00%D%x00%aN%x00%aE%x00%at%x00%cN%x00%ct%x00%s%x00%b%x00"
-  "NUL-separated commit fields followed by diffstat after the final NUL.")
+  "Commit fields separated by NUL, then raw file records and numstat.")
 
 (defun vc-git--log-filter-args (scope)
   "Return git log filter flags for SCOPE's search and filter keys."
@@ -48,8 +45,7 @@ parents, refs, author, time and subject.")
   "List SCOPE as in `vc-log-graph-show'.  For a review, :branch and
 :exclude-branch name local branches even when tags share their names."
   (let ((file (plist-get scope :file)) (all (plist-get scope :all)))
-    (append (list "-c" "log.graphColors=red,green,yellow,blue,magenta,cyan"
-                  "log" "--graph" "--color=always" "--no-show-signature" "--decorate=full"
+    (append (list "log" "--topo-order" "--no-patch" "--no-notes" "--no-color" "--no-show-signature" "--decorate=full"
                   (concat "--format=" vc-git--log-format))
             (vc-git--log-filter-args scope)
             (and file '("--follow"))
@@ -62,38 +58,31 @@ parents, refs, author, time and subject.")
             '("--")
             (and file (list file)))))
 
+(defun vc-git--log-entry (line)
+  "Split LINE into (ID PARENTS . DISPLAY) for the log feed."
+  (let* ((id-end (string-search "\0" line))
+         (parents-end (string-search "\0" line (1+ id-end))))
+    (cons (substring line 0 id-end)
+          (cons (split-string (substring line (1+ id-end) parents-end) " " t)
+                (substring line (1+ parents-end))))))
+
 (defun vc-git-log-graph (root scope lines done)
-  "Start listing SCOPE's commits in ROOT as a graph; return a stopper.
-SCOPE is a plist as `vc-log-graph-show' takes it.  LINES gets the
-output's lines as they come, a list at a time, each one for
-`vc-git-log-graph-parse'; DONE gets nil once all came, or git's error."
-  (let ((rest ""))
+  "Stream SCOPE's commits in ROOT in topological order.  Return a stopper.
+LINES receives batches of (ID PARENTS . DISPLAY) from `vc-git--log-entry'.
+DONE receives nil when complete or the error."
+  ;; make-process records the byte limit at creation. Even short Git
+  ;; records thus yield after about 80 commits, including on wide histories.
+  (let ((rest "") (read-process-output-max (min read-process-output-max 8192)))
     (vc-git--async root (vc-git--log-args scope)
                    (lambda (_out error)
-                     (unless (or error (string-empty-p rest)) (funcall lines (list rest)))
+                     (unless (or error (string-empty-p rest))
+                       (funcall lines (list (vc-git--log-entry rest))))
                      (funcall done error))
                    :filter (lambda (_process text)
                              (let ((parts (split-string (concat rest text) "\n")))
                                (setq rest (car (last parts)))
-                               (when (cdr parts) (funcall lines (nbutlast parts))))))))
-
-(defun vc-git--log-lane (code)
-  "The lane an SGR CODE of the pinned graph colours paints, 0 to 5, or nil."
-  (and (string-match "\\`\\(?:1;\\)?3\\([1-6]\\)\\'" code)
-       (1- (string-to-number (match-string 1 code)))))
-
-(defun vc-git--log-graph-text (text)
-  "TEXT, a graph as git colours it, as plain text, its trailing blanks
-cut: each coloured character has a `vc-log-lane' property, its lane."
-  (let ((start 0) (lane nil) (pieces nil))
-    (while (string-match "\e\\[\\([0-9;]*\\)m" text start)
-      (let ((from (match-beginning 0)) (to (match-end 0)) (code (match-string 1 text)))
-        (push (cons (substring text start from) lane) pieces)
-        (setq lane (vc-git--log-lane code) start to)))
-    (push (cons (substring text start) lane) pieces)
-    (string-trim-right
-     (mapconcat (pcase-lambda (`(,piece . ,lane)) (if lane (propertize piece 'vc-log-lane lane) piece))
-                (nreverse pieces)))))
+                               (when (cdr parts)
+                                 (funcall lines (mapcar #'vc-git--log-entry (nbutlast parts)))))))))
 
 (defun vc-git--log-ref (text)
   "TEXT, one of git's full ref decorations, as (KIND . NAME): KIND
@@ -107,21 +96,13 @@ cut: each coloured character has a `vc-log-lane' property, its lane."
         ((string-prefix-p "refs/remotes/" text) (cons 'remote (substring text 13)))
         (t (cons 'other (string-remove-prefix "refs/" text)))))
 
-(defun vc-git-log-graph-parse (line)
-  "LINE of `vc-git-log-graph' as a plist: :graph, its graph
-\(`vc-git--log-graph-text'), and on a commit's line :id :short :parents
-:refs :author :time :subject, :refs each (KIND . NAME)
-\(`vc-git--log-ref')."
-  (let ((cut (string-search "\0" line)))
-    (if (not cut)
-        (list :graph (vc-git--log-graph-text line))
-      (pcase-let ((`(,id ,short ,parents ,refs ,author ,time . ,subject)
-                   (split-string (substring line (1+ cut)) "\0")))
-        (list :graph (vc-git--log-graph-text (substring line 0 cut))
-              :id id :short short :parents (split-string (or parents "") " " t)
-              :refs (mapcar #'vc-git--log-ref (split-string (or refs "") ", " t))
-              :author author :time (and time (string-to-number time))
-              :subject (string-join subject "\0"))))))
+(defun vc-git-log-graph-parse (entry)
+  "Decode ENTRY from `vc-git-log-graph' for a visible log row."
+  (pcase-let ((`(,short ,refs ,author ,time . ,subject) (split-string (cddr entry) "\0")))
+    (list :id (car entry) :parents (cadr entry) :short short
+          :refs (mapcar #'vc-git--log-ref (split-string refs ", " t))
+          :author author :time (string-to-number time)
+          :subject (string-join subject "\0"))))
 
 (defun vc-git--commit-info-parse (text)
   "Parse `vc-git--commit-info-format' output TEXT into a commit-info plist."
@@ -137,13 +118,13 @@ cut: each coloured character has a `vc-log-lane' property, its lane."
           :committer (or committer "")
           :commit-time (and ctime (not (string-empty-p ctime)) (string-to-number ctime))
           :subject (or subject "")
-          :body (string-trim (or body ""))
-          :stat (string-trim (string-join stat "\0")))))
+          :body (string-trim-right (or body ""))
+          :files (vc-git--change-records (string-trim-left (string-join stat "\0") "[\0\n]+")))))
 
 (defun vc-git-commit-info (root id callback)
   "Start reading structured metadata, message and diffstat for commit ID in ROOT.
 Return a stopper.  CALLBACK receives (INFO ERROR)."
-  (vc-git--async root (list "show" "--no-color" "--no-show-signature" "--stat"
+  (vc-git--async root (list "show" "--no-color" "--no-show-signature" "--no-ext-diff" "--raw" "--numstat" "-z"
                             "--diff-merges=first-parent" "--decorate=full"
                             (concat "--format=" vc-git--commit-info-format)
                             "--end-of-options" id "--")
