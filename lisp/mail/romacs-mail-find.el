@@ -82,15 +82,15 @@ Then run `romacs-mail-tags-functions', and DONE, if given, with the error."
     (romacs-mail-request
      "tags" (romacs-agent-rpc-object "utc_offset" (romacs-mail-utc-offset))
      (lambda (result err)
-       (cond ((or err (not (hash-table-p result)))
-              (when (= reading romacs-mail--tags-asked) (setq romacs-mail--tags-old reading)))
-             ((> reading romacs-mail--tags-read)
-              (setq romacs-mail--tags-read reading
-                    romacs-mail--tag-counts
-                    (mapcar (lambda (h) (cons (gethash "tag" h) (gethash "threads" h))) (gethash "tags" result))
-                    romacs-mail--folders (append (gethash "folders" result) nil))
-              (run-hooks 'romacs-mail-tags-functions)))
-       (when done (funcall done err))))))
+       (unwind-protect
+           (cond ((or err (not (hash-table-p result)))
+                  (when (= reading romacs-mail--tags-asked) (setq romacs-mail--tags-old reading)))
+                 ((> reading romacs-mail--tags-read)
+                  (setq romacs-mail--tags-read reading
+                        romacs-mail--tag-counts (mapcar (lambda (h) (cons (gethash "tag" h) (gethash "threads" h))) (gethash "tags" result))
+                        romacs-mail--folders (append (gethash "folders" result) nil))
+                  (run-hooks 'romacs-mail-tags-functions)))
+         (when done (funcall done err)))))))
 
 (defun romacs-mail-known-tags ()
   "Every tag of the index as last read, reading them anew when mail changed."

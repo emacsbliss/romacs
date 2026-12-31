@@ -45,11 +45,15 @@
 Compare it by `eq': what a daemon numbers is its own, and another's differs."
   (and (romacs-mail-connected-p) romacs-mail--conn))
 
+(defun romacs-mail-folders-current-p ()
+  "Non-nil when the folders were read, and no mail changed since."
+  (and (boundp 'romacs-mail--folders) (> romacs-mail--tags-read romacs-mail--tags-old)))
+
 (defun romacs-mail-known-folders ()
   "Return cached daemon mail folders list, or nil when not fetched yet.
 Nil too when mail changed since, until they were read anew: it can be in a
 folder that is new."
-  (and (boundp 'romacs-mail--folders) (> romacs-mail--tags-read romacs-mail--tags-old) romacs-mail--folders))
+  (and (romacs-mail-folders-current-p) romacs-mail--folders))
 
 (defun romacs-mail-decode-body (msg &optional no-decrypt)
   "Return :text, :html and signature data for daemon `show' message MSG.

@@ -266,6 +266,17 @@ One that cannot be finished is killed."
   "Normalize compose MODE string (turning `reply-all' into `reply_all')."
   (if (equal mode "reply-all") "reply_all" (or mode "compose")))
 
+(defun romacs-agent-mail--summary-headers (&optional decode)
+  "Return the headers a summary names of the mail in the current buffer.
+With DECODE they are encoded there."
+  (cl-loop for (key . missing) in '(("from" . :null) ("to" . :null) ("cc" . :null) ("bcc" . :null)
+                                    ("subject" . "") ("in_reply_to" . :null))
+           for value = (romacs-agent-mail--header-field (string-replace "_" "-" key))
+           append (list key (cond ((not value) missing)
+                                  ((not decode) value)
+                                  ((equal key "subject") (mail-decode-encoded-word-string value))
+                                  (t (mail-decode-encoded-address-string value))))))
+
 (defun romacs-agent-mail--compose-summary (buf)
   "Return a structured JSON summary of compose buffer BUF."
   (require 'romacs-mail-send)
@@ -275,18 +286,14 @@ One that cannot be finished is killed."
                    (message-goto-body)
                    (buffer-substring-no-properties (point) (point-max))))
            (trim-body (if (> (length body) 4000) (substring body 0 4000) body)))
-      (romacs-mcp--object
+      (apply
+       #'romacs-mcp--object
        "draft" (buffer-name buf)
        "mode" (romacs-agent-mail--normalize-mode (plist-get ctx :mode))
-       "from" (or (romacs-agent-mail--header-field "from") :null)
-       "to" (or (romacs-agent-mail--header-field "to") :null)
-       "cc" (or (romacs-agent-mail--header-field "cc") :null)
-       "bcc" (or (romacs-agent-mail--header-field "bcc") :null)
-       "subject" (or (romacs-agent-mail--header-field "subject") "")
-       "in_reply_to" (or (romacs-agent-mail--header-field "in-reply-to") :null)
-       "attachments" (romacs-agent-mail--compose-attachments buf)
-       "body" trim-body
-       "body_truncated" (if (> (length body) 4000) t :false)))))
+       (append (romacs-agent-mail--summary-headers)
+               (list "attachments" (romacs-agent-mail--compose-attachments buf)
+                     "body" trim-body
+                     "body_truncated" (if (> (length body) 4000) t :false)))))))
 
 (defun romacs-agent-mail--recipient-addresses (buf)
   "Return deduplicated lowercase recipient addresses from To, Cc, and Bcc of BUF."
@@ -342,11 +349,13 @@ One that cannot be finished is killed."
       from)))
 
 (defun romacs-agent-mail--encode-message ()
-  "Encode the text of the current buffer, a mail, and return its spool file.
+  "Encode the text of the current buffer, a mail, and return how it goes out.
+That is a plist of its :spool file, and of the :from, :headers of a summary
+and recipient :policy that its headers say once every hook had them.
 It is what `message-send' does up to where a mail is sent, and none of what
 sends one or is done for one that went.  A question is refused as an error."
   (require 'mml-sec)
-  (let* ((spool nil) (inhibit-message t) (message-generate-new-buffers 'unsent)
+  (let* ((sent nil) (inhibit-message t) (message-generate-new-buffers 'unsent)
          (refuse (lambda (prompt &rest _) (user-error "%s" (string-trim prompt)))))
     (cl-letf (((symbol-function 'y-or-n-p) refuse) ((symbol-function 'yes-or-no-p) refuse)
               ((symbol-function 'read-multiple-choice) refuse))
@@ -364,41 +373,42 @@ sends one or is done for one that went.  A question is refused as an error."
                     (save-restriction
                       (message-narrow-to-headers)
                       (message-remove-header "X-Message-SMTP-Method"))
-                    (romacs-agent-mail--check-recipients)
-                    (setq spool (romacs-mail-send-spool-buffer (current-buffer)))))
+                    (setq sent (list :from (romacs-agent-mail--validate-before-send (current-buffer))
+                                     :headers (romacs-agent-mail--summary-headers t)
+                                     :policy (romacs-agent-mail--recipient-policy (current-buffer))
+                                     :spool (romacs-mail-send-spool-buffer (current-buffer))))))
       (let ((message-options message-options))
         (message-options-set-recipient)
         (message-send-mail)))
-    spool))
+    sent))
 
 (defun romacs-agent-mail--encode-to-spool (buf)
   "Encode compose buffer BUF non-interactively into a fresh spool file.
-Leaves BUF untouched and returns a plist with :spool, :from, :size,
+Leaves BUF untouched and returns a plist with :spool, :from, :size, :policy,
 :replied-id, :summary, and :tick, when BUF had the text sent."
   (require 'romacs-mail-send)
-  (let* ((from (romacs-agent-mail--validate-before-send buf))
-         (summary (romacs-agent-mail--compose-summary buf))
+  (romacs-agent-mail--validate-before-send buf)
+  (let* ((summary (romacs-agent-mail--compose-summary buf))
          (replied-id (plist-get (romacs-mail-send-context buf) :replied-id))
          (tick (buffer-chars-modified-tick buf))
          (raw-text (with-current-buffer buf
                      (without-restriction (buffer-substring-no-properties (point-min) (point-max)))))
          (work (generate-new-buffer " *romacs-agent-mail-encode*"))
-         spool)
+         sent spool)
     (unwind-protect
         (with-current-buffer work
           (insert raw-text)
-          (setq spool (romacs-agent-mail--encode-message)))
+          (setq sent (romacs-agent-mail--encode-message) spool (plist-get sent :spool)))
       (when (buffer-live-p work)
         ;; It has a file as any draft does, which would keep in clear what is encrypted.
         (with-current-buffer work (delete-auto-save-file-if-necessary t))
         (romacs-agent-mail--kill-draft work)))
     (unless (and (stringp spool) (file-readable-p spool))
       (user-error "Failed to encode message to spool file"))
-    (list :spool spool :from from
+    (cl-loop for (key value) on (plist-get sent :headers) by #'cddr do (puthash key value summary))
+    (list :spool spool :from (plist-get sent :from) :policy (plist-get sent :policy)
           :size (file-attribute-size (file-attributes spool))
-          :replied-id replied-id :tick tick
-          :policy (romacs-agent-mail--recipient-policy buf)
-          :summary summary)))
+          :replied-id replied-id :tick tick :summary summary)))
 
 (defun romacs-agent-mail--find-draft-buffer (name)
   "Return the live compose buffer named NAME, or signal `user-error'."

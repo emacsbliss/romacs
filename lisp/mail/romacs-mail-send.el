@@ -282,12 +282,12 @@ in place of text a stretch is not drawn, but its characters, with gaps."
     (pcase-dolist (`(,from . ,to) romacs-mail-send--face-remaps)
       (face-remap-set-base from to))
     (font-lock-add-keywords nil romacs-mail-send--body-keywords 'append)
-    (romacs-mail-compose-minor-mode 1)
+    (message-turn-on-minor-mode 'romacs-mail-compose-minor-mode)
     (romacs-mail-send--show-header)
     (add-hook 'after-change-functions #'romacs-mail-send--show-header nil t)
     (add-hook 'pre-redisplay-functions #'romacs-mail-send--freshen-header nil t)
     (when (bound-and-true-p font-lock-mode) (font-lock-flush) (font-lock-ensure))
-    (when (bound-and-true-p flyspell-mode) (flyspell-mode 1))
+    (when (bound-and-true-p flyspell-mode) (message-turn-on-minor-mode 'flyspell-mode))
     (romacs-mail-send--fold-threading-headers)))
 
 (defun romacs-mail-send-switch-account ()
@@ -427,14 +427,14 @@ Prompts when PROMPT-P is non-nil and more than one account is configured."
 (defun romacs-mail-send--restore-transport (locals)
   "Restore delivery only when LOCALS still select the Romacs outbox."
   (when (eq (alist-get 'message-send-mail-function locals) #'romacs-mail-send-it)
-    (romacs-mail-send--transport-mode 1)))
+    (message-turn-on-minor-mode 'romacs-mail-send--transport-mode)))
 
 (defun romacs-mail-send--restore-compose (locals)
   "Restore compose keys, and the failure and draft style recorded in LOCALS."
   (setq romacs-mail-send--failure (alist-get 'romacs-mail-send--failure locals)) ; The style's header says it.
   (if-let* ((kind (alist-get 'romacs-mail-send--kind locals)))
       (romacs-mail-send--style-buffer kind)
-    (romacs-mail-compose-minor-mode 1)))
+    (message-turn-on-minor-mode 'romacs-mail-compose-minor-mode)))
 
 ;; A draft left on disk, or one a restart visits again, is a message.
 ;;;###autoload
@@ -448,7 +448,7 @@ Prompts when PROMPT-P is non-nil and more than one account is configured."
 (defun romacs-mail-send--setup-buffer (&optional kind)
   "Configure the current `message-mode' buffer to send through `romacs-mail'.
 KIND is `compose', `reply', `reply-all', or `forward'."
-  (romacs-mail-send--transport-mode 1)
+  (message-turn-on-minor-mode 'romacs-mail-send--transport-mode)
   (setq-local desktop-locals-to-save
               (seq-union desktop-locals-to-save
                          '(message-send-mail-function romacs-mail-send--kind romacs-mail-send--failure

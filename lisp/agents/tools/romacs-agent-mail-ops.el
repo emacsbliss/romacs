@@ -33,7 +33,9 @@
 (declare-function romacs-mail-account-maildir "romacs-mail-bridge" (name maildir &optional root))
 (declare-function romacs-mail-account-get "romacs-mail-bridge" (plist key &optional fallback))
 (declare-function romacs-mail-connection "romacs-mail-bridge" ())
+(declare-function romacs-mail-folders-current-p "romacs-mail-bridge" ())
 (declare-function romacs-mail-known-folders "romacs-mail-bridge" ())
+(declare-function romacs-mail-tags-refresh "romacs-mail-find" (&optional done))
 (declare-function romacs-mail-view-context "romacs-mail-bridge" (buffer))
 
 (defvar romacs-mail-accounts)
@@ -233,24 +235,46 @@ Never loads `romacs-mail' when it is not already loaded."
 
 ;;;; mail_search
 
-(defun romacs-agent-mail--with-folders (need-p fn on-err)
-  "Call FN with known daemon folders; fetch `tags' first when NEED-P and empty."
-  (require 'romacs-mail-bridge)
+(defconst romacs-agent-mail--folder-readings 3
+  "The readings of the folders one call asks for while mail keeps changing.")
+
+(defun romacs-agent-mail--with-folders (need-p fn on-err waiting-p)
+  "Call FN with the folders of now, when NEED-P, or else with nil.
+They are read when not known, and again when mail changed meanwhile, but
+only while WAITING-P holds.  ON-ERR gets what went wrong."
   (if (not need-p)
       (funcall fn nil)
-    (if-let* ((cached (romacs-mail-known-folders)))
-        (funcall fn cached)
-      (romacs-agent-mail--rpc
-       "tags" (romacs-agent-rpc-object "utc_offset" (romacs-agent-mail--utc-offset))
-       (lambda (res)
-         (funcall fn (and (hash-table-p res) (append (gethash "folders" res) nil))))
-       on-err))))
+    (require 'romacs-mail-bridge)
+    (require 'romacs-mail-find)
+    (let ((left romacs-agent-mail--folder-readings))
+      (cl-labels ((ask () (cl-decf left) (romacs-mail-tags-refresh #'answered))
+                  (answered (err)
+                    (when (funcall waiting-p)
+                      (condition-case failure
+                          (cond ((romacs-mail-folders-current-p) (funcall fn (romacs-mail-known-folders)))
+                                (err (funcall on-err (romacs-agent-mail--err-text err)))
+                                ((> left 0) (ask))
+                                (t (user-error "Mail changed each time its folders were read: nothing was done, try again")))
+                        ((error quit) (funcall on-err (error-message-string failure)))))))
+        (if (romacs-mail-folders-current-p)
+            (funcall fn (romacs-mail-known-folders))
+          (ask))))))
 
-(defun romacs-agent-mail--finish-search (query rows total offset limit terms want-hits show resolve)
-  "Optionally fetch `hits' for ROWS, show UI if SHOW, and RESOLVE search answer."
-  (when show
+(defun romacs-agent-mail--show-beside (open waiting-p)
+  "Show the buffer that OPEN returns beside the user while WAITING-P holds.
+The hooks that run as it opens can outlast the call: made for one that is
+over, the buffer goes."
+  (let* ((before (buffer-list)) (buf (save-window-excursion (funcall open))))
+    (when (buffer-live-p buf)
+      (cond ((funcall waiting-p) (romacs-display-buffer-beside buf))
+            ((not (memq buf before)) (kill-buffer buf))))))
+
+(defun romacs-agent-mail--finish-search (query rows total offset limit terms want-hits show-p resolve)
+  "Show the threads of QUERY while SHOW-P holds, and RESOLVE with ROWS.
+Their `hits' are fetched when WANT-HITS."
+  (when (funcall show-p)
     (require 'romacs-mail-search)
-    (romacs-display-buffer-beside (save-window-excursion (romacs-mail-search query))))
+    (romacs-agent-mail--show-beside (lambda () (romacs-mail-search query)) show-p))
   (let ((next-off (romacs-agent-mail-core-next-offset offset (length rows) total)))
     (cl-flet ((answer (hit-map)
                 (funcall resolve
@@ -299,7 +323,7 @@ A view opens only while WAITING-P holds."
                (funcall resolve (romacs-mcp--object "query" query "total" total))
              (romacs-agent-mail--finish-search
               query rows total offset limit (gethash "terms" res)
-              (plist-get opts :want-hits) (and (plist-get opts :show) (funcall waiting-p)) resolve))))
+              (plist-get opts :want-hits) (if (plist-get opts :show) waiting-p #'ignore) resolve))))
        reject "query" query "utc_offset" (romacs-agent-mail--utc-offset)
        (and (null has-attach) (not count-only) (list "limit" (+ offset limit)))))))
 
@@ -321,7 +345,7 @@ A view opens only while WAITING-P holds."
         (lambda (folders)
           (romacs-agent-mail--run-search
            (romacs-agent-mail--build-query arguments folders) opts resolve reject waiting-p))
-        reject))
+        reject waiting-p))
      nil #'identity)))
 
 ;;;; mail_contacts
@@ -421,7 +445,7 @@ BY-NAME when QUERY names each message, so that it can reach no other."
                            "query" query "shown" (if shown t :false)
                            "add" (vconcat add) "remove" (vconcat remove))))
                reject waiting-p))))
-        reject))
+        reject waiting-p))
      nil #'identity)))
 
 ;;;; mail_draft, mail_send, mail_sync
@@ -480,9 +504,11 @@ ADMIT is checked before the fetch goes out."
                       (when (funcall waiting-p)
                         (let* ((buf (romacs-agent-mail--build-compose mode arguments orig-msg))
                                (summary (romacs-agent-mail--compose-summary buf)))
-                          (when show (romacs-display-buffer-beside buf))
-                          (puthash "shown" (if show t :false) summary)
-                          (funcall resolve summary)))))
+                          ;; Its hooks can outlast the call.
+                          (if (not (funcall waiting-p)) (romacs-agent-mail--kill-draft buf)
+                            (when show (romacs-display-buffer-beside buf))
+                            (puthash "shown" (if show t :false) summary)
+                            (funcall resolve summary))))))
             (if (equal mode "compose")
                 (finish nil)
               (romacs-agent-mail--fetch-target-message arguments #'finish reject waiting-p (equal mode "forward")))))

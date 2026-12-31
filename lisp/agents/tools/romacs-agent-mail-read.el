@@ -47,13 +47,13 @@
     (`("message" ,name) (list :message name))
     (_ (user-error "Specify thread or message (or open a mail view first)"))))
 
-(defun romacs-agent-mail--show-thread (thread query)
-  "Open THREAD beside the user with QUERY, leaving unread mail unread."
+(defun romacs-agent-mail--show-thread (thread query waiting-p)
+  "Open THREAD beside the user with QUERY, leaving unread mail unread.
+It is shown while WAITING-P holds."
   (require 'romacs-mail-bridge)
-  (let ((buf (or (romacs-mail-find-view-buffer thread)
-                 (romacs-mail-open-thread-buffer thread query t))))
-    (when (buffer-live-p buf)
-      (romacs-display-buffer-beside buf))))
+  (romacs-agent-mail--show-beside
+   (lambda () (or (romacs-mail-find-view-buffer thread) (romacs-mail-open-thread-buffer thread query t)))
+   waiting-p))
 
 (defun romacs-agent-mail--by-name (matches)
   "A hash table of a daemon `filter' reply's MATCHES by their mails."
@@ -221,7 +221,7 @@ SHOW-P requests one reply beside the user."
        (let* ((target (romacs-agent-mail--resolve-read-target arguments))
               (tid (plist-get target :thread))
               (mid (plist-get target :message)))
-         (when (and show tid) (romacs-agent-mail--show-thread tid (romacs-mcp-arg arguments "query")))
+         (when (and show tid) (romacs-agent-mail--show-thread tid (romacs-mcp-arg arguments "query") waiting-p))
          (if (equal mode "tree")
              (if tid
                  (romacs-agent-mail--read-tree tid arguments opts resolve reject)
