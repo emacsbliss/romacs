@@ -27,11 +27,13 @@
               ((symbol-function 'romacs-agent-browser--show)
                (lambda (page) (run-hook-with-args 'romacs-browser-page-functions page 'load-finished nil)))
               ((symbol-function 'romacs-browser-load-ended) #'always)
-              ((symbol-function 'romacs-agent-browser--settled) (lambda (_ verdict _) (list verdict))))
+              ((symbol-function 'romacs-browser-page-state) (lambda (_) '(:url "u")))
+              ((symbol-function 'romacs-browser-read-head) (lambda (&rest _) (error "No document"))))
       (unwind-protect
           (progn
-            (should (eq (romacs-agent-browser--open (romacs-mcp--object "url" "https://example.invalid/" "show" t))
-                        'done))
+            (should (equal (gethash "note" (romacs-agent-browser--open
+                                           (romacs-mcp--object "url" "http://127.0.0.1/" "show" t)))
+                           "The page could not be read: No document"))
             (should-not romacs-agent-browser--watches))
         (when (timerp romacs-agent-browser--timer) (cancel-timer romacs-agent-browser--timer))
         (when (buffer-live-p buffer) (kill-buffer buffer))))))

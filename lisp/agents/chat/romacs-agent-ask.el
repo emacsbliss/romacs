@@ -24,6 +24,7 @@
 
 ;;; Code:
 
+(require 'romacs-agent-late)
 (require 'cl-lib)
 (require 'romacs-popup)
 (require 'romacs-agent-glyphs)
@@ -315,10 +316,11 @@ its :chosen too, ((QUESTION . LABELS) ...), each label as picked."
   "Close the layers EVENT ends: the answered one, or its turn's or run's.
 A question detached from its turn stays open (:keep-asks).  A new run
 retires the previous run's requests even without an exit."
-  (let ((type (plist-get event :type)))
+  (let ((type (romacs-agent--own-type session event)))
     (cond ((eq type 'run) (romacs-agent-ask-close-all session))
           ((romacs-agent--replaying-p session) nil)
-          ((eq type 'answered) (romacs-agent-ask-close session (plist-get event :request-id)))
+          ;; One whose id the present run's do not share is closed all the same.
+          ((eq (plist-get event :type) 'answered) (romacs-agent-ask-close session (plist-get event :request-id)))
           ((memq type '(done exit))
            (romacs-agent-ask-close-all session (and (plist-get event :keep-asks) (romacs-agent-approvals session)))))))
 
