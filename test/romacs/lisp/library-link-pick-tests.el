@@ -676,34 +676,39 @@
           (romacs-link-read--resume reader (current-buffer)))
         (should (equal "Filtration atlas" (caar (romacs-link-read--rows reader))))))))
 
+(defun library-link-pick-tests--prompt (setup)
+  "Run SETUP on the active reader before the first command in the prompt."
+  (let* ((table (symbol-function 'romacs-link-read--table)) reader
+         (minibuffer-setup-hook (list (lambda ()
+                                       (library-link-pick-tests--complete)
+                                       (funcall setup reader)))))
+    ;; SMELL(test-stub): Observe the real reader to dispatch its timer alone, without sleeping or running unrelated timers.
+    (cl-letf (((symbol-function 'romacs-link-read--table)
+               (lambda (state) (setq reader state) (funcall table state))))
+      (execute-kbd-macro (kbd "C-c C-l RET")))
+    (should-not (romacs-link-read--timer reader))))
+
 (ert-deftest library-link-pick-refresh ()
   "Dispatch registered timers inside the real prompt without typing another key."
   (library-link-pick-tests--catalog
     (library-link-pick-tests--draft 'romacs-markdown-mode)
     (library-ui-tests--add '(("demo:first" "Anatomy")))
-    (let* ((romacs-complete-mode t) (library--stretch 1) (library--few 0)
-           (table (symbol-function 'romacs-link-read--table)) reader
-           (minibuffer-setup-hook
-            (list (lambda ()
-                    (romacs-complete--setup)
-                    (romacs-complete--update)
-                    (timer-event-handler (romacs-link-read--timer reader))
-                    (should (gethash 'nodes (romacs-link-read--cache reader)))
-                    (insert "fil")
-                    (romacs-complete--update)
-                    (romacs-complete-next)
-                    (should (equal (romacs-complete--candidate) "Filtration diagrams"))
-                    (should-not (member "Filtration atlas" (romacs-link-read--matches reader "fil")))
-                    (timer-event-handler (romacs-link-read--timer reader))
-                    (should (member "Filtration atlas" (append romacs-complete--candidates nil)))
-                    (should (equal (romacs-complete--candidate) "Filtration diagrams"))
-                    (use-local-map (make-composed-keymap (define-keymap "RET" #'romacs-complete-exit)
-                                                            (current-local-map)))))))
-      (cl-letf (((symbol-function 'romacs-link-read--table)
-                 (lambda (state) (setq reader state) (funcall table state))))
-        (execute-kbd-macro (kbd "C-c C-l RET"))
-        (should (equal (buffer-string) "[Filtration diagrams](agent:renal)")))
-      (should-not (romacs-link-read--timer reader)))))
+    (let ((romacs-complete-mode t) (library--stretch 1) (library--few 0))
+      (library-link-pick-tests--prompt
+       (lambda (reader)
+         (romacs-complete--setup)
+         (romacs-complete--update)
+         (timer-event-handler (romacs-link-read--timer reader))
+         (should (gethash 'nodes (romacs-link-read--cache reader)))
+         (insert "fil")
+         (romacs-complete--update)
+         (romacs-complete-next)
+         (should (equal (romacs-complete--candidate) "Filtration diagrams"))
+         (should-not (member "Filtration atlas" (append romacs-complete--candidates nil)))
+         (timer-event-handler (romacs-link-read--timer reader))
+         (should (member "Filtration atlas" (append romacs-complete--candidates nil)))
+         (should (equal (romacs-complete--candidate) "Filtration diagrams"))))
+      (should (equal (buffer-string) "[Filtration diagrams](agent:renal)")))))
 
 (ert-deftest library-link-pick-timer-cleanup ()
   "Neither cancellation nor an error or RET can leave a scheduled search."
@@ -711,22 +716,17 @@
     (library-link-pick-tests--draft 'romacs-markdown-mode)
     (library-ui-tests--add '(("demo:first" "Anatomy")))
     (dolist (end '(quit error accept))
-      (let* ((table (symbol-function 'romacs-link-read--table)) reader pending
-             (library--stretch 1)
-             (minibuffer-setup-hook
-              (list (lambda ()
-                      (insert "fil")
-                      (romacs-complete--update)
-                      (setq pending (romacs-link-read--timer reader))
-                      (pcase end
-                        ('quit (signal 'quit nil))
-                        ('error (error "Reader aborted"))
-                        ('accept (use-local-map (make-composed-keymap (define-keymap "RET" #'romacs-complete-exit)
-                                                            (current-local-map)))))))))
-        (cl-letf (((symbol-function 'romacs-link-read--table)
-                   (lambda (state) (setq reader state) (funcall table state))))
-          (condition-case err (execute-kbd-macro (kbd "C-c C-l RET"))
-            ((quit error) (should (eq (car err) end)))))
+      (let ((library--stretch 1) pending)
+        (condition-case err
+            (library-link-pick-tests--prompt
+             (lambda (reader)
+               (insert "fil")
+               (romacs-complete--update)
+               (setq pending (romacs-link-read--timer reader))
+               (pcase end
+                 ('quit (signal 'quit nil))
+                 ('error (error "Reader aborted")))))
+          ((quit error) (should (eq (car err) end))))
         (should (timerp pending))
         (should-not (or (memq pending timer-list) (memq pending timer-idle-list)))))))
 
