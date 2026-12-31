@@ -734,8 +734,8 @@ color; an option's value or text for a select; true or false for a checkbox or r
 the element ref focuses, else to the one that has the focus); select (the option whose value or text is text); \
 upload (ref of a file input, including a hidden one, and files: absolute local file paths, no directories; \
 selection can start sending immediately). \
-dialog: accept or dismiss a confirm or prompt the act brings up on a hidden page (default: alerts accepted, the \
-rest dismissed); a click's text is what an accepted prompt answers. " romacs-agent-browser--inline
+dialog: accept or dismiss a confirm or prompt the act brings up on a hidden page (dismiss by default). Alerts are \
+always accepted and leaving a page is accepted unless dialog is dismiss; a click's text is what an accepted prompt answers. " romacs-agent-browser--inline
           romacs-agent-browser--which)
   (append `(("page" . "integer") ("ref" . "integer") ("action" . "string") ("text" . "string")
             ("files" . ,(romacs-mcp--object "type" "array" "minItems" 1 "items" (romacs-mcp--object "type" "string")))
