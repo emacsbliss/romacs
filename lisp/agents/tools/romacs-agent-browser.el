@@ -705,7 +705,8 @@ you opened it (mine)."
 
 (romacs-mcp-register-instance-tool "browser_snapshot"
   (concat "Read a page, as little as you need. include: both (default: a first page of elements and of text), \
-outline (its headings, each `INDEX @OFFSET # HEADING', and how many elements), elements, or text. section: a \
+outline (its headings, each `INDEX @OFFSET # HEADING', and how many elements), elements, or text. \
+Headings omitted from the outline are still available by name or index. section: a \
 heading's index or name, for its section's text alone (no heading of that name: the stretch where its words occur \
 most, with a note). limit: characters of text (default 7000). find: words, all of them (whole words when word is \
 true), which gives instead where the text has them near each other (@offset [section index and heading] and the \

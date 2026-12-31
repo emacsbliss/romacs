@@ -215,9 +215,7 @@
     if (!dialogIds.has(d)) dialogIds.set(d, nextDialog++);
     return dialogIds.get(d);
   };
-  const dialogName = (d) => {
-    return clip(labelOf(d) || firstSeen(d.querySelectorAll(HEADINGS)) || 'dialog', 60);
-  };
+  const dialogName = (d) => labelOf(d) || firstSeen(d.querySelectorAll(HEADINGS)) || 'dialog';
   const LINES = 'tr, li, [role=row], [role=listitem]';
   const ROWS = `${LINES}, article`;
   const TOPS = 'main, [role=main], body, html';
@@ -355,35 +353,63 @@
     }
     return text;
   };
+  // Index line starts once. A title can prefix a line with an adjacent edit link.
+  const headingLines = (root, text) => {
+    const start = {};
+    const entries = Array.from(root.querySelectorAll('h1, h2, h3, h4, h5, h6'), (h) => {
+      const title = squash(h.innerText);
+      let node = start;
+      for (let i = 0; i < title.length; i++) node = (node[title[i]] ??= {});
+      node.lines ??= [];
+      return {h, title, lines: node.lines};
+    });
+    if (!entries.length) return [];
+    for (let end = text.length; end > 0;) {
+      const at = text.lastIndexOf('\\n', end - 1) + 1;
+      let node = start;
+      for (let i = at; i < end; i++) {
+        node = node[text[i]];
+        if (!node) break;
+        if (node.lines) node.lines.push(at);
+      }
+      end = at - 1;
+    }
+    return entries;
+  };
   const prefix = (text, at = 0) => {
     let sample = '';
     for (let i = at; i < text.length && sample.length < 40; i++)
       if (!/\\s/.test(text[i])) sample += text[i];
-    return sample.toLowerCase();
+    return sample;
   };
+  // Sample the next rendered sibling, as innerText sees it in the document.
   const following = (root, h) => {
-    const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-    walk.currentNode = h;
-    let sample = '';
-    for (let i = 0; i < 200 && sample.length < 40; i++) {
-      const node = walk.nextNode();
-      if (!node) break;
-      const parent = node.parentElement;
-      if (!h.contains(node) && parent.tagName !== 'TEXTAREA' && drawn(parent, false)) sample += prefix(node.data);
+    let node = h;
+    for (let i = 0; i < 200 && node !== root; i++) {
+      if (!node.nextSibling) { node = node.parentNode; continue; }
+      node = node.nextSibling;
+      if (node.nodeType === Node.ELEMENT_NODE && !drawn(node, false) && getComputedStyle(node).display !== 'contents') continue;
+      const sample = prefix(node.nodeType === Node.TEXT_NODE ? node.data : node.innerText || '');
+      if (sample) return sample;
     }
-    return sample.slice(0, 40);
+    return '';
   };
-  // A contents list can repeat every heading on a line of its own.
-  const headingAt = (text, at, heading, h, root) => {
-    const after = following(root, h);
-    let first = -1, beside;
-    for (let i = text.indexOf(heading, at); i >= 0; i = text.indexOf(heading, i + 1)) {
-      if (i && text[i - 1] !== '\\n') continue;
-      const end = i + heading.length;
+  // Try the contents entry and the heading. On a miss keep the first candidate.
+  const headingAt = (text, at, root, {h, title, lines}) => {
+    while (lines.length && lines.at(-1) < at) lines.pop();
+    let first = -1, beside, after;
+    for (let n = lines.length - 1; n >= 0; n--) {
+      const i = lines[n], end = i + title.length;
       const rest = text.slice(end, lineEnd(text, end));
-      if (rest.trim() && bare(rest) !== (beside ??= bare(besides(h)))) continue;
-      if (first < 0) first = i;
-      if (!after || prefix(text, end).startsWith(after)) return i;
+      if (rest.trim() && bare(rest) !== (beside ??= bare(besides(h)))) {
+        if (first < 0) lines.pop();
+        continue;
+      }
+      if (first < 0 && !n) return i;
+      after ??= following(root, h);
+      if (prefix(text, end).startsWith(after)) return i;
+      if (first >= 0) break;
+      first = i;
     }
     return first;
   };
@@ -397,10 +423,9 @@
     const pieces = [], headings = [];
     let at = 0, length = 0;
     const put = (piece) => { pieces.push(piece); length += piece.length; };
-    for (const h of root ? root.querySelectorAll('h1, h2, h3, h4, h5, h6') : []) {
-      const heading = squash(h.innerText);
-      if (!heading) continue;
-      const i = headingAt(text, at, heading, h, root);
+    for (const entry of root ? headingLines(root, text) : []) {
+      const {h, title: heading} = entry;
+      const i = headingAt(text, at, root, entry);
       if (i < 0) continue;
       const level = Number(h.tagName[1]);
       put(text.slice(at, i));
@@ -518,7 +543,7 @@
     if ([...document.querySelectorAll('[aria-busy=true]')].some(shown) ||
         (location.href !== 'about:blank' && document.body && !document.querySelector(SELECTOR) &&
          !document.querySelector('img, video, canvas, svg, iframe') && !document.body.innerText.trim())) out.pending = true;
-    if (top) { out.dialog = dialogName(top); out.dialogId = dialogId(top); }
+    if (top) { out.dialog = clip(dialogName(top), 60); out.dialogId = dialogId(top); }
     if (focus) out.focus = focused();
     return out;
   };
