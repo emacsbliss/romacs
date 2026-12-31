@@ -200,16 +200,11 @@ HEIGHT is the pitch of a row.  Leave at least one row for the selection."
     (or library-ui-pick--choice (signal 'quit nil))))
 
 (defun library-ui-pick--none ()
-  "Name the failed search and show how to clear the field."
-  (let* ((text (string-trim (library-ui--screen-text library-ui--now)))
-         (clear (when-let* ((active (active-minibuffer-window)))
-                  (with-current-buffer (window-buffer active)
-                    (romacs-key-hints '((kill-whole-line . "clear")) 'library-ui-muted))))
-         (room (max 10 (- (library-ui-width) 8 (string-width (or clear ""))))))
+  "Name the failed search."
+  (let ((text (string-trim (library-ui--screen-text library-ui--now))))
     (concat "   " (library-ui--muted
                    (if (string-empty-p text) "The Library is empty."
-                     (romacs-truncate (format "No matches for “%s”" text) room)))
-            (and clear (not (string-empty-p text)) (concat (library-ui--muted " · ") clear)))))
+                     (romacs-truncate (format "No matches for “%s”" text) (max 10 (- (library-ui-width) 8))))))))
 
 (defun library-ui-pick--show (initial)
   "Show results for INITIAL and read a choice in the selected window."
