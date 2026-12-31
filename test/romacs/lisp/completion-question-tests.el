@@ -183,7 +183,7 @@ Nil is for no card.  Fail if one shows while a question waits."
       (insert "a")
       ;; Kept from opening by a search.
       (isearch-forward nil t)
-      (romacs--echo-sync)
+      (romacs-layer-toast romacs-layer--question)
       (completion-at-point)
       (should-not romacs-capf--source)
       (condition-case nil (execute-kbd-macro (kbd "C-g")) (quit nil))
