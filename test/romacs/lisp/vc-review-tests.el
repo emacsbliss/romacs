@@ -127,6 +127,9 @@
       (should-not (plist-member row :progress)))))
 
 (ert-deftest vc-review-view-owns-review-faces ()
+  (require 'vc-status-render)
+  (should (eq (face-attribute 'vc-review-path :inherit)
+              (face-attribute 'vc-status-worktree-path :inherit)))
   (let ((view (locate-library "vc-review-view"))
         (members (get 'vc-review 'custom-group)))
     (dolist (face '(vc-review-group vc-review-path vc-review-branch vc-review-detached

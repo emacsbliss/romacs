@@ -48,6 +48,7 @@
 (declare-function vc-dir-next-line "vc-dir" (arg))
 (declare-function vc-dir-previous-line "vc-dir" (arg))
 (declare-function vc-annotate-revision-at-line "vc-annotate" ())
+(declare-function romacs-mail-home-mode-map-popup "romacs-mail-home" ())
 (declare-function romacs-mail-sync "romacs-mail-commands" ())
 (declare-function romacs-mail-jump "romacs-mail-commands" ())
 (declare-function romacs-mail-tag-jump "romacs-mail-commands" ())
@@ -90,7 +91,10 @@ Preserves native `g' and `G' bindings."
 Preserves `g' (refresh) and `G' (sync)."
   :parent romacs-evil-views-map
   "J" #'romacs-mail-jump
-  "K" #'romacs-mail-tag-jump)
+  "K" #'romacs-mail-tag-jump
+  "<remap> <romacs-mail-search-mode-map-popup>" #'romacs-evil-views--full-menu
+  "<remap> <romacs-mail-tree-mode-map-popup>" #'romacs-evil-views--full-menu
+  "<remap> <romacs-mail-show-mode-map-popup>" #'romacs-evil-views--full-menu)
 
 (defvar-keymap romacs-evil-views-page-map
   :doc "Navigation over what is on a page (`h'/`j'/`k'/`l', `$' and `G')."
@@ -100,15 +104,18 @@ Preserves `g' (refresh) and `G' (sync)."
   "$" #'move-end-of-line)
 
 (defvar-keymap romacs-evil-views-mail-home-map
-  :doc "Mail's home, a page with saved search on `J'.
+  :doc "Mail's home, a page with the full menu on `H' and saved search on `J'.
 Preserves `g' (refresh) and `G' (sync)."
   :parent romacs-evil-views-page-map
+  "H" #'romacs-mail-home-mode-map-popup
+  "<remap> <romacs-mail-home-mode-map-popup>" #'romacs-evil-views--full-menu
   "G" #'romacs-mail-sync
   "J" #'romacs-mail-jump)
 
 (defvar-keymap romacs-evil-views-status-map
   :doc "Navigation in VC status with Discard moved from `k' to `x'."
   :parent romacs-evil-views-bottom-map
+  "<remap> <vc-status-mode-map-popup>" #'romacs-evil-views--full-menu
   "x" #'vc-status-discard)
 
 (defvar-keymap romacs-evil-views-change-map
@@ -268,6 +275,11 @@ composed popup map would hide the underlying native command."
   (when romacs-evil-views--active
     (setq romacs-evil-views--active nil)
     (setf (alist-get 'romacs-evil-views--active minor-mode-overriding-map-alist nil t) nil)))
+
+(defun romacs-evil-views--full-menu ()
+  "Show the view's own menu with its Vim bindings even when ? has a custom menu."
+  (interactive)
+  (keymap-popup (make-composed-keymap (romacs-evil-views--lookup t) (current-local-map))))
 
 (defun romacs-evil-views--menu ()
   "Resolve an annotated mode menu through this view's navigation keys."

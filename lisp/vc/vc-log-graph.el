@@ -325,23 +325,27 @@ every ref's name besides."
 (defun vc-log-graph--status ()
   "How the log's listing goes, for the header: running, failed, or done."
   (let ((feed vc-log-graph--feed))
-    (cond ((null feed) "")
-          ((vc-log-graph--feed-error feed) (propertize "  failed" 'face 'error))
-          ((and vc-log-graph--to-end (not (vc-log-graph--feed-done feed)))
-           (propertize (format "  going to the end, %d lines read..." (vc-log-graph--feed-count feed))
-                       'face 'vc-log-graph-hint))
-          ((not (vc-log-graph--feed-done feed)) (propertize "  ..." 'face 'vc-log-graph-hint))
-          (t ""))))
+    (cond ((null feed) nil)
+          ((vc-log-graph--feed-error feed) (propertize "failed" 'face 'error))
+          ((not (vc-log-graph--feed-done feed))
+           (propertize (if vc-log-graph--to-end
+                           (format "going to the end, %d lines read..." (vc-log-graph--feed-count feed))
+                         "...")
+                       'face 'vc-log-graph-hint)))))
 
 (defun vc-log-graph--header ()
-  "The header line: the icon, title, active filters, then hints.
-The pane's name tells the root."
+  "Keep the listing state and active filters ahead of the log title."
   (let* ((badges (vc-log-filter-badges vc-log-graph--scope))
-         (title (concat " " (vc-icon-space 'commit)
-                        (propertize (string-replace "%" "%%" (or vc-log-graph--title "")) 'face 'vc-change-title)
-                        (if badges (concat "  " badges) "")
-                        (vc-log-graph--status) "  ")))
-    (romacs-view-keys-after title vc-log-graph--hints)))
+         (icon (vc-icon-space 'commit))
+         (names (vc-ref-tag-header-names (or vc-log-graph--title "")))
+         (titles (cl-loop for name in names
+                          collect (concat icon (propertize (string-replace "%" "%%" name) 'face 'vc-change-title)
+                                          (when badges (concat "  " badges))))))
+    (romacs-view-keys-forms
+     (append (when (and badges (> (string-width badges) 8))
+               (list (propertize "filtered" 'face 'vc-log-graph-hint)))
+             (list badges) titles)
+     vc-log-graph--hints (vc-log-graph--status))))
 
 (defun vc-log-graph--empty ()
   "What the log shows with no row: why, or that it is still listing."
@@ -639,12 +643,14 @@ without the rows between; any command meanwhile stays where it is."
               ;; Not on a line of graph alone, which has no commit to act on.
               romacs-list-stop-function #'vc-log-graph--commit-row-p
               truncate-string-ellipsis "…" ; One column's pixels: the columns after it count on that.
-              header-line-format '((:eval (vc-log-graph--header)))
               revert-buffer-function (lambda (&rest _) (vc-log-graph-refresh))
               vc-ops-revision-function #'vc-log-graph--commit-at-point
               vc-ops-range-function #'vc-log-graph--range-at-point
               vc-ops-name-function #'vc-log-graph--name-at-point
               vc-ops-shows-function #'vc-log-graph--shows-p)
+  (romacs-view-keys-live-header
+   #'vc-log-graph--header
+   (lambda () (list vc-log-graph--title vc-log-graph--scope (vc-log-graph--status) (vc-icon 'commit))))
   (romacs-set-page-default 160)         ; A subject stands after its graph and names.
   (romacs-list-inset 6)
   (add-hook 'romacs-list-highlight-hook #'vc-log-graph--show-mark nil t)
