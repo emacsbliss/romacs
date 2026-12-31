@@ -756,5 +756,37 @@ after, the note is still to be journaled, and ends it as ever."
             (should (equal outcome '(:done 1)))
             (should-not (romacs-agent-rollback--holder session))))))))
 
+(ert-deftest romacs-agent-rollback-asked-again-ends-by-its-own-note ()
+  "A run that ends leaves a rollback's note waiting for a host.  The hold of
+one asked again ends as it is refused or quit, or by its own note, not the first's."
+  (pcase-dolist (`(,how ,end) '((refused user-error) (read quit) (noted quit) (accepted nil)))
+    (ert-info ((format "%s" how))
+      (romacs-agent-rollback-tests--with ()
+        (romacs-agent-rollback-tests--journal
+         session (romacs-agent-rollback-tests--prompt 10 "one") (romacs-agent-rollback-tests--prompt 20 "two"))
+        ;; SMELL(test-stub): the harness is asked by the line, which answers.
+        (cl-letf (((symbol-function 'romacs-agent--claude-rollback) (lambda (&rest _) (romacs-mcp--object))))
+          (let ((romacs-agent--notes-host #'ignore) (outcome nil) (first nil))
+            (romacs-agent-rollback session 20 #'ignore)
+            (should (romacs-agent-rollback--holder session))
+            (romacs-agent--raise session '(:type exit :seq 9 :status 1))
+            (should (setq first (car (gethash (romacs-agent-id session) romacs-agent--held-notes))))
+            (should (eq end (pcase how
+                              ('refused (car (should-error (romacs-agent-rollback session 20 #'ignore :files t) :type 'user-error)))
+                              ('read (car (romacs-agent-rollback-tests--reading session (lambda () (signal 'quit nil)))))
+                              ;; SMELL(test-stub): quit before the second's note is held.
+                              ('noted (cl-letf (((symbol-function 'romacs-agent--note) (lambda (&rest _) (signal 'quit nil))))
+                                        (condition-case err (romacs-agent-rollback session 20 #'ignore) (quit (car err)))))
+                              ('accepted (romacs-agent-rollback session 20 (lambda (result) (setq outcome result))) nil))))
+            (should (eq (and (romacs-agent-rollback--holder session) t) (eq how 'accepted)))
+            ;; The first's comes back late: the second's still waits.
+            (romacs-agent--record session (romacs-mcp--object "seq" 3 "t" 1.0 "note" first))
+            (should (eq (and (romacs-agent-rollback--holder session) t) (eq how 'accepted)))
+            (should-not outcome)
+            (romacs-test-notes-host session)
+            (should (equal outcome (and (eq how 'accepted) '(:done 1)))))
+          (should-not (romacs-agent-rollback--holder session))
+          (should (eq (car (romacs-agent-rollback-tests--run session 10)) :done)))))))
+
 (provide 'romacs-agent-rollback-tests)
 ;;; romacs-agent-rollback-tests.el ends here

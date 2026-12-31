@@ -120,13 +120,12 @@ Another turn can run in whatever waited: a run that ended took the hold with it.
 
 (defun romacs-agent-rollback--holding (session token function)
   "Call FUNCTION, a step of the rollback TOKEN holds SESSION for.
-One that fails or is quit ends the hold, unless its note is on its way to
-the journal: then that record, still to come, does."
+One that fails or is quit ends the hold, unless its own note is on its way
+to the journal: then that record, still to come, does."
   (let ((done nil))
     (unwind-protect (prog1 (funcall function) (setq done t))
-      (unless (or done (cl-some (lambda (note) (and (equal (gethash "type" note) "rollback")
-                                                    (equal (gethash "to" note) (car token))))
-                                (gethash (romacs-agent-id session) romacs-agent--held-notes)))
+      (unless (or done (cl-find (cdr token) (gethash (romacs-agent-id session) romacs-agent--held-notes)
+                                :key (lambda (note) (gethash "romacsNote" note)) :test #'equal))
         (romacs-agent-rollback--release session token)))))
 
 (defun romacs-agent-rollback--check (session)
@@ -197,7 +196,7 @@ else meanwhile and OPTIONS' :force is nil; (:error MESSAGE).  Refused at
 once (`user-error') while the session is busy, or for a prompt that is no
 longer its conversation's, or one with no checkpoint when :files."
   (romacs-agent-rollback--check session)
-  (pcase-let* ((token (list request))
+  (pcase-let* ((token (cons request (romacs-agent--uuid)))
                ;; Held from here to the end: messages sent meanwhile wait in its queue
                ;; (`romacs-agent-send'), so none is accepted and then rolled back.
                (`(,records ,turns ,prompt) (romacs-agent-rollback--read-held session request options token))
@@ -224,7 +223,9 @@ longer its conversation's, or one with no checkpoint when :files."
             (lambda (now root) (romacs-agent-rollback--holding session token (lambda () (read-now now root)))))))))))
 
 (defun romacs-agent-rollback--holder (session)
-  "The token of the rollback holding SESSION, or nil."
+  "The token of the rollback holding SESSION, or nil: (REQUEST . NOTE-ID).
+NOTE-ID is its note's, by which that is told from another rollback's to
+REQUEST, whose note may still wait for the journal."
   (plist-get (romacs-agent-driver-state session) :rolling-back))
 
 (defun romacs-agent-rollback--hold (session token)
@@ -286,10 +287,12 @@ the hold gone, looked for before each file changes and before the note."
          (note ()
            (romacs-agent-rollback--await
             session token
-            (lambda (event) (and (eq (plist-get event :type) 'rolled-back) (equal (plist-get event :to) request)))
+            (lambda (event) (and (eq (plist-get event :type) 'rolled-back) (equal (plist-get event :note-id) (cdr token))))
             #'noted)
            (condition-case err
-               (romacs-agent--note session (romacs-agent-rollback--note session records request (length turns) prompt plan))
+               (let ((note (romacs-agent-rollback--note session records request (length turns) prompt plan)))
+                 (puthash "romacsNote" (cdr token) note)
+                 (romacs-agent--note session note))
              (error (funcall fail (error-message-string err))))))
       (condition-case err
           (progn
