@@ -31,7 +31,6 @@
 
 (autoload 'romacs-truncate-middle-part "romacs-truncate")
 (autoload 'romacs-truncate-middle "romacs-truncate")
-(declare-function romacs-capf-make-way "completion-region" ())
 (declare-function romacs-chrome-root-frame "romacs-chrome" (&optional frame))
 (declare-function romacs-complete--prompt-follow "romacs-complete" (buffer))
 (declare-function romacs-complete--given-placement "romacs-complete-panel" (frame rows))
@@ -616,7 +615,7 @@ With HOW it is only drawn again: a message since, maybe a prompt, stays."
     ;; The echo area shows nothing while a minibuffer is active.
     (cond ((or since (and (> (minibuffer-depth) 0) (rmc--card-p))) (romacs-layer-toast text))
           ((fboundp 'romacs--echo-sync) (romacs--echo-sync))))
-  (when (bound-and-true-p romacs-capf--source) (romacs-capf-make-way))
+  (rmc--tell-question)
   text)
 
 (defun rmc--lay-in-toast (prompt choices how refused)

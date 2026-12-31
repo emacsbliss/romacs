@@ -92,7 +92,8 @@ where a long one goes on."
 
 (defun rmc--help-lines (help columns)
   "The lines of HELP, as in `rmc--card', its parts an empty line apart.
-What the question lacks is first, then what the keys do.
+What the question lacks is first, then what the keys do
+\(but see `rmc--help-in-order').
 Descriptions keep to COLUMNS as in `rmc--choice-lines'."
   (pcase-let* ((`(,prompt ,choices . ,text) help)
                (lines (and text (split-string (string-trim-right text) "\n"))))
@@ -454,6 +455,23 @@ its choices in its own way."
   (pcase-let ((`(,prompt ,choices . ,text) help))
     `(,prompt ,(seq-remove (lambda (choice) (and (not (caddr choice)) (or (not question) (rmc--names-p question (list choice))))) choices) . ,text)))
 
+(defun rmc--hides-choice-p (question choices)
+  "Whether QUESTION, laid out, does not say what the key of one of CHOICES does.
+It does by the choice's name, but \"yes\" and \"no\" say it only of one that has
+no description, and then \\`y' and \\`n' alone do too."
+  (seq-some (lambda (choice)
+              (if (member (cons (car choice) (downcase (cadr choice))) '((?y . "yes") (?n . "no"))) (caddr choice)
+                (not (rmc--names-p question (list choice)))))
+            choices))
+
+(defun rmc--help-in-order (help question how)
+  "HELP, as in `rmc--card', by QUESTION, laid out as HOW: its choices are first
+where the question hides what a key does, and what is cut of its prompt after."
+  (pcase help
+    ((and `(,(and cut (pred stringp)) ,choices . ,text) (guard (and (not (eq how 'alone)) (rmc--hides-choice-p question choices))))
+     `(nil ,choices . ,(if text (concat cut "\n\n" text) cut)))
+    (_ help)))
+
 (defun rmc--plan-by-question (help say how &optional spare)
   "Have SAY show the question as HOW, and return the plan of a card by it.
 That says what is cut of HELP's prompt there, and the rest (`rmc--help-by').
@@ -461,7 +479,9 @@ A toast grows to a wider card: the two have one outline.
 SPARE is as in `rmc--card-plan'."
   (let* ((by (lambda (how)
                (let ((shown (funcall say how)))
-                 (rmc--card-plan `(,(and shown (car help) (rmc--left-out shown (car help))) . ,(cdr (rmc--help-by help shown))) spare))))
+                 (rmc--card-plan (rmc--help-in-order `(,(and shown (car help) (rmc--left-out shown (car help))) . ,(cdr (rmc--help-by help shown)))
+                                                     shown (or (car-safe how) how))
+                                 spare))))
          (plan (funcall by how)) (wide (rmc--card-outgrows plan)))
     (if wide (funcall by (cons how wide)) plan)))
 
@@ -666,6 +686,11 @@ where there is no room."
 Each is a function that puts its card away until its own read goes on, or with
 an argument says its question again as it now stands.")
 
+(defvar rmc--after nil
+  "What each question that waits has to call after it, the innermost first.
+Each is (ASKER DEPTH . FUNCTIONS): ASKER is the question's in `rmc--asking', and
+DEPTH the `recursion-depth' it was asked at.")
+
 (defvar rmc--edit-said nil
   "What the recursive edit of a question says of its end, while in it.")
 
@@ -688,7 +713,8 @@ No error of the drawing of that question is one of what asks."
 
 (defun rmc--follow-question (draw hide)
   "Call DRAW when the room of the question changes and HIDE as another asks.
-A menu under it is dim meanwhile.  Return a function that ends that."
+A menu under it is dim meanwhile.  Return a function that ends that, and
+returns what `rmc-after-question' has for this question."
   (let* ((root (romacs-chrome-root-frame))
          ;; After the question's own layer has moved.
          (follow (lambda (frame) (when (eq frame root) (run-at-time 0 nil draw))))
@@ -699,6 +725,7 @@ A menu under it is dim meanwhile.  Return a function that ends that."
     (add-hook 'minibuffer-setup-hook #'rmc--make-way)
     (add-variable-watcher 'cursor-in-echo-area #'rmc--make-way)
     (push hide rmc--asking)
+    (push (list hide (recursion-depth)) rmc--after)
     (lambda ()
       (setq rmc--asking (delq hide rmc--asking))
       (funcall undim)
@@ -706,7 +733,27 @@ A menu under it is dim meanwhile.  Return a function that ends that."
       (remove-hook 'text-scale-mode-hook draw)
       (unless rmc--asking
         (remove-hook 'minibuffer-setup-hook #'rmc--make-way)
-        (remove-variable-watcher 'cursor-in-echo-area #'rmc--make-way)))))
+        (remove-variable-watcher 'cursor-in-echo-area #'rmc--make-way))
+      (let ((mine (assq hide rmc--after)))
+        (setq rmc--after (delq mine rmc--after))
+        (cddr mine)))))
+
+(defun rmc-after-question (function)
+  "Call FUNCTION once the question that asks now has ended, however it does.
+Return nil where none asks here: a prompt or an edit begun under a question is
+not of it, but for the minibuffer that reads its answer."
+  (when-let* ((question (car rmc--after)) ((<= 0 (- (recursion-depth) (cadr question)) 1)))
+    (push function (cddr question))))
+
+(defun rmc--tell-question ()
+  "Have what else is on the screen know whether a question has the next key.
+No error of it is one of the question, or keeps it from the others."
+  (run-hook-wrapped 'romacs-layer-question-hook #'rmc--tell))
+
+(defun rmc--tell (function)
+  "Call FUNCTION, whose error is not the question's, and return nil."
+  (with-demoted-errors "Question: %S" (with-local-quit (funcall function)))
+  nil)
 
 (defun rmc--while-asking (draw hide ask done)
   "Call ASK while DRAW and HIDE follow its question, and DONE after.
@@ -720,11 +767,12 @@ However ASK ends, or the drawing of the question under it, nothing of it stays."
             ;; Of the question before: this one has other keys.
             (when edit (romacs-layer-toast-hide-text edit)))
           (let ((rmc--edit-said nil)) (funcall ask)))
-      (let ((inhibit-quit t))
-        (funcall end)
+      (let* ((inhibit-quit t) (after (funcall end)))
         (unwind-protect (funcall done)
           (when layers (rmc--look-again rmc--asking))
-          (when (and layers edit) (message "%s" edit)))))))
+          (when (and layers edit) (message "%s" edit))
+          (mapc #'rmc--tell after)
+          (when layers (rmc--tell-question)))))))
 
 (defun rmc--show-card (buffer help key say turn)
   "Show HELP in BUFFER's card by the question, and return its frame if it stands.

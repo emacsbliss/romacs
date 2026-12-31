@@ -109,8 +109,10 @@ A module says what it has.  The shared parts show it.
 - A wrong key shows “✗ not a choice” in place at the prompt, and just “✗” only
   where the words do not fit.  The help key is never a wrong one.
 - Help hangs beside the innermost prompt.  Press =?= to open it and page ahead.
-  It shares one outline with its question and starts with what that had no room
-  for: hidden lines, a cut name.  Then it says what each key does.  It repeats
+  It shares one outline with its question.  It starts with the keys where the
+  question hides what one does, and else with what that had no room for: hidden
+  lines, a cut name.  “yes” and “no” hide what an answer with a description
+  does; without one even a bare =y= or =n= hides nothing.  It repeats
   nothing that the question says, but for a line cut in its middle: a choice
   without a description is there only where the question lacks its name.
   With nothing to add there is no help, and no key for it.
@@ -120,8 +122,11 @@ A module says what it has.  The shared parts show it.
 - Say what an answer does to the user's work, in a few words.
 - A menu under a question is dim until the question ends, however it does.
 - The completion card by the text closes when a question by key starts, and
-  none opens while one has the next key.  One that opens as you type is back
-  with the next character, one opened by a key with that key.
+  none opens while one has the next key.  After the answer the closed one is
+  there as it was, with the same row chosen, unless the text, point, buffer,
+  mode or window has changed.  One kept from opening comes with the next character.
+- What waits under a question by key has no caret, takes no new rows and names
+  no key: a list in the minibuffer, an agent's draft.
 - Prose wraps to the card's width.  A page never ends inside a choice.
 
 ** Lists
@@ -670,8 +675,8 @@ three minimal, general improvements there (and *zero* additions to
 - =romacs-input-chosen= (face): the box of the one selected on a card.
 - =romacs-input-rim= (face): the rim of an input at rest and of its card.  A
   draft being written takes the accent.
-- =romacs-input-key= (face, inherits =romacs-popup-key=): key-hint face
-  floored to >= 4.5:1 against =romacs-input-surface='s realized background.
+- =romacs-input-key= (face, inherits =romacs-popup-key=): the key colour of the
+  menus, floored to >= 4.5:1 against =romacs-input-surface='s realized background.
 - =romacs-input-badge= (face, inherits =romacs-input-key=): active input-method
   or mode badge in the header or foot.
 - =romacs-input-hint= (face, a foreground alone): dimmed labels and

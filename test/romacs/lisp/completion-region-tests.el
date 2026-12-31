@@ -688,6 +688,10 @@
                  (funcall next state event value))))
       (completion-region-tests--opening)
       (dolist (choice '("atom" nil))
+        ;; Back after a question it is as it was.
+        (let ((back (completion-region--next (cons 'shown choice) 'back)))
+          (should (eq (car back) 'back))
+          (should (equal (cdr (completion-region--next (cdr back) 'displayed choice)) (cons 'shown choice))))
         (completion-region-tests--walk seen (cons 'shown choice) choice nil)))
     (should-not unseen)))
 
