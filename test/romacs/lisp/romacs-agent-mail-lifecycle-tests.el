@@ -675,6 +675,38 @@ that mail changed under is still shown, but not taken to be all."
           (funcall first (funcall answer "old" "Work/Inbox") nil)
           (should (equal (list '("new") new (unless changed new) 1) (funcall known))))))))
 
+(ert-deftest romacs-agent-mail-lifecycle-the-folders-are-those-of-the-latest-reading ()
+  "Of two readings the later one's answer stays, whichever comes first, also
+where it is that there are none.  One that mail changed under is still shown,
+but not taken to be all, whatever became of the other."
+  (romacs-agent-mail-lifecycle-tests--with romacs-agent-mail-lifecycle-tests--work
+    (dolist (new '(("Work/Inbox" "Work/New") nil))
+      (dolist (changed '(nil t))
+        (dolist (order '((second first) (first second) (failed second)))
+          (let* ((romacs-mail--folders '("Work/Inbox")) (romacs-mail--tag-counts nil)
+                 (romacs-mail--tags-asked 0) (romacs-mail--tags-read 0) (romacs-mail--tags-old 0)
+                 (told 0) (romacs-mail-tags-functions (list (lambda () (cl-incf told))))
+                 (reading (lambda () (romacs-mail-tags-refresh) (nth 2 (pop romacs-agent-mail-lifecycle-tests--asked))))
+                 (answer (lambda (tag folders)
+                           (romacs-mcp--object "tags" (vector (romacs-mcp--object "tag" tag "threads" 1)) "folders" (vconcat folders))))
+                 (known (lambda () (list (mapcar #'car romacs-mail--tag-counts) romacs-mail--folders (romacs-mail-known-folders))))
+                 (first (funcall reading)) (second (funcall reading)))
+            (ert-info ((format "%S, changed %S, %S" new changed order) :prefix "Newer: ")
+              (when changed (romacs-mail--tags-changed nil))
+              (dolist (which order)
+                (pcase which
+                  ('second (funcall second (funcall answer "new" new) nil))
+                  ('failed (funcall first nil (romacs-mail--error "closed" "Closed")))
+                  (_ (funcall first (funcall answer "old" '("Work/Old")) nil)
+                     (when (eq which (car order))
+                       (should (equal (list '("old") '("Work/Old") (unless changed '("Work/Old"))) (funcall known)))))))
+              (should (equal (list '("new") new (unless changed new)) (funcall known)))
+              (should (= told (if (eq 'first (car order)) 2 1)))
+              ;; What was read before mail changed is read anew, and only then.
+              (romacs-mail-known-tags)
+              (should (equal (and changed '("tags")) (mapcar #'car romacs-agent-mail-lifecycle-tests--asked)))
+              (setq romacs-agent-mail-lifecycle-tests--asked nil))))))))
+
 (ert-deftest romacs-agent-mail-lifecycle-a-read-keeps-to-its-size ()
   "Once the bodies of one answer are as long as they may be, the next is empty."
   (romacs-agent-mail-lifecycle-tests--with romacs-agent-mail-lifecycle-tests--work

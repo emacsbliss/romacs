@@ -22,7 +22,8 @@
 (declare-function romacs-mail-show "romacs-mail-show" (thread-id &optional query single terms))
 
 (defvar romacs-mail--folders)
-(defvar romacs-mail--tags-stale)
+(defvar romacs-mail--tags-read)
+(defvar romacs-mail--tags-old)
 (defvar romacs-mail-show--message-id)
 (defvar romacs-mail-show--messages)
 (defvar romacs-mail-show--tree)
@@ -48,7 +49,7 @@ Compare it by `eq': what a daemon numbers is its own, and another's differs."
   "Return cached daemon mail folders list, or nil when not fetched yet.
 Nil too when mail changed since, until they were read anew: it can be in a
 folder that is new."
-  (and (boundp 'romacs-mail--folders) (not romacs-mail--tags-stale) romacs-mail--folders))
+  (and (boundp 'romacs-mail--folders) (> romacs-mail--tags-read romacs-mail--tags-old) romacs-mail--folders))
 
 (defun romacs-mail-decode-body (msg &optional no-decrypt)
   "Return :text, :html and signature data for daemon `show' message MSG.
