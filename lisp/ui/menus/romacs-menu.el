@@ -17,6 +17,36 @@
 (declare-function rmc-help-choice "rmc-answers" (taken when))
 (declare-function rmc-read-answer "rmc" (prompt choices read))
 
+(autoload 'romacs-icons-for-command "romacs-icons")
+
+(defvar romacs-menu-icon-column nil
+  "Non-nil while drawing a menu whose actions have different icons.")
+
+(defun romacs-menu-icon (command &optional entry)
+  "Icon for COMMAND, or the role on a popup ENTRY such as a switch."
+  (if-let* ((role (plist-get entry :icon)))
+      (romacs-icons-for-role role)
+    (and command (symbolp command) (romacs-icons-for-command command t))))
+
+(defun romacs-menu-varied-icons-p (rows icon)
+  "Keep a column when ICON distinguishes rows and covers at least half of ROWS."
+  (when (and rows (romacs-icons-show-p 'menu))
+    (let ((icons (mapcar icon rows)))
+      (and (seq-some (lambda (item) (not (equal item (car icons)))) (cdr icons))
+           (>= (* 2 (length (delq nil icons))) (length rows))))))
+
+(defun romacs-menu-row (command label &optional submenu entry)
+  "Return the action part of a menu row for COMMAND with LABEL.
+SUBMENU is its trailing mark or t for the usual mark.  A popup ENTRY
+can supply :icon and :danger for a switch.  The `romacs-danger' property
+of a command is t or the variable that makes the command destructive."
+  (let* ((risk (or (plist-get entry :danger) (and (symbolp command) (get command 'romacs-danger))))
+         (icon (and romacs-menu-icon-column (romacs-icons-cell (romacs-menu-icon command entry) 'menu)))
+         (text (concat label (when submenu (if (stringp submenu) (concat " " submenu) " ›")))))
+    (concat icon (if (and risk (or (eq risk t) (and (boundp risk) (symbol-value risk))))
+                     (propertize text 'face 'warning)
+                   text))))
+
 ;; What the key reader gives a click bound to a keymap.
 (autoload 'romacs-click-menu "romacs-click-menu" "Show the clicked keymap as a menu." t)
 

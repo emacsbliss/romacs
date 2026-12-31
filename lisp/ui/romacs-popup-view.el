@@ -29,9 +29,8 @@
 (defface romacs-popup-title '((t :inherit bold))
   "A menu's title.")
 
-(defface romacs-popup-group-title '((t :inherit bold))
-  "A group's title in a menu: the text's own colour, bold, above its
-keys' labels in plain weight; dim is for what cannot be used.")
+(defface romacs-popup-group-title '((t :inherit romacs-popup-also :weight bold))
+  "A group's title, quieter than the actions under it.")
 
 (defface romacs-popup-description '((t))
   "What a key in a menu does.")
@@ -48,6 +47,10 @@ theme's dim text, made legible on the menu's glass (`romacs-popup-legible').")
 
 (defface romacs-popup-drawer-footer '((t :inherit romacs-popup :box nil))
   "A drawer's or viewer's pinned bottom band, separated by a hairline overline.")
+
+(defun romacs-popup-varied-icons-p (entries)
+  "Whether the prefix card's ENTRIES need an icon column."
+  (romacs-menu-varied-icons-p entries (lambda (e) (romacs-menu-icon (nth 5 e)))))
 
 ;;;; A menu whose keys something else has
 

@@ -300,9 +300,10 @@ spaces displayed as one stretch to TARGET."
       (dolist (line lines) (push line out)))))
 
 (defun romacs-grid--key-stop (line)
-  "Return the first alignment stop on LINE, or nil for headings."
+  "The first shared stop on LINE, nil for headings and group-local stops."
   (when-let* ((pos (text-property-not-all 0 (length line) 'romacs-grid-align nil line)))
-    (get-text-property pos 'romacs-grid-align line)))
+    (unless (get-text-property pos 'romacs-grid-local line)
+      (get-text-property pos 'romacs-grid-align line))))
 
 (defun romacs-grid--shift-key (line stop)
   "Right-align LINE's key at STOP, leaving unmarked lines alone."
