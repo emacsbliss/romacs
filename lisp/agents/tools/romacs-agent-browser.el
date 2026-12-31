@@ -602,8 +602,23 @@ did is in."
 (defun romacs-agent-browser--call (page method params timeout)
   "Call the DevTools METHOD on PAGE with PARAMS, an object, and return its
 result as one, waiting TIMEOUT seconds at most."
-  (json-parse-string (romacs-browser--call page method (romacs-browser-json params) timeout)
-                     :object-type 'hash-table :null-object :null :false-object :false))
+  (condition-case nil
+      (json-parse-string (romacs-browser--call page method (romacs-browser-json params) timeout)
+                         :object-type 'hash-table :null-object :null :false-object :false)
+    (romacs-browser-asking
+     (user-error "A page question interrupted this call. No result is available. Check for effects before retrying."))))
+
+(defun romacs-agent-browser--exception (details)
+  "Prefer a script error's stack, then its actual thrown value, in DETAILS."
+  (let ((ex (gethash "exception" details)))
+    (or (and (hash-table-p ex)
+             (or (gethash "description" ex)
+                 (pcase (gethash "value" ex 'missing)
+                   ('missing (gethash "unserializableValue" ex))
+                   (:false "false")
+                   (:null "null")
+                   (value value))))
+        (gethash "text" details))))
 
 (defun romacs-agent-browser--eval (arguments)
   "The value of the page's script ARGUMENTS give."
@@ -615,10 +630,7 @@ result as one, waiting TIMEOUT seconds at most."
                  10))
          (thrown (gethash "exceptionDetails" reply))
          (result (gethash "result" reply)))
-    (when thrown
-      (user-error "The script threw: %s" (let ((exception (gethash "exception" thrown)))
-                                           (or (and (hash-table-p exception) (gethash "description" exception))
-                                               (gethash "text" thrown)))))
+    (when thrown (user-error "The script threw: %s" (romacs-agent-browser--exception thrown)))
     (romacs-mcp--object "value" (or (gethash "unserializableValue" result) (gethash "value" result :null)))))
 
 (defun romacs-agent-browser--cdp (arguments)
