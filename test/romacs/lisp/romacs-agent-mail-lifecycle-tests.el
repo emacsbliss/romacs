@@ -405,29 +405,6 @@ It is asked for nothing else, and says that it went."
       (should (string-search "\nMy words.\n" (car sent)))
       (should (equal before (romacs-agent-mail-lifecycle-tests--state saved))))))
 
-(ert-deftest romacs-agent-mail-lifecycle-each-function-of-a-hook-is-in-the-draft ()
-  "One that goes to another draft takes none that follows it there, nor what
-the hooks of the mode do."
-  (dolist (hook '(change-major-mode-hook change-major-mode-after-body-hook after-change-major-mode-hook message-mode-hook
-                  text-mode-hook mml-mode-hook auto-fill-mode-hook abbrev-mode-hook auto-save-mode-hook
-                  hack-local-variables-hook message-signature-setup-hook message-header-setup-hook message-setup-hook
-                  message-send-hook message-header-hook))
-    (ert-info ((symbol-name hook) :prefix "Hook: ")
-      (romacs-agent-mail-lifecycle-tests--with romacs-agent-mail-lifecycle-tests--work
-        (let* ((saved (romacs-agent-mail-lifecycle-tests--saved dir)) (before (romacs-agent-mail-lifecycle-tests--state saved)) (seen nil)
-               (next (lambda ()
-                       (push (current-buffer) seen)
-                       (goto-char (point-min))
-                       (insert "X-Next: 1\n")))
-               (message-mode-hook (cons next message-mode-hook)) (message-auto-save-directory (file-name-as-directory dir)))
-          (cl-progv (list hook) (list `(,(romacs-agent-mail-lifecycle-tests--stray saved nil) ,next ,@(ensure-list (symbol-value hook))))
-            (let ((wire (apply #'romacs-agent-mail-lifecycle-tests--wire romacs-agent-mail-lifecycle-tests--mail)))
-              (should (string-match-p "^To: original@example\\.org$" wire))
-              (should (string-match-p "^X-Next: 1$" wire))))
-          (should (length> seen 2)) ; `message-mode-hook' is run twice.
-          (should-not (memq saved seen))
-          (should (equal before (romacs-agent-mail-lifecycle-tests--state saved))))))))
-
 (ert-deftest romacs-agent-mail-lifecycle-a-text-from-a-form-is-the-draft-s ()
   "A signature that is a form to evaluate, and what makes an answer's subject,
 can go elsewhere too.  So can the mode of a draft that comes back unsent."
