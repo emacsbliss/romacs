@@ -357,6 +357,22 @@ It is not current: a hook with a value of its own there could not be bound."
   "A function that goes to the buffer TO, does not come back, and says VALUE."
   (lambda (&rest _) (set-buffer to) value))
 
+(defun romacs-agent-mail-lifecycle-tests--wire (&rest arguments)
+  "The text the daemon is asked to send as `mail_send' is called with ARGUMENTS.
+It is asked for nothing else, and says that it went."
+  (setq romacs-agent-mail-lifecycle-tests--asked nil)
+  (let ((call (apply #'romacs-agent-mail-lifecycle-tests--call "mail_send" arguments)))
+    (should (equal '("send") (mapcar #'car romacs-agent-mail-lifecycle-tests--asked)))
+    (pcase-let ((`(,_ ,params ,reply) (pop romacs-agent-mail-lifecycle-tests--asked)))
+      (should (equal "me@example.org" (gethash "from" params)))
+      (prog1 (with-temp-buffer (insert-file-contents (gethash "path" params)) (buffer-string))
+        (delete-file (gethash "path" params))
+        (funcall reply (romacs-mcp--object "message_id" "<sent@example.org>") nil)
+        (should (equal "sent" (gethash "status" (car (funcall (nth 1 call))))))))))
+
+(defconst romacs-agent-mail-lifecycle-tests--mail '("to" "original@example.org" "subject" "Mine" "body" "My words.")
+  "What a mail is composed of.")
+
 (ert-deftest romacs-agent-mail-lifecycle-a-draft-of-an-option-is-another ()
   "What a user has `message' call for a text can go elsewhere, as a hook can."
   (pcase-dolist (`(,option ,value . ,modes) '((message-default-headers "X-Note: 1\n" "compose" "reply") (message-signature "Me." "compose" "forward")
@@ -391,6 +407,103 @@ It is not current: a hook with a value of its own there could not be bound."
       (should (length= sent 1))
       (should (string-search "\nMy words.\n" (car sent)))
       (should (equal before (romacs-agent-mail-lifecycle-tests--state saved))))))
+
+(ert-deftest romacs-agent-mail-lifecycle-what-is-sent-is-what-was-composed ()
+  "A hook that goes to another draft as a mail is encoded, or writes one, has
+neither that sent nor this one twice, and a dry run asks the daemon nothing."
+  (pcase-dolist (`(,hook ,how) '((message-send-hook stray) (message-send-hook side) (message-mode-hook side)))
+    (ert-info ((format "%s %s" hook how))
+      (romacs-agent-mail-lifecycle-tests--with romacs-agent-mail-lifecycle-tests--work
+        (let* ((saved (romacs-agent-mail-lifecycle-tests--saved dir)) (before (romacs-agent-mail-lifecycle-tests--state saved))
+               (message-generate-new-buffers 'standard))
+          (cl-progv (list hook) (list (append (symbol-value hook)
+                                              (list (if (eq how 'side) (romacs-agent-mail-lifecycle-tests--side-hook)
+                                                      (romacs-agent-mail-lifecycle-tests--stray saved nil)))))
+            (let ((dry (apply #'romacs-agent-mail-lifecycle-tests--call "mail_send" "dry_run" t romacs-agent-mail-lifecycle-tests--mail)))
+              (should-not romacs-agent-mail-lifecycle-tests--asked)
+              (should (equal '("dry_run" "original@example.org") (list (gethash "status" dry) (gethash "to" dry)))))
+            (let ((wire (apply #'romacs-agent-mail-lifecycle-tests--wire romacs-agent-mail-lifecycle-tests--mail)))
+              (should (string-match-p "^To: original@example\\.org$" wire))
+              (should (string-search "\nMy words.\n" wire))
+              (should-not (string-match-p "side@example\\|As agreed\\|Not saved" wire))))
+          (should (equal before (romacs-agent-mail-lifecycle-tests--state saved))))))))
+
+(ert-deftest romacs-agent-mail-lifecycle-only-the-daemon-sends ()
+  "No header or option has a mail sent another way, on a dry run least of all."
+  (romacs-agent-mail-lifecycle-tests--with romacs-agent-mail-lifecycle-tests--work
+    (let* ((method "X-Message-SMTP-Method") (server "smtp localhost 1") (sent nil) (draft (romacs-agent-mail-lifecycle-tests--saved dir))
+           (before (romacs-agent-mail-lifecycle-tests--state draft)))
+      ;; Nor is one left in a draft for the user to send so.
+      (dolist (name (list method (downcase method)))
+        (dolist (tool `(("mail_send" "dry_run" t ,@romacs-agent-mail-lifecycle-tests--mail) ("mail_draft" "show" :false ,@romacs-agent-mail-lifecycle-tests--mail)
+                        ("mail_draft" "action" "update" "draft" ,(buffer-name draft))))
+          (should (string-search name (apply #'romacs-agent-mail-lifecycle-tests--refused (car tool) "headers" (romacs-mcp--object name server) (cdr tool))))))
+      (should (equal before (romacs-agent-mail-lifecycle-tests--state draft)))
+      (dolist (way '(header server function))
+        (ert-info ((symbol-name way) :prefix "Way: ")
+          (let ((message-server-alist (and (eq way 'server) `(("me@example.org" . ,server))))
+                (message-send-mail-real-function (and (eq way 'function) (lambda () (push (buffer-string) sent))))
+                (name (buffer-name draft)))
+            (when (eq way 'header) (with-current-buffer draft (message-add-header (concat method ": " server))))
+            (should (equal "dry_run" (gethash "status" (romacs-agent-mail-lifecycle-tests--call "mail_send" "draft" name "dry_run" t))))
+            (should-not romacs-agent-mail-lifecycle-tests--asked)
+            (should-not (string-search method (romacs-agent-mail-lifecycle-tests--wire "draft" name)))
+            (should-not sent)
+            (setq draft (romacs-agent-mail-lifecycle-tests--saved dir))))))))
+
+(ert-deftest romacs-agent-mail-lifecycle-encoding-is-not-sending ()
+  "What is to be done once a mail went is not done for one encoded.  One that
+a hook left without recipients is refused."
+  (romacs-agent-mail-lifecycle-tests--with romacs-agent-mail-lifecycle-tests--work
+    (let* ((went 0) (message-sent-hook (list (lambda () (cl-incf went)))) (message-send-actions (list (lambda () (cl-incf went)))))
+      (should (hash-table-p (apply #'romacs-agent-mail-lifecycle-tests--call "mail_send" "dry_run" t romacs-agent-mail-lifecycle-tests--mail)))
+      (should (zerop went)))
+    (dolist (how '(removed blank))
+      (let ((message-send-hook (list (lambda ()
+                                       (save-excursion
+                                         (save-restriction
+                                           (message-narrow-to-headers)
+                                           (message-remove-header "To")
+                                           (when (eq how 'blank) (goto-char (point-max)) (insert "To: \n"))))))))
+        (dolist (dry '(("dry_run" t) nil))
+          (ert-info ((format "%s %S" how dry))
+            (should (string-search "no recipients" (apply #'romacs-agent-mail-lifecycle-tests--refused "mail_send"
+                                                          (append dry romacs-agent-mail-lifecycle-tests--mail))))))))
+    (should-not (cl-some #'buffer-live-p romacs-agent-mail-lifecycle-tests--drafts))
+    (should-not (directory-files-recursively dir "\\.eml\\'"))))
+
+(ert-deftest romacs-agent-mail-lifecycle-a-mail-is-encrypted-to-its-own-recipients ()
+  "To them all, whatever draft a hook goes to, but not where a Bcc would show
+or a part asks for it that is not all of it."
+  (romacs-agent-mail-lifecycle-tests--with romacs-agent-mail-lifecycle-tests--work
+    (let* ((saved (romacs-agent-mail-lifecycle-tests--saved dir)) (keyed nil)
+           (key (lambda (how) (lambda (&rest _) (push (list how (message-options-get 'message-sender) (message-options-get 'message-recipients)) keyed)
+                                (goto-char (point-min)) (insert "Content-Type: text/x-keyed\n\n"))))
+           (mml-encrypt-alist `(("pgpmime" ,(funcall key 'encrypt) list))) (mml-sign-alist `(("pgpmime" ,(funcall key 'sign) list)))
+           (message-send-hook (list (romacs-agent-mail-lifecycle-tests--stray saved nil))))
+      (pcase-dolist (`(,how . ,more) '((encrypt "encrypt" t "cc" "b@example.org") (sign "sign" t "bcc" "b@example.org")))
+        (setq keyed nil)
+        (should (string-search "text/x-keyed" (apply #'romacs-agent-mail-lifecycle-tests--wire (append more romacs-agent-mail-lifecycle-tests--mail))))
+        (should (equal `((,how "me@example.org" "original@example.org, b@example.org")) keyed)))
+      (setq keyed nil romacs-agent-mail-lifecycle-tests--asked nil)
+      (should (string-search "Bcc" (apply #'romacs-agent-mail-lifecycle-tests--refused "mail_send" "encrypt" t "bcc" "b@example.org"
+                                          romacs-agent-mail-lifecycle-tests--mail)))
+      (with-current-buffer saved (goto-char (point-max)) (insert "<#secure method=pgpmime mode=encrypt>\n"))
+      (dolist (dry '(t :false))
+        (should (string-search "<#secure" (romacs-agent-mail-lifecycle-tests--refused "mail_send" "draft" (buffer-name saved) "dry_run" dry))))
+      (should-not keyed))))
+
+(ert-deftest romacs-agent-mail-lifecycle-a-mail-is-sent-whole ()
+  "With its files, in one piece however large, and as `message' encodes it."
+  (romacs-agent-mail-lifecycle-tests--with romacs-agent-mail-lifecycle-tests--work
+    (let ((plan (expand-file-name "plan.txt" dir)) (message-send-mail-partially-limit 10))
+      (write-region "The plan.\n" nil plan nil 'silent)
+      (let ((wire (romacs-agent-mail-lifecycle-tests--wire "to" "original@example.org" "bcc" "b@example.org" "subject" "Σχέδια" "body" "Καλημέρα."
+                                                           "headers" (romacs-mcp--object "X-Note" "1") "attachments" (vector plan))))
+        (dolist (part '("^To: original@example\\.org$" "^Bcc: b@example\\.org$" "^Subject: =\\?utf-8\\?" "^X-Note: 1$" "^Message-ID: <" "^Date: "
+                        "^Content-Type: multipart/mixed" "filename=\"?plan\\.txt" "^Content-Type: text/plain"))
+          (should (string-match-p part wire)))
+        (should-not (string-match-p "message/partial\\|<#part\\|--text follows\\|[^[:ascii:]]" wire))))))
 
 (ert-deftest romacs-agent-mail-lifecycle-an-edit-that-fails-changes-nothing ()
   "A draft is updated whole or left as the user has it."

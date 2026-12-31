@@ -25,7 +25,11 @@
 (declare-function romacs-mail-send-context "romacs-mail-send" (&optional buf))
 (declare-function message-mode "message" ())
 (declare-function message-buffer-name "message" (type &optional to group))
-(declare-function message-send "message" (&optional arg))
+(declare-function message-send-mail "message" (&optional _))
+(declare-function message-fix-before-sending "message" ())
+(declare-function message-options-set-recipient "message" ())
+(declare-function mml-secure-bcc-is-safe "mml-sec" ())
+(declare-function mml-secure-is-encrypted-p "mml-sec" (&optional tag-present))
 (declare-function message-goto-body "message" (&optional interactive))
 (declare-function message-fetch-field "message" (header &optional not-all))
 (declare-function message-replace-header "message" (header new-value &optional after force))
@@ -44,11 +48,9 @@
 (defvar message-generate-new-buffers)
 (defvar message-mail-user-agent)
 (defvar message-sent-message-via)
-(defvar message-confirm-send)
-(defvar message-interactive)
-(defvar message-send-mail-function)
-(defvar message-fcc-handler-function)
-(defvar gnus-message-archive-group)
+(defvar message-options)
+(defvar message-send-mail-partially-limit)
+(defvar message-send-mail-real-function)
 
 (defun romacs-agent-mail--default-account ()
   "Return the first account that can send, else the first account."
@@ -116,6 +118,8 @@
                  (user-error "Extra header %S must map to a string" k))
                (unless (string-match-p "\\`[A-Za-z0-9-]+\\'" k)
                  (user-error "Invalid extra header name %S" k))
+               (when (string-equal-ignore-case k "X-Message-SMTP-Method")
+                 (user-error "Header %s would send around Romacs's mail daemon: use from to choose an account" k))
                (save-excursion (message-replace-header k (romacs-agent-mail--header-value v))))
              extra)))
 
@@ -190,38 +194,16 @@ With TICK, its `buffer-chars-modified-tick' once, only if unedited since."
     (with-current-buffer buf (set-buffer-modified-p nil))
     (let ((kill-buffer-query-functions nil)) (kill-buffer buf))))
 
-(defvar romacs-agent-mail--draft nil
-  "The draft that is being made for a call, once it has a buffer.")
-
-(defconst romacs-agent-mail--draft-hooks
-  '(message-mode-hook message-signature-setup-hook message-header-setup-hook message-setup-hook)
-  "What `message' runs in a draft as it makes it, going on in the current buffer.")
-
-(defun romacs-agent-mail--back-to-draft ()
-  "Have `message' go on in the draft it makes, whatever a hook went to."
-  (when (buffer-live-p romacs-agent-mail--draft) (set-buffer romacs-agent-mail--draft)))
-(put 'romacs-agent-mail--back-to-draft 'permanent-local-hook t) ; `message-mode' leaves it there.
-
-(defun romacs-agent-mail--draft-namer (naming)
-  "A `message-generate-new-buffers' that makes each buffer it names.
-NAMING, the user's own, says the name, also when that is a draft to go on
-with: the buffer is new.  Only the first is the call's, and any after it one
-that a hook of the user's writes meanwhile."
-  (lambda (&rest about)
-    (let* ((name (let ((message-generate-new-buffers naming)) (apply #'message-buffer-name about)))
-           (buf (generate-new-buffer (string-trim-right name "<[0-9]+>"))))
-      (unless romacs-agent-mail--draft
-        (setq romacs-agent-mail--draft buf)
-        (with-current-buffer buf
-          (dolist (hook romacs-agent-mail--draft-hooks) (add-hook hook #'romacs-agent-mail--back-to-draft 100 t))))
-      (buffer-name buf))))
-
-(defun romacs-agent-mail--compose-buffer (mode arguments orig-msg)
-  "Return a new draft of MODE to ARGUMENTS or answering ORIG-MSG.
-It is `romacs-agent-mail--draft' from when it is empty.  No window changes."
+(defun romacs-agent-mail--compose-in (draft mode arguments orig-msg)
+  "Have `message' make the empty buffer DRAFT one of MODE.
+It is to ARGUMENTS or answers ORIG-MSG.  No window changes."
   (unless (or orig-msg (not (member mode '("reply" "reply_all" "forward"))))
     (user-error "%s requires a target message or thread" mode))
-  (let ((message-generate-new-buffers (romacs-agent-mail--draft-namer message-generate-new-buffers))
+  (let ((message-generate-new-buffers
+         (lambda (&rest about)
+           ;; What a hook writes meanwhile is a draft of its own, and a new one.
+           (setq message-generate-new-buffers 'unsent)
+           (with-current-buffer draft (rename-buffer (apply #'message-buffer-name about)))))
         (message-mail-user-agent nil)
         ;; A buffer that is there already would be shown in another window.
         (display-buffer-overriding-action '(display-buffer-same-window)))
@@ -232,10 +214,8 @@ It is `romacs-agent-mail--draft' from when it is empty.  No window changes."
         ("forward" (romacs-mail-compose-forward orig-msg romacs-agent-mail--forward-paths))
         ("compose" (set-buffer (romacs-agent-mail--compose-new arguments)))
         (_ (user-error "Unknown compose mode %S; expected compose, reply, reply_all, or forward" mode)))
-      (unless (eq (current-buffer) romacs-agent-mail--draft)
-        (user-error "Another draft, %s, came in the way of this one; nothing was done" (buffer-name)))
-      (dolist (hook romacs-agent-mail--draft-hooks) (remove-hook hook #'romacs-agent-mail--back-to-draft t))
-      romacs-agent-mail--draft)))
+      (unless (eq (current-buffer) draft)
+        (user-error "Another draft, %s, came in the way of this one; nothing was done" (buffer-name))))))
 
 (defun romacs-agent-mail--build-compose (mode arguments &optional orig-msg)
   "Create a styled `message-mode' buffer for MODE, ARGUMENTS, and ORIG-MSG.
@@ -244,15 +224,17 @@ One that cannot be finished is killed."
   (let ((attachments (romacs-agent-mail--validate-attachments
                       (romacs-agent-mail--string-list arguments "attachments")))
         (quote (not (eq (romacs-agent-mail--bool-arg arguments "quote") :false)))
-        (romacs-agent-mail--draft nil) (built nil))
+        (draft (generate-new-buffer "*unsent mail*")) (built nil))
     (unwind-protect
-        (with-current-buffer (romacs-agent-mail--compose-buffer mode arguments orig-msg)
-          (romacs-agent-mail--apply-headers arguments)
-          (romacs-agent-mail--insert-body mode (romacs-mcp-arg arguments "body") quote)
-          (romacs-agent-mail--attach-files attachments)
-          (romacs-agent-mail--apply-crypto arguments)
-          (setq built romacs-agent-mail--draft))
-      (unless built (romacs-agent-mail--kill-draft romacs-agent-mail--draft)))))
+        (progn
+          (romacs-agent-mail--compose-in draft mode arguments orig-msg)
+          (with-current-buffer draft
+            (romacs-agent-mail--apply-headers arguments)
+            (romacs-agent-mail--insert-body mode (romacs-mcp-arg arguments "body") quote)
+            (romacs-agent-mail--attach-files attachments)
+            (romacs-agent-mail--apply-crypto arguments))
+          (setq built draft))
+      (unless built (romacs-agent-mail--kill-draft draft)))))
 
 (defun romacs-agent-mail--compose-attachments (buf)
   "Return vector of attachment file paths found in MML tags of BUF."
@@ -336,18 +318,18 @@ One that cannot be finished is killed."
          "allowlist_active" t
          "refused" (vconcat refused))))))
 
+(defun romacs-agent-mail--check-recipients ()
+  "Refuse the mail in the current buffer unless it says to whom it goes."
+  (unless (cl-some (lambda (header) (not (string-blank-p (or (romacs-agent-mail--header-field header) "")))) '("to" "cc" "bcc"))
+    (user-error "Message has no recipients (set To, Cc, or Bcc)")))
+
 (defun romacs-agent-mail--validate-before-send (buf)
   "Verify compose buffer BUF has at least one recipient and a valid sender account."
   (require 'romacs-mail-send)
   (require 'romacs-mail-bridge)
   (with-current-buffer buf
-    (let* ((to (romacs-agent-mail--header-field "to"))
-           (cc (romacs-agent-mail--header-field "cc"))
-           (bcc (romacs-agent-mail--header-field "bcc"))
-           (from (romacs-mail-send-extract-from buf)))
-      (unless (cl-some (lambda (v) (and (stringp v) (not (string-empty-p (string-trim v)))))
-                       (list to cc bcc))
-        (user-error "Message has no recipients (set To, Cc, or Bcc)"))
+    (romacs-agent-mail--check-recipients)
+    (let ((from (romacs-mail-send-extract-from buf)))
       (when (or (null from) (string-empty-p from))
         (user-error "Message has no From address and no mail accounts are configured"))
       (when romacs-mail-accounts
@@ -357,6 +339,33 @@ One that cannot be finished is killed."
           (unless (romacs-mail-account-get (cdr acc) :smtp)
             (user-error "Account %s has no SMTP server configured" (car acc)))))
       from)))
+
+(defun romacs-agent-mail--encode-message ()
+  "Encode the text of the current buffer, a mail, and return its spool file.
+It is what `message-send' does up to where a mail is sent, and none of what
+sends one or is done for one that went.  A question is refused as an error."
+  (require 'mml-sec)
+  (let* ((spool nil) (inhibit-message t) (message-generate-new-buffers 'unsent)
+         (refuse (lambda (prompt &rest _) (user-error "%s" (string-trim prompt)))))
+    (cl-letf (((symbol-function 'y-or-n-p) refuse) ((symbol-function 'yes-or-no-p) refuse)
+              ((symbol-function 'read-multiple-choice) refuse))
+      (save-current-buffer (message-mode))
+      (message-fix-before-sending)
+      (save-current-buffer (run-hooks 'message-send-hook))
+      (mml-secure-bcc-is-safe)
+      (when (and (mml-secure-is-encrypted-p 'anywhere) (not (mml-secure-is-encrypted-p)))
+        (user-error "This message has a <#secure tag, but is not going to be encrypted"))
+      (save-restriction
+        (message-narrow-to-headers)
+        (message-remove-header "X-Message-SMTP-Method"))
+      (romacs-agent-mail--check-recipients)
+      (setq-local message-send-mail-partially-limit nil
+                  message-send-mail-real-function
+                  (lambda () (setq spool (romacs-mail-send-spool-buffer (current-buffer)))))
+      (let ((message-options message-options))
+        (message-options-set-recipient)
+        (message-send-mail)))
+    spool))
 
 (defun romacs-agent-mail--encode-to-spool (buf)
   "Encode compose buffer BUF non-interactively into a fresh spool file.
@@ -374,27 +383,11 @@ Leaves BUF untouched and returns a plist with :spool, :from, :size,
     (unwind-protect
         (with-current-buffer work
           (insert raw-text)
-          ;; A hook in it can write another draft, which is to be a new one.
-          (let ((message-generate-new-buffers 'unsent)) (save-current-buffer (message-mode)))
-          (let ((message-confirm-send nil)
-                (message-interactive nil)
-                (inhibit-message t)
-                (message-fcc-handler-function #'ignore)
-                (gnus-message-archive-group nil)
-                (message-send-mail-function
-                 (lambda ()
-                   (setq spool (romacs-mail-send-spool-buffer (current-buffer)))
-                   t)))
-            (cl-letf (((symbol-function 'y-or-n-p)
-                       (lambda (prompt) (user-error "%s" (string-trim prompt))))
-                      ((symbol-function 'yes-or-no-p)
-                       (lambda (prompt) (user-error "%s" (string-trim prompt))))
-                      ((symbol-function 'read-multiple-choice)
-                       (lambda (prompt &rest _) (user-error "%s" (string-trim prompt)))))
-              (message-send))))
+          (setq spool (romacs-agent-mail--encode-message)))
       (when (buffer-live-p work)
-        (let ((kill-buffer-query-functions nil))
-          (kill-buffer work))))
+        ;; It has a file as any draft does, which would keep in clear what is encrypted.
+        (with-current-buffer work (delete-auto-save-file-if-necessary t))
+        (romacs-agent-mail--kill-draft work)))
     (unless (and (stringp spool) (file-readable-p spool))
       (user-error "Failed to encode message to spool file"))
     (list :spool spool :from from
