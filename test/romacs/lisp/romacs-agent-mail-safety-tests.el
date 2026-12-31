@@ -233,6 +233,8 @@ functions for it go."
             (sqlite-close (romacs-mail--conn-db romacs-mail--conn))
             (should romacs-agent-mail-safety-tests--made)
             (should (= (if (eq end 'wanted) 1 0) (length shown)))
+            (should (cl-every #'buffer-live-p shown))
+            (should (eq (eq end 'wanted) (and (cl-some #'buffer-live-p romacs-agent-mail-safety-tests--made) t)))
             (unless (eq end 'wanted)
               (should-not (cl-set-difference (cl-remove-if (lambda (buffer) (string-prefix-p " " (buffer-name buffer))) (buffer-list))
                                              buffers)))))))))
