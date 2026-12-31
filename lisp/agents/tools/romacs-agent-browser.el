@@ -147,12 +147,6 @@ seconds at NOW."
   "The live buffer that owns PAGE, or nil."
   (romacs-browser-page-buffer page))
 
-(defun romacs-agent-browser--caller ()
-  "Who calls the current tool: its agent session's id, else its
-connection, else nil."
-  (let ((peer (plist-get romacs-mcp--active :peer)))
-    (or (and (processp peer) (process-get peer 'romacs-agent-session)) peer)))
-
 (defun romacs-agent-browser--seen ()
   "The pages the windows show, the one the user works in first."
   (let ((selected (if (minibuffer-window-active-p (selected-window)) (minibuffer-selected-window) (selected-window))))
@@ -392,13 +386,15 @@ is in; the refs it gave stay."
 
 (defun romacs-agent-browser--await-match (page read ms)
   "Defer PAGE's READ, retrying a find for up to MS milliseconds."
-  (let* ((next (float-time)) (end (+ next (/ ms 1000.0)))
+  (let* ((next (float-time)) (end (+ next (if (zerop ms) 10 (/ ms 1000.0))))
          (wanted (romacs-mcp-call-wanted-function)) last)
-    (romacs-mcp-defer
+    (romacs-agent-browser--after-acts
+     (list page) end
      (lambda ()
        (condition-case nil
            (if (zerop ms)
-               (list (romacs-agent-browser--snapshot-answer page (romacs-browser-read page read) wanted))
+               (let ((result (romacs-browser-read page read (max 0.001 (- end (float-time))))))
+                 (list (romacs-agent-browser--snapshot-answer page result wanted)))
              (let* ((now (float-time)) (gone (romacs-agent-browser--terminal nil (romacs-agent-browser--state page))))
                (when (or gone (>= now next))
                  (let* ((timeout (romacs-agent-browser--look-time end now romacs-agent-browser--read-seconds))
@@ -409,8 +405,7 @@ is in; the refs it gave stay."
                      (`(finish ,value) (list (romacs-agent-browser--snapshot-answer page value wanted)))
                      (`(failed ,type . ,args) (signal type args))
                      (`(retry ,at) (setq next at) (romacs-mcp-deferred-retime at) nil))))))
-         (quit (user-error "Browser snapshot interrupted"))))
-     next)))
+         (quit (user-error "Browser snapshot interrupted")))))))
 
 (defun romacs-agent-browser--snapshot (arguments)
   "Read the page ARGUMENTS name, optionally waiting for a find match."
@@ -583,7 +578,7 @@ On interruption report only keys whose key-down was never sent."
       (romacs-agent-browser--admit
        page 'act (lambda (watch)
                    (romacs-agent-browser--input watch left action ref text presses (romacs-agent-browser--files action files)))
-       :question question :answer-text (and (member action '(nil "click")) text)
+       :caller (romacs-agent-browser--caller) :question question :answer-text (and (member action '(nil "click")) text)
        :press (equal action "press") :read read
        :label (format "browser_act %s%s" (or action "fill") (if ref (format " %s" ref) ""))))))
 
@@ -648,12 +643,15 @@ On interruption report only keys whose key-down was never sent."
 unless all are there."
   (let ((many (romacs-mcp-arg arguments "pages"))
         (pages (romacs-agent-browser--close-pages arguments)))
-    (dolist (page pages)
-      (when-let* ((buffer (romacs-agent-browser--buffer page))) (kill-buffer buffer))
-      (romacs-agent-browser--forget page))
-    (if many
-        (romacs-mcp--object "pages" (vconcat pages) "closed" t)
-      (romacs-mcp--object "page" (car pages) "closed" t))))
+    (romacs-agent-browser--after-acts
+     pages nil
+     (lambda ()
+       (dolist (page pages)
+         (when-let* ((buffer (romacs-agent-browser--buffer page))) (kill-buffer buffer))
+         (romacs-agent-browser--forget page))
+       (list (if many
+                 (romacs-mcp--object "pages" (vconcat pages) "closed" t)
+               (romacs-mcp--object "page" (car pages) "closed" t)))))))
 
 ;;;; The tools
 

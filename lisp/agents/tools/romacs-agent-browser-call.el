@@ -9,6 +9,7 @@
 ;;; Code:
 
 (require 'romacs-mcp)
+(require 'romacs-agent-browser-wait)
 
 (declare-function romacs-browser-send "romacs-browser" (page method params))
 (declare-function romacs-browser-take-reply "romacs-browser" (ticket))
@@ -20,17 +21,17 @@
 (defun romacs-agent-browser--call (page method params timeout &optional finish)
   "Defer METHOD with PARAMS on PAGE for up to TIMEOUT seconds.
 Apply FINISH to the decoded reply, or return the reply itself."
-  (let (ticket end json)
-    (romacs-mcp-defer
+  (let ((end (+ (float-time) timeout)) ticket json)
+    (romacs-agent-browser--after-acts
+     (list page) end
      (lambda ()
        (condition-case nil
            (progn
              ;; Start only after the peer owns cleanup.  Publish the ticket
              ;; and save a taken answer before allowing quit.
              (let ((inhibit-quit t))
-               (unless end
-                 (setq end (+ (float-time) timeout)
-                       ticket (romacs-browser-send page method params)))
+               (unless (or ticket json)
+                 (setq ticket (romacs-browser-send page method params)))
                (when (and ticket (setq json (romacs-browser-take-reply ticket)))
                  (setq ticket nil)
                  ;; A nonlocal exit from FINISH will retry this poll.
@@ -43,7 +44,6 @@ Apply FINISH to the decoded reply, or return the reply itself."
          (romacs-browser-asking
           (user-error "A page question interrupted this call. No result is available. Check for effects before retrying."))
          (quit (user-error "Browser call interrupted"))))
-     (float-time)
      (lambda () (when ticket (romacs-browser-cancel (prog1 ticket (setq ticket nil))))))))
 
 (defun romacs-agent-browser--picture (page reply)

@@ -457,6 +457,41 @@
       (should (equal (gethash "title" (car (funcall (nth 1 job)))) "B"))
       (funcall (nth 3 job)))))
 
+(ert-deftest romacs-agent-browser-line-wait-for-own-act-only ()
+  "A following call cannot overtake its own act, even before its first poll."
+  (romacs-agent-browser-line--with-page
+    (let* ((romacs-mcp-serving t) (romacs-mcp--active '(:peer mine))
+           (act (romacs-agent-browser-line--click 4))
+           (call (lambda (page) (romacs-agent-browser--call page "Page.reload" nil 10)))
+           (own (funcall call 1))
+           (other (let ((romacs-mcp--active '(:peer other))) (funcall call 1))))
+      (cl-letf (((symbol-function 'romacs-browser-send) (lambda (page &rest _) (push page sent) page))
+                ((symbol-function 'romacs-browser-take-reply) (lambda (_) "{}")))
+        (should-not (funcall (nth 1 own)))
+        (should-not sent)
+        (should (funcall (nth 1 other)))
+        (should (funcall (nth 1 (funcall call 2))))
+        (should (equal sent '(2 1)))
+        (setq effect (lambda () (romacs-agent-browser--hear 1 'title '(:title "new"))))
+        (cl-letf (((symbol-function 'romacs-mcp--live-p) #'always)) (funcall (nth 1 act)))
+        (setq now 19.0)
+        (funcall (nth 3 act))
+        (should (funcall (nth 1 own)))
+        (should (equal sent '(1 (1 . 4) 2 1)))))))
+
+(ert-deftest romacs-agent-browser-line-wait-ends-at-deadline-or-death ()
+  "A parked act cannot hold another call beyond its limit or page lifetime."
+  (dolist (dead '(nil t))
+    (romacs-agent-browser-line--with-page
+      (let* ((romacs-mcp-serving t) (romacs-mcp--active '(:peer mine))
+             (act (romacs-agent-browser-line--click 4))
+             (read (romacs-agent-browser--await-match 1 '(:find "x") 100)))
+        (should (= (nth 2 read) 10.1))
+        (if dead (setq state '(:dead t)) (setq now 10.1))
+        (should (string-match-p (if dead "died" "Timed out")
+                                (cadr (should-error (funcall (nth 1 read)) :type 'user-error))))
+        (funcall (nth 3 act))))))
+
 (ert-deftest romacs-agent-browser-line-a-question-leaves-admission-free ()
   "A question inside the first input must let another client get its reply."
   (romacs-agent-browser-line--with-page
@@ -483,6 +518,8 @@
           (romacs-mcp--enqueue 'actor (romacs-mcp--object "id" 1))
           (romacs-mcp--enqueue 'other (romacs-mcp--object "id" 2))
           (fire romacs-mcp--timer)
+          ;; The first poll must be due now, without an unrelated wake.
+          (should (= now (nth 4 (car romacs-mcp--deferred))))
           (fire romacs-mcp--deferred-alarm)
           (should (equal during '(nil "ready")))
           (should-not romacs-agent-browser--watches))))))

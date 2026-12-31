@@ -623,6 +623,35 @@ does not need."
         ((and state (equal go "back") (not (plist-get state :can-go-back))) (user-error "There is no page to go back to"))
         ((and state (equal go "forward") (not (plist-get state :can-go-forward))) (user-error "There is no page to go forward to"))))
 
+(defun romacs-agent-browser--caller ()
+  "Who calls the current tool: its agent session's id, else its
+connection, else nil."
+  (let ((peer (plist-get romacs-mcp--active :peer)))
+    (or (and (processp peer) (process-get peer 'romacs-agent-session)) peer)))
+
+(defun romacs-agent-browser--after-acts (pages end poll &optional cleanup)
+  "Defer POLL with CLEANUP behind this caller's earlier acts on PAGES.
+END includes the wait.  With nil END close immediately if possible."
+  (let* ((caller (and romacs-mcp-serving (romacs-agent-browser--caller)))
+         (ahead (and caller (cl-loop for w in romacs-agent-browser--watches
+                                     when (and (memq (car w) pages) (equal (plist-get (cdr w) :caller) caller))
+                                     collect w)))
+         (by (or end (+ (float-time) romacs-agent-browser--load-seconds))))
+    (cond
+     (ahead
+      (romacs-mcp-defer
+       (lambda ()
+         (when ahead
+           (when (>= (float-time) by) (user-error "Timed out waiting for an earlier browser_act"))
+           (dolist (page pages)
+             (when (romacs-agent-browser--terminal nil (romacs-agent-browser--state page))
+               (user-error "Page %s closed or died while waiting for browser_act" page)))
+           (unless (cl-some (lambda (w) (plist-get (cdr w) :caller)) ahead) (setq ahead nil)))
+         (unless ahead (funcall poll)))
+       by cleanup))
+     (end (romacs-mcp-defer poll (float-time) cleanup))
+     (t (car (funcall poll))))))
+
 (defun romacs-agent-browser--owner (page)
   "The oldest watch on PAGE, once its turn has begun."
   (let ((watch (assq page romacs-agent-browser--watches)))
@@ -654,7 +683,8 @@ then performing or withdrawn while on the stack, then nil."
         (dolist (line (reverse (plist-get (cdr watch) :untold)))
           (romacs-agent-browser--later (car watch) (plist-get (cdr watch) :label) line)))
       (setq romacs-agent-browser--watches (delq watch romacs-agent-browser--watches))
-      (when (and first (assq (car watch) romacs-agent-browser--watches))
+      (when (or (plist-get (cdr watch) :caller) (and first (assq (car watch) romacs-agent-browser--watches)))
+        (romacs-agent-browser--put watch :caller nil)
         (romacs-mcp-deferred-wake)))))
 
 (defun romacs-agent-browser--wanted (watch)
