@@ -115,7 +115,8 @@ A module says what it has.  The shared parts show it.
   without a description is there only where the question lacks its name.
   With nothing to add there is no help, and no key for it.
 - Help of more than one page ends in its count and the key that turns it,
-  “1/4 · ? next”.  While help shows, the question does not name that key.
+  “1/4 · ? next”.  Where it has one row they are beside its text, “1/4 · ?”.
+  While help shows, the question does not name that key.
 - Say what an answer does to the user's work, in a few words.
 - A menu under a question is dim until the question ends, however it does.
 - Prose wraps to the card's width.  A page never ends inside a choice.

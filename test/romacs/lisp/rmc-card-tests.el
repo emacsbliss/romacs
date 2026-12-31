@@ -25,6 +25,26 @@
   (should (= (length (rmc--card-page '(("a" "b" "c") ("d")) 1 2 ??)) 2))
   (should (equal (rmc--card-page '(("a")) 0 5 ??) '("a"))))
 
+;; Red when a card of one row keeps to itself that it has more, or which key shows it.
+(ert-deftest rmc-card-of-one-row-says-that-it-has-more ()
+  (let* ((rmc-tests--asker #'read-char-choice) (noninteractive nil) (help-char ?\C-h) (max-mini-window-height 2) (rmc-tests--rows 1)
+         (text (concat "Seminar.org was changed by another program while you edited it.\nThe copy on disk has the exercises of chapter five.\n"
+                       "Yours has the proofs of chapter six.\nWhich one do you want to keep? (d, m) ")))
+    (dolist (columns '(28 35 58))
+      ;; The question has a column less, for the glyph that would continue it.
+      (cl-letf (((symbol-function 'romacs-popup-room) (lambda (_) (cons (1+ columns) 30))))
+        (let* ((keys (apply #'vconcat (make-list 16 [?\C-h f8])))
+               (cards (mapcar (lambda (state) (car (nth 2 state))) (nth 2 (rmc-tests--ask (vconcat keys [?d]) text '(?d ?m)))))
+               (count (progn (should (string-match " 1/\\([0-9]+\\) · C-h\\'" (car cards))) (string-to-number (match-string 1 (car cards))))))
+          (should (< 1 count 17))
+          (cl-loop for card in cards for page from 1 to count do
+                   (should (string-suffix-p (format " %d/%d · C-h" page count) card))
+                   (should (<= (string-width card) (1+ columns))))
+          ;; What the question has whole is not here again.
+          (let ((told (mapconcat (lambda (card) (string-trim-right (replace-regexp-in-string " +[0-9]+/[0-9]+ · C-h\\'" "" card))) (take count cards) " ")))
+            (should (string-search "chapter six." told))
+            (should (string-prefix-p told (string-replace "\n" " " text)))))))))
+
 ;; Red when a card wider than its question touches the frame's left edge.
 (ert-deftest rmc-card-keeps-the-margin-at-the-left ()
   "Unless its question is nearer the edge: then it starts with that."
@@ -344,9 +364,9 @@
   "The rows, page after page, of a card of COLUMNS and MOST rows by a question.
 SAY takes how it is said, of PROMPT and CHOICES."
   (let* ((plans nil) (first nil)
-         (plan (lambda (how)
-                 (cdr (or (assq how plans)
-                          (car (push `(,how ,(rmc--help-rows (list (rmc--left-out (funcall say how) prompt) choices) columns columns) 0 0 t ,most . 0) plans)))))))
+         (plan (lambda (how &optional spare)
+                 (cdr (or (unless spare (assq how plans))
+                          (car (push `(,how ,(rmc--help-rows (list (rmc--left-out (funcall say how) prompt) choices) columns (max 1 (- columns (or spare 0)))) 0 0 t ,most . 0) plans)))))))
     (cl-loop for turn from 0 for (pages page) = (rmc--card-shown turn plan) for shown = (cons page (nth page pages))
              until (equal shown first) append (cdr shown) do (unless first (setq first shown)))))
 
