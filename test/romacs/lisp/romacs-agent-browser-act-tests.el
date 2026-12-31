@@ -58,18 +58,17 @@
       (should (string-match-p "Focus is on .*Mail" (error-message-string err)))
       (should (equal (romacs-agent-browser-tests--value page "mail.value") "Ada")))))
 
-(ert-deftest romacs-agent-browser-press-reaches-shadow-input-on-cef ()
+(ert-deftest romacs-agent-browser-field-locks-before-input-on-cef ()
   (romacs-agent-browser-tests--on-form
-      "<x-field id=host role=textbox aria-label=Search></x-field>
-<script>host.attachShadow({mode:'open',delegatesFocus:true}).innerHTML='<input>'</script>"
-    (act "action" "press" "ref" (ref "Search") "text" "x y")
-    (should (equal (romacs-agent-browser-tests--value page "host.shadowRoot.firstChild.value") "xy"))))
+      "<input name=Code value=old onfocus='queueMicrotask(()=>{this.readOnly=true})'>"
+    (let ((err (should-error (act "action" "type" "ref" (ref "Code") "text" "x") :type 'user-error)))
+      (should (string-match-p "read-only" (error-message-string err))))))
 
-(ert-deftest romacs-agent-browser-press-in-open-select-on-cef ()
-  (romacs-agent-browser-tests--on-form "<select id=size name=Size><option>Small<option>Large</select>"
-    (dolist (key '("SPC" "<down>" "RET"))
-      (act "action" "press" "ref" (ref "Size") "text" key))
-    (should (equal (romacs-agent-browser-tests--value page "size.value") "Large"))))
+(ert-deftest romacs-agent-browser-focus-leaves-during-input-on-cef ()
+  (romacs-agent-browser-tests--on-form
+      "<input name=Code value=old onbeforeinput='event.preventDefault();nextField.focus()'><input id=nextField name=Next>"
+    (let ((err (should-error (act "action" "type" "ref" (ref "Code") "text" "x") :type 'user-error)))
+      (should (string-match-p "shows no change.*Next" (error-message-string err))))))
 
 (ert-deftest romacs-agent-browser-late-focus-protects-frame-draft-on-cef ()
   (romacs-agent-browser-tests--on-form

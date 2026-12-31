@@ -17,8 +17,8 @@
 ;; expanded code views.  Find ranks passages and elements by words matched.
 ;;
 ;; A click reports loads, new pages and routes within the document.
-;; Check focus just before sending (frame events bypass this window)
-;; and again on delivery (the page can still move focus between calls).
+;; Recheck focus just before sending input.  After typing, read the
+;; field back in case the page moved focus between the check and input.
 ;; The document head reports changes and quiet time for the caller's wait.
 
 ;;; Code:
@@ -96,13 +96,19 @@ them, paged as above."
 (defun romacs-browser-read-act (page ref action &optional value)
   "Do ACTION on PAGE's REF.  Click reports :loads, :opens, :routes and
 :downloads.  Fill sets VALUE (:line) or asks the caller to type (:type).
-Check `romacs-browser-read-state' before and after typing or the first key.
+Check `romacs-browser-read-ready' before typing or sending the first key.
 Refusals give :error with :focus or :options, missing refs give :gone."
   (romacs-browser--read-call page (eq action 'click) nil "act" ref (symbol-name action) (or value :null)))
 
-(defun romacs-browser-read-state (page ref &optional before)
-  "Check REF's focus on PAGE if BEFORE, else return :line, :gone or a delivery :error."
-  (romacs-browser--read-call page nil nil "state" ref (or before :false)))
+(defun romacs-browser-read-ready (page ref keys)
+  "Check whether PAGE's REF can take text or, with KEYS, a key press.
+Return :gone or :error on failure, or the field's :line before typing."
+  (romacs-browser--read-call page nil nil "ready" ref (if keys t :false)))
+
+(defun romacs-browser-read-state (page ref text)
+  "Return PAGE's REF as :line after typing TEXT, or :gone.
+If REF lost focus and does not hold TEXT, :left says where focus went."
+  (romacs-browser--read-call page nil nil "state" ref text))
 
 (defun romacs-browser-read-head (page &optional timeout focus)
   "PAGE's :url and :title as its document says them, the document's

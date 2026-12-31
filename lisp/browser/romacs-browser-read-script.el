@@ -507,7 +507,8 @@
   const token = Math.random().toString(36).slice(2);
   const focused = () => {
     const el = document.activeElement;
-    return el && el !== document.body && el !== document.documentElement ? lineOf(el) : null;
+    if (!el || (!el.isContentEditable && (el === document.body || el === document.documentElement))) return null;
+    return lineOf(el);
   };
   const head = (focus) => {
     const top = dialog();
@@ -550,41 +551,26 @@
     return {loads, opens: opensPage(target) && (sent || (!!clicked && !clicked.defaultPrevented)), routes, downloads};
   };
   const active = (el) => el.getRootNode().activeElement;
-  const accepts = (el, keys, at = active(el)) => at === el || (keys && el.contains(at)) ||
-    (!field(el) && el.isContentEditable && at?.isContentEditable && at.contains(el));
-  const noFocus = (error = 'no-focus') => {
-    const at = document.activeElement;
-    return {error, focus: focused(), nested: at instanceof HTMLIFrameElement || !!at?.shadowRoot?.activeElement};
+  const accepts = (el, keys) => {
+    const at = active(el);
+    return at === el || (keys && el.contains(at)) ||
+      (!field(el) && el.isContentEditable && at?.isContentEditable && at.contains(el));
   };
-  let delivery;
-  const guard = (el, keys) => {
-    const type = keys ? 'keydown' : 'beforeinput';
-    let reached;
-    const remove = () => window.removeEventListener(type, check, true);
-    const check = (event) => {
-      if (!event.isTrusted) return;
-      remove();
-      reached = accepts(el, keys, event.target === document.activeElement ? active(el) : event.target);
-      if (!reached) { event.preventDefault(); event.stopImmediatePropagation(); }
-    };
-    window.addEventListener(type, check, true);
-    delivery = (before) => {
-      if (before && accepts(el, keys)) return {};
-      remove();
-      delivery = null;
-      if (before || reached === false) return noFocus();
-      if (!reached && !accepts(el, keys)) return noFocus('missed');
-    };
+  const refusal = (el, keys) => {
+    if (!accepts(el, keys)) {
+      const at = document.activeElement;
+      return {error: 'no-focus', focus: focused(), nested: at instanceof HTMLIFrameElement || !!at?.shadowRoot?.activeElement};
+    }
+    if (el.matches(':disabled')) return {error: 'disabled'};
+    if (!keys && el.readOnly) return {error: 'read-only'};
   };
   const focus = (el, keys) => {
     if (el === document.body || active(el) !== el) el.focus();
     if (!keys) {
-      if (field(el)) {
-        if (active(el) !== el) return false;
-        el.select();
-      } else getSelection().selectAllChildren(el);
+      if (!field(el)) getSelection().selectAllChildren(el);
+      else if (active(el) === el) el.select();
     }
-    return accepts(el, keys);
+    return refusal(el, keys);
   };
   const filled = (el) => el.isConnected ? {line: lineOf(el, true)} : {ref: refOf(el)};
   const changed = (el) => {
@@ -622,10 +608,9 @@
     if (el.tagName === 'INPUT' && SETTABLE.test(el.type))
       return el.readOnly && !/^(color|range)$/.test(el.type) ? {error: 'read-only'} : setValue(el, value);
     if (!textField(el)) return {error: 'not-a-field'};
-    if (!focus(el, false)) return noFocus();
-    if (el.matches(':disabled')) return {error: 'disabled'};
-    if (el.readOnly) return {error: 'read-only'};
-    if (value !== '') { guard(el, false); return {type: true, ref: refOf(el)}; }
+    const refused = focus(el, false);
+    if (refused) return refused;
+    if (value !== '') return {type: true, ref: refOf(el)};
     if (field(el)) return setValue(el, '');
     el.textContent = '';
     el.dispatchEvent(new Event('input', {bubbles: true}));
@@ -671,22 +656,22 @@
       return el;
     },
     act(ref, action, value) {
-      delivery?.();
       const el = elementOf(ref);
       if (!el) return {gone: true};
       if (action === 'click') return click(el);
-      if (action === 'focus') {
-        if (!focus(el, true)) return noFocus();
-        guard(el, true);
-        return {};
-      }
+      if (action === 'focus') return focus(el, true) || {};
       return fill(el, value);
     },
-    state(ref, before) {
-      const failure = delivery?.(before);
-      if (before || failure) return failure || noFocus();
+    ready(ref, keys) {
       const el = elementOf(ref);
-      return el ? {line: lineOf(el, true)} : {gone: true};
+      if (!el) return {gone: true};
+      return refusal(el, keys) || (keys ? {} : {line: lineOf(el, true)});
+    },
+    state(ref, text) {
+      const el = elementOf(ref);
+      if (!el) return {gone: true};
+      const left = accepts(el, false) || el.value === text ? null : focused() || 'nothing';
+      return {line: lineOf(el, true), left};
     },
     head,
     call(base, name, ...args) {
