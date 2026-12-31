@@ -399,17 +399,23 @@ gone, dead, held by a question it asks the user, or slow."
 (defun romacs-agent-browser--attempt (function &rest arguments)
   "Return FUNCTION's result on ARGUMENTS, or a classified read failure."
   (condition-case err (apply function arguments)
+    (romacs-browser-asking 'timeout)
     (error (if (equal err '(error "Timed out waiting for the browser")) 'timeout (cons 'failed err)))))
 
-(defun romacs-agent-browser--match-step (result last gone end now)
-  "Next find operation after RESULT at NOW, keeping LAST until END unless GONE."
+(defun romacs-agent-browser--look-time (end now limit)
+  "Bound a look at NOW by END, giving one final look its usual LIMIT.
+A late timer must still observe the document at the deadline."
+  (if (< now end) (min (- end now) limit) limit))
+
+(defun romacs-agent-browser--match-step (result last gone end now began)
+  "Next find operation at NOW after RESULT begun at BEGAN, keeping LAST until END unless GONE."
   (cond (gone (list 'finish (list :error (romacs-agent-browser--note (list :gone gone) 'done))))
         ((eq (car-safe result) 'failed) result)
         ((and last (not (plist-get last :error))
               (or (> (or (plist-get last :elementCount) 0) 0)
                   (and (not (plist-get last :matchBy)) (> (or (plist-get last :matchCount) 0) 0))))
          (list 'finish last))
-        ((>= now end)
+        ((>= began end)
          (list 'finish (append '(:timedOut t) (or last (list :error romacs-agent-browser--unreadable)))))
         (t (list 'retry (min end (+ now romacs-agent-browser--look-again))))))
 
@@ -424,36 +430,36 @@ gone, dead, held by a question it asks the user, or slow."
      watch (and before (not (equal (plist-get head :url) (plist-get before :url))) "url")
      (and (plist-get head :dialogId) (not (equal (plist-get head :dialogId) (plist-get before :dialogId)))))))
 
-(defun romacs-agent-browser--settled (watch head read now)
-  "Next operation on WATCH at NOW after HEAD and READ, each nil until tried.
-A timeout retries within the same budget.  Keep the last readable head
-when the document was still changing at the last look."
+(defun romacs-agent-browser--settled (watch head read now began)
+  "Next operation on WATCH at NOW after HEAD and READ begun at BEGAN.
+Retry misses until the final look.  Its head can supersede the last
+readable one, but a timeout must not erase that one."
   (let* ((by (plist-get watch :settle-by))
-         (remaining (- by now))
-         (head (or head (and (<= remaining 0) (plist-get watch :last-head))))
          (miss (or (eq head 'timeout) (eq read 'timeout)))
+         (best (if (eq head 'timeout) (plist-get watch :last-head) head))
          (fault (cond ((eq (car-safe head) 'failed) (cdr head))
                       ((eq (car-safe read) 'failed) (cdr read)))))
     (cond
      (fault (list 'finish nil nil (format "The page could not be read: %s" (error-message-string fault))))
-     ((and (not head) (> remaining 0))
-      (list 'head (min remaining romacs-agent-browser--head-seconds)))
-     ((and miss (> remaining 0))
-      (list 'retry (min by (+ now romacs-agent-browser--look-again))))
-     ((or miss (not head)) (list 'finish nil nil romacs-agent-browser--unreadable))
+     ((not head) (list 'head (romacs-agent-browser--look-time by now romacs-agent-browser--head-seconds)))
+     ((and miss (< began by))
+      (list 'retry (min by (+ now romacs-agent-browser--look-again)) best))
+     ((or (not best) (eq read 'timeout)) (list 'finish best nil romacs-agent-browser--unreadable))
      (t
-      (let* ((settled (romacs-agent-browser--settle watch head now))
-             (options (and (not read) (romacs-agent-browser--reading watch head))))
-        (cond ((numberp settled) (list 'retry settled head))
+      (let* ((settled (romacs-agent-browser--settle watch best now))
+             (options (and (not read) (romacs-agent-browser--reading watch best))))
+        (cond ((numberp settled) (list 'retry settled best))
               (options (list 'read options))
-              (t (list 'finish head read (romacs-agent-browser--settle-note watch head)))))))))
+              (t (list 'finish best read (romacs-agent-browser--settle-note watch best)))))))))
 
-(defun romacs-agent-browser--decision (watch state ended head read now)
+(defun romacs-agent-browser--decision (watch state ended head read now &optional began)
   "What WATCH needs at NOW, given current STATE and whether its load ENDED.
-Reconsider both after each HEAD and inline READ, which can park."
+Reconsider both after each HEAD and inline READ, begun at BEGAN, which can park."
   (let* ((gone (romacs-agent-browser--terminal watch state))
          (verdict (cond ((or gone (plist-get watch :asked) (plist-get watch :downloaded)) 'done)
-                        ((plist-get state :loading) (if (< now (plist-get watch :until)) 'extend 'late))
+                        ((and (plist-get state :loading)
+                              (or (eq (plist-get watch :kind) 'session) (plist-get watch :started)))
+                         (if (< now (plist-get watch :until)) 'extend 'late))
                         (t (romacs-agent-browser--verdict watch now ended))))
          (note (romacs-agent-browser--note (if gone (list :gone gone) watch) verdict)))
     ;; A failed open can be dead before its diagnostic edge is delivered.
@@ -466,7 +472,7 @@ Reconsider both after each HEAD and inline READ, which can park."
           ((not (plist-get watch :settle-by))
            (list 'begin (+ now (if (plist-get watch :routes) romacs-agent-browser--route-seconds
                                  romacs-agent-browser--settle-seconds))))
-          (t (romacs-agent-browser--settled watch head read now)))))
+          (t (romacs-agent-browser--settled watch head read now (or began now))))))
 
 (defun romacs-agent-browser--reply (watch state head read note)
   "Publish the final STATE, HEAD, READ and NOTE of WATCH with its events."
@@ -513,7 +519,7 @@ does not need."
 
 (defun romacs-agent-browser--answer (watch)
   "Drive WATCH to its next deadline or final answer."
-  (let ((page (car watch)) head read)
+  (let ((page (car watch)) head read began)
     (catch 'answer
       (while t
         (let* ((w (cdr watch))
@@ -521,14 +527,15 @@ does not need."
                (ended (and state (eq (plist-get w :kind) 'session) (plist-get w :loaded)
                            (not (plist-get w :seen-loading)) (romacs-browser-load-ended page)))
                (now (float-time)))
-          (pcase (romacs-agent-browser--decision w state ended head read now)
+          (pcase (romacs-agent-browser--decision w state ended head read now began)
             ('(early) (throw 'answer nil))
             (`(load ,at)
              (setcdr watch (plist-put (plist-put (plist-put w :look-at nil) :last-head nil) :settle-by nil))
              (throw 'answer (romacs-agent-browser--next-check watch at)))
             (`(begin ,by) (setcdr watch (plist-put w :settle-by by)))
             (`(head ,timeout)
-             (setq head (romacs-agent-browser--attempt #'romacs-browser-read-head page timeout
+             (setq began now
+                   head (romacs-agent-browser--attempt #'romacs-browser-read-head page timeout
                                                       (or (plist-get w :press) (plist-get w :fields)))))
             (`(read ,options)
              (setq read (romacs-agent-browser--attempt #'romacs-browser-read page options romacs-agent-browser--read-seconds)))
@@ -572,7 +579,7 @@ answers what it has."
   "Watch PAGE moving from PREVIOUS to TARGET or via GO, then READ it."
   (let ((watch (romacs-agent-browser--watch
                 page 'session nil :before (romacs-agent-browser--head page) :read read
-                :target (romacs-agent-browser--clip-url target)
+                :target (romacs-agent-browser--clip-url (or target (and (equal go "reload") previous)))
                 :new-document (or (equal go "reload")
                                   (romacs-agent-browser--new-document-p target previous))
                 :label (format "browser_navigate %s" (or (romacs-agent-browser--clip-url target) go)))))
