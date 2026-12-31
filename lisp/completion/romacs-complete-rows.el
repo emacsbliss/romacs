@@ -406,12 +406,9 @@ Return the row kind (file, command or nil) followed by the rows."
       (incf start))
     (when (and title titles (not (aref titles first)))
       (setq rows (nconc rows (list "\n"))))
+    ;; A heading and its first candidate move together.
     (when (and titles (or (< start romacs-complete--total) (> first 0)))
-      (let ((room (- count (length rows))))
-        (when-let* (((> room 0)) ((< start romacs-complete--total)) (next (aref titles start)))
-          (push (concat (romacs-complete--format-group-title next (aref romacs-complete--candidates start)) "\n") rows)
-          (decf room))
-        (dotimes (_ room) (push "\n" rows))))
+      (dotimes (_ (- count (length rows))) (push "\n" rows)))
     (cons (pcase category ((or 'file 'project-file) 'file) ('command 'command)) (nreverse rows))))
 
 (defun romacs-complete--heading (line width indent)
