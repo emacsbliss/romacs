@@ -83,19 +83,20 @@ would leave a subject no room.")
                 (substring subject end)))
     subject))
 
+(defvar vc-log-graph--icon-version 0 "Icon settings used by cached rows.")
+
 (defun vc-log-graph--text (graph refs subject width)
   "Align SUBJECT after GRAPH, with REFS grouped at the far edge of WIDTH."
   (let* ((body (vc-log-graph--subject subject))
-         (room (and width (- width (length graph) 2)))
+         (gap (if (romacs-icons-show-p 'vc)
+                  (romacs-icons-cell (when-let* ((role (vc-commit-type subject)))
+                                       (romacs-icons-for-role role)) 'vc)
+                " "))
+         (room (and width (- width (length graph) (string-width gap))))
          (tags (if (null refs) ""
                  (vc-ref-tag-fit refs (and room (- room (min (string-width body) vc-log-graph--subject-room)))
                                  vc-log-graph--trunk))))
-    (concat graph
-            (or (when-let* ((role (vc-commit-type subject))
-                            (icon (romacs-icons-for-role role))
-                            ((romacs-icons-show-p 'vc)))
-                  (romacs-icons-cell icon 'vc))
-                "  ")
+    (concat graph gap
             (if (string-empty-p tags) body
               (concat (if room (romacs-truncate body (max 1 (- room (string-width tags))) ?\s) body)
                       " " (string-remove-suffix " " tags))))))
@@ -112,7 +113,7 @@ NOW is the listing time, PREVIOUS the preceding commit's record."
             (propertize author 'face (if (equal author (plist-get previous :author))
                                          'vc-log-graph-hint 'vc-change-author))
             (romacs-age (plist-get record :time) now)
-            index record width (mapconcat #'cdr refs " "))))
+            index record width (mapconcat #'cdr refs " ") vc-log-graph--icon-version)))
 
 (defun vc-log-graph--columns (id-width &optional width)
   "The columns of a log WIDTH columns wide (nil: any), its ids ID-WIDTH
@@ -168,7 +169,8 @@ WIDTH function gives now: those not made yet, or for another width."
         (width (funcall (vc-log-graph--feed-width feed))))
     (cl-loop for i from start below end
              for line = (aref lines i)
-             unless (and (vectorp line) (eql (aref line 7) width))
+             unless (and (vectorp line) (eql (aref line 7) width)
+                         (eql (aref line 9) vc-log-graph--icon-version))
              do (let* ((record (if (consp line) (append (list :graph (car line) :first-lane (cadr line))
                                                     (funcall parse (cddr line)))
                                 (aref line 6)))
@@ -662,6 +664,16 @@ without the rows between; any command meanwhile stays where it is."
   (add-hook 'romacs-list-highlight-hook #'vc-log-graph--schedule-follow nil t)
   (vc-ops-refresh-when-shown (lambda () (unless (romacs-desktop-view-supersede) (vc-log-graph--list t))))
   (dolist (hook '(kill-buffer-hook change-major-mode-hook)) (add-hook hook #'vc-log-graph--stop nil t)))
+
+(defun vc-log-graph--refresh-icons ()
+  "Refit loaded pages and leave unseen rows for their next page read."
+  (cl-incf vc-log-graph--icon-version)
+  (dolist (buffer (buffer-list))
+    (with-current-buffer buffer
+      (when (derived-mode-p 'vc-log-graph-mode)
+        (romacs-list-rows-redraw)))))
+
+(add-hook 'romacs-icons-refresh-hook #'vc-log-graph--refresh-icons)
 
 ;; Across a restart: what the log lists and the commit at point.
 (romacs-desktop-view-define 'vc-log-graph-mode

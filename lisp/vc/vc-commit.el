@@ -156,6 +156,15 @@ NOW is the listing time.  HIGHLIGHT marks matching message text."
     (goto-char (min pos (point-max)))
     (force-mode-line-update)))
 
+(defun vc-commit--refresh-icons ()
+  "Refit commit headers and file rows using the metadata already read."
+  (dolist (buffer (buffer-list))
+    (with-current-buffer buffer
+      (when (and (derived-mode-p 'vc-commit-mode) vc-commit--info)
+        (vc-commit--render)))))
+
+(add-hook 'romacs-icons-refresh-hook #'vc-commit--refresh-icons)
+
 (defun vc-commit--came (info error)
   "The commit's INFO came, or the ERROR reading it."
   (setq vc-commit--info info vc-commit--error error)

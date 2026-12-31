@@ -150,6 +150,22 @@
     (mapcar (lambda (i) (aref (elt rows (+ start i)) 0))
             (number-sequence 0 (1- (or (plist-get page :n) (length rows)))))))
 
+(ert-deftest vc-log-graph-refreshes-cached-icons-without-restarting-git ()
+  (with-temp-buffer
+    (vc-log-graph-mode)
+    (let ((romacs-icons-ascii nil)
+          (romacs-icons-mode t)
+          (vc-log-graph--feed (vc-log-graph-tests--feed)))
+      (vc-log-graph--feed-add vc-log-graph--feed '(("a" ("b") "fix: subject" "author")))
+      (vc-log-graph--feed-end vc-log-graph--feed nil)
+      (romacs-list-rows-show (vc-log-graph-source vc-log-graph--feed))
+      (should (string-search "\uF5F6" (buffer-string)))
+      (setq romacs-icons-ascii t)
+      (run-hooks 'romacs-icons-refresh-hook)
+      (should (string-search "*" (buffer-string)))
+      (should-not (string-search "\uF5F6" (buffer-string)))
+      (should (equal (vc-log-graph--commit-at-point) "a")))))
+
 (ert-deftest vc-log-graph-feed-lands-pages-as-lines-come ()
   (let* ((feed (vc-log-graph-tests--feed))
          (source (vc-log-graph-source feed))
