@@ -12,7 +12,7 @@ use romacs_vm::{
 };
 
 use super::proto::{self, Cell, Damage, GridDamage, State};
-use super::wire_images::{Pixels, Slice};
+use super::wire_images::{Pixels, Slice, raster_bytes};
 use super::kitty;
 use super::wire_sideband::{CommandMarks, MarkAt};
 
@@ -570,7 +570,7 @@ impl Projection {
             .flatten();
         let incoming = pixels.uploads.iter().map(|raster| [raster.width, raster.height]);
         let (bytes, count) = stay.chain(incoming).try_fold((0usize, 0usize), |(bytes, count), [w, h]| {
-            let size = kitty::raster_bytes(w, h).map_err(drop)?;
+            let size = raster_bytes(w, h).map_err(drop)?;
             Ok((bytes.checked_add(size).ok_or(())?, count + 1))
         })?;
         (bytes <= kitty::MAX_TERMINAL_IMAGE_BYTES && count <= kitty::MAX_IMAGES).then_some(()).ok_or(())

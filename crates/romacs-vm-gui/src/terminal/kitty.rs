@@ -20,18 +20,6 @@ pub(super) const UNSUPPORTED: &str = "ENOTSUP:unsupported graphics command";
 
 pub(super) type Result<T> = std::result::Result<T, &'static str>;
 
-pub(super) fn raster_bytes(width: u32, height: u32) -> Result<usize> {
-    if !(1..=10_000).contains(&width) || !(1..=10_000).contains(&height) {
-        return Err(LIMIT);
-    }
-    width
-        .checked_mul(height)
-        .and_then(|n| n.checked_mul(4))
-        .map(|n| n as usize)
-        .filter(|&n| n <= MAX_TERMINAL_IMAGE_BYTES)
-        .ok_or(LIMIT)
-}
-
 pub(super) fn inside([x, y, w, h]: [u32; 4], width: u32, height: u32) -> bool {
     w > 0
         && h > 0
