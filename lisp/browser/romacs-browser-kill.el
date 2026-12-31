@@ -16,7 +16,7 @@
 (require 'romacs-browser)
 (require 'romacs-quantity)
 
-(declare-function romacs-browser--clicked "romacs-browser-menu" (field))
+(declare-function romacs-browser--clicked-permit "romacs-browser-menu" (action &optional noerror))
 (declare-function romacs-browser-menu-edit "romacs-browser-menu" (action value))
 (declare-function romacs-browser--focus "prims/browser.rs" (id flag))
 (declare-function romacs-browser--key "prims/browser.rs" (id event &optional editing))
@@ -149,12 +149,13 @@ Uses `romacs-browser-kill-feedback' so echo styling follows the theme."
   "Focus the browser page and insert the latest kill into its focused field."
   (interactive nil romacs-browser-mode)
   (let ((from-menu (and romacs-browser-clicked t))
-        (page (romacs-browser--page))
-        (text (current-kill 0)))
-    (if from-menu
-        (romacs-browser-menu-edit :paste text)
-      (romacs-browser--focus page t)
-      (romacs-browser--text page text))))
+        (page (romacs-browser--page)))
+    (when from-menu (romacs-browser--clicked-permit 'paste))
+    (let ((text (current-kill 0)))
+      (if from-menu
+          (romacs-browser-menu-edit :paste text)
+        (romacs-browser--focus page t)
+        (romacs-browser--text page text)))))
 
 (defun romacs-browser-yank-from-kill-ring (&optional text)
   "Focus the browser page and insert TEXT chosen from `kill-ring'."
@@ -168,7 +169,7 @@ Uses `romacs-browser-kill-feedback' so echo styling follows the theme."
   "Copy the active selection in the browser page to `kill-ring'.
 Reports only the copied character count so secret text is never echoed."
   (interactive nil romacs-browser-mode)
-  (let ((text (if romacs-browser-clicked (romacs-browser--clicked :selection)
+  (let ((text (if romacs-browser-clicked (romacs-browser--clicked-permit 'copy)
                 (romacs-browser--eval romacs-browser--kill-save-js))))
     (if (and (stringp text) (not (string-empty-p text)))
         (progn
@@ -182,13 +183,9 @@ When the selection is non-editable, copies it without mutating the page.
 Reports only the character count so secret text is never echoed."
   (interactive nil romacs-browser-mode)
   (let* ((res (if romacs-browser-clicked
-                  (let ((text (romacs-browser--clicked :selection)))
-                    (if (and (stringp text) (not (string-empty-p text))
-                             (not (member "selection" (romacs-browser--clicked :omitted))))
-                        (progn
-                          (romacs-browser-menu-edit :delete t)
-                          (list :status "killed" :text text))
-                      (list :status "empty" :text "")))
+                  (if-let* ((cut (romacs-browser--clicked-permit 'cut t)))
+                      (progn (romacs-browser-menu-edit :delete t) (list :status "killed" :text cut))
+                    (list :status "copied" :text (romacs-browser--clicked-permit 'copy)))
                 (romacs-browser--eval romacs-browser--kill-region-js)))
          (status (plist-get res :status))
          (text (plist-get res :text)))

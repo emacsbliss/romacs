@@ -392,7 +392,7 @@ in place of the page; a page a page opened that closed itself leaves
 
 (defun romacs-browser--kill ()
   "Free the surface and close the page on buffer death or mode change."
-  (ignore-errors (romacs-browser-view-close)))
+  (romacs-browser-menu-revoke (current-buffer)) (ignore-errors (romacs-browser-view-close)))
 
 ;;;; The mode
 

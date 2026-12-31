@@ -32,43 +32,60 @@ record and leave unrelated replies alone."
        (not (string-prefix-p "--" word))
        (not (string-match-p "[[:cntrl:]\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]" word))))
 
-(defun romacs-browser--menu-edits (target)
-  "Spelling and editing groups for TARGET.
+(defun romacs-browser--menu-permit (target action)
+  "Whether TARGET permits ACTION, returning its allowed value or nil.
 Chromium reports even a password's masked selection.  Its edit flags
-are authoritative for Cut (4), Copy (8) and Paste (16)."
-  (let ((flags (or (plist-get target :edit-flags) 0))
-        (editable (plist-get target :editable))
-        (selected (not (string-empty-p (or (plist-get target :selection) "")))))
+are authoritative for Cut (4), Copy (8) and Paste (16).  An omitted
+target counts as absent."
+  (let* ((flags (or (plist-get target :edit-flags) 0))
+         (editable (plist-get target :editable))
+         (omitted (plist-get target :omitted))
+         (text (lambda (key name)
+                 (let ((value (plist-get target key)))
+                   (and (not (member name omitted)) (stringp value)
+                        (not (string-empty-p value)) value))))
+         (web (lambda (url) (or (string-prefix-p "https://" url) (string-prefix-p "http://" url)))))
+    (pcase action
+      ('cut (and editable (/= 0 (logand flags 4)) (funcall text :selection "selection")))
+      ('copy (and (/= 0 (logand flags 8)) (funcall text :selection "selection")))
+      ('paste (and editable (/= 0 (logand flags 16)) t))
+      ('replace (and editable (funcall text :misspelling "misspelling")))
+      ('open-link (let ((url (funcall text :link "link")))
+                    (and url (or (funcall web url) (string-prefix-p "file://" url)) url)))
+      ('copy-link (funcall text :raw-link "raw-link"))
+      ('save-image (let ((url (funcall text :image "image")))
+                     (and url (or (funcall web url) (string-prefix-p "data:" url) (string-prefix-p "blob:" url)) url)))
+      ('copy-image (funcall text :image "image")))))
+
+(defun romacs-browser--menu-edits (target)
+  "Spelling and editing groups for TARGET."
+  (let ((copy (and (romacs-browser--menu-permit target 'copy) t)))
     (list
-     (when (and editable (not (string-empty-p (or (plist-get target :misspelling) ""))))
+     (when (romacs-browser--menu-permit target 'replace)
        (delq nil (mapcar (lambda (word)
                            (when (romacs-browser--menu-word-p word)
                              (list 'romacs-browser-menu-replace word t)))
                          (plist-get target :suggestions))))
      (cond
-      (editable
-       (list (list 'romacs-browser-kill-region "Cut" (and selected (/= 0 (logand flags 4))))
-             (list 'romacs-browser-kill-ring-save "Copy" (and selected (/= 0 (logand flags 8))))
-             (list 'romacs-browser-yank "Paste" (/= 0 (logand flags 16)))))
-      (selected (list (list 'romacs-browser-kill-ring-save "Copy" (/= 0 (logand flags 8)))))))))
+      ((plist-get target :editable)
+       (list (list 'romacs-browser-kill-region "Cut" (and (romacs-browser--menu-permit target 'cut) t))
+             (list 'romacs-browser-kill-ring-save "Copy" copy)
+             (list 'romacs-browser-yank "Paste" (romacs-browser--menu-permit target 'paste))))
+      (copy '((romacs-browser-kill-ring-save "Copy" t)))))))
 
 (defun romacs-browser--menu-items (target state)
   "Groups of (COMMAND LABEL ENABLED) for TARGET and page STATE."
-  (let* ((link (or (plist-get target :link) ""))
-         (raw (or (plist-get target :raw-link) ""))
-         (image (or (plist-get target :image) ""))
-         (web (lambda (url) (or (string-prefix-p "https://" url) (string-prefix-p "http://" url))))
-         (links (delq nil
-                      (list (when (or (funcall web link) (string-prefix-p "file://" link))
-                              '(romacs-browser-menu-open-link "Open Link in New Buffer" t))
-                            (unless (string-empty-p raw)
-                              '(romacs-browser-menu-copy-link "Copy Link URL" t)))))
-         (images (cond
-                  ((member "image" (plist-get target :omitted)) '((nil "Image URL Unavailable" nil)))
-                  ((not (string-empty-p image))
-                   (list (list 'romacs-browser-menu-save-image "Save Image…"
-                               (or (funcall web image) (string-prefix-p "data:" image) (string-prefix-p "blob:" image)))
-                         '(romacs-browser-menu-copy-image "Copy Image URL" t))))))
+  (let ((links (delq nil
+                     (list (when (romacs-browser--menu-permit target 'open-link)
+                             '(romacs-browser-menu-open-link "Open Link in New Buffer" t))
+                           (when (romacs-browser--menu-permit target 'copy-link)
+                             '(romacs-browser-menu-copy-link "Copy Link URL" t)))))
+        (images (cond
+                 ((member "image" (plist-get target :omitted)) '((nil "Image URL Unavailable" nil)))
+                 ((romacs-browser--menu-permit target 'copy-image)
+                  (list (list 'romacs-browser-menu-save-image "Save Image…"
+                              (and (romacs-browser--menu-permit target 'save-image) t))
+                        '(romacs-browser-menu-copy-image "Copy Image URL" t))))))
     (or (delq nil (append (romacs-browser--menu-edits target) (list links images)))
         (list (list (list 'romacs-browser-back "Back" (plist-get state :can-go-back))
                     (list 'romacs-browser-forward "Forward" (plist-get state :can-go-forward))

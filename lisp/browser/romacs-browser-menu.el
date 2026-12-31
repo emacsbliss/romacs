@@ -30,9 +30,15 @@
   (let ((click romacs-browser--click))
     (setq romacs-browser--click nil)
     (remove-hook 'romacs--key-read-functions #'romacs-browser--menu-input)
-    (when-let* ((buffer (plist-get click :buffer)) ((buffer-live-p buffer)))
-      (with-current-buffer buffer (setq romacs-browser-clicked nil))
+    (when-let* ((buffer (plist-get click :buffer)))
+      (when (buffer-live-p buffer)
+        (with-current-buffer buffer (setq romacs-browser-clicked nil)))
       (when (fboundp 'romacs-click-menu-dismiss) (romacs-click-menu-dismiss buffer)))))
+
+(defun romacs-browser-menu-revoke (buffer)
+  "Revoke any browser menu owned by BUFFER."
+  (when (eq buffer (plist-get romacs-browser--click :buffer))
+    (romacs-browser--revoke-click)))
 
 (defun romacs-browser--click-valid-p (click)
   "Whether CLICK still matches its original window, buffer, live page and document."
@@ -122,7 +128,8 @@ Any other press revokes a menu still awaited and arms none."
 
 (defun romacs-browser--show-menu (click)
   "Offer CLICK's commands while its interaction remains valid."
-  (when (romacs-browser--click-valid-p click)
+  (if (not (romacs-browser--click-valid-p click))
+      (when (eq click romacs-browser--click) (romacs-browser--revoke-click))
     (remove-hook 'romacs--key-read-functions #'romacs-browser--menu-input)
     (let ((buffer (plist-get click :buffer)) (event (plist-get click :event)))
       (with-current-buffer buffer
@@ -131,7 +138,7 @@ Any other press revokes a menu still awaited and arms none."
                                              (plist-get click :targets)))
         (unwind-protect
             (let* ((map (context-menu-map event))
-                   (choice (and (eq click romacs-browser--click) (x-popup-menu event map))))
+                   (choice (and (romacs-browser--click-valid-p click) (x-popup-menu event map))))
               ;; The menu reader and the command can each change buffers.
               (when (and choice (romacs-browser--click-valid-p click))
                 (with-current-buffer buffer
@@ -175,43 +182,54 @@ Any other press revokes a menu still awaited and arms none."
                 `(menu-item ,label nil))))))))
   menu)
 
-(defun romacs-browser--clicked (field)
-  "Get FIELD from the active click menu of this buffer's live page."
+(defun romacs-browser--active-click ()
+  "Return the active click targets of this buffer's live page, or error."
   (unless (and romacs-browser-clicked
                (eq (plist-get romacs-browser-clicked :page) romacs-browser-page)
                (romacs-browser--live-p)
                (or (null romacs-browser--click) (romacs-browser--click-valid-p romacs-browser--click)))
     (user-error "This page has no active menu"))
-  (plist-get romacs-browser-clicked field))
+  romacs-browser-clicked)
+
+(defun romacs-browser--clicked-permit (action &optional noerror)
+  "Return the active click's allowed value for ACTION, or signal an error.
+When NOERROR is non-nil, return nil instead of signaling."
+  (or (romacs-browser--menu-permit (romacs-browser--active-click) action)
+      (unless noerror (user-error "Action is not available for this click"))))
 
 (defun romacs-browser-menu-edit (action value)
   "Ask Chromium to perform ACTION with VALUE in the clicked frame."
-  (let ((serial (romacs-browser--clicked :serial)))
+  (let ((permit (pcase action (:replace 'replace) (:paste 'paste) (:delete 'cut))))
+    (when permit (romacs-browser--clicked-permit permit)))
+  (let ((serial (plist-get (romacs-browser--active-click) :serial)))
     (romacs-browser-call romacs-browser-page "Romacs.page.menu" (list :serial serial action value))))
 
 (defun romacs-browser-menu-replace (word)
   "Replace the spelling at the click with WORD."
+  (unless (romacs-browser--menu-word-p word)
+    (user-error "Invalid spelling replacement"))
   (romacs-browser-menu-edit :replace word))
 
 (defun romacs-browser-menu-open-link ()
   "Open the clicked link in a new browser buffer."
   (interactive nil romacs-browser-mode)
-  (romacs-browser-open-new-buffer (romacs-browser--clicked :link)))
+  (romacs-browser-open-new-buffer (romacs-browser--clicked-permit 'open-link)))
 
 (defun romacs-browser-menu-copy-link ()
   "Copy the original address of the clicked link."
   (interactive nil romacs-browser-mode)
-  (romacs-browser--copy-url (romacs-browser--clicked :raw-link)))
+  (romacs-browser--copy-url (romacs-browser--clicked-permit 'copy-link)))
 
 (defun romacs-browser-menu-copy-image ()
   "Copy the address of the clicked image."
   (interactive nil romacs-browser-mode)
-  (romacs-browser--copy-url (romacs-browser--clicked :image)))
+  (romacs-browser--copy-url (romacs-browser--clicked-permit 'copy-image)))
 
 (defun romacs-browser-menu-save-image ()
   "Ask the clicked page to download the image."
   (interactive nil romacs-browser-mode)
-  (romacs-browser-call romacs-browser-page "Romacs.page.menu" (list :save (romacs-browser--clicked :image))))
+  (romacs-browser-call romacs-browser-page "Romacs.page.menu"
+                       (list :save (romacs-browser--clicked-permit 'save-image))))
 
 (provide 'romacs-browser-menu)
 ;;; romacs-browser-menu.el ends here
