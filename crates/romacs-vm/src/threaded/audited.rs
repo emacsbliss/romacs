@@ -29,10 +29,10 @@
 //!   One typed handler runs outside a `Code`: the static `K_CODE`
 //!   (`threaded/continuation.rs`) installs `t_return` through `Inst::k`, on
 //!   `K_RES`, a register of every continuation's frame.
-//! - I4, instruction pointers: a `Pc` points into a `Code` that outlives the
-//!   handler holding it: code is replaced or cleared only while no engine
-//!   runs it (`Program::retire_code`, `lower_function`), and `Hot` reaches
-//!   no code.
+//! - I4, instruction pointers: a `Pc` points into the static `K_CODE` or a
+//!   `Code` that outlives the handler holding it: code is replaced or cleared
+//!   only while no engine runs it (`Program::retire_code`, `lower_function`),
+//!   and `Hot` reaches no code.
 //! - I7, one run: `Hot`, `Regs`, `Pc`, `Wide` and `Next` carry one
 //!   invariant brand `'f`, which `enter` picks for each handler call; a body
 //!   is generic over it, so it can neither keep a capability past its call

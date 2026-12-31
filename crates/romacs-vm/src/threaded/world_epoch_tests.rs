@@ -262,3 +262,24 @@ fn debug_on_next_call_passes_a_renewed_primitive_and_stops_an_inline_call() {
         "((t 7) (exit lambda) nil (t 7) (exit lambda))"
     );
 }
+
+/// A primitive site resolved while `debug-on-next-call` is armed gets no
+/// stamp, so its next call misses nothing. That call, disarmed, stamps it.
+#[test]
+fn a_primitive_site_resolved_while_armed_is_stamped_on_its_next_call() {
+    let mut vm = Vm::new();
+    text(
+        &mut vm,
+        "(defun epoch-run (arm)
+           (if arm (setq debug-on-next-call t))
+           (prog1 (eql 5 5) (setq debug-on-next-call nil)))
+         (epoch-run nil) (epoch-run nil)",
+    );
+    assert_eq!(text(&mut vm, "(funcall 'epoch-run t)"), "t");
+    for (misses, what) in [(0, "stamped while armed"), (1, "not stamped once disarmed")] {
+        write_unrelated_cell(&mut vm);
+        let before = vm.test_stats.speculative_misses;
+        assert_eq!(text(&mut vm, "(funcall 'epoch-run nil)"), "t");
+        assert_eq!(vm.test_stats.speculative_misses - before, misses, "{what}");
+    }
+}
