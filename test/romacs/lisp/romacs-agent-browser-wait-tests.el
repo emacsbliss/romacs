@@ -31,7 +31,7 @@
 
 (ert-deftest romacs-agent-browser-loading-wins-over-an-older-finish-during-head ()
   (let* ((romacs-agent-browser--watches nil)
-         (watch (romacs-agent-browser--watch 2 'session nil :loaded t :read 'none))
+         (watch (romacs-agent-browser--watch 2 'session nil :read 'none))
          (state '(:url "old")))
     (cl-letf (((symbol-function 'romacs-browser-page-state) (lambda (_) state))
               ((symbol-function 'romacs-browser-load-ended) #'always)
@@ -47,7 +47,7 @@
 (ert-deftest romacs-agent-browser-close-during-inline-forgets-the-answer ()
   (let* ((romacs-agent-browser--watches nil)
          (romacs-agent-browser--last (make-hash-table))
-         (watch (romacs-agent-browser--watch 3 'session nil :loaded t :since 0 :label "move"
+         (watch (romacs-agent-browser--watch 3 'session nil :since 0 :label "move"
                                              :before '(:url "old") :read '(:include "text")))
          (state '(:url "new")))
     (cl-letf (((symbol-function 'romacs-browser-page-state) (lambda (_) state))
@@ -73,8 +73,9 @@
 (ert-deftest romacs-agent-browser-failure-outlives-only-its-error-document ()
   (let* ((romacs-agent-browser--watches nil)
          (romacs-agent-browser--last (make-hash-table))
-         (watch (romacs-agent-browser--watch 4 'session nil :target "requested" :since 0)))
-    (cl-letf (((symbol-function 'romacs-browser-page-state) (lambda (_) '(:url "previous")))
+         (watch (romacs-agent-browser--watch 4 'session nil :since 0))
+         (state '(:url "previous" :error (:url "requested" :code -102))))
+    (cl-letf (((symbol-function 'romacs-browser-page-state) (lambda (_) state))
               ((symbol-function 'romacs-browser-load-ended) #'always)
               ((symbol-function 'romacs-browser-read-head) (lambda (&rest _) '(:url "chrome-error://x" :quiet 500)))
               ((symbol-function 'romacs-browser-read) (lambda (&rest _) '(:text "why"))))
@@ -84,6 +85,7 @@
         (should (equal (gethash "note" answer) "The load failed (net error -102)"))
         (should (equal (gethash "url" answer) "requested"))
         (should (equal (gethash "text" answer) "why")))
+      (setq state '(:url "next"))
       (dolist (status '(200 404 204 -3))
         (romacs-agent-browser--hear 4 (if (< status 0) 'load-failed 'load-finished) (list :status status))
         (should-not (gethash "note" (car (romacs-agent-browser--answer watch))))))))
@@ -111,13 +113,10 @@
       (should-error (funcall (nth 1 (romacs-agent-browser--await-match 1 nil 500)))))))
 
 (ert-deftest romacs-agent-browser-only-the-acts-own-load-extends-it ()
-  (let* ((watch '(:kind act :until-start 1 :until 30))
-         (loading '(:loading t))
-         (started (romacs-agent-browser--heard watch 'state loading))
-         (finished (romacs-agent-browser--heard started 'load-finished nil)))
-    (should (eq (car (romacs-agent-browser--decision watch loading nil nil nil 2)) 'begin))
-    (should (equal (romacs-agent-browser--decision finished loading nil nil nil 2) '(load 30)))
-    (should (eq (car (romacs-agent-browser--decision finished '(:loading nil) nil nil nil 2)) 'begin))))
+  (let ((watch '(:kind act :until-start 1 :until 30 :navigations 3)))
+    (dolist (state '((:navigations 3 :loading t :title "new") (:navigations 4 :loading nil)))
+      (should (eq (car (romacs-agent-browser--decision watch state nil nil nil 2)) 'begin)))
+    (should (equal (romacs-agent-browser--decision watch '(:navigations 4 :loading t) nil nil nil 2) '(load 30)))))
 
 (ert-deftest romacs-agent-browser-startup-death-awaits-the-diagnostic ()
   (let ((watch '(:kind session :until 30)) (state '(:dead t)))
@@ -178,15 +177,38 @@
 
 (ert-deftest romacs-agent-browser-answered-question-does-not-end-the-read ()
   (let* ((state '(:url "u")) (watch '(:kind act :until-start 0 :settle-by 10))
-         (miss (romacs-agent-browser--attempt (lambda () (signal 'romacs-browser-asking '(1))))))
-    (should (eq (car (romacs-agent-browser--decision watch state nil miss nil 2)) 'retry))
-    (should (eq (car (romacs-agent-browser--decision
-                      (romacs-agent-browser--heard watch 'prompt '(:message "Ready?")) state nil miss nil 2))
-                'finish))))
+         (romacs-agent-browser--opened (make-hash-table)))
+    (puthash 1 t romacs-agent-browser--opened)
+    (let ((miss (romacs-agent-browser--attempt (lambda (_) (signal 'romacs-browser-asking '(1))) 1)))
+      (should (eq (car (romacs-agent-browser--decision watch state nil miss nil 2)) 'retry))
+      (should (eq (car (romacs-agent-browser--decision
+                        (romacs-agent-browser--heard watch 'prompt '(:message "Ready?")) state nil
+                        miss nil 2)) 'finish)))))
 
 (ert-deftest romacs-agent-browser-script-true-keeps-its-javascript-spelling ()
   (should (equal "true" (romacs-agent-browser--exception
                          (romacs-mcp--object "exception" (romacs-mcp--object "value" t))))))
+
+(ert-deftest romacs-agent-browser-find-distinguishes-who-answers ()
+  (let ((romacs-agent-browser--opened (make-hash-table)))
+    (puthash 1 t romacs-agent-browser--opened)
+    (cl-letf (((symbol-function 'romacs-browser-read)
+               (lambda (page &rest _) (signal 'romacs-browser-asking (list page)))))
+      (let ((look (lambda (page)
+                    (romacs-agent-browser--match-step
+                     (romacs-agent-browser--attempt #'romacs-browser-read page nil 1) nil nil 5 1 1))))
+        (should (eq (car (funcall look 1)) 'retry))
+        (let ((result (funcall look 2)))
+          (should (eq (car result) 'finish))
+          (should (string-match-p "asks the user" (plist-get (cadr result) :error))))))))
+
+(ert-deftest romacs-agent-browser-discards-looks-across-documents ()
+  (let ((watch '(:kind act :navigations 1 :looked 1 :until-start 2 :until 30
+                 :settle-by 3 :last-head (:token "old") :read (:include "text")))
+        (head '(:token "one" :quiet 900)) (read '(:token "two" :text "new")))
+    (should (equal (romacs-agent-browser--decision watch '(:navigations 1) nil head read 3) '(reset)))
+    (should (equal (romacs-agent-browser--decision watch '(:navigations 1) nil 'timeout read 3) '(reset)))
+    (should (equal (romacs-agent-browser--decision watch '(:navigations 2) nil 'timeout nil 3) '(reset)))))
 
 (provide 'romacs-agent-browser-wait-tests)
 ;;; romacs-agent-browser-wait-tests.el ends here

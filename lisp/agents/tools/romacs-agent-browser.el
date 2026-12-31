@@ -73,9 +73,6 @@ of elements or outline and characters of text one call gives at most.")
 (defconst romacs-agent-browser--hidden-questions '(alert confirm prompt before-unload file permission auth download)
   "The questions a hidden agent page answers itself.")
 
-(defvar romacs-agent-browser--opened (make-hash-table)
-  "The pages agents opened and have not shown: page id to (BUFFER . LAST-USED).")
-
 (defvar romacs-agent-browser--previews (make-hash-table)
   "Named previews by page id, scoped by the page owner.")
 
@@ -206,7 +203,7 @@ only when DEAD."
 buffer's end closes it, and it closes once unused for a while."
   (with-current-buffer buffer
     (add-hook 'kill-buffer-hook (lambda () (ignore-errors (romacs-browser-close-page page))) nil t))
-  (puthash page (cons buffer (float-time)) romacs-agent-browser--opened)
+  (romacs-agent-browser--set-hidden page buffer)
   (puthash page owner romacs-agent-browser--owners)
   (unless (timerp romacs-agent-browser--timer)
     (setq romacs-agent-browser--timer (run-with-timer 60 60 #'romacs-agent-browser--reap))))
@@ -218,7 +215,7 @@ buffer's end closes it, and it closes once unused for a while."
   (remhash page romacs-agent-browser--late)
   (remhash page romacs-agent-browser--last)
   (when-let* ((kept (gethash page romacs-agent-browser--opened)))
-    (remhash page romacs-agent-browser--opened)
+    (romacs-agent-browser--set-hidden page nil)
     (when (buffer-live-p (car kept)) (kill-buffer (car kept)))))
 
 (defun romacs-agent-browser--reap ()
@@ -337,7 +334,7 @@ and answer their questions."
 is in; the refs it gave stay."
   (require 'romacs-browser-show)
   (when (romacs-browser-show-page-in-buffer (romacs-agent-browser--buffer page))
-    (remhash page romacs-agent-browser--opened)))
+    (romacs-agent-browser--set-hidden page nil)))
 
 ;;;; The tools' work
 
@@ -381,7 +378,6 @@ is in; the refs it gave stay."
     (let ((inhibit-quit t))
       (romacs-agent-browser--wait
        (romacs-agent-browser--watch page 'session nil :read read
-                                    :target (romacs-agent-browser--clip-url url)
                                     :new-document (romacs-agent-browser--new-document-p url nil)
                                     :label "browser_open")
        (and show (lambda () (romacs-agent-browser--show page)))))))
@@ -512,12 +508,13 @@ lines of the fields it set, and :note."
   (let ((page (car watch)) fields did acted asked)
     (condition-case problem
         (progn
-          (romacs-agent-browser--put watch :before (romacs-agent-browser--head page 1) :note nil)
+          (let* ((before (romacs-agent-browser--head page 1)) (state (romacs-agent-browser--state page)))
+            (romacs-agent-browser--put watch :before before :note nil :from (plist-get state :url)
+                                       :navigations (plist-get state :navigations)))
           (while left
             (push (romacs-agent-browser--fill-one (romacs-agent-browser--step-page watch) (caar left) (cdar left)) fields)
             (pop left))
-          (romacs-agent-browser--put watch :since (float-time) :started nil :loaded nil
-                                     :seen-loading nil :moved nil :popped nil)
+          (romacs-agent-browser--put watch :since (float-time) :popped nil)
           (when action
             (romacs-agent-browser--step-page watch)
             (setq acted t did (romacs-agent-browser--perform page action ref text presses files))))

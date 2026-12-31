@@ -127,7 +127,7 @@
       (should-not (funcall snapshot)))))
 
 (defun romacs-agent-browser-call-tests--wake (page)
-  "Send a delayed eval on PAGE and await only scheduled wakes, never polling it by hand."
+  "Send a delayed eval on PAGE and await only scheduled wakes."
   (romacs-mcp-deferred-tests--with
    (lambda (peer)
      (let* ((job (romacs-agent-browser--eval
@@ -265,6 +265,52 @@
               ((symbol-function 'romacs-browser-read) (lambda (&rest _) (signal 'quit nil))))
       (let ((job (romacs-agent-browser--snapshot (romacs-mcp--object "page" 4 "find" "a" "waitMs" ms))))
         (should-error (with-local-quit (funcall (nth 1 job))) :type 'user-error)))))
+
+(defun romacs-agent-browser-call-tests--refusal (check)
+  "Run CHECK with a preview, its URL and a refused URL on the loopback interface."
+  (unless noninteractive (ert-skip "A live session"))
+  (let* ((romacs-browser-helper-program (romacs-test-cef-required))
+         (romacs-browser-cef-path (list (romacs-test-cef-directory)))
+         (closed (make-network-process :name "refused" :server t :noquery t :family 'ipv4 :host "127.0.0.1" :service t))
+         (bad (format "http://127.0.0.1:%s/refused" (process-contact closed :service)))
+         (html (format "<title>Good</title><a href='%s'>Go</a>" bad))
+         (server (make-network-process
+                  :name "preview" :server t :noquery t :family 'ipv4 :host "127.0.0.1" :service t
+                  :filter (lambda (peer _)
+                            (process-send-string peer (concat "HTTP/1.0 200 OK\r\nContent-Type: text/html\r\n\r\n" html))
+                            (process-send-eof peer))))
+         (good (format "http://127.0.0.1:%s/" (process-contact server :service)))
+         (open (lambda (url) (romacs-agent-browser-call-tests--run
+                              #'romacs-agent-browser--open "url" url "preview" "refusal" "include" "elements"))) page)
+    (delete-process closed)
+    (unwind-protect
+        (progn
+          (setq page (gethash "page" (funcall open good)))
+          (funcall check page good bad open))
+      (delete-process server)
+      (when-let* ((buffer (and page (romacs-agent-browser--buffer page)))) (kill-buffer buffer))
+      (romacs-browser-shutdown)
+      (romacs--browser-dispatch))))
+
+(ert-deftest romacs-agent-browser-preview-recovers-after-a-refusal ()
+  (romacs-agent-browser-call-tests--refusal
+   (lambda (page good bad open)
+     (should (string-match-p "net error" (gethash "note" (funcall open bad))))
+     (let ((back (funcall open good)))
+       (should (equal (gethash "page" back) page))
+       (should (equal (gethash "title" back) "Good"))
+       (should-not (gethash "note" back))))))
+
+(ert-deftest romacs-agent-browser-link-refusal-names-the-destination ()
+  (romacs-agent-browser-call-tests--refusal
+   (lambda (page good bad _open)
+     (let ((answer (romacs-agent-browser-call-tests--run
+                    #'romacs-agent-browser--act "page" page "action" "click" "ref" 0)))
+       (should (equal (gethash "url" answer) bad))
+       (should (string-match-p "net error" (gethash "note" answer)))
+       (should (equal (plist-get (romacs-browser-page-state page) :url) good))
+       (should (equal (gethash "url" (romacs-agent-browser-call-tests--run
+                                      #'romacs-agent-browser--navigate "page" page "go" "reload")) bad))))))
 
 (provide 'romacs-agent-browser-call-tests)
 ;;; romacs-agent-browser-call-tests.el ends here

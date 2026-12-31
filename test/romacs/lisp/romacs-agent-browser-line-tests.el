@@ -7,6 +7,8 @@
 (require 'romacs-browser-read)
 
 (defvar browse-url-mailto-function)
+(defvar romacs-browser-dialogs-claim-functions)
+(defvar romacs-browser-popup-claim-functions)
 (defvar romacs-browser-mailto-claim-functions)
 
 (defmacro romacs-agent-browser-line--with-page (&rest body)
@@ -74,7 +76,7 @@
   (romacs-agent-browser-line--with-page
     (let* ((a (romacs-agent-browser-line--click 1)) (moves nil))
       (cl-letf (((symbol-function 'romacs-browser-navigate)
-                 (lambda (_ url) (push url moves))))
+                 (lambda (_ url) (push url moves) (setq state '(:url "u" :loading t)))))
         (let ((b (romacs-agent-browser--navigate (romacs-mcp--object "page" 1 "url" "http://127.0.0.1/next" "include" "none"))))
           (romacs-agent-browser--hear 1 'download '(:path "/test" :download 1))
           (romacs-agent-browser--hear 1 'load-finished '(:status 200))
