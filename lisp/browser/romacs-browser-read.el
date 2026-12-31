@@ -17,8 +17,8 @@
 ;; expanded code views.  Find ranks passages and elements by words matched.
 ;;
 ;; A click reports loads, new pages and routes within the document.
-;; A fill chooses or types.  The first input event checks its destination
-;; again because page tasks can run between focus and DevTools delivery.
+;; Check focus just before sending (frame events bypass this window)
+;; and again on delivery (the page can still move focus between calls).
 ;; The document head reports changes and quiet time for the caller's wait.
 
 ;;; Code:
@@ -556,7 +556,8 @@
     const routes = !loads && !!link && !!clicked && clicked.defaultPrevented && page(hrefOf(link)) !== page(before);
     return {loads, opens: opensPage(target) && (sent || (!!clicked && !clicked.defaultPrevented)), routes, downloads};
   };
-  const accepts = (el, at, keys) => at === el || (keys && el.contains(at)) ||
+  const active = (el) => el.getRootNode().activeElement;
+  const accepts = (el, keys, at = active(el)) => at === el || (keys && el.contains(at)) ||
     (!field(el) && el.isContentEditable && at?.isContentEditable && at.contains(el));
   const noFocus = (error = 'no-focus') => {
     const at = document.activeElement;
@@ -570,25 +571,27 @@
     const check = (event) => {
       if (!event.isTrusted) return;
       remove();
-      reached = accepts(el, event.composedPath()[0], keys);
+      reached = accepts(el, keys, event.target === document.activeElement ? active(el) : event.target);
       if (!reached) { event.preventDefault(); event.stopImmediatePropagation(); }
     };
     window.addEventListener(type, check, true);
-    delivery = () => {
+    delivery = (before) => {
+      if (before && accepts(el, keys)) return {};
       remove();
       delivery = null;
-      if (!reached) return noFocus(reached === false ? 'no-focus' : 'missed');
+      if (before || reached === false) return noFocus();
+      if (!reached && !accepts(el, keys)) return noFocus('missed');
     };
   };
   const focus = (el, keys) => {
-    if (document.activeElement !== el) el.focus();
+    if (el === document.body || active(el) !== el) el.focus();
     if (!keys) {
       if (field(el)) {
-        if (document.activeElement !== el) return false;
+        if (active(el) !== el) return false;
         el.select();
       } else getSelection().selectAllChildren(el);
     }
-    return accepts(el, document.activeElement, keys);
+    return accepts(el, keys);
   };
   const filled = (el) => el.isConnected ? {line: lineOf(el, true)} : {ref: refOf(el)};
   const changed = (el) => {
@@ -686,9 +689,9 @@
       }
       return fill(el, value);
     },
-    state(ref) {
-      const failure = delivery?.();
-      if (failure) return failure;
+    state(ref, before) {
+      const failure = delivery?.(before);
+      if (before || failure) return failure || noFocus();
       const el = elementOf(ref);
       return el ? {line: lineOf(el, true)} : {gone: true};
     },
@@ -772,16 +775,15 @@ them, paged as above."
       (ignore-errors (romacs-browser-call page "Runtime.releaseObject" object 1)))))
 
 (defun romacs-browser-read-act (page ref action &optional value)
-  "Do ACTION on PAGE's REF.  A click reports :loads, :opens, :routes
-and :downloads.  Fill sets VALUE and returns :line or asks the caller
-to type it (:type).  After typing or sending the first key following
-focus, call `romacs-browser-read-state' to check delivery.  A refusal
-reports :error with :focus or :options.  A missing ref gives :gone."
+  "Do ACTION on PAGE's REF.  Click reports :loads, :opens, :routes and
+:downloads.  Fill sets VALUE (:line) or asks the caller to type (:type).
+Check `romacs-browser-read-state' before and after typing or the first key.
+Refusals give :error with :focus or :options, missing refs give :gone."
   (romacs-browser--read-call page (eq action 'click) nil "act" ref (symbol-name action) (or value :null)))
 
-(defun romacs-browser-read-state (page ref)
-  "Finish guarded input on PAGE.  Return REF's :line, :gone or a delivery :error."
-  (romacs-browser--read-call page nil nil "state" ref))
+(defun romacs-browser-read-state (page ref &optional before)
+  "Check REF's focus on PAGE if BEFORE, else return :line, :gone or a delivery :error."
+  (romacs-browser--read-call page nil nil "state" ref (or before :false)))
 
 (defun romacs-browser-read-head (page &optional timeout focus)
   "PAGE's :url and :title as its document says them, the document's

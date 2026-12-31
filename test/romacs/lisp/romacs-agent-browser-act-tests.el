@@ -58,6 +58,28 @@
       (should (string-match-p "Focus is on .*Mail" (error-message-string err)))
       (should (equal (romacs-agent-browser-tests--value page "mail.value") "Ada")))))
 
+(ert-deftest romacs-agent-browser-press-reaches-shadow-input-on-cef ()
+  (romacs-agent-browser-tests--on-form
+      "<x-field id=host role=textbox aria-label=Search></x-field>
+<script>host.attachShadow({mode:'open',delegatesFocus:true}).innerHTML='<input>'</script>"
+    (act "action" "press" "ref" (ref "Search") "text" "x y")
+    (should (equal (romacs-agent-browser-tests--value page "host.shadowRoot.firstChild.value") "xy"))))
+
+(ert-deftest romacs-agent-browser-press-in-open-select-on-cef ()
+  (romacs-agent-browser-tests--on-form "<select id=size name=Size><option>Small<option>Large</select>"
+    (dolist (key '("SPC" "<down>" "RET"))
+      (act "action" "press" "ref" (ref "Size") "text" key))
+    (should (equal (romacs-agent-browser-tests--value page "size.value") "Large"))))
+
+(ert-deftest romacs-agent-browser-late-focus-protects-frame-draft-on-cef ()
+  (romacs-agent-browser-tests--on-form
+      "<input name=Comment onfocus='queueMicrotask(()=>{draft.focus();draft.select()})'>
+<iframe id=editor title=Editor srcdoc='<input value=Ada>'></iframe>
+<script>let draft;editor.onload=()=>draft=editor.contentDocument.querySelector('input')</script>"
+    (dolist (action '("type" "press"))
+      (should-error (act "action" action "ref" (ref "Comment") "text" "x") :type 'user-error)
+      (should (equal (romacs-agent-browser-tests--value page "draft.value") "Ada")))))
+
 (ert-deftest romacs-agent-browser-retry-with-the-overlay-ref-on-cef ()
   (romacs-agent-browser-tests--on-form
       "<input name=Search onfocus='visits++;overlay.hidden=false;overlay.focus()'>

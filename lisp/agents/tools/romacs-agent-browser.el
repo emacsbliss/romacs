@@ -33,7 +33,7 @@
 (declare-function romacs-browser-read "romacs-browser-read" (page options &optional timeout))
 (declare-function romacs-browser-read-upload "romacs-browser-read" (page ref files))
 (declare-function romacs-browser-read-act "romacs-browser-read" (page ref action &optional value))
-(declare-function romacs-browser-read-state "romacs-browser-read" (page ref))
+(declare-function romacs-browser-read-state "romacs-browser-read" (page ref &optional before))
 (declare-function romacs-browser-url-from-input "romacs-browser-url" (input))
 (declare-function romacs-browser-show-page-in-buffer "romacs-browser-show" (buffer))
 (declare-function romacs-browser-downloads-destination "romacs-browser-downloads" (plist))
@@ -486,7 +486,9 @@ is in; the refs it gave stay."
     (romacs-agent-browser--checked ref did value)))
 
 (defun romacs-agent-browser--deliver (page ref send)
-  "SEND guarded input to REF on PAGE and check its first event."
+  "Check REF on PAGE before SEND and after its first event.
+Focus can still move into a frame during SEND, beyond the page guard."
+  (romacs-agent-browser--checked ref (romacs-browser-read-state page ref t))
   (let (did)
     (condition-case err
         (unwind-protect (funcall send) (setq did (romacs-browser-read-state page ref)))
