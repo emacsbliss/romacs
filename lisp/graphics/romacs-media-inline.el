@@ -150,7 +150,9 @@ Leave DESCRIPTION blank to show the file path."
       (with-current-buffer buffer
         (if video (romacs-media-bar-status status overlay) (romacs-media-bar-close)))
       (when (and (overlay-get overlay 'romacs-media-reserve)
-                 (or video (not (member (alist-get 'audio status) '(nil "no" "auto")))))
+                 (or video
+                     (and (> (or (alist-get 'time status) 0) 0)
+                          (not (member (alist-get 'audio status) '(nil "no" "auto"))))))
         (overlay-put overlay 'romacs-media-reserve nil))
       (unless (equal video (overlay-get overlay 'romacs-media-video))
         (overlay-put overlay 'follow-link (and video #'ignore))
