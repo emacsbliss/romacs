@@ -435,7 +435,7 @@ struct WaylandClipboard {
 enum DataControl {
     Unbound,
     Unavailable,
-    Bound(wayland_data_control::DataControlReader, wayland_data_offer::DataControlOwner),
+    Bound(Box<(wayland_data_control::DataControlReader, wayland_data_offer::DataControlOwner)>),
 }
 
 /// READ's value, made on a thread of its own, or an error at DEADLINE: the
@@ -488,7 +488,7 @@ impl WaylandClipboard {
     fn data_control(&mut self) -> &mut DataControl {
         if let DataControl::Unbound = self.data_control {
             self.data_control = match self.bind_data_control() {
-                Ok(Some((reader, owner))) => DataControl::Bound(reader, owner),
+                Ok(Some(both)) => DataControl::Bound(Box::new(both)),
                 Ok(None) => DataControl::Unavailable,
                 Err(err) => {
                     tracing::warn!("clipboard data-control unavailable: {err}");
@@ -501,7 +501,7 @@ impl WaylandClipboard {
 
     fn data_control_reader(&mut self) -> Option<&mut wayland_data_control::DataControlReader> {
         match self.data_control() {
-            DataControl::Bound(reader, _) => Some(reader),
+            DataControl::Bound(both) => Some(&mut both.0),
             DataControl::Unbound | DataControl::Unavailable => None,
         }
     }
@@ -523,8 +523,8 @@ impl ClipboardBackend for WaylandClipboard {
         selection: Selection,
         text: Option<&str>,
     ) -> Result<(), String> {
-        if let DataControl::Bound(_, owner) = self.data_control() {
-            return owner.set_text(selection, text);
+        if let DataControl::Bound(both) = self.data_control() {
+            return both.1.set_text(selection, text);
         }
         let Some(text) = text else {
             return Err(
