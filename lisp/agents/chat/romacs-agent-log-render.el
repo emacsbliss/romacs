@@ -759,11 +759,11 @@ the composer's mark in it, is written again, a narrowed chat's too."
 
 (add-hook 'romacs-agent-glyph-alist-changed-hook #'romacs-agent-log--marks-changed)
 
-;;; The clock
+;;; Activity in visible chats
 
-;; One timer redraws, once a second, the header of every shown chat whose
-;; turn runs and the marks of its workers that fell silent.  It ends when no
-;; turn runs and no worker is at work.
+;; One timer checks for quiet turns and workers once a second.  The
+;; header changes only when its inputs do.  The timer stops when no
+;; visible turn or worker is active.
 (defvar romacs-agent-log--ticker nil
   "Timer refreshing activity in visible running chats.")
 
