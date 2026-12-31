@@ -119,13 +119,68 @@
       (should (= (romacs-complete--snap-top 68 68) 87)))
     (should (= (romacs-complete--snap-top 68 68) 87))))
 
-(ert-deftest romacs-complete-question-keeps-counter-clear ()
-  (cl-letf (((symbol-function 'romacs--minibuffer-host) (lambda (_) 'panel))
-            ((symbol-function 'frame-visible-p) (lambda (_) t))
-            ((symbol-function 'frame-position) (lambda (_) '(10 . 48)))
-            ((symbol-function 'minibuffer-window) (lambda (_) 'input))
-            ((symbol-function 'window-pixel-height) (lambda (_) 34)))
-    (should (> (romacs-layer--question-start 'root 42 12) 82))))
+(ert-deftest romacs-complete-keep-private-text-out-of-previews ()
+  (require 'org)
+  (require 'auth-source)
+  (require 'romacs-pass)
+  (cl-labels ((preview ()
+                (let (text)
+                  (romacs-complete--buffer-preview (buffer-name) 80 18 (lambda (s) (setq text s)))
+                  text)))
+    (let ((buffer (romacs-pass--edit-buffer "example/test")))
+      (unwind-protect
+          (with-current-buffer buffer
+            (romacs-pass--edit-fill buffer "private-value\n")
+            (should-not (string-match-p "private-value" (preview))))
+        (kill-buffer buffer)))
+    (with-temp-buffer
+      (insert "machine example.org login me password private-value\n")
+      (authinfo-mode)
+      (should-not (string-match-p "private-value" (preview))))
+    (with-temp-buffer
+      (org-mode)
+      (insert "* Heading\nfolded text\n* Next\n")
+      (goto-char 1)
+      (org-overview)
+      (overlay-put (make-overlay 3 10) 'display "Label")
+      (let ((text (preview)))
+        (should (string-match-p "Next" text))
+        (should-not (string-match-p "Heading\\|folded text" text))))))
+
+(ert-deftest romacs-complete-file-quoted-preview ()
+  (let* ((dir (file-name-as-directory (make-temp-file "picker" t)))
+         (default-directory dir)
+         (file (concat dir "a$b.txt")))
+    (unwind-protect
+        (progn
+          (with-temp-file file (insert "on disk"))
+          (with-current-buffer (find-file-noselect file)
+            (unwind-protect
+                (progn
+                  (insert "unsaved")
+                  (let ((romacs-complete--metadata '(metadata (category . file))) seen)
+                    (romacs-complete--preview-provider)
+                    (let ((name (car (completion-file-name-table (concat dir "a") nil t))))
+                      (funcall romacs-complete--provider (concat "/nowhere/" dir name)
+                               80 18 (lambda (s) (setq seen s))))
+                    (should (string-match-p "unsaved" (or seen "")))))
+              (set-buffer-modified-p nil)
+              (kill-buffer))))
+      (delete-directory dir t))))
+
+(ert-deftest romacs-complete-preview-keeps-line-breaks ()
+  (let ((text "- one\n- two\n\n| a | b |\n| c | d |\n"))
+    (should (equal text (romacs-complete-preview-prose text)))))
+
+(ert-deftest romacs-complete-private-files-need-no-read ()
+  (dolist (name '(".authinfo" ".netrc" ".env.local" "id_ed25519" "client.key" "client.pem" "notes.gpg"))
+    (let (text romacs-complete--preview-job)
+      (unwind-protect
+          (progn
+            (romacs-complete-preview-file name 48 10 (lambda (s) (setq text s)))
+            (should-not romacs-complete--preview-job)
+            (should (string-search name text)))
+        (romacs-complete--preview-stop)))))
 
 (ert-deftest romacs-complete-preview-pages-follow-the-selection ()
   "Scrolling in both directions and replacing the names must agree with a fresh page."
@@ -161,7 +216,7 @@
     (unwind-protect
         (dolist (size '((20 . 60) (60 . 8)))
           (let* ((frame (selected-frame))
-                 (image (romacs-complete-preview-image file frame (car size) (cdr size)))
+                 (image (romacs-complete--image file 'svg frame (car size) (cdr size)))
                  (props (cdr image))
                  (width (* (car size) (frame-char-width frame)))
                  (height (* (cdr size) (frame-char-height frame))))

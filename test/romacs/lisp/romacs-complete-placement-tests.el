@@ -240,13 +240,18 @@ chrome's bottom layers end and `window' has no placement."
     (should-not (romacs-complete--window-placement (selected-frame) 3))))
 
 (ert-deftest romacs-complete-placement-local-media-only ()
-  (let ((file (make-temp-file "recording" nil ".webm")))
+  (let ((file (make-temp-file "recording" nil ".webm"))
+        romacs-complete--preview-job result)
     (unwind-protect
-        (progn
-          (should (eq 'media (car (romacs-complete-preview-image file (selected-frame) 20 8))))
-          (should-not (romacs-complete-preview-image "/ssh:host:/a.mp4" (selected-frame) 20 8))
+        (cl-labels ((preview (name)
+                      (setq result nil)
+                      (romacs-complete-preview-file name 20 8 (lambda (s) (setq result s)))
+                      (when romacs-complete--preview-job (isolate-await romacs-complete--preview-job))
+                      result))
+          (should (eq 'media (car (preview file))))
+          (should-not (preview "/ssh:host:/a.mp4"))
           (let ((romacs-media-extensions nil))
-            (should-not (romacs-complete-preview-image file (selected-frame) 20 8))))
+            (should (stringp (preview file)))))
       (delete-file file))))
 
 (ert-deftest romacs-complete-placement-retains-gif-until-selection-changes ()

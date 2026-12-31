@@ -181,23 +181,14 @@
       (execute-kbd-macro (kbd "C-c C-l https://wrong.test RET C-a C-k guide RET"))
       (should (string-suffix-p "[[https://wrong.test][guide]]" (buffer-string))))))
 
-;; The shared mouse path activates RET on the pressed candidate.
-(ert-deftest library-link-pick-click ()
-  (library-ui-tests--with (library-ui-tests--books 2)
+(ert-deftest library-link-pick-remembers-search ()
+  (library-ui-tests--with (library-ui-tests--books 5)
     (switch-to-buffer (generate-new-buffer " *Note*"))
     (org-mode)
-    (let ((minibuffer-setup-hook
-           (cons (lambda ()
-                   (when (eq minibuffer-completion-table #'library-ui-pick--table)
-                     (add-hook 'pre-command-hook
-                               (lambda ()
-                                 (romacs-complete--update)
-                                 (should (eq (key-binding (kbd "RET")) #'library-ui-pick-accept))
-                                 (romacs-complete--goto 1))
-                               nil t)))
-                 minibuffer-setup-hook)))
-      (execute-kbd-macro (kbd "C-c C-l Library RET RET")))
-    (should (equal (buffer-string) (format "[[library:%s][Book 002]]" (library-ui-tests--id "demo:book-002"))))))
+    (let (library-ui-search-history)
+      (execute-kbd-macro (kbd "C-c C-l Library RET 0 0 3 RET"))
+      (should (string-match-p "Book 003" (buffer-string)))
+      (should (equal (car library-ui-search-history) "003")))))
 
 ;; A sparse hit beyond the first stretch is reported as an empty result.
 (ert-deftest library-link-pick-still-looking ()

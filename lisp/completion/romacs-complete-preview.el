@@ -22,9 +22,26 @@
 (defcustom romacs-complete-file-preview t
   "Show a preview beside completion rows on wide frames.
 The choice applies to files, commands, buffers and other readers with a
-provider.  Playback starts only on request."
+provider.  Toggle with \\<romacs-complete-map>\\[romacs-complete-toggle-preview].
+Playback starts only on request."
   :group 'romacs-complete
   :type 'boolean)
+
+(defvar-local romacs-preview-private nil
+  "Non-nil means never show this buffer's contents in a preview.")
+
+(defcustom romacs-complete-private-files
+  (rx (or (seq (or string-start "/")
+               (or ".authinfo" ".netrc" ".env" ".npmrc" ".pypirc"
+                   "id_rsa" "id_dsa" "id_ecdsa" "id_ed25519" "identity")
+               (or string-end "." "~"))
+          (seq "." (or "gpg" "age" "asc" "pem" "key" "p12" "pfx") string-end)))
+  "Files matching this regexp get a heading only, without reading the file."
+  :group 'romacs-complete
+  :type 'regexp)
+
+(defun romacs-complete--private-file-p (file)
+  (and file (string-match-p romacs-complete-private-files file)))
 
 (defvar-local romacs-complete--preview-limit nil "Rows reserved for a two-pane picker.")
 (defvar-local romacs-complete--list-columns nil "Width chosen from the opening page.")
@@ -81,6 +98,7 @@ callback for its snapshot.  It runs in the reader, after a short idle.")
 
 (defvar-local romacs-complete--provider nil)
 (defvar romacs-complete--preview-timer nil)
+(defvar romacs-complete--preview-job nil)
 (defvar romacs-complete--preview-window nil)
 
 (defun romacs-complete--preview-provider ()
@@ -102,7 +120,7 @@ callback for its snapshot.  It runs in the reader, after a short idle.")
              (longest (cl-loop for i below (min romacs-complete--preview-limit romacs-complete--total)
                                maximize (string-width (aref romacs-complete--candidates i)))))
         (setq romacs-complete--list-columns
-              (min (if library 66 (max 38 (- columns 84))) (/ columns 2)
+              (min (if library (min 66 (- columns 35)) (min (max 38 (- columns 84)) (/ columns 2)))
                    (max (if library 50 34) (+ extra (or longest 0))))))))
 
 (defun romacs-complete--preview-open (frame)
@@ -122,24 +140,14 @@ callback for its snapshot.  It runs in the reader, after a short idle.")
       (set-window-buffer side buffer)
       (set-window-margins side 1 1))))
 
-(defun romacs-complete-preview-image (file root columns lines)
-  "Make a preview of local FILE within COLUMNS and LINES of ROOT."
-  (ignore-error file-error
-    (when-let* (((not (file-remote-p file)))
-                ((not (find-file-name-handler file 'insert-file-contents)))
-                (type (or (and (romacs-media-preview-file-p file) 'media)
-                          (image-supported-file-p file)))
-                ((file-regular-p file))
-                ((file-readable-p file))
-                ((or (eq type 'media) (null large-file-warning-threshold)
-                     (<= (file-attribute-size (file-attributes (file-truename file)))
-                         large-file-warning-threshold))))
-      (let ((width (* (1- columns) (frame-char-width root)))
-            (height (* lines (frame-char-height root))))
-        (if (eq type 'media)
-            (list 'media file width height)
-          (create-image file type nil :scale 1 :max-width width
-                        :max-height (if (eq type 'gif) (- height (frame-char-height root)) height)))))))
+(defun romacs-complete--image (file type root columns lines)
+  "Fit the worker's checked FILE of TYPE within COLUMNS and LINES of ROOT."
+  (let ((width (* (1- columns) (frame-char-width root)))
+        (height (* lines (frame-char-height root))))
+    (if (eq type 'media)
+        (list 'media file width height)
+      (create-image file type nil :scale 1 :max-width width
+                    :max-height (if (eq type 'gif) (- height (frame-char-height root)) height)))))
 
 (defun romacs-complete--preview-hint ()
   "The key that plays a recording or a GIF."
@@ -154,7 +162,9 @@ callback for its snapshot.  It runs in the reader, after a short idle.")
 (defun romacs-complete--preview-stop ()
   "Invalidate the pending result before releasing a reader or asking a question."
   (when romacs-complete--preview-timer (cancel-timer romacs-complete--preview-timer))
-  (setq romacs-complete--preview-state nil romacs-complete--preview-timer nil))
+  (let ((job romacs-complete--preview-job))
+    (setq romacs-complete--preview-state nil romacs-complete--preview-timer nil romacs-complete--preview-job nil)
+    (when (and job (not (isolate-future-done-p job))) (isolate-future-cancel job))))
 
 (defun romacs-complete--preview-clear ()
   "Release the preview even if its window has already gone."
@@ -179,7 +189,10 @@ callback for its snapshot.  It runs in the reader, after a short idle.")
         (romacs-media-preview-clear)
         (erase-buffer)
         (pcase content
-          ((pred stringp) (insert content))
+          ((pred stringp)
+           (setq-local truncate-lines (not (text-property-any 0 (length content) 'romacs-preview-prose t content))
+                       word-wrap t truncate-partial-width-windows nil)
+           (insert content))
           (`(media ,file ,width ,height)
            (romacs-media-preview-insert file width height (romacs-complete--preview-hint)))
           (`(image . ,properties)
@@ -199,7 +212,7 @@ callback for its snapshot.  It runs in the reader, after a short idle.")
         (condition-case err
             (if (string-empty-p name) (romacs-complete--preview-draw state nil)
               (funcall romacs-complete--provider name width lines
-                     (lambda (snapshot) (romacs-complete--preview-draw state snapshot))))
+                       (lambda (snapshot) (romacs-complete--preview-draw state snapshot))))
           (error (romacs-complete--preview-draw state (error-message-string err))))))))
 
 (defun romacs-complete--preview (_panel)
@@ -210,7 +223,7 @@ callback for its snapshot.  It runs in the reader, after a short idle.")
            (state (list (current-buffer) (if romacs-complete--candidates (romacs-complete--candidate) "")
                         (- (window-body-width window) 2) (window-body-height window))))
       (unless (equal state romacs-complete--preview-state)
-        (when romacs-complete--preview-timer (cancel-timer romacs-complete--preview-timer))
+        (romacs-complete--preview-stop)
         (setq romacs-complete--preview-state state
               romacs-complete--preview-timer
               (run-with-idle-timer 0.09 nil #'romacs-complete--preview-start state))))))
@@ -232,7 +245,7 @@ callback for its snapshot.  It runs in the reader, after a short idle.")
                (let ((doc (documentation command))
                      (key (where-is-internal command overriding-local-map t)))
                  (concat (romacs-complete--preview-heading 'command name (if key (key-description key) "") width)
-                         (when doc (romacs-complete-preview-prose doc width))))))))
+                         (when doc (romacs-complete-preview-prose doc))))))))
 
 (defun romacs-complete--excerpt (lines)
   "Copy faces alone from LINES around point, bounded even on a single line."
@@ -241,98 +254,133 @@ callback for its snapshot.  It runs in the reader, after a short idle.")
       (narrow-to-region (max (point-min) (- (point) 4096)) (min (point-max) (+ (point) 8192)))
       (forward-line (- (/ lines 3)))
       (let* ((start (point)) (end (progn (forward-line lines) (point)))
-             (text (buffer-substring-no-properties start end)) (at start))
+             (at start) parts)
         (while (< at end)
-          (let ((next (next-single-property-change at 'face nil end)))
-            (when-let* ((face (get-text-property at 'face)))
-              (put-text-property (- at start) (- next start) 'face face text))
+          (let ((next (next-char-property-change at end)))
+            (unless (or (get-char-property at 'invisible) (get-char-property at 'display))
+              (let ((text (buffer-substring-no-properties at next)))
+                (when-let* ((face (get-char-property at 'face)))
+                  (put-text-property 0 (length text) 'face face text))
+                (push text parts)))
             (setq at next)))
-        text))))
+        (apply #'concat (nreverse parts))))))
 
-(defun romacs-complete-preview-prose (text width)
-  "Wrap TEXT at WIDTH columns for a preview pane."
-  (with-temp-buffer
-    (insert text)
-    (let ((fill-column (max 10 width))) (fill-region (point-min) (point-max)))
-    (buffer-string)))
+(defun romacs-complete-preview-prose (text)
+  "Wrap TEXT at word boundaries without changing its line breaks."
+  (propertize text 'romacs-preview-prose t))
 
 (defun romacs-complete--buffer-preview (name width lines deliver)
   "Copy a bounded excerpt at point, leaving NAME where it is."
   (funcall deliver
            (when-let* ((source (get-buffer name)))
              (with-current-buffer source
-               (let ((text (romacs-complete--excerpt lines)))
-                 (concat (romacs-complete--preview-heading 'buffer name (format-mode-line mode-name) width)
-                         (if (derived-mode-p 'text-mode) (romacs-complete-preview-prose text width) text)))))))
+               (concat (romacs-complete--preview-heading 'buffer name (format-mode-line mode-name) width)
+                       (unless (or romacs-preview-private (romacs-complete--private-file-p buffer-file-name)
+                                   (and (buffer-base-buffer)
+                                        (buffer-local-value 'romacs-preview-private (buffer-base-buffer))))
+                         (let ((text (romacs-complete--excerpt lines)))
+                           (if (derived-mode-p 'text-mode) (romacs-complete-preview-prose text) text))))))))
 
-(defun romacs-complete--read-head (file lines)
-  "Read local FILE in a worker.  Never open a device, pipe or handler."
-  (let ((file-name-handler-alist nil) (limit 16384))
+(defun romacs-complete--colour-head (file text)
+  "In the file worker, colour only a short, ordinary source excerpt."
+  (let ((mode (cdr (assoc-string (or (file-name-extension file) "")
+                                 '(("el" . emacs-lisp-mode) ("py" . python-mode)
+                                   ("c" . c-mode) ("rs" . rust-ts-mode))))))
+    (or (and mode (<= (length text) 4096) (not (string-match-p ".\\{256\\}" text))
+             (ignore-errors
+               (with-temp-buffer
+                 (insert text)
+                 (let ((inhibit-message t) (message-log-max nil))
+                   (delay-mode-hooks (funcall mode))
+                   (font-lock-ensure))
+                 (goto-char (point-min))
+                 (romacs-complete--excerpt (line-number-at-pos (point-max))))))
+        text)))
+
+(defun romacs-complete--text-head (file size age lines)
+  "Read at most 16 KiB, colouring only the visible lines, in the worker."
+  (let ((limit 16384))
+    (with-temp-buffer
+      (romacs-media-preview-insert-text file limit)
+      (let ((binary (search-backward "\0" nil t)))
+        (cons (concat (file-size-human-readable size 'si " " "B") " · " age
+                      (cond (binary " · Binary") ((> size limit) " · First 16 KiB")))
+              (unless binary
+                (goto-char (point-min))
+                (forward-line lines)
+                (let ((text (buffer-substring-no-properties (point-min) (point))))
+                  (if (string-match-p "\\.\\(txt\\|md\\|org\\|rst\\)\\'" file)
+                      (romacs-complete-preview-prose text)
+                    (romacs-complete--colour-head file text)))))))))
+
+(defun romacs-complete--read-head (file lines type limit private)
+  "Check FILE and obtain its snapshot in the worker, including for media."
+  (let* ((file-name-handler-alist nil) (romacs-complete-private-files private)
+         (file (file-truename file)))
     (cond
+     ((romacs-complete--private-file-p file) '("Private"))
      ((file-directory-p file)
       (cons 'directory
             (mapcar (lambda (entry) (if (file-directory-p (expand-file-name entry file))
                                          (file-name-as-directory entry) entry))
                     (directory-files file nil directory-files-no-dot-files-regexp nil lines))))
      ((and (file-regular-p file) (file-readable-p file))
-      (let* ((attrs (file-attributes (file-truename file)))
-             (size (file-attribute-size attrs))
-             (age (romacs-age (float-time (file-attribute-modification-time attrs)) (float-time))))
-        (with-temp-buffer
-          (romacs-media-preview-insert-text file limit)
-          (let ((binary (search-backward "\0" nil t)))
-            (cons (concat (file-size-human-readable size 'si " " "B") " · " age
-                          (cond (binary " · Binary") ((> size limit) " · First 16 KiB")))
-                  (unless binary (buffer-string)))))))
-     (t (cons "Unavailable" nil)))))
+      (let* ((attrs (file-attributes file))
+             (size (file-attribute-size attrs)))
+        (cond
+         ((and type (or (eq type 'media) (null limit) (<= size limit))) (cons 'image type))
+         (type (list (file-size-human-readable size 'si " " "B")))
+         (t (romacs-complete--text-head
+             file size (romacs-age (float-time (file-attribute-modification-time attrs)) (float-time)) lines)))))
+     (t '("Unavailable")))))
 
-(defun romacs-complete--file-snapshot (file result width)
-  (let* ((dir (eq (car result) 'directory))
-         (title (file-name-nondirectory (directory-file-name file)))
-         (text (cdr result)))
-    (concat (romacs-complete--preview-heading 'file title (if dir "Directory" (car result)) width)
-            (cond
-             (dir (mapconcat (lambda (entry)
-                               (concat (romacs-icons-for-completion 'file entry)
-                                       entry))
-                             text "\n"))
-             ((not text) nil)
-             ((string-match-p "\\.\\(txt\\|md\\|org\\|rst\\)\\'" file) (romacs-complete-preview-prose text width))
-             (t (with-temp-buffer
-                  (insert text)
-                  (let ((mode (cdr (assoc-string (or (file-name-extension file) "")
-                                                  '(("el" . emacs-lisp-mode) ("py" . python-mode)
-                                                    ("c" . c-mode) ("rs" . rust-mode))))))
-                    (when (and mode (fboundp mode))
-                      (delay-mode-hooks (funcall mode))
-                      (font-lock-ensure)))
-                  (buffer-string)))))))
+(defun romacs-complete--file-snapshot (file result width lines)
+  (if (eq (car result) 'image)
+      (romacs-complete--image file (cdr result) (romacs-chrome-root-frame) width lines)
+    (let ((dir (eq (car result) 'directory))
+          (title (file-name-nondirectory (directory-file-name file))))
+      (concat (romacs-complete--preview-heading 'file title (if dir "Directory" (car result)) width)
+              (if dir (mapconcat (lambda (entry) (concat (romacs-icons-for-completion 'file entry) entry))
+                                 (cdr result) "\n")
+                (cdr result))))))
+
+(defun romacs-complete--request-file (file width lines deliver)
+  (let* ((request romacs-complete--preview-state)
+         (type (or (and (romacs-media-preview-file-p file) 'media) (image-supported-file-p file)))
+         (isolate-boot (if (eq isolate-boot 'bare) 'source isolate-boot))
+         (job (isolate-spawn 'romacs-complete--read-head file (max 1 (- lines 2)) type
+                             large-file-warning-threshold romacs-complete-private-files
+                             :require '(romacs-quantity romacs-complete-preview))))
+    (if (not (eq request romacs-complete--preview-state)) (isolate-future-cancel job)
+      (setq romacs-complete--preview-job job)
+      (isolate-on-done
+       job (lambda (done)
+             (when (eq done romacs-complete--preview-job)
+               (setq romacs-complete--preview-job nil)
+               (funcall deliver (condition-case nil
+                                    (romacs-complete--file-snapshot file (isolate-await done) width lines)
+                                  (error nil)))))))))
 
 (defun romacs-complete-preview-file (name width lines deliver)
   "Fetch a local preview of NAME without visiting it."
-  (if-let* (((not (file-remote-p default-directory))) ((not (file-remote-p name)))
-            (file (expand-file-name name))
-            ((not (find-file-name-handler file 'insert-file-contents))))
-      (if-let* ((source (get-file-buffer file)))
-          (romacs-complete--buffer-preview (buffer-name source) width lines deliver)
-        (if-let* ((image (romacs-complete-preview-image file (romacs-chrome-root-frame) width lines)))
-            (funcall deliver image)
-        (let ((request romacs-complete--preview-state))
-          (isolate-on-done
-           (let ((isolate-boot (if (eq isolate-boot 'bare) 'source isolate-boot)))
-             (isolate-spawn 'romacs-complete--read-head file (max 1 (- lines 2))
-                            :require '(romacs-quantity romacs-complete-preview)))
-           (lambda (done)
-             (when (eq request romacs-complete--preview-state)
-               (condition-case nil
-                   (funcall deliver (romacs-complete--file-snapshot file (isolate-await done) width))
-                 (error (funcall deliver nil)))))))))
-    (funcall deliver nil)))
+  (let ((file (unless (or (file-remote-p default-directory) (file-remote-p name))
+                (expand-file-name name))))
+    (cond
+     ((romacs-complete--private-file-p file)
+      (funcall deliver (romacs-complete--preview-heading 'file (file-name-nondirectory file) "Private" width)))
+     ((or (not file) (find-file-name-handler file 'insert-file-contents)) (funcall deliver nil))
+     (t (if-let* ((source (get-file-buffer file)))
+            (romacs-complete--buffer-preview (buffer-name source) width lines deliver)
+          (romacs-complete--request-file file width lines deliver))))))
+
+(defun romacs-complete--file-name-preview (name width lines deliver)
+  "Decode NAME as read by `read-file-name' before previewing it."
+  (romacs-complete-preview-file (substitute-in-file-name name) width lines deliver))
 
 (dolist (entry '((command . romacs-complete--command-preview)
                  (buffer . romacs-complete--buffer-preview)
                  (project-buffer . romacs-complete--buffer-preview)
-                 (file . romacs-complete-preview-file)
+                 (file . romacs-complete--file-name-preview)
                  (project-file . romacs-complete-preview-file)))
   (setf (alist-get (car entry) romacs-complete-preview-functions) (cdr entry)))
 

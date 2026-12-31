@@ -238,6 +238,9 @@ as `face-remapping-alist' has it, or nil: its candidates' does so too."
         (unless (equal face-remapping-alist faces)
           (setq-local face-remapping-alist faces)))
       (use-local-map romacs-complete-mouse-map)
+      ;; Wheel events over rows scroll candidates even in precision mode.
+      (setq-local minor-mode-overriding-map-alist
+                  (list (cons 'pixel-scroll-precision-mode romacs-complete-mouse-map)))
       (setq-local truncate-lines t mode-line-format nil header-line-format nil
                   cursor-type nil cursor-in-non-selected-windows nil
                   ;; A truncated candidate ends in the layer's one-cell `›', not `$'.

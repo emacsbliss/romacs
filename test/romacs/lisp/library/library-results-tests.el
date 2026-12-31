@@ -2,8 +2,29 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (require 'ert)
+(require 'cl-lib)
 (require 'library-query)
 (require 'library-ui-results)
+(require 'library-ui-pick)
+
+(ert-deftest library-link-pick-retries-interrupted-page ()
+  (let* ((dir (make-temp-file "picker" t))
+         (library-database (expand-file-name "books.sqlite" dir)) library--connection library-sources)
+    (unwind-protect
+        (with-temp-buffer
+          (dotimes (i 70) (library-add (format "demo:%s" i) (format "Book %03d" (1+ i)) :type 'book))
+          (cl-letf* ((decode (symbol-function 'library-row-item))
+                     ((symbol-function 'library-row-item)
+                      (lambda (row)
+                        (when (equal (nth 2 row) "Book 002") (throw 'input 'interrupted))
+                        (funcall decode row))))
+            (should (eq (catch 'input (library-ui-pick--matches "Book" nil nil 0)) 'interrupted)))
+          (should (equal (car (library-ui-pick--matches "Book" nil nil 0)) "Book 001"))
+          (should (= 64 (length (library-ui-pick--matches "" nil nil 0))))
+          (let ((romacs-complete--total 64) (romacs-complete--index 0))
+            (should (string-search "1/70" (romacs-complete--format-count)))))
+      (when library--connection (sqlite-close (cdr library--connection)))
+      (delete-directory dir t))))
 
 (ert-deftest library-results-spare-place ()
   "A missing place must not shorten the title, and a saved page must remain legible."

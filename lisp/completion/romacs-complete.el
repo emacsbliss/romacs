@@ -215,6 +215,9 @@ When the message overlay goes away, restore the count at once."
             (romacs-complete--preview-stop)
             (setq romacs-complete--caret caret)
             (setq-local cursor-type nil)
+            (when romacs-complete-count-hint
+              (setq romacs-complete-count-hint nil)
+              (romacs-complete--display-count))
             (when (if romacs-complete--candidates (romacs-complete--given) (romacs-complete--unmatched-p))
               (with-selected-window window (romacs-complete--lay-out)))))))))
 
@@ -228,6 +231,15 @@ Its caret is its own even if the mode is off by now."
         (with-selected-window window (romacs-complete--exhibit))))))
 (add-hook 'romacs-layer-question-hook #'romacs-complete--question)
 
+(defun romacs-complete--toggle-hint ()
+  "The preview key on input glass, only for readers with a provider."
+  (when-let* (romacs-complete--provider
+              (hint (romacs-key-hints '((romacs-complete-toggle-preview . "preview")) 'romacs-complete-note))
+              ((not (string-empty-p hint))))
+    (let ((line (copy-sequence hint)))
+      (put-text-property 0 (next-single-property-change 0 'face line) 'face 'romacs-input-key line)
+      line)))
+
 (defun romacs-complete--exhibit-now ()
   "Exhibit completion UI."
   (romacs-complete--protect
@@ -235,6 +247,7 @@ Its caret is its own even if the mode is off by now."
      (let ((buffer-undo-list t)) ;; Overlays affect point position and undo list!
        (romacs-complete--update 'interruptible)
        (romacs-complete--prompt-selection)
+       (setq romacs-complete-count-hint (romacs-complete--toggle-hint))
        (romacs-complete--display-count)
        ;; Romacs: as many rows as the panel has room for, below the
        ;; input as it wraps at the panel's width.
@@ -245,8 +258,11 @@ Its caret is its own even if the mode is off by now."
 (defun romacs-complete-toggle-preview ()
   "Toggle previews for this and subsequent readers."
   (interactive nil minibuffer-mode)
-  (customize-set-variable 'romacs-complete-file-preview (not romacs-complete-file-preview))
-  (romacs-complete--preview-resize))
+  (let ((shown (window-live-p romacs-complete--preview-window)))
+    (customize-set-variable 'romacs-complete-file-preview (not romacs-complete-file-preview))
+    (romacs-complete--preview-resize)
+    (unless (or shown (window-live-p romacs-complete--preview-window))
+      (message (if romacs-complete--provider "No room for a preview" "No preview for this list")))))
 
 (defun romacs-complete-choice (&optional refresh)
   "Return the current candidate, including edits typed just before this key.
