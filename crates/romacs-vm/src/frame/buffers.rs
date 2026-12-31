@@ -5,7 +5,7 @@
 //! `buried-buffer-list` parameters, which tab-bar.el saves per tab. A
 //! record, a bury and a kill move the buffer list (`buffer_order.rs`) and the
 //! frames' lists together, as buffer.c's do.
-use crate::{HashSet, Result, Value, Vm, quit::Steps, tails::TailWalk};
+use crate::{HashSet, Result, Value, Vm, tails::TailWalk};
 
 /// A frame's two buffer lists, Lisp lists it owns and shares as its
 /// parameters' values, edited in place as GNU's `delq` edits them.
@@ -110,14 +110,12 @@ impl Vm {
         let mut live = Vec::new();
         let mut tail = value;
         let mut walk = TailWalk::new(value);
-        let mut steps = Steps::default();
         while let Ok((buffer, rest)) = self.cons_pair(tail) {
             if self.buffer_state(buffer).is_ok_and(|s| s.live) {
                 self.note_frame_listed(buffer);
                 live.push(buffer);
             }
             if walk.cycle(rest) { break; }
-            if steps.tick() { self.native_poll_text()?; }
             tail = rest;
         }
         let list = self.list_value(&live);
@@ -197,9 +195,62 @@ mod tests {
               (setcdr (cdr fl) fl)
               (setcdr (cdr fb) fb))
             (bury-buffer-internal a)
-            (kill-buffer b)
-            (list (buffer-live-p a) (buffer-live-p b)))"#).and_then(crate::Local::display);
-        assert_eq!(result.as_deref(), Ok("(t nil)"));
+            (let ((fl1 (frame-parameter nil 'buffer-list))
+                  (fb1 (frame-parameter nil 'buried-buffer-list)))
+              (setcdr fl1 fl1)
+              (setcdr (cdr fb1) fb1)
+              (kill-buffer b)
+              (let ((fl2 (frame-parameter nil 'buffer-list))
+                    (fb2 (frame-parameter nil 'buried-buffer-list))
+                    (all (buffer-list (selected-frame))))
+                (list (buffer-live-p a) (buffer-live-p b)
+                      (null fl2) (equal fb2 (list a))
+                      (not (null (memq a all))) (null (memq b all))))))"#).and_then(crate::Local::display);
+        assert_eq!(result.as_deref(), Ok("(t nil t t t t)"));
+    }
+
+    fn make_lasso(vm: &mut Vm, prefix: &[Value], cycle: &[Value]) -> Value {
+        let mut cyc = Value::NIL;
+        let mut last_cyc = Value::NIL;
+        for &v in cycle.iter().rev() {
+            cyc = vm.alloc_cons(v, cyc);
+            if last_cyc == Value::NIL { last_cyc = cyc; }
+        }
+        let at = vm.writable_cons(last_cyc).unwrap();
+        vm.conses.set_cdr(at, cyc);
+        let mut head = cyc;
+        for &v in prefix.iter().rev() {
+            head = vm.alloc_cons(v, head);
+        }
+        head
+    }
+
+    #[test]
+    fn discard_buffer_from_list_severs_all_cyclic_shapes() {
+        let mut vm = Vm::new();
+        let (target, keep, a, b, c) = (
+            Value::expect_fixnum(1), Value::expect_fixnum(2),
+            Value::expect_fixnum(3), Value::expect_fixnum(4), Value::expect_fixnum(5),
+        );
+        let cases: &[(&[Value], &[Value], &[Value])] = &[
+            (&[], &[target], &[]),
+            (&[], &[keep, target], &[keep]),
+            (&[], &[target, keep], &[keep]),
+            (&[keep], &[target], &[keep]),
+            (&[a], &[target, keep], &[a, keep]),
+            (&[a], &[b, c], &[a, b, c]),
+        ];
+        for &(prefix, cycle, expected) in cases {
+            let list = make_lasso(&mut vm, prefix, cycle);
+            let cleaned = vm.discard_buffer_from_list(target, list, false).unwrap();
+            assert_eq!(vm.list_values(cleaned).unwrap(), expected);
+        }
+        let prefix: Vec<Value> = (100..4196).map(Value::expect_fixnum).collect();
+        let list = make_lasso(&mut vm, &prefix, &[target, keep]);
+        let cleaned = vm.discard_buffer_from_list(target, list, false).unwrap();
+        let mut expected = prefix;
+        expected.push(keep);
+        assert_eq!(vm.list_values(cleaned).unwrap(), expected);
     }
 
     #[test]
@@ -256,9 +307,16 @@ mod tests {
             (setcdr (cdr prev) prev)
             (set-window-prev-buffers w prev)
             (set-window-buffer w cyc-wa)
-            (kill-buffer cyc-wb)
-            (list (buffer-live-p cyc-wa) (buffer-live-p cyc-wb)))").and_then(crate::Local::display);
-        assert_eq!(result.as_deref(), Ok("(t nil)"));
+            (let ((after-first (equal (window-prev-buffers w) (list (list cyc-wb 1 1))))
+                  (prev2 (list (list cyc-wa 1 1) (list cyc-wb 1 1))))
+              (setcdr (cdr prev2) prev2)
+              (set-window-prev-buffers w prev2)
+              (set-window-buffer w cyc-wb)
+              (let ((after-second (equal (window-prev-buffers w) (list (list cyc-wa 1 1)))))
+                (kill-buffer cyc-wb)
+                (list after-first after-second
+                      (buffer-live-p cyc-wa) (buffer-live-p cyc-wb)))))").and_then(crate::Local::display);
+        assert_eq!(result.as_deref(), Ok("(t t t nil)"));
         assert!(b != Value::NIL);
     }
 }

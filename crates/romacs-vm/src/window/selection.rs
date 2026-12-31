@@ -76,14 +76,16 @@ impl Vm {
         Ok(())
     }
 
+    fn discard_key(&self, element: Value, alist: bool) -> Value {
+        if alist { self.cons_pair(element).map_or(Value::NIL, |(k, _)| k) } else { element }
+    }
+
     /// LIST without the elements that are BUFFER (or, with ALIST, whose car is).
     pub(crate) fn discard_buffer_from_list(&mut self, buffer: Value, list: Value, alist: bool) -> Result<Value> {
         let (mut head, mut previous, mut tail) = (list, None::<Value>, list);
         let mut walk = TailWalk::new(list);
-        let mut steps = Steps::default();
         while let Ok((element, rest)) = self.cons_pair(tail) {
-            let key = if alist { self.cons_pair(element).map_or(Value::NIL, |(k, _)| k) } else { element };
-            if key == buffer {
+            if self.discard_key(element, alist) == buffer {
                 match previous {
                     None => head = rest,
                     Some(cell) => {
@@ -95,10 +97,41 @@ impl Vm {
                 previous = Some(tail);
             }
             if walk.cycle(rest) {
-                if previous.is_none() { head = Value::NIL; }
+                return self.discard_buffer_from_cyclic_list(buffer, head, alist);
+            }
+            tail = rest;
+        }
+        Ok(head)
+    }
+
+    /// Cold path of [`Self::discard_buffer_from_list`] once a cycle is reached:
+    /// walk each unique cons once, splice out BUFFER, and sever the back-edge.
+    #[cold]
+    fn discard_buffer_from_cyclic_list(&mut self, buffer: Value, list: Value, alist: bool) -> Result<Value> {
+        let (mut head, mut previous, mut tail) = (list, None::<Value>, list);
+        let mut seen = crate::HashSet::default();
+        while let Ok((element, rest)) = self.cons_pair(tail) {
+            if !seen.insert(tail.0) {
+                match previous {
+                    None => head = Value::NIL,
+                    Some(cell) => {
+                        let at = self.writable_cons(cell)?;
+                        self.conses.set_cdr(at, Value::NIL);
+                    }
+                }
                 break;
             }
-            if steps.tick() { self.native_poll_text()?; }
+            if self.discard_key(element, alist) == buffer {
+                match previous {
+                    None => head = rest,
+                    Some(cell) => {
+                        let at = self.writable_cons(cell)?;
+                        self.conses.set_cdr(at, rest);
+                    }
+                }
+            } else {
+                previous = Some(tail);
+            }
             tail = rest;
         }
         Ok(head)
