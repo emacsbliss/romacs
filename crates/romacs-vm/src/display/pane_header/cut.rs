@@ -305,6 +305,8 @@ fn tab_parts(p: &PieceOut) -> (Option<std::ops::Range<usize>>, Option<usize>) {
 /// The embedded tab's share protects the line until we know its width.
 /// Use only columns left after every segment, including the alignment gap.
 pub(super) fn restore_name(pieces: &mut [PieceOut], columns: usize, rule: Option<&WidthRule>, full: &str, maximum: usize) {
+    // A live line such as a chat timer must not resize the name on each tick.
+    if !pieces.iter().any(|p| p.name.as_deref() == Some("header-line") && p.reserve.is_some()) { return; }
     let used = kept_width(pieces, columns, |_| {});
     // Keep the blank that budget leaves before a visit's outcome.
     let gap = usize::from(pieces.iter().any(|p| p.name.as_deref() == Some("return") && p.width > 0));

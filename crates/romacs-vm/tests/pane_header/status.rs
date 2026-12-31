@@ -225,3 +225,21 @@ fn occur_restores_its_wide_name_after_the_last_fit() {
         assert!(!text.contains("long-branch") && super::columns_of(text) <= 95, "{text}");
     }
 }
+
+#[test]
+fn a_chat_name_stays_still_as_the_elapsed_time_gains_a_digit() {
+    let mut vm = session("pill");
+    vm.set_frame_geometry(930, 876, 25, 10).unwrap();
+    eval(&mut vm, r#"(progn
+        (setq romacs-pane-header-segments '(tab right-align header-line) romacs-pane-header-name-width 48)
+        (rename-buffer "*agent: Review · completion card at the cursor, round 1 (Opus)*")
+        (setq-local mode-name "Agent" romacs-pane-header--mode-icon ""))"#);
+    let tabs = ["9s", "10s"].map(|elapsed| {
+        eval(&mut vm, &format!(r#"(setq-local header-line-format "Model · high  auto  39%%  {elapsed} · C-c TAB stops")"#));
+        let header = vm.frame_snapshot(930, 876).unwrap().pane_headers.unwrap().headers.remove(0);
+        let tab = header.marks.segments.iter().find(|s| s.name == "tab").unwrap();
+        assert!(header.text.utf8.contains(elapsed), "{}", header.text.utf8);
+        header.text.utf8[tab.bytes.clone()].to_owned()
+    });
+    assert_eq!(tabs[0], tabs[1]);
+}

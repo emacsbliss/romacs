@@ -1180,7 +1180,7 @@ fn a_tab_with_no_header_line_segment_keeps_its_room() {
 const WIDTH_60: u32 = 630;
 
 /// A header line too long for its room drops its last whole segments, no
-/// `…`; the name uses the space the last dropped segment left.
+/// `…`; the chat name keeps both ends at a steady width.
 #[test]
 fn a_cut_header_line_drops_whole_segments() {
     let mut vm = session("pill");
@@ -1189,7 +1189,7 @@ fn a_cut_header_line_drops_whole_segments() {
         (setq-local mode-name \"Agent\" header-line-format \"✦ gemini-4-neon · high  bypass  39%%  24s · C-c TAB stops\"))");
     let header = vm.frame_snapshot(WIDTH_52, 876).unwrap().pane_headers.unwrap().headers.remove(0);
     let tab = header.marks.segments.iter().find(|s| s.name == "tab").unwrap();
-    assert_eq!(&header.text.utf8[tab.bytes.clone()], " *agent: Romacs Status Bar* ", "{:?}", header.text.utf8);
+    assert_eq!(&header.text.utf8[tab.bytes.clone()], " *agent: Rom…tatus Bar* ", "{:?}", header.text.utf8);
     assert_eq!(embedded(&header).as_deref(), Some("✦ gemini-4-neon · high"), "{:?}", header.text.utf8);
 }
 
