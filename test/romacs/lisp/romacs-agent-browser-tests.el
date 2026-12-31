@@ -327,8 +327,7 @@ no list of types; the handler still takes an object."
                    '("number" "string" "boolean")))))
 
 (ert-deftest romacs-agent-browser-a-download-is-told-once-while-it-runs ()
-  "Its id is forgotten once it ends or a page dies: a new browser counts
-ids from 1 again."
+  "An interruption after page death ends the download without reporting it twice."
   (let ((romacs-agent-browser--late (make-hash-table))
         (romacs-agent-browser--last (make-hash-table))
         (romacs-agent-browser--owners (make-hash-table))
@@ -336,13 +335,10 @@ ids from 1 again."
         (romacs-agent-browser--watches nil))
     (puthash 6 "agent" romacs-agent-browser--owners)
     (romacs-agent-browser--hear 6 'download '(:download 1 :path "/d/a" :status progress))
-    (romacs-agent-browser--hear 6 'download '(:download 1 :path "/d/a" :status complete))
-    (should-not (gethash 1 romacs-agent-browser--downloads))
-    (romacs-agent-browser--hear 6 'download '(:download 2 :path "/d/b" :status progress))
     (romacs-agent-browser--hear 6 'dead nil)
-    (should (hash-table-empty-p romacs-agent-browser--downloads))
-    (romacs-agent-browser--hear 6 'download '(:download 1 :path "/d/c" :status complete))
-    (should (equal (gethash 6 romacs-agent-browser--late) '("download: /d/a" "download: /d/b" "download: /d/c")))))
+    (romacs-agent-browser--hear 6 'download '(:download 1 :path "/d/a" :status interrupted))
+    (should (equal (gethash 6 romacs-agent-browser--late) '("download: /d/a")))
+    (should (hash-table-empty-p romacs-agent-browser--downloads))))
 
 (ert-deftest romacs-agent-browser-what-comes-late-is-told-apart ()
   "A page's events go to the answer a tool waits on it for; with none,

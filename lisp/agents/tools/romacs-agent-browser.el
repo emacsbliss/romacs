@@ -322,10 +322,8 @@ act waiting on PAGE then waits a moment for a load to start, not more."
   "Tell the waits on PAGE its event TYPE with PLIST; forget it once closed.
 A page an agent opened, or one a tool waits on, tells the pages it opens
 and the downloads it starts; a download's later changes tell nothing,
-and its id is forgotten once it ends, or once a page dies, as a new
-browser counts ids from 1 again."
+and its id is forgotten once it ends."
   (when (eq type 'closed) (romacs-agent-browser--forget page))
-  (when (eq type 'dead) (clrhash romacs-agent-browser--downloads))
   (let* ((told (or (gethash page romacs-agent-browser--owners) (cl-find page romacs-agent-browser--watches :key #'car)))
          (id (plist-get plist :download))
          (started (and (eq type 'download) (not (member (plist-get plist :path) '(nil "")))
