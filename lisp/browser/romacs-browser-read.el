@@ -569,24 +569,16 @@
     return {loads, opens: opensPage(target) && (sent || (!!clicked && !clicked.defaultPrevented)), routes, downloads};
   };
   const focus = (el, select) => {
-    const before = document.activeElement;
-    // Forwarding can end at the same field on every press.
-    let received = false;
-    const hear = () => { received = true; };
-    el.addEventListener('focus', hear);
-    try { el.focus(); } finally { el.removeEventListener('focus', hear); }
-    const target = () => {
-      const at = document.activeElement;
-      if (at === el || (!field(el) && el.isContentEditable && at?.isContentEditable && at.contains(el))) return el;
-      return at !== document.body && (received || at !== before || el.contains(at)) ? at : null;
-    };
+    el.focus();
     if (select) {
-      const to = target() || el;
-      if (!textField(to)) return null;
-      if (field(to)) to.select();
-      else getSelection().selectAllChildren(to);
+      if (field(el)) {
+        if (document.activeElement !== el) return false;
+        el.select();
+      } else getSelection().selectAllChildren(el);
     }
-    return target();
+    const at = document.activeElement;
+    if (at === el || (!select && el.contains(at))) return true;
+    return !field(el) && el.isContentEditable && at?.isContentEditable && at.contains(el);
   };
   const noFocus = () => ({error: 'no-focus', focus: focused()});
   const filled = (el) => el.isConnected ? {line: lineOf(el, true)} : {ref: refOf(el)};
@@ -600,8 +592,9 @@
     el.value = value;
     if (value === '' || el.value) return changed(el);
     el.value = old;
-    const formats = {date: 'YYYY-MM-DD', time: 'HH:MM', 'datetime-local': 'YYYY-MM-DDTHH:MM',
-                     month: 'YYYY-MM', week: 'YYYY-Www', number: '4.5'};
+    const formats = {date: 'a date such as 2026-03-16 (YYYY-MM-DD)', time: 'a time such as 09:30 (HH:MM)',
+                     'datetime-local': 'a local date and time such as 2026-03-16T09:30',
+                     month: 'a month such as 2026-03', week: 'a week such as 2026-W12', number: 'a number such as 4.5'};
     return {error: 'bad-value', format: formats[el.type]};
   };
   const choose = (el, value) => {
@@ -624,15 +617,14 @@
     if (el.tagName === 'INPUT' && SETTABLE.test(el.type))
       return el.readOnly && !/^(color|range)$/.test(el.type) ? {error: 'read-only'} : setValue(el, value);
     if (!textField(el)) return {error: 'not-a-field'};
-    const to = focus(el, true);
-    if (!to || !textField(to)) return noFocus();
-    if (to.matches(':disabled')) return {error: 'disabled', ref: refOf(to)};
-    if (to.readOnly) return {error: 'read-only', ref: refOf(to)};
-    if (value !== '') return {type: true, ref: refOf(to)};
-    if (field(to)) return setValue(to, '');
-    to.textContent = '';
-    to.dispatchEvent(new Event('input', {bubbles: true}));
-    return filled(to);
+    if (!focus(el, true)) return noFocus();
+    if (el.matches(':disabled')) return {error: 'disabled'};
+    if (el.readOnly) return {error: 'read-only'};
+    if (value !== '') return {type: true, ref: refOf(el)};
+    if (field(el)) return setValue(el, '');
+    el.textContent = '';
+    el.dispatchEvent(new Event('input', {bubbles: true}));
+    return filled(el);
   };
   window.__romacsRead = {
     token,
@@ -771,7 +763,7 @@ link to another URL (as a script that routes in the page does), and
 :downloads when it starts a download;
 `focus' gives an error if focus stayed elsewhere.  `fill' sets VALUE
 as typing or choosing would.  With :type the caller types VALUE now,
-then reads the field at :ref (focus can move).  Otherwise :line gives
+then reads the field at :ref.  Otherwise :line gives
 the field after filling, if still there.  A refusal gives :error,
 with :focus for no-focus or :options for no-option.  A missing element
 gives :gone."

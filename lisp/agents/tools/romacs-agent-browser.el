@@ -481,10 +481,12 @@ is in; the refs it gave stay."
   (let ((did (romacs-browser-read-act page ref action value)))
     (pcase (plist-get did :error)
       ((guard (plist-get did :gone)) (user-error "Element %s is gone: take a new browser_snapshot" ref))
-      ("no-focus" (user-error "Element %s did not take focus. Focus is on %s. To send keys there, press without ref"
-                              ref (or (plist-get did :focus) "nothing")))
-      ((or "disabled" "read-only") (user-error "Element %s is %s" (or (plist-get did :ref) ref) (plist-get did :error)))
-      ("bad-value" (user-error "Element %s rejected %s and kept its previous value. Use %s" ref value (plist-get did :format)))
+      ("no-focus" (if-let* ((at (plist-get did :focus)))
+                      (user-error "Element %s did not take focus. Focus is on %s. Use that ref if intended" ref at)
+                    (user-error "Element %s did not take focus. Nothing is focused" ref)))
+      ((or "disabled" "read-only") (user-error "Element %s is %s" ref (plist-get did :error)))
+      ("bad-value" (user-error "Element %s rejected the entry and kept its previous value. Expected %s"
+                               ref (plist-get did :format)))
       ("disabled-option" (user-error "Option %s of element %s is disabled" value ref))
       ("no-option" (user-error "Element %s has no option %s: %s" ref value (string-join (plist-get did :options) ", ")))
       ("not-a-checkbox" (user-error "Element %s takes text, not true or false" ref))
@@ -745,12 +747,12 @@ from (next_from: a position in the list, not a ref, where the rest start, of ele
   (concat "Act on a page's elements by their snapshot refs, as the user would, and answer once what the act loads \
 is in and the page settled: its url and title, changed (url, content, fields or nothing), each field's line as it \
 was set (fields, before any following action), pages it opened (opened), the dialogs it answered (dialogs), \
-the files it downloaded (downloads), its mail links (mailto), and after \
-a press the element that has the focus (focus). fill, set first: [ref, value] pairs, in their order: text for a text \
-field (replaces its text), a date, time, number or \
+the files it downloaded (downloads), its mail links (mailto), and focus after a press (focus). \
+If a field hands focus elsewhere, the act fails and gives the focused ref. \
+fill, set first: [ref, value] pairs, in order: text for a field (replaces its text), a date, time, number or \
 color; an option's value or text for a select; true or false for a checkbox or radio. action, after: click; type \
 (replaces the field's text with text); press (text is keys in `kbd' notation, RET, TAB, <down>, C-a, sent to \
-the element ref focuses, or omit ref to use the current focus); select (the option whose value or text is text); \
+the ref or its focused child, or omit ref to use current focus); select (by option value or text); \
 upload (ref of a file input, including a hidden one, and files: absolute local file paths, no directories; \
 selection can start sending immediately). \
 dialog: accept or dismiss a confirm or prompt the act brings up on a hidden page (dismiss by default). There, alerts are \

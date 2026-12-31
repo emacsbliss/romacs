@@ -13,9 +13,10 @@
   (declare (indent 1))
   `(romacs-agent-browser-tests--on-cef (list (cons "form.html" ,html))
      (let* ((open (romacs-agent-browser-tests--call #'romacs-agent-browser--open
-                                                   "url" (funcall url "form.html") "include" "elements"))
-            (page (gethash "page" open)))
-       (cl-flet ((ref (name) (should (romacs-agent-browser-tests--ref (gethash "elements" open) name)))
+                                                   "url" (funcall url "form.html") "include" "none"))
+            (page (gethash "page" open))
+            (snapshot (romacs-agent-browser-tests--call #'romacs-agent-browser--snapshot "page" page "include" "elements")))
+       (cl-flet ((ref (name) (should (romacs-agent-browser-tests--ref (gethash "elements" snapshot) name)))
                  (act (&rest args) (apply #'romacs-agent-browser-tests--call #'romacs-agent-browser--act
                                           "page" page args)))
          ,@body))))
@@ -33,12 +34,32 @@
     (should-error (act "action" "type" "ref" (ref "Total") "text" "") :type 'user-error)
     (should (equal (romacs-agent-browser-tests--value page "a.value") "Ada"))))
 
-(ert-deftest romacs-agent-browser-type-reports-the-search-overlay-on-cef ()
+(defun romacs-agent-browser-tests--trap (attributes)
+  "Keep a filled field safe when its panel with ATTRIBUTES takes focus back."
   (romacs-agent-browser-tests--on-form
-      "<input name=Search onfocus='overlay.hidden=false; overlay.focus()'><input id=overlay name=Query hidden>"
-    (let ((answer (act "action" "type" "ref" (ref "Search") "text" "docs")))
-      (should (equal (romacs-agent-browser-tests--value page "overlay.value") "docs"))
-      (should (string-match-p "text Query = docs" (gethash "fields" answer))))))
+      (format "<input name=Background><div %s><input id=mail name=Mail value=Ada></div>
+<script>mail.select();document.addEventListener('focusin',e=>{if(e.target!==mail)mail.focus()})</script>" attributes)
+    (dolist (pair '(("type" "x") ("type" "") ("press" "x")))
+      (should-error (act "action" (car pair) "ref" (ref "Background") "text" (cadr pair)) :type 'user-error)
+      (should (equal (romacs-agent-browser-tests--value page "mail.value") "Ada")))))
+
+(ert-deftest romacs-agent-browser-dialog-traps-focus-on-cef ()
+  (romacs-agent-browser-tests--trap "role=dialog aria-modal=true"))
+
+(ert-deftest romacs-agent-browser-unmarked-panel-traps-focus-on-cef ()
+  (romacs-agent-browser-tests--trap ""))
+
+(ert-deftest romacs-agent-browser-retry-with-the-overlay-ref-on-cef ()
+  (romacs-agent-browser-tests--on-form
+      "<input name=Search onfocus='visits++;overlay.hidden=false;overlay.focus()'>
+<input id=overlay name=Query hidden><script>let visits=0</script>"
+    (let* ((err (should-error (act "action" "type" "ref" (ref "Search") "text" "one") :type 'user-error))
+           (message (error-message-string err)))
+      (should (equal (romacs-agent-browser-tests--value page "[visits,overlay.value].join()") "1,"))
+      (should (string-match "Focus is on \\([0-9]+\\) text Query" message))
+      (let ((query (string-to-number (match-string 1 message))))
+        (dolist (text '("one" "two")) (act "action" "type" "ref" query "text" text))
+        (should (equal (romacs-agent-browser-tests--value page "overlay.value") "two"))))))
 
 (ert-deftest romacs-agent-browser-press-never-follows-a-gone-ref-on-cef ()
   (romacs-agent-browser-tests--on-form "<input name=Old>"
@@ -90,17 +111,18 @@
     (should (equal (romacs-agent-browser-tests--value page "[prop.value,window.area?.value].join()") "new,newa"))))
 
 (ert-deftest romacs-agent-browser-field-unlocks-on-focus-on-cef ()
-  (romacs-agent-browser-tests--on-form "<input name=Login readonly onfocus='this.readOnly=false'>"
-    (let ((answer (act "action" "type" "ref" (ref "Login") "text" "me")))
-      (should (string-match-p "text Login = me" (gethash "fields" answer))))))
+  (romacs-agent-browser-tests--on-form
+      "<input name=Login readonly onfocus='this.readOnly=false' onblur='this.readOnly=true'><input name=Next>"
+    (dolist (text '("me" "you"))
+      (let ((answer (act "action" "type" "ref" (ref "Login") "text" text)))
+        (should (string-match-p (concat "text Login = " text) (gethash "fields" answer))))
+      (act "action" "click" "ref" (ref "Next")))))
 
 (ert-deftest romacs-agent-browser-repeated-focus-forwarding-on-cef ()
   (romacs-agent-browser-tests--on-form
-      "<div role=combobox tabindex=0 aria-label=Wrap onfocus='inside.focus()'><input id=inside></div>
-<input name=Search onfocus='overlay.hidden=false;overlay.focus()'><input id=overlay hidden>"
+      "<div role=combobox tabindex=0 aria-label=Wrap onfocus='inside.focus()'><input id=inside></div>"
     (dolist (key '("a" "b")) (act "action" "press" "ref" (ref "Wrap") "text" key))
-    (dolist (text '("one" "two")) (act "action" "type" "ref" (ref "Search") "text" text))
-    (should (equal (romacs-agent-browser-tests--value page "[inside.value,overlay.value].join()") "ab,two"))))
+    (should (equal (romacs-agent-browser-tests--value page "inside.value") "ab"))))
 
 (ert-deftest romacs-agent-browser-clears-only-the-nested-editor-on-cef ()
   (romacs-agent-browser-tests--on-form
