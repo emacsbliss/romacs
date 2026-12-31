@@ -24,6 +24,7 @@
 (require 'romacs-agent-events)
 (require 'romacs-agent-relay)
 (require 'romacs-agent-state)
+(require 'romacs-agent-lease)
 (require 'romacs-agent-attach)
 (require 'romacs-agent-line)
 (require 'romacs-agent-attempt)
@@ -216,14 +217,27 @@ on whatever becomes of this server."
     (let ((coding-system-for-write 'utf-8-unix))
       (write-region text nil input nil 'silent))
     (set-file-modes input #o600)
+    (romacs-agent--begin-run session (lambda () (romacs-agent--launch-turn session input images)))))
+
+(defun romacs-agent--launch-turn (session input images)
+  "Launch SESSION's per-turn harness on the file INPUT and its IMAGES.
+It has no deadline, so a launch that fails ends here, saying why."
+  (let ((lease (romacs-agent--lease session)))
+    (romacs-agent--attempt-over session)
     (romacs-agent--forget-stop session)
+    (romacs-agent--clear-approvals session)
     (romacs-agent--set-run-state session 'starting)
     (romacs-agent--changed session)
-    (setf (romacs-agent-journal-start session) (romacs-agent--journal-end session))
-    (romacs-agent--owe-input session nil)
-    (romacs-agent--launch session (let ((romacs-agent--message-images images)) (romacs-agent--argv session t))
-                          input images)
-    (romacs-agent--attach session romacs-agent--launch-tries)))
+    (condition-case err
+        (progn
+          (setf (romacs-agent-journal-start session) (romacs-agent--journal-end session))
+          (romacs-agent--owe-input session nil)
+          (romacs-agent--launch-under
+           session lease (let ((romacs-agent--message-images images)) (romacs-agent--argv session t)) input images))
+      ((error quit)
+       (when (romacs-agent--leased-p session lease) (romacs-agent--launch-failed session err))
+       (signal (car err) (cdr err))))
+    (when (romacs-agent--leased-p session lease) (romacs-agent--attach session romacs-agent--launch-tries))))
 
 ;;; Manifest and supervisor spawning
 
@@ -287,16 +301,19 @@ launch finds by its harness's driver in the directory the harness gets
 run is of that login (`romacs-agent--attempt-stamp').  And whether it was
 resumed for a message (`romacs-agent-resume')."
   (let ((stamp (romacs-agent--home-stamp (romacs-agent-harness session) (romacs-agent-config-dir session)))
-        (message (plist-get (romacs-agent-driver-state session) :for-message)))
+        (message (plist-get (romacs-agent-driver-state session) :for-message))
+        (run (romacs-agent-lease-host-run (romacs-agent--lease session))))
     (json-serialize
-     (romacs-mcp--object "type" "run" "provider" (romacs-agent-provider session)
+     (apply #'romacs-mcp--object "type" "run" "provider" (romacs-agent-provider session)
                          "harness" (symbol-name (romacs-agent-harness session))
                          "forMessage" (if message t :false)
                          "resumeTurn" (if (and (not message) (romacs-agent-interrupted session)
                                                (romacs-agent--harness-get session :resumes-turn)) t :false)
                          ;; Its two parts: the file, and its time to the nanosecond.
                          "credentials" (if (romacs-agent--valid-stamp-p stamp) (car stamp) :null)
-                         "stamp" (if (romacs-agent--valid-stamp-p stamp) (romacs-agent--time-text (cdr stamp)) :null)))))
+                         "stamp" (if (romacs-agent--valid-stamp-p stamp) (romacs-agent--time-text (cdr stamp)) :null)
+                         ;; What its host is known by, and no other.
+                         (and run (list "hostRun" run))))))
 
 (defun romacs-agent--ring-launch-p (session)
   "Launch target for SESSION in `--ring' mode: log path string, t, or nil.
@@ -359,40 +376,63 @@ supervisor to stop yet, and none is to start."
       (error "Session %s was stopped before it started" (romacs-agent-title session)))
     environment))
 
-(defun romacs-agent--launch (session argv &optional input images)
-  "Run SESSION's supervisor with harness ARGV, as a user unit when a user
-manager answers, else detached.  INPUT is a file the supervisor gives the
-harness as its whole stdin, and IMAGES what the journal keeps as attached
-to it."
-  (romacs-agent--before-launch session)
-  (let* ((command (romacs-agent--host-command session argv input images))
-         (tracking (romacs-agent--session-host-tracking session))
-         (unit (format "romacs-agent-%s" (romacs-agent--key (romacs-agent-id session))))
-         (default-directory (file-name-as-directory (romacs-agent-cwd session)))
-         (environment (romacs-agent--launch-environment session))
-         ;; Read before the new supervisor writes its own status.
-         (last (romacs-agent--last-seq session)))
-    (make-directory (file-name-directory (romacs-agent-host-socket session)) t)
-    (set-file-modes (file-name-directory (romacs-agent-host-socket session)) #o700)
+(defun romacs-agent--spawn (session lease command environment)
+  "Run COMMAND, SESSION's supervisor under LEASE, in ENVIRONMENT.
+Return its user unit, or nil when it runs detached."
+  (let ((tracking (romacs-agent--session-host-tracking session))
+        (unit (format "romacs-agent-%s" (romacs-agent--key (romacs-agent-id session))))
+        (coding-system-for-write 'utf-8-unix))
     ;; Arguments (paths, a directory) go out as UTF-8, whatever the locale:
     ;; the supervisor reads UTF-8.  The harness gets the editor's
     ;; environment but for the editor's own launch variables, and its project's.
     (if (and (memq tracking '(unit unit-or-setsid))
              (progn (romacs-agent--end-unit-stop unit t)
+                    (romacs-agent--check-launch session lease)
                     (romacs-agent--launch-unit unit command environment)))
-        (setf (romacs-agent-unit session) unit)
+        unit
       (when (eq tracking 'unit)
         (error "Session %s is not started: no user unit could be made for its host" (romacs-agent-title session)))
-      (let ((coding-system-for-write 'utf-8-unix)
-            (process-environment environment))
+      (romacs-agent--check-launch session lease)
+      (let ((process-environment environment))
         (if (eq tracking 'unit-or-setsid)
             (apply #'call-process "setsid" nil 0 nil "--fork" command)
           (apply #'call-process (car command) nil 0 nil (cdr command))))
-      (setf (romacs-agent-unit session) nil))
-    ;; It numbers its records from now on: notes wait for it to attach.
-    (puthash (romacs-agent-id session) last romacs-agent--launched)
-    (romacs-agent--manifest session argv)
-    (setf (romacs-agent-restored-tools session) nil)))
+      nil)))
+
+(defun romacs-agent--launch (session argv &optional input images)
+  "Run SESSION's supervisor with harness ARGV, as a user unit when a user
+manager answers, else detached.  INPUT is a file the supervisor gives the
+harness as its whole stdin, and IMAGES what the journal keeps as attached
+to it.  Signal once another launch, or a stop, came in one of its waits."
+  (let ((lease (romacs-agent--lease session)))
+    ;; A stop is asked for before the mark an earlier one left goes.
+    (romacs-agent--check-launch session lease)
+    (romacs-agent--before-launch session)
+    (let* ((command (romacs-agent--host-command session argv input images))
+           (default-directory (file-name-as-directory (romacs-agent-cwd session)))
+           (environment (romacs-agent--launch-environment session))
+           ;; Read before the new supervisor writes its own status.
+           (last (romacs-agent--last-seq session)))
+      (make-directory (file-name-directory (romacs-agent-host-socket session)) t)
+      (set-file-modes (file-name-directory (romacs-agent-host-socket session)) #o700)
+      (romacs-agent--check-launch session lease)
+      (let ((unit (romacs-agent--spawn session lease command environment)))
+        ;; Stopped only since, it has a host to stop: it is SESSION's still.
+        (unless (romacs-agent--leased-p session lease) (romacs-agent--check-launch session lease))
+        (setf (romacs-agent-unit session) unit)
+        ;; It numbers its records from now on: notes wait for it to attach.
+        (puthash (romacs-agent-id session) last romacs-agent--launched)
+        (romacs-agent--manifest session argv)
+        (setf (romacs-agent-restored-tools session) nil)
+        ;; Its host can have sent its note as soon as it ran.
+        (when (romacs-agent--leased-p session lease) (romacs-agent--run-launched session))))))
+
+(defun romacs-agent--launch-under (session lease argv &rest more)
+  "Launch SESSION's harness on ARGV and MORE, as `romacs-agent--launch' takes
+them, while LEASE is its own.  The run is awaited from then."
+  (romacs-agent--check-launch session lease)
+  (apply #'romacs-agent--launch session argv more)
+  (when (romacs-agent--leased-p session lease) (romacs-agent--run-launched session)))
 
 ;;; Recovering from a missing working directory
 
@@ -595,8 +635,11 @@ once it is folded."
                  (romacs-agent--check-resume session)
                  (romacs-agent--relaunch session nil t)))
     ;; A stopped supervisor leaves its socket behind.
-    ('attach (unless (processp (romacs-agent--attach session 0))
-               (romacs-agent-resume session message)))
+    ('attach (let ((lease (romacs-agent--lease session)))
+               ;; Launched as its host was looked for, it goes on by that.
+               (unless (or (processp (romacs-agent--attach session 0)) (romacs-agent--preparing-p session)
+                           (not (romacs-agent--leased-p session lease)))
+                 (romacs-agent-resume session message))))
     ('resume (romacs-agent-resume session message)))
   session)
 
@@ -673,22 +716,38 @@ that turn, or a /compact waits, which goes with no word before it."
 (defun romacs-agent--resume-now (session message)
   "Resume SESSION for MESSAGE (`romacs-agent-resume'), its launch once it
 is moved."
-  (when (and (romacs-agent-renewing session) romacs-agent--resume-target-function)
-    (funcall romacs-agent--resume-target-function session))
-  (romacs-agent--check-resume session)
-  (remhash session romacs-agent--relaunching)
-  (romacs-agent--rearm-switch session)
-  (romacs-agent--rehome session)
-  (romacs-agent--refork session)
-  ;; A lost host may have left no exit record before this reset.
-  (when (romacs-agent--run-cut-p session)
-    (setf (romacs-agent-interrupted session) t))
-  (setf (romacs-agent-brief session) (romacs-agent--resume-brief session message))
-  (romacs-agent--set-run-state session 'starting)
-  (setf (romacs-agent-driver-state session)
-        (apply #'romacs-agent--driver-anew session (and message '(:for-message t)))
-        (romacs-agent-startup-pending session) nil)
-  (romacs-agent--changed session)
+  (romacs-agent--begin-run session (lambda () (romacs-agent--resume-run session message))))
+
+(defun romacs-agent--resume-run (session message)
+  "Make SESSION ready to run again for MESSAGE, and launch it."
+  (let ((lease (romacs-agent--lease session)))
+    (when (and (romacs-agent-renewing session) romacs-agent--resume-target-function)
+      (funcall romacs-agent--resume-target-function session))
+    (romacs-agent--check-resume session)
+    (romacs-agent--check-launch session lease)
+    (romacs-agent--relaunch-over session)
+    (romacs-agent--rearm-switch session)
+    (romacs-agent--rehome session)
+    (romacs-agent--refork session)
+    (let ((brief (romacs-agent--resume-brief session message)))
+      (romacs-agent--check-launch session lease)
+      ;; A lost host may have left no exit record before this reset.
+      (when (romacs-agent--run-cut-p session)
+        (setf (romacs-agent-interrupted session) t))
+      (setf (romacs-agent-brief session) brief))
+    ;; What its last run and launch waited for is over with them.
+    (romacs-agent--attempt-over session)
+    (romacs-agent--clear-approvals session)
+    (romacs-agent--set-run-state session 'starting)
+    (setf (romacs-agent-driver-state session)
+          (apply #'romacs-agent--driver-anew session (and message '(:for-message t)))
+          (romacs-agent-startup-pending session) nil)
+    (romacs-agent--changed session)
+    ;; An observer of that can have launched it itself.
+    (when (romacs-agent--leased-p session lease) (romacs-agent--resume-launch session lease message))))
+
+(defun romacs-agent--resume-launch (session lease message)
+  "Launch SESSION, resumed under LEASE for MESSAGE, once it is moved."
   ;; A turn the harness's end cut short goes on (Claude Code's own switch).
   (let ((environment (append (unless message (romacs-agent--harness-get session :resume-environment))
                              process-environment)))
@@ -703,10 +762,11 @@ is moved."
        (let ((process-environment environment))
          ;; A conversation that never began (its first run never started) is
          ;; begun, under its own id: there is none to resume.
-         (romacs-agent--launch session (romacs-agent--argv session (romacs-agent--conversation-p session))))
+         (romacs-agent--launch-under
+          session lease (romacs-agent--argv session (romacs-agent--conversation-p session))))
        ;; What waited goes once it is ready: after a turn its harness's end
        ;; cut, when it takes that up (`romacs-agent--may-write-p').
-       (romacs-agent--attach session romacs-agent--launch-tries)))))
+       (when (romacs-agent--leased-p session lease) (romacs-agent--attach session romacs-agent--launch-tries))))))
 
 (setq romacs-agent--resume-function #'romacs-agent-resume)
 

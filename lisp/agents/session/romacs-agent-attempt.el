@@ -12,6 +12,8 @@
 (require 'romacs-agent-supervisor)
 (require 'romacs-agent-relay)
 (require 'romacs-agent-state)
+(require 'romacs-agent-lease)
+(require 'romacs-agent-late)
 (require 'romacs-agent-attach)
 
 (defvar romacs-agent--attempts (make-hash-table :test #'eq :weakness 'key)
@@ -50,7 +52,7 @@ and its deadline has not ended it."
 (defun romacs-agent--attempt-ended (session event)
   "Its launch failed (EVENT): SESSION's attempt is over.  A run of it began:
 its deadline now waits for the run to come up."
-  (pcase (plist-get event :type)
+  (pcase (romacs-agent--own-type session event)
     ('unstarted (romacs-agent--attempt-over session))
     ('run (when-let* ((attempt (gethash session romacs-agent--attempts))) (setf (nth 2 attempt) t)))))
 
@@ -78,10 +80,17 @@ come up."
   "End SESSION unstarted and failed, WHY its reason: shown in its view,
 logged (`romacs-agent-issues-record', the usage log), its held notes
 sent through another host, unless its supervisor is RUNNING."
-  (romacs-agent--raise session (list :type 'unstarted :seq (1+ (romacs-agent-seq session)) :text why))
-  (when (fboundp 'romacs-usage-log-note)
-    (romacs-usage-log-note "agent-unstarted" :session (romacs-agent-id session) :reason why))
-  (unless running (romacs-agent--no-supervisor session)))
+  (let ((lease (romacs-agent--lease session)))
+    (romacs-agent--raise session (list :type 'unstarted :seq (1+ (romacs-agent-seq session)) :text why))
+    (when (fboundp 'romacs-usage-log-note)
+      (romacs-usage-log-note "agent-unstarted" :session (romacs-agent-id session) :reason why))
+    ;; An observer can have launched the next, whose host its notes wait for.
+    (unless (or running (not (romacs-agent--leased-p session lease))) (romacs-agent--no-supervisor session))))
+
+(defun romacs-agent--launch-failed (session err)
+  "End SESSION unstarted for ERR, its launch's, while it is `starting'."
+  (when (eq (romacs-agent-state session) 'starting)
+    (romacs-agent--unstarted session (format "its supervisor could not start: %s" (error-message-string err)))))
 
 (defun romacs-agent--launch-attempt (session launch)
   "Call LAUNCH, which launches SESSION, as one launch attempt with a
@@ -102,8 +111,8 @@ began: the error then reaches that caller too."
           (run-at-time romacs-agent-start-deadline nil #'romacs-agent--attempt-due session token))
     (condition-case err (funcall launch)
       ((error quit)
-       (when (eq (romacs-agent-state session) 'starting)
-         (romacs-agent--unstarted session (format "its supervisor could not start: %s" (error-message-string err))))
+       ;; One replaced as it was launched has no say in the next.
+       (when (romacs-agent--attempt-current-p session token) (romacs-agent--launch-failed session err))
        (when now (signal (car err) (cdr err)))))))
 
 (provide 'romacs-agent-attempt)

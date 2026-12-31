@@ -408,6 +408,10 @@ when writing it failed.  Sessions without a directory are local."
   "How SESSION's supervisor is run and tracked (`romacs-agent--host-tracking')."
   (romacs-agent--host-tracking system-type (plist-get (romacs-agent-options session) :tracked)))
 
+(defun romacs-agent--relaunch-over (session)
+  "SESSION is relaunched no more, or is launched otherwise."
+  (remhash session romacs-agent--relaunching))
+
 (defun romacs-agent--relaunch-gone-p (session)
   "Whether SESSION's stopped supervisor is gone before relaunch resumes.
 For a tracked macOS supervisor, its verified supervisor must also have
