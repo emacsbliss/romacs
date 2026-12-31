@@ -54,7 +54,7 @@ fn degenerate_dimensions_return_none() {
 
 #[test]
 fn every_geometric_codepoint_rasterizes_cleanly_within_bounds() {
-    let ranges = [0x2500..=0x257F, 0x2580..=0x259F, 0x2800..=0x28FF, 0xE0B0..=0xE0B3];
+    let ranges = [0x2500..=0x257F, 0x2580..=0x259F, 0x2800..=0x28FF, 0xE0B0..=0xE0B3, 0xF5EE..=0xF60D];
     for &(w, h) in &TEST_SIZES {
         for range in &ranges {
             for cp in range.clone() {
@@ -380,5 +380,25 @@ fn half_blocks_and_quadrants_share_exact_midpoint_on_odd_cells() {
             assert_eq!(u16::from(upper_left.pixels[i]) + u16::from(upper_right.pixels[i]), u16::from(upper_half.pixels[i]));
             assert_eq!(u16::from(lower_left.pixels[i]) + u16::from(lower_right.pixels[i]), u16::from(lower_half.pixels[i]));
         }
+    }
+}
+
+#[test]
+fn branch_nodes_meet_the_rail_without_drawing_through_a_ring() {
+    for (w, h) in TEST_SIZES {
+        let draw = |ch| rasterize_geometric_sprite(ch, w, h).unwrap();
+        let rail = draw('│');
+        let dot = draw('\u{F5FA}');
+        let ring = draw('\u{F605}');
+        for bm in [&dot, &ring] {
+            for y in [0, h - 1] {
+                assert_eq!(row_lit_cols(bm, y), row_lit_cols(&rail, y));
+            }
+        }
+        assert_eq!(col_lit_rows(&ring, w - 1), col_lit_rows(&draw('─'), 0));
+        assert_eq!(pixel(&dot, w / 2, h / 2), 255);
+        let x = row_lit_cols(&rail, 0)[0];
+        let y = col_lit_rows(&draw('─'), 0)[0];
+        assert_eq!(pixel(&ring, x, y), 0);
     }
 }

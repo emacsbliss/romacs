@@ -343,6 +343,9 @@ impl Realized {
     }
 
     fn resolve(&self, ch: char, faces: &mut Faces, resolver: &mut FontResolver) -> Bound {
+        // The atlas paints branch nodes in the face's cell, including
+        // when no installed font has the private character.
+        if matches!(ch, '\u{F5EE}'..='\u{F60D}') { return Bound::Cell; }
         let icon = is_icon(ch);
         if !ch.is_ascii() && !icon && is_composition_joiner(ch) { return Bound::Cell; }
         // Icons are bound from the resolver's one answer for them.
