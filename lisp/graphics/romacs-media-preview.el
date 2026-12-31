@@ -26,6 +26,11 @@ visited file is checked against it before that."
   :type '(repeat string)
   :group 'romacs-media)
 
+(defun romacs-media-preview-insert-text (file bytes)
+  "Insert at most BYTES from FILE without visiting it."
+  (insert-file-contents file nil 0 bytes)
+  (goto-char (point-max)))
+
 (defun romacs-media-preview-file-p (file)
   "Whether FILE has a configured local audio or video extension."
   (and (stringp file)
