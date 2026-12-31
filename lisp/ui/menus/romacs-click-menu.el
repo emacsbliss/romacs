@@ -56,9 +56,9 @@
 ;;;; What a menu says: its rows
 
 (cl-defstruct (romacs-click-menu-row (:constructor romacs-click-menu--row))
-  "A row: KIND `item', `submenu', `back', `title' or `rule'.  An item's CONTENT is
-its value, a submenu's its keymap; its PATH, the events that lead to it.
-ANSWER is the character that chooses it, or nil."
+  "A row: KIND `item', `submenu', `back', `title', `note' or `rule'.
+An item's CONTENT is its value, a submenu's its keymap; its PATH, the
+events that lead to it.  ANSWER is the character that chooses it, or nil."
   kind label content path keys on help (enabled t) answer)
 
 (defun romacs-click-menu--ask (form)
@@ -85,7 +85,7 @@ ANSWER is the character that chooses it, or nil."
   (let ((map (and definition (keymapp definition) (indirect-function definition)))
         (state (cdr-safe (plist-get properties :button))))
     (romacs-click-menu--row
-     :kind (if map 'submenu 'item) :label label :content (or map path) :path path
+     :kind (cond (map 'submenu) (definition 'item) (t 'note)) :label label :content (or map path) :path path
      :keys (and (not map) (romacs-click-menu--keys definition properties))
      :on (and state (romacs-click-menu--ask state))
      :help (let ((help (romacs-click-menu--ask (plist-get properties :help)))) (and (stringp help) help))
@@ -148,7 +148,7 @@ nobody can choose, or a rule, \"--\" or nil."
                     (let ((key (get-text-property 0 'romacs-menu-key (car item))))
                       (romacs-click-menu--row :kind 'item :label (car item) :content (cdr item)
                                               :answer key :keys (and key (single-key-description key)))))
-                   ((and item (not (string-prefix-p "--" item))) (romacs-click-menu--row :kind 'item :label item :enabled nil))
+                   ((and item (not (string-prefix-p "--" item))) (romacs-click-menu--row :kind 'note :label item :enabled nil))
                    (t (romacs-click-menu--row :kind 'rule))))
            (cdr pane))))
 
@@ -182,6 +182,7 @@ nobody can choose, or a rule, \"--\" or nil."
   "ROW's own words, after a margin and, where MARKS, its state."
   (propertize (concat " " (romacs-click-menu--mark row marks) (romacs-click-menu-row-label row))
               'face (cond ((eq (romacs-click-menu-row-kind row) 'title) 'romacs-popup-title)
+                          ((eq (romacs-click-menu-row-kind row) 'note) 'romacs-popup-also)
                           ((romacs-click-menu-row-enabled row) 'romacs-popup-description)
                           (t 'romacs-click-menu-disabled))))
 

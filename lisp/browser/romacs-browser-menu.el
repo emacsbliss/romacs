@@ -100,7 +100,7 @@
                 (when (and choice (buffer-live-p owner))
                   (with-current-buffer owner
                     (when (and romacs-browser-clicked (romacs-browser--menu-here-p page event))
-                      (condition-case err
+                      (condition-case-unless-debug err
                           (let ((last-input-event event))
                             (call-interactively (lookup-key map (vconcat choice))))
                         (error (message "%s" (error-message-string err))))))))
@@ -135,12 +135,15 @@
           (define-key-after menu (vector (intern (format "separator-%d" n))) menu-bar-separator))
         (pcase-dolist (`(,command ,label ,enabled) group)
           (setq n (1+ n))
-          (let ((key (if (eq command 'romacs-browser-menu-replace)
-                         (intern (format "spelling-%d" n)) command)))
+          (let ((key (cond ((null command) (intern (format "note-%d" n)))
+                           ((eq command 'romacs-browser-menu-replace) (intern (format "spelling-%d" n)))
+                           (t command))))
             (define-key-after menu (vector key)
-              `(menu-item ,label ,(if (eq command key) command
-                                   (lambda () (interactive) (romacs-browser-menu-replace label)))
-                         :enable ,enabled)))))))
+              (if command
+                  `(menu-item ,label ,(if (eq command key) command
+                                       (lambda () (interactive) (romacs-browser-menu-replace label)))
+                             :enable ,enabled)
+                `(menu-item ,label nil))))))))
   menu)
 
 (defun romacs-browser--clicked (field)

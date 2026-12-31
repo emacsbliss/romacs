@@ -63,7 +63,7 @@ are authoritative for Cut (4), Copy (8) and Paste (16)."
                             (unless (string-empty-p raw)
                               '(romacs-browser-menu-copy-link "Copy Link URL" t)))))
          (images (cond
-                  ((member "image" (plist-get target :omitted)) '((ignore "Image URL Too Long" nil)))
+                  ((member "image" (plist-get target :omitted)) '((nil "Image URL Unavailable" nil)))
                   ((not (string-empty-p image))
                    (list (list 'romacs-browser-menu-save-image "Save Image…"
                                (or (funcall web image) (string-prefix-p "data:" image) (string-prefix-p "blob:" image)))

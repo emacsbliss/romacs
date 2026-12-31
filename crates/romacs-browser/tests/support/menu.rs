@@ -13,7 +13,7 @@ const PAGE: &str = r#"<!doctype html><style>
 * { margin:0; border:0; padding:0; font:20px/40px monospace }
 body>* { display:block; width:350px; height:40px } iframe {height:100px}
 </style><div oncontextmenu="event.preventDefault(); window.stoppedHere=true">site</div>
-<div id=shadow></div><img src=/image.svg><iframe id=child src=/field></iframe><iframe id=ad></iframe>
+<div id=shadow></div><img src=/image.svg><iframe id=child src=/field></iframe><iframe id=ad></iframe><input id=main value=main>
 <script>
 shadow.attachShadow({mode:'closed'}).innerHTML='<a href=/shadow>shadow link</a>';
 function load(frame,url) {
@@ -166,10 +166,23 @@ fn edits_belong_to_one_click_in_one_focused_document() {
         assert_eq!(script(&mut s, "field('change')"), "");
         act(&mut s, &json!({"serial": fresh, "paste": "right"}), true);
         assert_eq!(script(&mut s, "field('change')"), "right");
+        assert_eq!(script(&mut s, "child.contentDocument.getElementById('f').value='selected';true"), true);
+        assert_eq!(script(&mut s, "field('select')"), "selected");
         assert_eq!(script(&mut s, "load(ad,'/field3')"), true);
         let ambiguous = menu(&mut s, 180);
         assert!(!ambiguous.editable);
-        assert_eq!(ambiguous.edit_flags, 0);
+        assert_eq!(ambiguous.edit_flags, 8);
+        assert_eq!(ambiguous.selection, "selected");
+        refused(&mut s, ambiguous.serial);
+        assert_eq!(script(&mut s, "load(ad,'/field4')"), true);
+        let guarded = select(&mut s);
+        assert_eq!(script(&mut s, "main.value='main';main.focus();main.select();true"), true);
+        act(&mut s, &json!({"serial": guarded, "paste": "wrong"}), false);
+        act(&mut s, &json!({"serial": guarded, "delete": true}), false);
+        assert_eq!(script(&mut s, "main.value"), "main");
+        let moved = select(&mut s);
+        assert_eq!(script(&mut s, "ad.contentDocument.querySelector('a').focus();true"), true);
+        refused(&mut s, moved);
         let other = url.replace("127.0.0.1", "localhost");
         assert_eq!(script(&mut s, &format!("load(child,'{other}field')")), true);
         let cross = select(&mut s);

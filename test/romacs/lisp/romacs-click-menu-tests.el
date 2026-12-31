@@ -55,15 +55,23 @@ the choice behind it, it is that item's prefix."
                      ;; A rule nobody is to see parts nothing.
                      (hidden-rule menu-item "--" nil :visible nil)
                      (on menu-item "On" ignore :button (:toggle . state) :enable nil)
+                     (note menu-item "Note" nil)
                      (gone menu-item "Gone" ignore :visible nil)
                      (start menu-item "--")))
       (define-key map (vector (car entry)) (cdr entry)))
     (dlet ((state state))
-      (let ((rows (romacs-click-menu--rows map)))
-        (should (equal (mapcar #'substring-no-properties (romacs-click-menu-tests--lines (car (romacs-click-menu--text rows 40))))
-                       (list " Title      " " x On       " "   Off    Z "
+      (let* ((rows (romacs-click-menu--rows map))
+             (lines (romacs-click-menu-tests--lines (car (romacs-click-menu--text rows 40)))))
+        (should (equal (mapcar #'substring-no-properties lines)
+                       (list " Title      " "   Note     " " x On       " "   Off    Z "
                              (substring-no-properties (concat " " (romacs-ui-rule :width 10) " "))
                              "   More   > ")))
+        ;; A no-command note uses the hint face; an unavailable command stays dimmer.
+        (should (eq (get-text-property 3 'face (nth 1 lines)) 'romacs-popup-also))
+        (should-not (get-text-property 0 'romacs-click-menu-row (nth 1 lines)))
+        (should (eq (get-text-property 3 'face (nth 2 lines)) 'romacs-click-menu-disabled))
+        (should (eq (get-text-property 1 'face (car (romacs-click-menu--text (romacs-click-menu--rows '("" ("" "Plain note"))) 40)))
+                    'romacs-popup-also))
         ;; No row is wider than the room, and none loses its keys.
         (dolist (line (romacs-click-menu-tests--lines (car (romacs-click-menu--text rows 9))))
           (should (<= (string-width line) 9)))

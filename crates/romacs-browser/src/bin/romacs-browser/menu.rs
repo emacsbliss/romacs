@@ -21,9 +21,8 @@ wrap_context_menu_handler! {
                 let Some(entry) = helper.pages.get_mut(&self.page) else { return };
                 entry.pointer.menu = id.map(|id| (menu.serial, id));
                 if entry.pointer.menu.is_none() {
-                    menu.selection.clear();
                     menu.editable = false;
-                    menu.edit_flags = 0;
+                    menu.edit_flags &= 8;
                     menu.suggestions.clear();
                 }
                 helper.flush_page(self.page);

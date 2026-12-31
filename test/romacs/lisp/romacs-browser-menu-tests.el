@@ -15,7 +15,7 @@
                             ((romacs-browser-menu-save-image "Save Image…" t)
                              (romacs-browser-menu-copy-image "Copy Image URL" t))))))
   (should (equal (romacs-browser--menu-items '(:image "" :omitted ("image")) nil)
-                 '(((ignore "Image URL Too Long" nil)))))
+                 '(((nil "Image URL Unavailable" nil)))))
   (should (equal (romacs-browser--menu-items '(:link "javascript:x()" :raw-link "javascript:x()") nil)
                  '(((romacs-browser-menu-copy-link "Copy Link URL" t)))))
   (should (equal (romacs-browser--menu-items '(:editable t :selection "••" :edit-flags 16) nil)
