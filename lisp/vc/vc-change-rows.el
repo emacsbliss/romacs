@@ -18,6 +18,9 @@
 (require 'romacs-fit)
 (require 'vc-icon)
 
+(defvar vc-change--change)               ; Of vc-change.el, which requires this.
+(declare-function vc-change--replace-header "vc-change" ())
+
 ;;;; What names a row
 
 (defun vc-change-row-kind (section)
@@ -56,6 +59,23 @@ have their own colours."
                        (vc-file-row entry (vc-file-rows-width rows) (vc-file-rows-largest rows) t))))
     (when reviewed (add-face-text-property 0 (length line) 'vc-change-reviewed t line))
     line))
+
+(defun vc-change-redraw-headings (sections)
+  "Draw the headings of SECTIONS, and of the files in them, as icons show now.
+What is folded, the patches and point stay."
+  (dolist (section sections)
+    (let* ((entry (romacs-section-data section)) (file (plist-get entry :rows)))
+      (if file (romacs-sections-set-heading section (vc-change--file-heading entry))
+        (when-let* ((heading (romacs-section-heading section)))
+          (romacs-sections-set-heading section (funcall heading (not (romacs-section-hidden section)))))
+        (vc-change-redraw-headings (romacs-section-children section))))))
+
+(defun vc-change--redraw-icons ()
+  "Draw this change view's header and rows as icons show now."
+  (when vc-change--change
+    (vc-change--replace-header)
+    (vc-change-redraw-headings (romacs-sections-roots))
+    (romacs-list-highlight)))
 
 (defun vc-change-file-rows (files columns)
   "How FILES' rows are laid out in a buffer of COLUMNS, the :rows of each

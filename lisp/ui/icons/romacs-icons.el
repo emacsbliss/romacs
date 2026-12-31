@@ -42,12 +42,12 @@ tables INDEX was built from (`romacs-icons--tables').")
 
 (defun romacs-icons--string (row)
   "ROW's icon as a string, or nil for a glyph Romacs Icons lacks: ROW is
-\(KEY GLYPH FACE), or (KEY ROLE) for that role's glyph and hue."
+\(KEY GLYPH FACE), or (KEY ROLE) for that role's glyph, else its text, and hue."
   (pcase-let* ((`(,_ ,glyph ,face) row)
                (role (and glyph (symbolp glyph) (romacs-icons--role glyph)))
                (face (or face (nth 4 role))))
-    (when-let* ((code (if (symbolp glyph) (nth 1 role) (romacs-icons--codepoint glyph))))
-      (propertize (string code) 'face (if face (list face 'romacs-icon) 'romacs-icon)))))
+    (when-let* ((code (if (symbolp glyph) (or (nth 1 role) (nth 2 role)) (romacs-icons--codepoint glyph))))
+      (propertize (if (stringp code) code (string code)) 'face (if face (list face 'romacs-icon) 'romacs-icon)))))
 
 (defun romacs-icons--hash (rows test)
   "ROWS' icons by key, compared with TEST; the first row for a key wins."

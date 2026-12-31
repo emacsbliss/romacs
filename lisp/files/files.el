@@ -8492,7 +8492,7 @@ If RESTART, restart Romacs after killing the current process."
                                      (buffer-modified-p buf)))
                               (buffer-list))))
          (progn (setq confirm nil)
-                (yes-or-no-p "Modified buffers exist; exit anyway? ")))
+                (yes-or-no-p (romacs-icons-question 'delete "Modified buffers exist; exit anyway? "))))
      (or (not confirm-kill-processes)
          (let ((processes (process-list))
                active)

@@ -732,6 +732,8 @@ a file's line, the full review dashboard, or toggle a section."
         vc-ops-stash-function #'vc-status--stash-at-point
         vc-ops-shows-function #'vc-status--shows-p)
   (romacs-fit-watch #'vc-status--fit)
+  (setq vc-icon-redraw-function (lambda () (vc-change-redraw-headings (romacs-sections-roots))
+                                  (romacs-fit-draw #'vc-status--fit)))
   (add-hook 'pre-redisplay-functions #'vc-status--freshen-header nil t)
   (push (current-buffer) vc-status--buffers)
   (add-hook 'after-save-hook #'vc-status--saved)
