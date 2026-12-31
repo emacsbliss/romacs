@@ -3139,7 +3139,7 @@ Like `text-mode', but with these additional commands:
   (yank-media-handler "image/.*" #'message--yank-media-image-handler)
   (when message-fill-column
     (setq fill-column message-fill-column)
-    (message-turn-on-minor-mode 'auto-fill-mode))
+    (save-current-buffer (turn-on-auto-fill)))
   ;; Allow using comment commands to add/remove quoting.
   (when message-yank-prefix
     (setq-local comment-start message-yank-prefix)
@@ -3150,7 +3150,7 @@ Like `text-mode', but with these additional commands:
   ;; Allow mail alias things.
   (cond
    ((message-mail-alias-type-p 'abbrev)
-    (message-run-guarded '(abbrev-mode-hook abbrev-mode-on-hook) #'mail-abbrevs-setup))
+    (save-current-buffer (mail-abbrevs-setup)))
    ((message-mail-alias-type-p 'ecomplete)
     (ecomplete-setup)))
   (add-hook 'completion-at-point-functions #'message-completion-function nil t)
@@ -3159,7 +3159,7 @@ Like `text-mode', but with these additional commands:
     ;; Don't enable multibyte on an indirect buffer.
     (mm-enable-multibyte))
   (setq-local indent-tabs-mode nil) ; No tabs for indentation.
-  (message-turn-on-minor-mode 'mml-mode)
+  (save-current-buffer (mml-mode))
   ;; Syntactic fontification. Helps `show-paren-mode',
   ;; `electric-pair-mode', and C-M-* navigation by syntactically
   ;; excluding citations and other artifacts.
@@ -3171,47 +3171,7 @@ Like `text-mode', but with these additional commands:
 (defun message-run-hook (hook)
   "Run HOOK like `run-hooks', but each function of it from the current buffer."
   (run-hook-wrapped hook (lambda (function)
-			   (unless (and (symbolp function) (get function 'message-guard))
-			     (save-current-buffer (funcall function) nil)))))
-
-(defun message--guard-hook (hook)
-  "Have each `run-hooks' of HOOK here do as `message-run-hook' does.
-Return a function that ends this, whether or not HOOK was run."
-  (let ((guard (make-symbol "message-guard")) (draft (current-buffer)))
-    (put guard 'message-guard t)
-    (fset guard (lambda ()
-		  (let ((all (symbol-value hook)))
-		    (set hook (copy-sequence all))
-		    (setcdr (memq guard all) nil) ; `run-hooks' goes no further in it.
-		    (message-run-hook hook))))
-    (add-hook hook guard -101 t)	; Before all others.
-    (lambda () (when (buffer-live-p draft) (with-current-buffer draft (remove-hook hook guard t))))))
-
-(defun message-run-guarded (hooks function &rest args)
-  "Call FUNCTION with ARGS, where HOOKS are run as `message-run-hook' does."
-  (let (ends)
-    (unwind-protect
-	(save-current-buffer
-	  (dolist (hook hooks) (push (message--guard-hook hook) ends))
-	  (apply function args))
-      (mapc #'funcall ends))))
-
-(defun message--minor-mode-hooks (mode)
-  "The hooks that turning the minor MODE on, or off again, runs."
-  (mapcar (lambda (end) (intern (format "%s-%s" mode end))) '(hook on-hook off-hook)))
-
-(defun message-turn-on-minor-mode (mode)
-  "Turn on the minor MODE, and run its hooks as `message-run-hook' does."
-  (message-run-guarded (message--minor-mode-hooks mode) mode 1))
-
-(defun message-turn-on-mode ()
-  "Turn on `message-mode'.  Run its hooks as `message-run-hook' does, and those of
-the minor modes, some of which a global one or a hook turns on."
-  (message-run-guarded '(change-major-mode-hook) (lambda () (delay-mode-hooks (message-mode))))
-  (message-run-guarded `(change-major-mode-after-body-hook after-change-major-mode-hook ,@delayed-mode-hooks
-                          ,@(cl-delete-if-not #'boundp (mapcan #'message--minor-mode-hooks (cl-adjoin 'flyspell-mode minor-mode-list)))
-                          ,@(and buffer-file-name '(hack-local-variables-hook auto-save-mode-hook))) ; Turned off on a RAM disk.
-                       #'run-mode-hooks))
+			   (save-current-buffer (funcall function) nil))))
 
 (defun message-setup-fill-variables ()
   "Setup message fill variables."
@@ -5776,7 +5736,7 @@ Headers already prepared in the buffer are not modified."
 		  ;; this header.
 		  (setq header (cdr elem))
 		  (or (and (functionp (cdr elem))
-			   (funcall (cdr elem)))
+			   (save-current-buffer (funcall (cdr elem))))
 		      (and (symbolp (cdr elem))
 			   (plist-get header-values (cdr elem)))))
 		 ((consp elem)
@@ -6192,7 +6152,7 @@ moved to the beginning."
 	       name)
       (set-buffer name))
     (erase-buffer)
-    (message-turn-on-mode)))
+    (save-current-buffer (message-mode))))
 
 (defun message-do-send-housekeeping ()
   "Kill old message buffers."
@@ -6403,7 +6363,7 @@ Two messages can start in the same second."
     ;; Save the draft in a regular file in `message-auto-save-directory',
     ;; with a time-based suffix so that several drafts can coexist.
     (setq buffer-file-name (message--free-draft-name))
-    (let ((auto-save-visited-file-name nil)) (message-turn-on-minor-mode 'auto-save-mode))
+    (let ((auto-save-visited-file-name nil)) (save-current-buffer (auto-save-mode 1)))
     (clear-visited-file-modtime)
     (setq buffer-file-coding-system message-draft-coding-system)))
 
