@@ -93,14 +93,14 @@ one pick does not answer it all.  Each choosing row carries
 `romacs-agent-ask' (INDEX . WHAT), WHAT a label, (edit . LABEL),
 `other' or `send'."
   (concat
-   (propertize (concat title "\n") 'face 'romacs-popup-title)
+   (unless (string-blank-p (or title "")) (propertize (concat title "\n\n") 'face 'romacs-popup-title))
    (cl-loop
     for (question . props) in questions
     for index from 0
     for multi = (plist-get props :multi)
     for chosen = (cdr (assq index picks))
     concat (concat
-            "\n"
+            (when (> index 0) "\n")
             (if-let* ((header (plist-get props :header)))
                 (propertize (concat header "  ") 'face 'romacs-popup-dim)
               "")
