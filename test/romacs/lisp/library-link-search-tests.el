@@ -138,11 +138,26 @@
                                   ("f" "foo!important") ("g" "See !important")))
       (with-temp-file (expand-file-name (concat id ".org") gnosis-nodes-dir)
         (insert ":PROPERTIES:\n:ID: " id "\n:END:\n#+title: " title "\n")))
+    (with-temp-file (expand-file-name "lecture.org" gnosis-nodes-dir)
+      (insert ":PROPERTIES:\n:ID: h\n:END:\n#+title: Lecture 12\n"
+              "* Renal clearance\n:PROPERTIES:\n:ID: h1\n:END:\n"))
     (gnosis-nodes-refresh)
     (library-link-pick-tests--draft 'romacs-markdown-mode)
+    (library-link-search-tests--insert "renal SPC c" "[Lecture 12 › Renal clearance](id:h1)")
     (library-link-search-tests--insert "renal" "[Renal failure](id:e)")
     (library-link-search-tests--insert "renal C-n" "[Acute renal disease](id:d)")
     (library-link-search-tests--insert "!important" "[See !important](id:g)")))
+
+(ert-deftest library-link-search-encrypted ()
+  "Linking an encrypted note must not decrypt it or need its passphrase."
+  (library-link-pick-tests--catalog
+    (let ((note (expand-file-name "kidney.org" gnosis-nodes-dir)))
+      (delete-file note)
+      (let ((file-name-handler-alist nil))
+        (with-temp-file (concat note ".gpg") (insert "ciphertext")))
+      (gnosis-update 'nodes '(= file "kidney.org.gpg") '(= id "kidney")))
+    (library-link-pick-tests--draft 'romacs-markdown-mode)
+    (library-link-search-tests--insert "filtration" "[Filtration](id:kidney)")))
 
 (ert-deftest library-link-search-incomplete ()
   "RET after a Library failure must never create a note behind the user's back."

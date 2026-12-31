@@ -40,12 +40,13 @@ The index links a heading to its nearest parent with an ID in the same file."
   title)
 
 (defun gnosis-nodes--link-current (link)
-  "Check LINK against the file, including edits outside Romacs."
+  "Check LINK against the file, including edits outside Romacs.
+As in a refresh, an encrypted note is linked as indexed, never decrypted."
   (let* ((id (substring link 3))
          (file (gnosis-get 'file 'nodes `(= id ,id)))
          (path (and file (expand-file-name file gnosis-nodes-dir))))
     (when (and path (file-regular-p path))
-      (when (gnosis-nodes--file-changed-p path 'nodes)
+      (when (and (not (string-suffix-p ".gpg" path)) (gnosis-nodes--file-changed-p path 'nodes))
         (require 'gnosis-nodes-index)
         (gnosis-nodes-update-file path))
       (when-let* ((title (gnosis-get 'title 'nodes `(= id ,id))))
