@@ -487,43 +487,6 @@ the appropriate template list."
   (interactive)
   (insert (gnosis-org-expand-headings (gnosis-nodes-select-template))))
 
-(autoload 'gnosis-card-collection "gnosis-card")
-
-(defun gnosis-nodes--link-current (link)
-  "Check the selected LINK against its file, including edits outside Romacs."
-  (let* ((id (substring link 3))
-         (file (gnosis-get 'file 'nodes `(= id ,id)))
-         (path (and file (expand-file-name file gnosis-nodes-dir))))
-    (when (and path (file-regular-p path))
-      (when (gnosis-nodes--file-changed-p path 'nodes)
-        (gnosis-nodes-update-file path))
-      (when-let* ((title (gnosis-get 'title 'nodes `(= id ,id))))
-        (cons link title)))))
-
-(defun gnosis-nodes--link-row (row)
-  "Decode just the visible node ROW."
-  (pcase-let ((`(,id ,title ,file) (mapcar #'gnosis-sqlite--decode row)))
-    (list (concat "id:" id) title
-          (or (and-let* ((dir (file-name-directory file)))
-                (file-name-nondirectory (directory-file-name dir)))
-              (file-name-base file))
-          'library-paper)))
-
-(defun gnosis-nodes-find-links (words limit cache)
-  "Find LIMIT titles matching WORDS in the reader's CACHE.
-Keep the printed strings as stored, including the quotes for an anchored
-match.  Only the few rows shown need the Lisp reader."
-  (when-let* ((db (gnosis-card-collection t)))
-    (let* ((nodes (with-memoization (gethash 'nodes cache)
-                    (vconcat (sqlite-select db "SELECT id,title,file FROM nodes"))))
-           (hits (and words (romacs-match-rows nodes words '(1) nil nil t)))
-           (more (length> hits limit))
-           (exact (and more (concat "^" (string-replace " " "\\ " (prin1-to-string words)) "$")))
-           (first (and exact (take limit (romacs-match-rows hits exact '(1) nil nil t))))
-           (rows (take limit (delete-dups (append first (take limit hits))))))
-      (list :rows (mapcar #'gnosis-nodes--link-row rows) :accept #'gnosis-nodes--link-current
-            :create t :more (and more (lambda () (gnosis-nodes-pick-link nil nil words)))))))
-
 (defun gnosis-nodes-create-link (title &optional journal-p)
   "Save a note named TITLE without displaying it and return (LINK . TITLE).
 With JOURNAL-P create a journal entry."

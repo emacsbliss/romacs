@@ -17,7 +17,7 @@
 (declare-function romacs-complete-refresh "romacs-complete" (minibuffer))
 
 (defconst romacs-link-read--names
-  '(("library" "Library" library) ("id" "Note" library-paper)
+  '(("library" "Library" library) ("id" "Note" scratch)
     ("file" "File" default) ("http" nil web) ("https" nil web)
     ("mailto" nil mail) ("mail" nil mail) ("agent" nil chat)
     ("gnosis-lecture" nil document) ("gnosis-model" nil image))
@@ -46,6 +46,7 @@
 (defun romacs-link-read--path-p (input directory)
   "Whether INPUT looks like a path or names a file in local DIRECTORY.
 Leave DIRECTORY nil when building rows to avoid probing stored titles."
+  (setq input (substring input 0 (string-search "::" input)))
   (or (file-name-absolute-p input) (string-prefix-p "./" input) (string-prefix-p "../" input)
       (and (string-search "/" input) (not (string-match-p "[[:space:]]" input)))
       (and directory (string-search "." input) (not (file-remote-p directory))
@@ -101,12 +102,29 @@ A stored TARGET is a pair of link and title, a type is a string."
                           (`("id" . ,_) "Note")
                           (`("file" . ,file) (file-name-nondirectory (directory-file-name file)))
                           (_ (and (string-match-p "://" link) (url-host (url-generic-parse-url link)))))))
-        (romacs-ui-at-right (propertize note 'face 'shadow) 1 2))
+        (romacs-ui-at-right (propertize note 'face 'completions-annotations) 1 2))
       ""))
 
+(cl-defstruct romacs-link-page
+  "One complete answer, replaced as a unit at the next key or refresh."
+  input rows kinds default pending create)
+
 (cl-defstruct (romacs-link-read--reader (:conc-name romacs-link-read--))
-  types directory base input rows kinds next timer create accepted
+  types directory base page timer unseen accepted
   (cache (make-hash-table)) (labels (make-hash-table :test #'equal)) errors)
+
+(defun romacs-link-read--input (reader)
+  "Input of the last complete page of READER."
+  (when-let* ((page (romacs-link-read--page reader))) (romacs-link-page-input page)))
+
+(defun romacs-link-read--rows (reader)
+  "Rows of the last complete page of READER."
+  (if-let* ((page (romacs-link-read--page reader))) (romacs-link-page-rows page)
+    (romacs-link-read--base reader)))
+
+(defun romacs-link-read--next (reader)
+  "Pending sources of READER."
+  (when-let* ((page (romacs-link-read--page reader))) (romacs-link-page-pending page)))
 
 (defun romacs-link-read--highlight (name input)
   "Mark matching words of INPUT without changing the label NAME."
@@ -128,6 +146,7 @@ A stored TARGET is a pair of link and title, a type is a string."
                                    (romacs-link-read--highlight name (or (romacs-link-read--input reader) ""))
                                  (cadr (assoc name (romacs-link-read--rows reader))))))
           (affixation-function . ,(lambda (names)
+                                    (when names (setf (romacs-link-read--unseen reader) nil))
                                     (mapcar (lambda (name) (romacs-link-read--line reader name)) names))))
       (complete-with-action action (romacs-link-read--rows reader) string predicate))))
 
@@ -136,193 +155,225 @@ A stored TARGET is a pair of link and title, a type is a string."
   (let* ((row (assoc name (romacs-link-read--rows reader)))
          (icon (nth 2 row)) (note (nth 4 row)))
     (list name (concat (if (stringp icon) icon (romacs-icon icon 'romacs-ui-accent)) "  ")
-          (if note (romacs-ui-at-right (propertize note 'face 'shadow) 1 2)
+          (if note (romacs-ui-at-right (propertize note 'face 'completions-annotations) 1 2)
             (if (nth 5 row) "" (romacs-link-read--suffix (nth 3 row)))))))
 
-(defun romacs-link-read--found (reader group page previous)
-  "Label PAGE in GROUP of READER, keeping PREVIOUS labels stable."
-  (let* ((gone (gethash 'gone (romacs-link-read--cache reader)))
-         (hits (seq-remove (lambda (hit) (member (car hit) gone)) (plist-get page :rows)))
-         (used (append (romacs-link-read--rows reader) (romacs-link-read--kinds reader)))
-         (words (romacs-link-read--input reader))
-         (key (romacs-search-fold words))
-         (ordered (seq-sort-by (lambda (row) (if (equal key (romacs-search-fold (cadr row))) 0 1)) #'< hits))
-         (counts (make-hash-table :test #'equal)) rows)
+(defun romacs-link-read--found (reader page group result late)
+  "Append new targets from GROUP's RESULT to PAGE in READER.
+A LATE label must not equal the field, which completion promotes."
+  (let* ((rows (romacs-link-page-rows page))
+         (used (append rows (romacs-link-page-kinds page)))
+         (seen (make-hash-table :test #'equal))
+         ;; Completion collects equal group names together.  After an exact
+         ;; hit promoted its group, keep later hits below the other groups.
+         (heading (if (and late (member group (mapcar #'cadr rows))
+                           (not (equal group (cadr (car (last rows))))))
+                      (concat "More from " group) group))
+         (hits (plist-get result :rows))
+         (counts (make-hash-table :test #'equal)) added)
+    (dolist (link (gethash 'gone (romacs-link-read--cache reader))) (puthash link t seen))
+    (dolist (row rows)
+      (let ((target (nth 3 row)))
+        (when (and (consp target) (stringp (car target))) (puthash (car target) t seen))))
     (dolist (hit hits) (cl-incf (gethash (cadr hit) counts 0)))
-    (pcase-dolist (`(,link ,title ,note ,icon) ordered)
-      (let* ((name (string-clean-whitespace (substring-no-properties title)))
-             (qualify (or (assoc name used) (> (gethash title counts) 1)
-                          (romacs-link-read--literal-p name (romacs-link-read--types reader))))
-             (base (if qualify (concat name " — " (or note group)) name))
-             (label (romacs-link-read--label base used rows))
-             (shown (pop previous)))
-        (push (or shown (list label group icon (cons link title) (unless qualify note) (plist-get page :accept))) rows)))
-    (when-let* ((more (plist-get page :more)))
-      (push (list (romacs-link-read--label (concat "More in " group "…") used rows)
-                  group (propertize "›" 'face 'romacs-ui-accent) more) rows))
-    (nreverse rows)))
+    (pcase-dolist (`(,link ,title ,note ,icon) hits)
+      (unless (gethash link seen)
+        (let* ((name (string-clean-whitespace (substring-no-properties title)))
+               (qualify (or (assoc name used) (> (gethash title counts) 1)
+                            (and late (equal name (romacs-link-page-input page)))
+                            (romacs-link-read--literal-p name (romacs-link-read--types reader))))
+               (base (if qualify (concat name " — " (or note group)) name))
+               (label (romacs-link-read--label base used added)))
+          (puthash link t seen)
+          (push (list label heading icon (cons link title) (unless qualify note) (plist-get result :accept)) added))))
+    (when-let* ((more (plist-get result :more)))
+      (push (list (romacs-link-read--label (concat "More in " group "…") used added)
+                  heading (propertize "›" 'face 'romacs-ui-accent) more) added))
+    (setf (romacs-link-page-rows page) (append rows (nreverse added)))))
 
-(defun romacs-link-read--finish (reader)
-  "Append actions after the last result in READER."
-  (let* ((words (romacs-link-read--input reader))
-         (rows (romacs-link-read--rows reader))
-         (create (romacs-link-read--create reader))
-         (key (romacs-search-fold words))
-         (new (and create (org-string-nw-p words)
-                   (not (cl-some (lambda (row)
-                                   (let ((target (nth 3 row)))
-                                     (and (consp target) (stringp (cdr target))
-                                          (equal key (romacs-search-fold (cdr target))))))
-                                 rows))
-                   (list (list (romacs-link-read--label (format "Create note “%s”" words) rows)
-                               "Create" 'library-paper (lambda () (funcall create words)))))))
-    (setf (romacs-link-read--rows reader) (append rows new (romacs-link-read--kinds reader)))))
+(defun romacs-link-read--ask (reader page source &optional resume)
+  "Add SOURCE's first answer or RESUME its next stretch on a private PAGE."
+  (let ((group (plist-get source :group)))
+    (condition-case err
+        (let ((result (if resume (funcall resume)
+                        (funcall (plist-get source :find) (string-trim (romacs-link-page-input page))
+                                 (plist-get source :limit) (romacs-link-read--cache reader)))))
+          (romacs-link-read--found reader page group result resume)
+          (when (plist-get result :create) (setf (romacs-link-page-create page) (plist-get source :create)))
+          (when-let* ((next (plist-get result :next)))
+            (push (cons source next) (romacs-link-page-pending page))))
+      (error
+       (unless (member group (romacs-link-read--errors reader))
+         (push group (romacs-link-read--errors reader))
+         (message "%s: %s" group (error-message-string err)))))))
 
-(defun romacs-link-read--step (reader sources &optional resume previous)
-  "Ask SOURCES in order until one needs idle time.  RESUME extends PREVIOUS rows."
-  (setf (romacs-link-read--next reader) nil)
-  (while (and sources (not (romacs-link-read--next reader)))
-    (let* ((source (cdr (car sources))) (find (plist-get source :find))
-           (group (plist-get source :group)) (words (romacs-link-read--input reader))
-           (before (romacs-link-read--rows reader)))
-      (when find
-        (condition-case err
-            (let* ((page (if resume (funcall resume)
-                           (funcall find words (plist-get source :limit) (romacs-link-read--cache reader))))
-                   (next (plist-get page :next))
-                   (found (romacs-link-read--found reader group page previous)))
-              (when (plist-get page :create) (setf (romacs-link-read--create reader) (plist-get source :create)))
-              (setf (romacs-link-read--rows reader) (append before found))
-              (when next
-                (let ((remaining sources))
-                  (setf (romacs-link-read--next reader)
-                        (lambda (copy)
-                          (setf (romacs-link-read--rows copy) before)
-                          (romacs-link-read--step copy remaining next found))))))
-          (error
-           (unless (member group (romacs-link-read--errors reader))
-             (push group (romacs-link-read--errors reader))
-             (message "%s: %s" group (error-message-string err))))))
-      (setq sources (cdr sources) resume nil previous nil)))
-  (unless (romacs-link-read--next reader) (romacs-link-read--finish reader)))
+(defun romacs-link-read--exact (rows words)
+  "First target in ROWS with the whole folded title WORDS."
+  (let ((key (romacs-search-fold words)))
+    (seq-find (lambda (row)
+                (let ((target (nth 3 row)))
+                  (and (consp target) (stringp (cdr target))
+                       (equal key (romacs-search-fold (cdr target)))))) rows)))
+
+(defun romacs-link-read--finish (page &optional late)
+  "Choose the default once.  Add closing actions only when PAGE is complete."
+  (let* ((words (string-trim (romacs-link-page-input page)))
+         (rows (romacs-link-page-rows page))
+         (kinds (romacs-link-page-kinds page))
+         (kind (assoc-string words kinds t))
+         (exact (romacs-link-read--exact rows words))
+         (ready (not (romacs-link-page-pending page)))
+         (create (romacs-link-page-create page))
+         (new (and ready create (not kind) (not exact)
+                   (list (romacs-link-read--label (format "Create note “%s”" words) rows kinds)
+                         "Link to" (propertize "+" 'face 'romacs-ui-accent)
+                         (lambda () (funcall create words))))))
+    (unless late
+      (when exact (setq rows (cons exact (delq exact rows))))
+      (when kind
+        (setq rows (cons kind rows))
+        (setf (romacs-link-page-kinds page) (remove kind kinds))
+        (setf (romacs-link-page-create page) nil))
+      (setf (romacs-link-page-default page) (or kind exact (car rows))))
+    (when ready
+      (setq kinds (romacs-link-page-kinds page))
+      (unless (romacs-link-page-default page)
+        (setf (romacs-link-page-default page) (or (car rows) (car kinds) new)))
+      (setq rows (append rows (and new (list new)) kinds)))
+    (setf (romacs-link-page-rows page) rows)
+    page))
+
+(defun romacs-link-read--start (reader input literal)
+  "Build a whole first page for INPUT in READER.  LITERAL skips catalogs."
+  (let* ((words (string-trim input)) (key (romacs-search-fold words))
+         (empty (string-empty-p words))
+         (saved (gethash input (romacs-link-read--labels reader)))
+         (page (make-romacs-link-page :input input))
+         stored kinds)
+    (dolist (row (romacs-link-read--base reader))
+      (let ((target (nth 3 row)) (match (string-search key (romacs-search-fold (car row)))))
+        (if (stringp target) (when match (push row kinds))
+          (when (or match (string-search key (romacs-search-fold (car target))))
+            (push (if (and literal (equal input (car row)))
+                      (cons (romacs-link-read--label (concat input " (stored)") (romacs-link-read--base reader)) (cdr row))
+                    row) stored)))))
+    (setq stored (cl-remove-duplicates (nreverse stored) :key (lambda (r) (car (nth 3 r))) :test #'equal :from-end t))
+    (when-let* ((exact (and (not empty) (romacs-link-read--exact stored words))))
+      (setq stored (cons exact (delq exact stored))))
+    (setf (romacs-link-page-rows page) (cond (saved (list saved)) (empty stored) (t (take 3 stored)))
+          (romacs-link-page-kinds page) (unless saved (nreverse kinds)))
+    (unless (or saved literal empty)
+      (dolist (entry romacs-link-types)
+        (when (plist-get (cdr entry) :find) (romacs-link-read--ask reader page (cdr entry)))))
+    (romacs-link-read--finish page)))
 
 (defun romacs-link-read--cancel (reader)
-  "Cancel any pending work for READER."
+  "Cancel pending work for READER."
   (when-let* ((timer (romacs-link-read--timer reader)))
     (cancel-timer timer)
     (setf (romacs-link-read--timer reader) nil)))
 
 (defun romacs-link-read--warm (reader)
-  "Prepare snapshots after the first paint, unless typing gets there first."
-  (let ((buffer (current-buffer)))
-    (setf (romacs-link-read--timer reader)
-          (run-with-idle-timer
-           0.06 nil
-           (lambda ()
-             (setf (romacs-link-read--timer reader) nil)
-             (when (and (active-minibuffer-window) (eq buffer (window-buffer (active-minibuffer-window)))
-                        (not (input-pending-p)) (equal (romacs-link-read--input reader) ""))
-               (dolist (entry romacs-link-types)
-                 (when-let* (((plist-get (cdr entry) :snapshot)) (find (plist-get (cdr entry) :find)))
-                   ;; A failed read is retried and reported when asked for.
-                   (ignore-errors (funcall find nil 0 (romacs-link-read--cache reader)))))))))))
+  "Prepare snapshots after the first paint.  Retry errors at first use."
+  (dolist (entry romacs-link-types)
+    (when-let* (((not (input-pending-p))) ((plist-get (cdr entry) :snapshot)) (find (plist-get (cdr entry) :find)))
+      (ignore-errors (funcall find nil 0 (romacs-link-read--cache reader))))))
+
+(defun romacs-link-read--refresh (buffer)
+  "Request a fresh layout in BUFFER when the panel is installed."
+  (when (fboundp 'romacs-complete-refresh) (romacs-complete-refresh buffer)))
 
 (defun romacs-link-read--resume (reader buffer)
-  "Prepare the next page separately.  Publish it only at a refresh of BUFFER."
-  (let ((page (copy-romacs-link-read--reader reader)))
-    (funcall (romacs-link-read--next reader) page)
-    (unless (or (input-pending-p) (not (equal (romacs-link-read--input reader) (minibuffer-contents-no-properties))))
-      (setf (romacs-link-read--rows reader) (romacs-link-read--rows page)
-            (romacs-link-read--next reader) (romacs-link-read--next page)
-            (romacs-link-read--errors reader) (romacs-link-read--errors page)
-            (romacs-link-read--create reader) (romacs-link-read--create page))
-      (romacs-complete-refresh buffer))))
+  "Prepare one more stretch and publish it if BUFFER still wants this page."
+  (let* ((old (romacs-link-read--page reader))
+         (page (copy-romacs-link-page old))
+         (work (pop (romacs-link-page-pending page))))
+    (romacs-link-read--ask reader page (car work) (cdr work))
+    (romacs-link-read--finish page t)
+    (when (and (eq old (romacs-link-read--page reader))
+               (equal (romacs-link-page-input page) (minibuffer-contents-no-properties))
+               (not (input-pending-p)))
+      (setf (romacs-link-read--page reader) page)
+      (when (or (not (romacs-link-page-pending page))
+                (not (equal (romacs-link-page-rows page) (romacs-link-page-rows old))))
+        (when (and (not (romacs-link-page-rows old)) (bound-and-true-p romacs-complete-mode))
+          (setf (romacs-link-read--unseen reader) t))
+        (romacs-link-read--refresh buffer)))))
 
-(defun romacs-link-read--later (reader)
-  "Continue READER only while its minibuffer still asks the same question."
-  (let ((buffer (current-buffer)) (text (romacs-link-read--input reader)))
+(defun romacs-link-read--later (reader &optional phase)
+  "Wait for idle once, then leave a real delay between stretches of READER."
+  (let* ((buffer (current-buffer))
+         (run (lambda ()
+                (setf (romacs-link-read--timer reader) nil)
+                (when-let* ((window (active-minibuffer-window)) ((eq buffer (window-buffer window))))
+                  (with-current-buffer buffer
+                    (when (equal (romacs-link-read--input reader) (minibuffer-contents-no-properties))
+                      (unless (input-pending-p)
+                        (if (eq phase 'warm) (romacs-link-read--warm reader)
+                          (romacs-link-read--resume reader buffer)))
+                      (romacs-link-read--schedule reader 'again)))))))
     (setf (romacs-link-read--timer reader)
-          (run-with-idle-timer
-           0.04 nil
-           (lambda ()
-             (when (and (buffer-live-p buffer) (equal text (romacs-link-read--input reader)))
-               (with-current-buffer buffer
-                 (setf (romacs-link-read--timer reader) nil)
-                 (when (equal text (minibuffer-contents-no-properties))
-                   (when (and (not (input-pending-p)) (eq buffer (window-buffer (active-minibuffer-window))))
-                     (romacs-link-read--resume reader buffer))
-                   (when (and (romacs-link-read--next reader) (not (romacs-link-read--timer reader)))
-                     (romacs-link-read--later reader))))))))))
+          (pcase phase
+            ('warm (run-with-idle-timer 0.06 nil run))
+            ('again (run-at-time 0.006 nil run))
+            (_ (run-with-idle-timer 0.006 nil run))))))
 
-(defun romacs-link-read--start (reader input literal)
-  "Start a page for INPUT in READER.  LITERAL skips catalog searches."
-  (romacs-link-read--cancel reader)
-  (let* ((text (downcase input)) (empty (string-empty-p input))
-         (saved (gethash input (romacs-link-read--labels reader)))
-         stored kinds)
-    (dolist (row (romacs-link-read--base reader))
-      (let ((target (nth 3 row)) (match (string-search text (downcase (car row)))))
-        (if (stringp target) (when match (push row kinds))
-          (when (or match (string-search text (downcase (car target))))
-            (push (if (and literal (equal input (car row)))
-                      (cons (romacs-link-read--label (concat input " (stored)") (romacs-link-read--base reader)) (cdr row))
-                    row) stored)))))
-    (setf (romacs-link-read--input reader) input
-          (romacs-link-read--rows reader) (if saved (list saved) (if empty (nreverse stored) (take 3 (nreverse stored))))
-          (romacs-link-read--kinds reader) (unless saved (nreverse kinds))
-          (romacs-link-read--create reader) nil)
-    (romacs-link-read--step reader (unless (or saved literal (not (org-string-nw-p input))) romacs-link-types))
-    (when empty (romacs-link-read--warm reader))))
+(defun romacs-link-read--schedule (reader &optional phase)
+  "Resume READER after an inner prompt closes or its next stretch falls due."
+  (when (and (romacs-link-read--next reader) (not (romacs-link-read--timer reader)))
+    (romacs-link-read--later reader phase)))
 
 (defun romacs-link-read--matches (reader input)
-  "Serve one snapshot for INPUT until READER refreshes it."
-  (let ((literal (romacs-link-read--literal-p input (romacs-link-read--types reader)
+  "Serve the last complete page of READER until a new page for INPUT is ready."
+  (let ((literal (romacs-link-read--literal-p (string-trim input) (romacs-link-read--types reader)
                                               (romacs-link-read--directory reader))))
     (unless (equal input (romacs-link-read--input reader))
-      (let ((ready nil))
-        (unwind-protect
-            (progn (romacs-link-read--start reader input literal) (setq ready t))
-          (unless ready (setf (romacs-link-read--input reader) nil)))))
-    (let* ((rows (romacs-link-read--rows reader)) (pending (romacs-link-read--next reader))
-           (kinds (unless pending (romacs-link-read--kinds reader)))
-           (kind (assoc-string input kinds t))
-           (thing (and (consp (nth 3 (car rows))) (not (functionp (nth 3 (car rows))))))
-           (first (or kind (and thing (car rows)) (car kinds))))
-      (setq-local romacs-complete-loading (and pending t)
+      (let ((page (romacs-link-read--start reader input literal)))
+        (romacs-link-read--cancel reader)
+        (setf (romacs-link-read--page reader) page (romacs-link-read--unseen reader) nil)
+        (when (string-empty-p input) (romacs-link-read--later reader 'warm))))
+    (let ((first (romacs-link-page-default (romacs-link-read--page reader)))
+          (rows (romacs-link-read--rows reader)))
+      (setq-local romacs-complete-loading (and (romacs-link-read--next reader) t)
                   romacs-complete-preselect (if (or literal (not first)) 'prompt 'first)
-                  minibuffer-default (car first))
-      (when (and pending (not (romacs-link-read--timer reader))) (romacs-link-read--later reader))
+                  minibuffer-default (unless literal (car first)))
+      (romacs-link-read--schedule reader)
       (dolist (row rows)
         (when (or (and (nth 5 row) (not (equal (car row) (cdr (nth 3 row)))))
                   (functionp (nth 3 row)))
           (puthash (car row) row (romacs-link-read--labels reader))))
       (mapcar #'car rows))))
 
+(defun romacs-link-read--reject (reader reason &optional missing)
+  "Restore the input and say REASON.  Only discard a known MISSING target."
+  (delete-minibuffer-contents)
+  (insert (romacs-link-read--input reader))
+  (when missing
+    (push (car (nth 3 missing)) (gethash 'gone (romacs-link-read--cache reader)))
+    (remhash (car missing) (romacs-link-read--labels reader))
+    (romacs-link-read--cancel reader)
+    (setf (romacs-link-read--page reader) nil))
+  (romacs-link-read--refresh (current-buffer))
+  (user-error "%s" reason))
+
 (defun romacs-link-read--validate (reader choice)
   "Check CHOICE while READER can still keep the user in the list."
   (let* ((row (assoc choice (romacs-link-read--rows reader)))
          (accept (nth 5 row)))
     (cond
+     ((or (romacs-link-read--unseen reader) (and (not row) (romacs-link-read--next reader)))
+      (romacs-link-read--reject reader "Still searching…"))
      (accept
-      (condition-case err
-          (setf (romacs-link-read--accepted reader)
-                (or (funcall accept (car (nth 3 row))) (user-error "%s is gone" choice)))
-        (error
-         (delete-minibuffer-contents)
-         (insert (romacs-link-read--input reader))
-         (romacs-link-read--cancel reader)
-         (push (car (nth 3 row)) (gethash 'gone (romacs-link-read--cache reader)))
-         (remhash choice (romacs-link-read--labels reader))
-         (setf (romacs-link-read--input reader) nil)
-         (romacs-complete-refresh (current-buffer))
-         (user-error "%s" (error-message-string err)))))
-     ((and (not row) (romacs-link-read--next reader)) (user-error "Still searching…"))
+      (let ((current (condition-case err (funcall accept (car (nth 3 row)))
+                       (error (romacs-link-read--reject reader (error-message-string err))))))
+        (unless current (romacs-link-read--reject reader (format "%s is gone" choice) row))
+        (setf (romacs-link-read--accepted reader) current)))
      (t t))))
 
 (defun romacs-link-read--target (input rows types)
   "Resolve INPUT from ROWS, a colon prefix in TYPES, or a literal link."
   (let* ((target (nth 3 (assoc input rows)))
-         (type (or target (and (string-suffix-p ":" input) (car (member (substring input 0 -1) types))))))
+         (type (or target (and (string-suffix-p ":" input) (car (member-ignore-case (substring input 0 -1) types))))))
     (cond
      ((functionp target) (funcall target))
      ((consp target) target)
@@ -341,7 +392,7 @@ Paths, known prefixes and URLs with known schemes select the prompt.
 Stored titles and destinations remain searchable even for literal input."
   (let* ((types (romacs-link-read--prefixes))
          (base (romacs-link-read--static types))
-         (reader (make-romacs-link-read--reader :types types :directory default-directory :base base :rows base))
+         (reader (make-romacs-link-read--reader :types types :directory default-directory :base base))
          (org-link--history (append (mapcar #'car org-stored-links) org-link--insert-history))
          (matches (lambda (input _table _pred _point) (romacs-link-read--matches reader input)))
          (minibuffer-local-must-match-map
@@ -351,6 +402,7 @@ Stored titles and destinations remain searchable even for literal input."
           (unwind-protect
               (minibuffer-with-setup-hook
                   (lambda ()
+                    (add-hook 'post-command-hook (lambda () (romacs-link-read--schedule reader)) nil t)
                     (setq-local completion-styles-alist (cons (list 'romacs-link #'ignore matches) completion-styles-alist)
                                 completion-styles '(romacs-link)))
                 (org-completing-read "Insert link: " (romacs-link-read--table reader)

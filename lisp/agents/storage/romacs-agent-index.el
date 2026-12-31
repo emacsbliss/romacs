@@ -15,6 +15,8 @@
 ;;; Code:
 
 (require 'cl-lib)
+(autoload 'romacs-link-title-table "romacs-link")
+(autoload 'romacs-link-title-matches "romacs-link")
 (require 'romacs-agent-ends)
 (require 'romacs-agent-journal)
 (require 'romacs-agent-status)
@@ -94,37 +96,32 @@ and `comparing' while its files are (`romacs-agent-index-compare')."
   (list (concat "agent:" (car row)) (cadr row)
         (when (nth 2 row) (format-time-string "%d %b %Y" (nth 2 row))) 'chat))
 
-(defun romacs-agent-index--titles (page words limit cache)
-  "Match only the titles of PAGE and loaded sessions in CACHE against WORDS.
-The window also searches directories and includes open descendants."
-  (let* ((live (with-memoization (gethash 'sessions cache)
-                 (vconcat (cl-loop for s being the hash-values of romacs-agent--sessions
-                                   collect (list (romacs-agent-id s) (romacs-agent-title s) (romacs-agent-last-time s))))))
-         (named (take limit (romacs-agent-index-named 'title words)))
-         (exact (cl-loop for id in named for row = (unless (gethash id romacs-agent--sessions) (romacs-agent-index-one id))
-                         when row collect row))
-         (rows (append exact (plist-get page :rows)))
-         (hits (take limit (delete-dups (romacs-match-rows rows words '(5) nil nil t))))
-         (titles (mapcar (lambda (row) (list (car row) (nth 5 row) (nth 9 row))) hits))
-         (loaded (take limit (romacs-match-rows live words '(1) nil nil t)))
-         (first (take limit (romacs-match-rows live (concat "^" (string-replace " " "\\ " words) "$") '(1) nil nil t)))
-         (matches (append first (take (length exact) titles) loaded titles)))
-    (mapcar #'romacs-agent-index--link-row (take limit (delete-dups matches)))))
+(defun romacs-agent-index--link-snapshot ()
+  "Take one newest-first snapshot, or nil while the store's worker reads it."
+  (let* ((romacs-agent-index-held t)
+         (page (condition-case nil (romacs-agent-index-window nil 'all)
+                 (romacs-agent-store-unread
+                  (ignore-error romacs-agent-store-unread (romacs-agent-index-compare))
+                  nil))))
+    (when (and page (not (plist-get page :stale)))
+      (let ((rows (mapcar (lambda (r) (list (car r) (nth 5 r) (nth 9 r))) (plist-get page :rows))))
+        (when (> (hash-table-count romacs-agent--sessions) 0)
+          (maphash (lambda (id s) (push (list id (romacs-agent-title s) (romacs-agent-last-time s)) rows))
+                   romacs-agent--sessions)
+          (setq rows (sort rows :key (lambda (r) (or (nth 2 r) 0)) :lessp #'>)))
+        (romacs-link-title-table rows #'cadr)))))
 
 (defun romacs-agent-index-find-links (words limit cache)
-  "Find LIMIT sessions by title for WORDS, sharing CACHE within one reader."
-  (let* ((romacs-agent-index-held t)
-         (page (ignore-error romacs-agent-store-unread
-                 (romacs-agent-index-window (* 8 limit) 'all (split-string words)))))
-    (if (or (not page) (plist-get page :stale))
-        (progn
-          (unless page (ignore-error romacs-agent-store-unread (romacs-agent-index-compare)))
-          (when (> (cl-incf (gethash 'waiting cache 0)) 12) (user-error "Still reading sessions"))
-          (list :next (lambda () (romacs-agent-index-find-links words limit cache))))
-      (list :rows (romacs-agent-index--titles page words limit cache)
-            :accept (lambda (link)
-                      (when-let* ((title (romacs-agent-link-title (substring link 6))))
-                        (cons link title)))))))
+  "Find LIMIT sessions by literal WORDS using one title snapshot in CACHE."
+  (let ((table (or (gethash 'sessions cache)
+                   (puthash 'sessions (romacs-agent-index--link-snapshot) cache))))
+    (when words
+      (if (not table)
+          (list :next (lambda () (romacs-agent-index-find-links words limit cache)))
+        (list :rows (mapcar #'romacs-agent-index--link-row (romacs-link-title-matches table words limit))
+              :accept (lambda (link)
+                        (when-let* ((title (romacs-agent-link-title (substring link 6))))
+                          (cons link title))))))))
 
 (defun romacs-agent-index-compare (&optional wait)
   "Have the store's files compared with what was read of them, on a worker,

@@ -9,6 +9,7 @@
 
 (require 'gnosis-links)
 (require 'gnosis-nodes)
+(require 'gnosis-nodes-links)
 (require 'gnosis-card)
 (require 'gnosis-cloze)
 (require 'library-query)
@@ -21,32 +22,12 @@
                              (lambda (link) (or (match-string 2 link) "Link"))
                              (or text "") t t)))
 
-(defun gnosis-backlinks--notes (ids)
-  "Collect titles and their ancestor boundaries without splitting literal colons.
-The index links a heading to its nearest parent with an ID in the same file."
-  (let ((parents (make-hash-table :test #'equal)) rows)
-    (cl-loop for (source id title file) in
-             (gnosis-sqlite-select-batch
-              gnosis-db
-              ;; Titles are printed Lisp strings.  Omit the parent's closing quote.
-              "WITH RECURSIVE path(source,id,title,file,level) AS (
-                 SELECT id,id,title,file,level FROM nodes WHERE id IN (%s)
-                 UNION
-                 SELECT n.source,p.id,p.title,p.file,p.level FROM path n
-                 JOIN node_links l ON l.source=n.id JOIN nodes p ON p.id=l.dest
-                 WHERE p.file=n.file AND CAST(p.level AS INTEGER)<CAST(n.level AS INTEGER)
-                   AND instr(n.title,substr(p.title,1,length(p.title)-1)||':')=1)
-               SELECT source,id,title,file FROM path ORDER BY length(title)" ids)
-             if (equal id source) do (push (list id title file (gethash id parents)) rows)
-             else do (push (length title) (gethash source parents)))
-    (nreverse rows)))
-
 (defun gnosis-backlinks--rows (key)
   "Return (ID TITLE FILE [BOUNDARIES]) per source of KEY, with integer card IDs."
   (pcase-let ((`(,notes . ,cards) (gnosis-link-sources key))
               (question (gnosis-card-question)))
     (append
-     (gnosis-backlinks--notes notes)
+     (gnosis-nodes--ancestor-rows notes)
      (cl-loop for (id text) in (gnosis-sqlite-select-batch
                                 gnosis-db "SELECT id, keimenon FROM themata WHERE id IN (%s)" cards)
               for title = (if (equal id question) "Card in review"
@@ -213,7 +194,7 @@ The index links a heading to its nearest parent with an ID in the same file."
 
 (defun gnosis-backlinks--width (names rows room gap)
   "Use spare columns in ROOM to fit a whole title, keeping GAP and context."
-  (let ((cap (if (< room 80) (/ room 2) (/ (* 2 room) 5))))
+  (let ((cap (/ room 2)))
     (min (max 8 (- room gap (min 25 (/ room 2))))
          (cl-loop for name in names for row in rows
                   for width = (+ (string-width name) (* 2 (length (nth 3 row))))

@@ -26,10 +26,10 @@
 (autoload 'gnosis-link-title "gnosis-links")
 (autoload 'gnosis-link-check "gnosis-links")
 (autoload 'gnosis-nodes-pick-link "gnosis-nodes")
-(autoload 'gnosis-nodes-find-links "gnosis-nodes")
+(autoload 'gnosis-nodes-find-links "gnosis-nodes-links")
 (autoload 'gnosis-nodes-create-link "gnosis-nodes")
 (autoload 'romacs-agent-index-find-links "romacs-agent-index")
-(autoload 'library-ui-pick-find-links "library-ui-pick")
+(autoload 'library-ui-pick-find-links "library-ui-links")
 (autoload 'library-ui-pick "library-ui-pick")
 (autoload 'gnosis-nodes-visit "gnosis-nodes")
 (autoload 'library-link-parts "library-query")
@@ -56,7 +56,7 @@
 (defvar romacs-link-types
   '(("id" :find gnosis-nodes-find-links :snapshot t :group "Notes" :limit 3 :create gnosis-nodes-create-link
      :pick gnosis-nodes-pick-link :here romacs-link--note :open romacs-link-open-id :title gnosis-link-title :check gnosis-link-check)
-    ("agent" :find romacs-agent-index-find-links :group "Sessions" :limit 2
+    ("agent" :find romacs-agent-index-find-links :snapshot t :group "Sessions" :limit 2
      :here romacs-agent-link-here :open romacs-agent-link-open :title romacs-agent-link-title :check romacs-agent-link-check)
     ("library" :find library-ui-pick-find-links :group "Library" :limit 3
      :pick library-ui-pick :here library-link-here :open library-follow :title library-link-title :check library-link-check
@@ -76,6 +76,31 @@ It returns :rows of (LINK TITLE NOTE ICON), up to that limit, and :accept
 taking LINK and returning its current pair or nil.  Optional :next returns
 a longer page with the same prefix when idle.  :more opens the full picker.
 A true :create enables the type’s :create function taking a new title.")
+
+(defun romacs-link-title-table (rows title)
+  "Index ROWS by folded TITLE once, retaining source order and duplicate names."
+  (let ((by-name (make-hash-table :test #'equal)) names)
+    (dolist (row (reverse rows))
+      (when-let* ((name (funcall title row)) (key (romacs-search-fold name)))
+        (push key names)
+        (push row (gethash key by-name))))
+    (cons names by-name)))
+
+(defun romacs-link-title-matches (table words limit)
+  "Find LIMIT rows for literal WORDS in TABLE, exact titles first.
+Only the bounded prefix of native matches is needed, even for one letter."
+  (let* ((key (romacs-search-fold words))
+         (completion-regexp-list (mapcar #'regexp-quote (split-string key)))
+         (completion-ignore-case nil)
+         (index (cdr table))
+         (exact (take limit (gethash key index)))
+         (matches (and (< (length exact) limit) (take limit (all-completions "" (car table)))))
+         (seen (make-hash-table :test #'equal)) rows)
+    (dolist (name matches)
+      (unless (equal key name)
+        (push (nth (gethash name seen 0) (gethash name index)) rows)
+        (cl-incf (gethash name seen 0))))
+    (take limit (append exact (nreverse rows)))))
 
 (defconst romacs-link-prefixes
   '("id" "library" "gnosis-lecture" "gnosis-model" "research" "agent" "mail" "card")
