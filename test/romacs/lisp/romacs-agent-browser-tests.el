@@ -1016,5 +1016,25 @@ the test records each that would be asked."
                                         "ref" (romacs-agent-browser-tests--ref lines "text Q") "text" "kept")
       (should (equal (romacs-agent-browser-tests--value page "document.querySelector('input').value") "kept")))))
 
+(defconst romacs-agent-browser-tests--cut-emoji
+  '(("cut.html" . "<meta charset=utf-8><p></p>
+<script>document.querySelector('p').textContent = 'cut 😀'.slice(0, -1)</script>")))
+
+(ert-deftest romacs-agent-browser-snapshot-cut-emoji-on-cef ()
+  (romacs-agent-browser-tests--on-cef romacs-agent-browser-tests--cut-emoji
+    (let* ((open (romacs-agent-browser-tests--call #'romacs-agent-browser--open
+                                                  "url" (funcall url "cut.html") "include" "none"))
+           (read (romacs-agent-browser-tests--call #'romacs-agent-browser--snapshot
+                                                  "page" (gethash "page" open) "include" "text")))
+      (should (equal (gethash "text" read) "cut �")))))
+
+(ert-deftest romacs-agent-browser-eval-cut-emoji-on-cef ()
+  (romacs-agent-browser-tests--on-cef romacs-agent-browser-tests--cut-emoji
+    (let ((open (romacs-agent-browser-tests--call #'romacs-agent-browser--open
+                                                 "url" (funcall url "cut.html") "include" "none")))
+      (should (equal (romacs-agent-browser-tests--value (gethash "page" open)
+                                                       "document.querySelector('p').textContent")
+                     "cut �")))))
+
 (provide 'romacs-agent-browser-tests)
 ;;; romacs-agent-browser-tests.el ends here
