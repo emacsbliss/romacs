@@ -86,6 +86,13 @@ in the theme's accent.")
 in place of the style's own (`romacs-fzf-match', `completions-common-part',
 orderless's).")
 
+(defun romacs-faces-remap-matches (&rest faces)
+  "Use the shared match face for FACES in this list, keeping user overrides."
+  (dolist (face faces)
+    (unless (or (get face 'face-modified) (assq 'user (get face 'theme-face))
+                (assq face face-remapping-alist))
+      (setq-local face-remapping-alist (cons (list face 'romacs-complete-match) face-remapping-alist)))))
+
 (defface romacs-complete-prompt '((t :inherit shadow))
   "Face of a completing prompt's label and count in the panel: the input
 is what the panel shows first.")

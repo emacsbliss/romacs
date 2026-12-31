@@ -239,8 +239,8 @@ derived by `romacs-theme-rules'."
     ;; The selected candidate's own text floored on its row, so it reads
     ;; as well as its neighbours (a match or annotation keeps its face).
     (romacs-complete-current :background glass-selection :extend t :foreground (text fg glass-selection))
-    ;; Matches show on the panel and on its selected row.
-    (romacs-complete-match :foreground (text accent glass glass-selection))
+    ;; Matches show in lists and on glass, on plain and selected rows.
+    (romacs-complete-match :foreground (text accent glass glass-selection bg selection))
     (romacs-complete-prompt :foreground (text fg-dim* glass))
     (completions-common-part :foreground (text accent bg selection))
     (romacs-comment :foreground (dim comment))

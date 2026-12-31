@@ -276,6 +276,8 @@ heading, where another marked all of that directory."
              (let ((out (current-buffer)))
                (with-temp-buffer (insert "\n\nhit\n") (occur-engine "hit" (list (current-buffer)) out 0 nil nil nil 'match t))))))
         (goto-char (point-min))
+        (let ((face (if (eq mode 'xref--xref-buffer-mode) 'xref-match 'match)))
+          (should (eq (cadr (assq face face-remapping-alist)) 'romacs-complete-match)))
         (dolist (text (if (eq mode 'grep-mode) '("3:hit" "4-context" "5=function") '("3:hit")))
           (search-forward text)
           (let ((start (- (point) (length text))))
