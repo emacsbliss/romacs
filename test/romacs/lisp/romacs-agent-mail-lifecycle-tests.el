@@ -698,9 +698,9 @@ not when mail changed meanwhile, nor when an earlier reading ends first."
   (romacs-agent-mail-lifecycle-tests--with romacs-agent-mail-lifecycle-tests--work
     (dolist (arguments '(("mail_search") ("mail_tag" "action" "flag" "dry_run" t)))
       (let ((romacs-mail--folders '("Work/Inbox")) (romacs-mail--tag-counts nil) (romacs-mail--tags-asked 1) (romacs-mail--tags-read 1) (romacs-mail--tags-old 0)
-            (romacs-mail-tags-functions nil) (romacs-mail-changed-functions '(romacs-mail--tags-changed)))
+            (romacs-mail-tags-functions nil) (romacs-mail-changed-functions '(romacs-mail--tags-changed)) (tool nil))
         (cl-flet ((asks () (apply #'romacs-agent-mail-lifecycle-tests--call (car arguments) "account" "Work" (cdr arguments))
-                    (car (pop romacs-agent-mail-lifecycle-tests--asked)))
+                    (pcase-let ((`(,method ,_ ,reply) (pop romacs-agent-mail-lifecycle-tests--asked))) (setq tool reply) method))
                   (changed () (romacs-mail--handle-event "changed" (romacs-mcp--object)))
                   (reading () (romacs-mail-known-tags) (nth 2 (pop romacs-agent-mail-lifecycle-tests--asked)))
                   (read-by (reply &rest folders) (funcall reply (romacs-mcp--object "tags" [] "folders" (vconcat folders)) nil)))
@@ -722,8 +722,10 @@ not when mail changed meanwhile, nor when an earlier reading ends first."
               (changed)
               (read-by last "Work/Inbox")
               (should (equal "tags" (asks)))
-              (funcall (reading) nil (romacs-mail--error "closed" "Closed"))
+              ;; The tool's reading can be the session's too: then that one fails.
+              (funcall (or (reading) tool) nil (romacs-mail--error "closed" "Closed"))
               (should (equal "tags" (asks)))
+              (funcall tool nil (romacs-mail--error "closed" "Closed"))
               (should (reading)))))))))
 
 (ert-deftest romacs-agent-mail-lifecycle-folders-read-earlier-do-not-replace-later-ones ()
