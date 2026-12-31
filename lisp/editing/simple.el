@@ -575,6 +575,9 @@ Other major modes are defined by comparison with this one."
 
 (autoload 'romacs-mode-menu "romacs-mode-menu" nil t)
 
+(defvar romacs-view-keys-menu '((romacs-mode-menu . "keys"))
+  "Default hint to append to each view's keys, or nil for none.")
+
 (defvar-keymap special-mode-map
   :suppress t
   "q" #'quit-window
@@ -589,10 +592,7 @@ Other major modes are defined by comparison with this one."
 
 (put 'special-mode 'mode-class 'special)
 (define-derived-mode special-mode nil "Special"
-  "Parent major mode from which special major modes should inherit.
-
-A special major mode is intended to view specially formatted data
-rather than files.  These modes usually use read-only buffers."
+  "Parent mode for displaying formatted data, usually in read-only buffers."
   ;; Written again while no window shows it, it has no old place to return to.
   (setq-local switch-to-buffer-preserve-window-point nil)
   (romacs-set-page-default 120)
@@ -10486,14 +10486,14 @@ back on `completion-list-insert-choice-function' when nil."
 
 (define-derived-mode completion-list-mode nil "Completion List"
   "Major mode for buffers showing lists of possible completions.
-Type \\<completion-list-mode-map>\\[choose-completion] in the completion list\
- to select the completion near point.
-Or click to select one with the mouse.
+Choose a completion with \\<completion-list-mode-map>\\[choose-completion] or a mouse click.
+The option `completions-format' controls the layout.
 
-See the `completions-format' user option to control how this
-buffer is formatted.
-
-\\{completion-list-mode-map}")
+\\{completion-list-mode-map}"
+  (require 'romacs-faces)
+  (romacs-faces-remap-matches
+   '(completions-common-part romacs-fzf-match orderless-match-face-0
+     orderless-match-face-1 orderless-match-face-2 orderless-match-face-3)))
 
 (defun completion-list-mode-finish ()
   "Finish setup of the completions buffer.

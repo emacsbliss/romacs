@@ -101,35 +101,51 @@ Interactively, open the chat without sending an initial prompt."
                      :title (or title (file-name-nondirectory (directory-file-name (expand-file-name cwd))))
                      :title-auto (null title)))))
     (when known (funcall known session))
-    (let ((prompt (and prompt (not (string-empty-p prompt)) prompt)))
-      (if (romacs-agent--per-turn-p session)
-          ;; No harness runs until a prompt starts a turn.
-          (progn (romacs-agent--set-run-state session 'idle)
-                 (romacs-agent--changed session)
-                 (romacs-agent--manifest session nil)
-                 (when prompt (romacs-agent-send session prompt)))
-        (romacs-agent--first-launch
-         session (lambda () (romacs-agent--argv session nil))
-         ;; Its first prompt goes once its harness is ready.  Queued before
-         ;; attaching, which may find the harness ended already.
-         (lambda () (when prompt (romacs-agent-send session prompt))))))
+    (condition-case err (romacs-agent--start-prompt session prompt)
+      ((error quit)
+       (when (and (called-interactively-p 'any) (eq (romacs-agent-state session) 'unstarted))
+         (romacs-agent-show session))
+       (signal (car err) (cdr err))))
     (when (called-interactively-p 'any) (romacs-agent-show session))
     session))
 
-(defun romacs-agent--first-launch (session argv &optional launched)
-  "Launch new SESSION on what ARGV gives, and attach it once LAUNCHED is called.
-Should that signal, no supervisor is left unattached."
+(defun romacs-agent--start-prompt (session prompt)
+  "Start SESSION with its optional first PROMPT."
+  (let ((prompt (and prompt (not (string-empty-p prompt)) prompt)))
+    (if (romacs-agent--per-turn-p session)
+        ;; No harness runs until a prompt starts a turn.
+        (progn (romacs-agent--set-run-state session 'idle)
+               (romacs-agent--changed session)
+               (romacs-agent--manifest session nil)
+               (when prompt (romacs-agent-send session prompt)))
+      (romacs-agent--first-launch session (lambda () (romacs-agent--argv session nil)) prompt))))
+
+(defun romacs-agent--first-launch (session argv &optional prompt)
+  "Launch new SESSION on what ARGV gives.  Queue PROMPT before a check
+can wait, otherwise before attaching to the newly started supervisor."
   (romacs-agent--begin-run
    session
    (lambda ()
-     (let ((lease (romacs-agent--lease session)))
-       (romacs-agent--launch-attempt
-        session
-        (lambda ()
-          (romacs-agent--launch-under session lease (funcall argv))
-          (unwind-protect (when launched (funcall launched))
-            (when (romacs-agent--leased-p session lease)
-              (romacs-agent--attach session romacs-agent--launch-tries)))))))))
+     (let* ((lease (romacs-agent--lease session))
+            (launch (lambda ()
+                      (romacs-agent--launch-under session lease (funcall argv))
+                      (unwind-protect (when prompt (romacs-agent-send session prompt))
+                        (when (romacs-agent--leased-p session lease)
+                          (romacs-agent--attach session romacs-agent--launch-tries))))))
+       (if (not romacs-agent-before-launch-functions)
+           (romacs-agent--launch-attempt session launch)
+         (condition-case err
+             (progn (romacs-agent--manifest session nil)
+                    (romacs-agent--check-launch session lease))
+           ((error quit)
+            (when (romacs-agent--leased-p session lease) (romacs-agent--launch-failed session err))
+            (signal (car err) (cdr err))))
+         (romacs-agent--launch-attempt
+          session launch
+          (lambda ()
+            (when prompt
+              (romacs-agent--admit session (romacs-agent-item prompt) nil 'pending)
+              (setq prompt nil)))))))))
 
 (defun romacs-agent--create (&rest fields)
   "A new session of FIELDS (`romacs-agent--make''s, :id among them),
@@ -181,10 +197,10 @@ THREAD itself as their id."
                          :imported (list :path transcript :size (file-attribute-size (cdr info)))))
           (if (romacs-agent--per-turn-p session)
               (romacs-agent--manifest session nil)
-            (let ((argv (romacs-agent--argv session t)))
+            (let ((argv (unless romacs-agent-before-launch-functions (romacs-agent--argv session t))))
               ;; Its supervisor's from here.
               (setq dir nil)
-              (romacs-agent--first-launch session (lambda () argv))))
+              (romacs-agent--first-launch session (lambda () (or argv (romacs-agent--argv session t))))))
           (setq dir nil)
           (when (romacs-agent--per-turn-p session)
             (romacs-agent--set-run-state session 'idle)
@@ -242,6 +258,9 @@ Romacs is resuming THREAD.  Once started, the supervisor owns it."
     (unless (and instance (equal (romacs-agent--config-dir instance) (romacs-agent-config-dir session)))
       (user-error "Session %s's instance %s no longer keeps its conversations where it did"
                   (romacs-agent-title session) (romacs-agent-provider session)))))
+
+(setq romacs-agent--refresh-fork-function
+      (lambda (session) (romacs-agent--refork session #'romacs-agent--check-fork)))
 
 (defun romacs-agent-fork (session)
   "Start a session going on from SESSION's conversation as it stands, in
@@ -342,6 +361,17 @@ a restart before the turn end could be recorded."
 It reads ended, not detached: its supervisor, stopped too, journals no end.
 REAPED: its task is done and it only sleeps (`romacs-agent-reaped-p'); it
 reads idle, and its next message resumes it."
+  (if (romacs-agent--checking-p session)
+      (let ((lease (romacs-agent--lease session)))
+        (romacs-agent--attempt-over session)
+        (unwind-protect
+            (progn (romacs-agent--revoke session) (romacs-agent-watch-stop session))
+          (when (romacs-agent--leased-p session lease)
+            (romacs-agent--fail-check session "Stopped during a before-launch check"))))
+    (romacs-agent--stop-run session reaped)))
+
+(defun romacs-agent--stop-run (session reaped)
+  "Stop SESSION's supervisor, marking REAPED when put to sleep."
   (romacs-agent--void-run session)
   (condition-case err
       (if reaped (romacs-agent--set-stopped session 'reaped)
