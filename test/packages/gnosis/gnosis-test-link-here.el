@@ -28,6 +28,48 @@
       (yank)
       (should (equal link (nth 3 (romacs-markdown-link-at 2)))))))
 
+(ert-deftest gnosis-link-create-distinct-files ()
+  "A collision must neither save an existing draft nor link its ID."
+  (gnosis-test-with-db
+    (let* ((gnosis-nodes-dir gnosis-dir) (gnosis-nodes-timestring "fixed")
+           (old (gnosis-nodes-create-link "C"))
+           (file (gnosis-nodes-path (substring (car old) 3))))
+      (with-current-buffer (find-file-noselect (expand-file-name file gnosis-dir))
+        (insert "unfinished")
+        (unwind-protect
+            (progn
+              (should-not (equal (car old) (car (gnosis-nodes-create-link "C#"))))
+              (should (buffer-modified-p))
+              (let* ((title "Input/output tables")
+                     (id (substring (car (gnosis-nodes-create-link title)) 3)))
+                (should (equal title (gnosis-get 'title 'nodes `(= id ,id))))
+                (should-not (file-name-directory (gnosis-get 'file 'nodes `(= id ,id))))))
+          (set-buffer-modified-p nil))))))
+
+(ert-deftest gnosis-link-create-rollback ()
+  "A failed save must leave neither a file nor a visiting draft."
+  (gnosis-test-with-db
+    (let* ((gnosis-nodes-dir gnosis-dir) (gnosis-nodes-timestring nil)
+           (file (expand-file-name "Fresh.org" gnosis-dir))
+           (write-file-functions (list (lambda () (error "Out of space")))))
+      (should-error (gnosis-nodes-create-link "Fresh"))
+      (should-not (file-exists-p file))
+      (should-not (get-file-buffer file)))))
+
+(ert-deftest gnosis-link-backlinks-clipped-match ()
+  "Nested lectures need their nearest parent and a late match needs its title."
+  (let ((name "Pharmacology:Lecture 12:Filtration pressure in the body"))
+    (should (string-prefix-p "Lecture 12 › " (gnosis-backlinks--title name '(nil nil nil (23 12)) 32))))
+  (pcase-dolist (`(,title ,word ,width ,start)
+                 '(("Introduction to Renal Filtration Pressure" "Pressure" 25 "Introduction")
+                   ("AlphaBetaGamma" "Gamma" 10 "")))
+    (let ((text (copy-sequence title)))
+      (put-text-property (string-search word text) (length text) 'face 'romacs-complete-match text)
+      (let ((shown (gnosis-backlinks--shorten text width)))
+        (should (string-prefix-p start shown))
+        (should (string-search word shown))
+        (should (<= (string-width shown) width))))))
+
 (ert-deftest gnosis-link-backlinks-same-heading ()
   "Two long, identical headings still need the lecture number and whole words."
   (should (string-prefix-p "Lecture 12 › " (gnosis-backlinks--title

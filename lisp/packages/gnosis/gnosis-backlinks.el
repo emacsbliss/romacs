@@ -169,14 +169,19 @@ The index links a heading to its nearest parent with an ID in the same file."
       (concat (string-trim-right (substring head 0 last)) "…"))))
 
 (defun gnosis-backlinks--shorten (text width)
-  "Keep the first highlighted word in TEXT visible within WIDTH."
+  "Fit the first highlighted word and as many leading words of TEXT as possible."
   (let* ((match (and (> (string-width text) width) (text-property-not-all 0 (length text) 'face nil text)))
          (head (gnosis-backlinks--words text width)))
     (if (or (not match) (< match (1- (length head)))) head
-      (let* ((before (substring text 0 match))
-             (start (or (string-match "[^ ]*\\'" before) match)))
-        (if (zerop start) head
-          (concat "…" (gnosis-backlinks--words (substring text start) (1- width))))))))
+      (let* ((start (or (string-match "[^ ]*\\'" (substring text 0 match)) match))
+             (end (or (string-search " " text match) (length text)))
+             (word (substring text start end))
+             (part (if (< (string-width word) width) word
+                     (romacs-truncate-head (substring text match) (1- width))))
+             (room (- width (string-width part) 1))
+             (prefix (and (> room 0) (romacs-truncate-head text room)))
+             (cut (and prefix (string-match " [^ ]*\\'" (substring text 0 (1+ (length prefix)))))))
+        (concat (and cut (substring text 0 cut)) "…" part)))))
 
 (defun gnosis-backlinks--title (name row width)
   "Show NAME within WIDTH, separating a heading from its ancestors in ROW."
@@ -188,6 +193,8 @@ The index links a heading to its nearest parent with an ID in the same file."
           (setq parent (concat (substring parent 0 cut) " › " (substring parent (1+ cut)))))
         (if (< width 13) (gnosis-backlinks--shorten child width)
           (when (< space (min (string-width parent) 5)) (setq space (ceiling width 3)))
+          (when (and (cdr cuts) (> (string-width parent) space))
+            (setq parent (substring name (1+ (cadr cuts)) (car cuts))))
           (let ((prefix (concat (gnosis-backlinks--shorten parent space) " › ")))
             (add-face-text-property 0 (length prefix) 'romacs-ui-muted t prefix)
             (concat prefix (gnosis-backlinks--shorten child (- width (string-width prefix)))))))
