@@ -260,5 +260,136 @@ session, and stops nothing it does."
                 (should (eq (plist-get (romacs-agent-driver-state session) :compaction) t)))))))
        :state 'running :seq 1 :driver-state (list :run 1)))))
 
+(ert-deftest romacs-agent-replaced-launch-is-not-the-one-before-this-editor ()
+  "A run launched before this editor started, and heard of only once the next
+is awaited, is told from it by its note."
+  (dolist (how '(disk attachment))
+    (ert-info ((format "%s" how))
+      (romacs-agent-replaced-tests--call
+       (lambda (session)
+         (romacs-agent-replaced-tests--owning
+          (lambda (own)
+            (cl-letf (((symbol-function 'run-at-time) #'ignore))
+              (let ((romacs-agent-event-functions (list #'romacs-agent--attempt-ended)) (run nil)
+                    (lines '("{\"seq\":1,\"t\":1,\"note\":{\"type\":\"run\",\"hostRun\":\"run-old\"}}"
+                             "{\"seq\":2,\"t\":2,\"exit\":1}")))
+                (romacs-agent-replaced-tests--resume session)
+                (puthash (romacs-agent-id session) 0 romacs-agent--launched)
+                (setq run (romacs-agent--awaited-run session))
+                (should-not (romacs-agent-lease-predecessor (romacs-agent--lease session)))
+                ;; It writes them only now.
+                (romacs-agent-replaced-tests--leave
+                 session `(("journal.jsonl" . ,(concat (string-join lines "\n") "\n"))
+                           ("status.json" . "{\"state\":\"exited\",\"seq\":2,\"hostRun\":\"run-old\"}")))
+                (if (eq how 'disk) (should-not (romacs-agent--attach session 1))
+                  (romacs-agent-replaced-tests--listen session own)
+                  (funcall own (romacs-agent--attach session 0))
+                  (romacs-agent--filter (romacs-agent-connection session) lines))
+                (should (= (romacs-agent-seq session) 2))
+                (should (eq (romacs-agent-state session) 'starting))
+                (should (equal (romacs-agent--awaited-run session) run))
+                (should-not (nth 2 (gethash session romacs-agent--attempts)))
+                (romacs-agent--record
+                 session (json-parse-string
+                          (format "{\"seq\":3,\"t\":3,\"note\":{\"type\":\"run\",\"hostRun\":\"%s\"}}" run)))
+                (should (eq (romacs-agent-lease-phase (romacs-agent--lease session)) 'begun))
+                (should (eql (plist-get (romacs-agent-driver-state session) :run) 3))
+                (should (nth 2 (gethash session romacs-agent--attempts))))))))
+       :state 'detached))))
+
+(ert-deftest romacs-agent-replaced-launch-is-not-met-by-an-ended-notes-host ()
+  "What a notes-only host sent before it was let go, read once the next
+supervisor is awaited, neither meets that launch nor is told of the session."
+  (dolist (frame '("{\"attached\":1,\"notesOnly\":true}" "{\"storage\":\"failing\"}" "{\"storage\":\"gap\"}"))
+    (ert-info (frame)
+      (romacs-agent-replaced-tests--call
+       (lambda (session)
+         (romacs-agent-replaced-tests--owning
+          (lambda (own)
+            (let* ((id (romacs-agent-id session)) (timers nil) (told nil) (hosts 0) (notes nil) (server nil)
+                   (romacs-agent--note-hosts (make-hash-table :test #'equal))
+                   (romacs-agent--notes-host (lambda (_) (cl-incf hosts)))
+                   (romacs-agent-event-functions (list (lambda (_ event) (push (plist-get event :type) told)))))
+              (cl-letf (((symbol-function 'run-at-time) (lambda (&rest args) (push args timers) (timer-create))))
+                (romacs-agent-replaced-tests--leave ; An older host's status names no run.
+                 session (list romacs-agent-replaced-tests--run '("status.json" . "{\"state\":\"exited\",\"seq\":1}")))
+                (puthash id (list (romacs-mcp--object "type" "plan" "on" :false "romacsNote" "n1")) romacs-agent--held-notes)
+                (romacs-agent-replaced-tests--listen session (lambda (process) (setq server process) (funcall own process)))
+                (setq notes (romacs-agent--dial session "notes" #'romacs-agent--notes-sentinel 'notes-only t))
+                (funcall own notes)
+                (delete-process server)
+                (puthash id notes romacs-agent--note-hosts)
+                (romacs-agent--end-notes-host session)
+                (romacs-agent-replaced-tests--resume session)
+                (puthash id 1 romacs-agent--launched)
+                (setq told nil timers nil)
+                (romacs-agent--filter notes (list frame))
+                (should-not told)
+                (should (eql (gethash id romacs-agent--launched) 1))
+                ;; Its supervisor does not listen yet: it is looked for again.
+                (romacs-agent--attach session 1)
+                (should (eq (romacs-agent-state session) 'starting))
+                (should (eq (nth 2 (car timers)) #'romacs-agent--attach))
+                (should (= hosts 0)))))))
+       :state 'detached :seq 1 :driver-state (list :run 1)))))
+
+(ert-deftest romacs-agent-replaced-launch-notes-host-is-the-one-connected ()
+  "While the next notes-only host starts, the one before it says nothing of
+the session; the next speaks for it from the moment it is asked."
+  (romacs-agent-replaced-tests--call
+   (lambda (session)
+     (romacs-agent-replaced-tests--owning
+      (lambda (own)
+        (let* ((id (romacs-agent-id session)) (timers nil) (told nil) (old nil) (new nil)
+               (attached "{\"attached\":1,\"notesOnly\":true}") (send (symbol-function 'process-send-string))
+               (romacs-agent--note-hosts (make-hash-table :test #'equal))
+               (romacs-agent-event-functions (list (lambda (_ event) (push (plist-get event :type) told)))))
+          (cl-letf (((symbol-function 'run-at-time) (lambda (&rest args) (push args timers) (timer-create))))
+            (puthash id (list (romacs-mcp--object "type" "plan" "on" :false "romacsNote" "n1")) romacs-agent--held-notes)
+            (romacs-agent-replaced-tests--listen session own)
+            (puthash id t romacs-agent--note-hosts)
+            (romacs-agent--notes-connect session 0)
+            (funcall own (setq old (gethash id romacs-agent--note-hosts)))
+            (romacs-agent--end-notes-host session)
+            (puthash id t romacs-agent--note-hosts)
+            (setq told nil timers nil)
+            (romacs-agent--filter old (list "{\"storage\":\"failing\"}" "{\"storage\":\"gap\"}" attached))
+            (should-not told)
+            (should-not (process-get old 'attached))
+            (should (eq (gethash id romacs-agent--note-hosts) t))
+            ;; The answer comes as the ask waits.
+            (cl-letf (((symbol-function 'process-send-string)
+                       (lambda (process string)
+                         (funcall send process string)
+                         (unless new (setq new process) (romacs-agent--filter process (list attached))))))
+              (romacs-agent--notes-connect session 0))
+            (funcall own new)
+            (should (eq (gethash id romacs-agent--note-hosts) new))
+            (should (eq (romacs-agent--notes-attached session) new))
+            ;; One let go as it is asked is not looked for again.
+            (romacs-agent--end-notes-host session)
+            (puthash id t romacs-agent--note-hosts)
+            (setq timers nil)
+            (cl-letf (((symbol-function 'process-send-string)
+                       (lambda (process _) (funcall own process) (romacs-agent--end-notes-host session) (error "Gone"))))
+              (romacs-agent--notes-connect session 1))
+            (should-not (gethash id romacs-agent--note-hosts))
+            (should-not timers)
+            ;; One that ends as it is asked, unnoticed, is let go once.
+            (puthash id t romacs-agent--note-hosts)
+            (cl-letf (((symbol-function 'process-send-string) (lambda (process _) (delete-process process))))
+              (romacs-agent--notes-connect session 1))
+            (should-not (gethash id romacs-agent--note-hosts))
+            (should (= (length timers) 1))
+            (remhash id romacs-agent--notes-retrying)
+            (setq timers nil)
+            ;; One that cannot be asked is looked for again, once.
+            (puthash id t romacs-agent--note-hosts)
+            (cl-letf (((symbol-function 'process-send-string) (lambda (process _) (funcall own process) (error "Gone"))))
+              (romacs-agent--notes-connect session 1))
+            (should (equal (mapcar #'cl-third timers) '(romacs-agent--notes-connect)))
+            (should (eq (gethash id romacs-agent--note-hosts) t)))))))
+   :state 'detached :seq 1 :driver-state (list :run 1)))
+
 (provide 'romacs-agent-replaced-launch-tests)
 ;;; romacs-agent-replaced-launch-tests.el ends here

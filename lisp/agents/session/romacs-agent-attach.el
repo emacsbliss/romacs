@@ -160,14 +160,21 @@ answer not handled leaves its session starting)."
       (setf (romacs-agent-caught-up session) t)
       (romacs-agent--release-after-replay session process))))
 
+(defun romacs-agent--own-attachment-p (session process)
+  "Whether PROCESS, one of SESSION's connections, has not been replaced.
+One to a notes-only host holds no lease: it is SESSION's while its table has it."
+  (let ((lease (process-get process 'lease)))
+    (cond ((process-get process 'note-host) (eq (gethash (romacs-agent-id session) romacs-agent--note-hosts) process))
+          (t (or (null lease) (romacs-agent--leased-p session lease))))))
+
 (defun romacs-agent--apply-attachment-record (session process record)
   "Handle RECORD from PROCESS, one of SESSION's attachment connections."
-  (let* ((notes-only (process-get process 'notes-only)) (lease (process-get process 'lease))
-         (own (or (null lease) (romacs-agent--leased-p session lease))))
+  (let ((notes-only (process-get process 'notes-only)) (lease (process-get process 'lease))
+        (own (romacs-agent--own-attachment-p session process)))
     (pcase (romacs-agent--attachment-record-kind record notes-only)
       ;; Sent before another took its place: only what its run did counts.
       ((and 'journal (guard (not own))) (romacs-agent--record session record lease))
-      ((and (or 'storage-failing 'storage-gap 'refused) (guard (not own))))
+      ((and (or 'storage-failing 'storage-gap 'refused 'notes-attached) (guard (not own))))
       ('journal
        (unless (or notes-only (romacs-agent-caught-up session)) (romacs-agent--answer-gap session record))
        (unless notes-only (romacs-agent--kept session process))
@@ -646,17 +653,24 @@ last seq and ends when this server lets go."
 (defun romacs-agent--notes-connect (session tries)
   "Connect to SESSION's notes-only host, TRIES more times 0.1 s apart
 while it does not yet listen; given up, its notes stay held."
-  (let ((id (romacs-agent-id session)))
+  (let ((id (romacs-agent-id session)) (process nil))
     (when (eq (gethash id romacs-agent--note-hosts) t)
       (condition-case nil
-          (puthash id (romacs-agent--ask-host
-                       (romacs-agent--dial session "romacs-agent-notes" #'romacs-agent--notes-sentinel 'notes-only t)
-                       "from" (max 1 (romacs-agent-seq session)) "storageWarnings" t "steal" :false)
-                   romacs-agent--note-hosts)
+          (progn
+            (setq process (romacs-agent--dial session "romacs-agent-notes" #'ignore 'notes-only t 'note-host t))
+            ;; SESSION's before it is asked: its answer can come as the ask waits.
+            (puthash id process romacs-agent--note-hosts)
+            (romacs-agent--ask-host process "from" (max 1 (romacs-agent-seq session)) "storageWarnings" t "steal" :false)
+            ;; Its end counts once it is asked, one seen by then too.
+            (set-process-sentinel process #'romacs-agent--notes-sentinel)
+            (romacs-agent--notes-sentinel process nil))
         (file-error
-         (if (> tries 0) (run-at-time 0.1 nil #'romacs-agent--notes-connect session (1- tries))
-           (remhash id romacs-agent--note-hosts)
-           (romacs-agent--notes-again session)))))))
+         (when (eq (gethash id romacs-agent--note-hosts) (or process t))
+           (if (> tries 0)
+               (progn (puthash id t romacs-agent--note-hosts)
+                      (run-at-time 0.1 nil #'romacs-agent--notes-connect session (1- tries)))
+             (remhash id romacs-agent--note-hosts)
+             (romacs-agent--notes-again session))))))))
 
 (defun romacs-agent--notes-sentinel (process _event)
   "A connection to a notes-only host ended: that host ends with it; notes
@@ -705,6 +719,7 @@ frees the session's lock, once let go (or, never attached, a moment
 later).  An attachment that meets it where a supervisor is looked for
 lets it go and looks again; notes it did not echo stay held."
   (let ((host (gethash (romacs-agent-id session) romacs-agent--note-hosts)))
+    (when (processp host) (process-put host 'note-host t))
     (remhash (romacs-agent-id session) romacs-agent--note-hosts)
     (when (and (processp host) (process-live-p host)) (delete-process host))))
 
