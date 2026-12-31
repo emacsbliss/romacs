@@ -5,26 +5,15 @@
 
 ;;; Commentary:
 
-;; MCP tools over the browser (lisp/romacs/browser), on the user's own profile,
-;; logged in as the user is: no profile of the agents' own, no sandbox.
-;; An agent opens pages, reads one (romacs-browser-read.el) as little as
-;; it needs: an outline, its text, its interactive elements, each a
-;; line with a ref, or where some words are; acts on elements by ref,
-;; several fields at once; and gets the page once what the act did is
-;; in.  A page is any the session's browser buffers show, the user's
-;; tabs included, or one an agent opened.  An agent's page has a hidden
-;; buffer of its own, as has a page it opens (a popup, a new tab), until
-;; it is shown, which makes it one of the user's browser buffers; a
-;; hidden one left unused for `romacs-agent-browser-idle-close' seconds
-;; closes.  A hidden page's questions (an alert, a confirm) never reach
-;; the user: the act answers them as it says, and its answer tells them;
-;; its downloads are saved where the user's go, unasked, and told too.
-;;
-;; The oldest running act or navigation owns all its page's events,
-;; including user input until it answers. A later question can therefore
-;; reach the next act. Eval and CDP alone leave mail links to the user.
-;;
-;; When an answer comes, and what it says: romacs-agent-browser-wait.el.
+;; MCP tools use the user's browser profile and tabs.  Pages an agent
+;; opens and their popups stay hidden until shown.  Hidden pages close
+;; after `romacs-agent-browser-idle-close' seconds idle.  Acts answer
+;; their dialogs and report downloads saved to the user's destination.
+;; See romacs-browser-read.el for page data and element refs, and
+;; romacs-agent-browser-wait.el for the timing and contents of answers.
+;; The first act or navigation on a page owns its events until it
+;; answers, even events caused by user input. Eval and CDP alone leave
+;; mail links to the user.
 
 ;;; Code:
 
@@ -46,6 +35,7 @@
 (declare-function romacs-browser-read "romacs-browser-read" (page options &optional timeout))
 (declare-function romacs-browser-read-upload "romacs-browser-read" (page ref files))
 (declare-function romacs-browser-read-act "romacs-browser-read" (page ref action &optional value))
+(declare-function romacs-browser-read-ready "romacs-browser-read" (page ref keys))
 (declare-function romacs-browser-read-state "romacs-browser-read" (page ref))
 (declare-function romacs-browser-url-from-input "romacs-browser-url" (input))
 (declare-function romacs-browser-show-page-in-buffer "romacs-browser-show" (buffer))
@@ -89,10 +79,7 @@ page id to the agent that opened it (`romacs-agent-browser--caller').")
 ;;;; Checking (pure)
 
 (defun romacs-agent-browser--check-act (action ref text fill question)
-  "Refuse an act ACTION on the element REF with TEXT, after FILL, a vector
-of [REF VALUE] pairs or nil, answering a question as QUESTION says, that
-cannot be done; FILL's values and the keys to press are checked by
-`romacs-agent-browser--fill-steps' and `romacs-agent-browser--presses'."
+  "Check ACTION on REF with TEXT, FILL and QUESTION before acting."
   (when (and fill (not (vectorp fill)))
     (user-error "fill is an array of [ref, value] pairs"))
   (unless (or action (and fill (> (length fill) 0)))
@@ -435,20 +422,31 @@ is in; the refs it gave stay."
     (when (and (> ms 0) (not (plist-get read :find))) (user-error "waitMs needs find"))
     (romacs-agent-browser--await-match page read ms)))
 
+(defun romacs-agent-browser--checked (ref did &optional value)
+  "Return DID or report why REF refused the act with VALUE."
+  (pcase (plist-get did :error)
+    ((guard (plist-get did :gone)) (user-error "Element %s is gone: take a new browser_snapshot" ref))
+    ("no-focus" (if-let* ((at (plist-get did :focus)))
+                    (user-error "Element %s did not take focus. Focus is on %s. %s if intended"
+                                ref at (if (plist-get did :nested) "Press without ref" "Use that ref"))
+                  (user-error "Element %s did not take focus. Nothing is focused" ref)))
+    ((or "disabled" "read-only") (user-error "Element %s is %s" ref (plist-get did :error)))
+    ("bad-value" (user-error "Element %s rejected the entry and kept its previous value. Expected %s"
+                             ref (plist-get did :format)))
+    ("disabled-option" (user-error "Option %s of element %s is disabled" value ref))
+    ("no-option" (user-error "Element %s has no option %s: %s" ref value (string-join (plist-get did :options) ", ")))
+    ("not-a-checkbox" (user-error "Element %s takes text, not true or false" ref))
+    ('nil did)
+    (_ (user-error "Element %s is no field to fill" ref))))
+
 (defun romacs-agent-browser--act-on (page ref action &optional value)
-  "Do ACTION on PAGE's REF with VALUE, reporting a refusal before sending input."
-  (let ((did (romacs-browser-read-act page ref action value)))
-    (pcase (plist-get did :error)
-      ((guard (plist-get did :gone)) (user-error "Element %s is gone: take a new browser_snapshot" ref))
-      ("no-focus" (user-error "Element %s did not take focus. Focus is on %s%s" ref (or (plist-get did :focus) "nothing")
-                              (if (eq action 'focus) ". To send the keys there, press without ref" "")))
-      ("locked" (user-error "Element %s is disabled or read-only" ref))
-      ("bad-value" (user-error "Element %s rejected %s and kept its previous value" ref value))
-      ("disabled-option" (user-error "Option %s of element %s is disabled" value ref))
-      ("no-option" (user-error "Element %s has no option %s: %s" ref value (string-join (plist-get did :options) ", ")))
-      ("not-a-checkbox" (user-error "Element %s takes text, not true or false" ref))
-      ('nil did)
-      (_ (user-error "Element %s is no field to fill" ref)))))
+  "Do ACTION on PAGE's REF with VALUE."
+  (romacs-agent-browser--checked ref (romacs-browser-read-act page ref action value) value))
+
+(defun romacs-agent-browser--ready (page ref &optional keys)
+  "Check PAGE's REF again just before sending text or KEYS.
+The page can still move focus in the milliseconds between this check and input."
+  (romacs-agent-browser--checked ref (romacs-browser-read-ready page ref keys)))
 
 (defmacro romacs-agent-browser--after-input (&rest body)
   "A refused call in BODY cannot undo the input already sent in this step."
@@ -458,21 +456,22 @@ is in; the refs it gave stay."
       (signal 'romacs-browser-asking (list (cadr problem) 'partial)))))
 
 (defun romacs-agent-browser--fill-one (page ref value)
-  "Set PAGE's field REF to VALUE as typing or choosing would, and return
-its elements line after, or `REF (gone)' when it went meanwhile."
+  "Set PAGE's field REF to VALUE and return its line."
   (let* ((did (romacs-agent-browser--act-on page ref 'fill value))
          (target (or (plist-get did :ref) ref)))
-    (or (if (plist-get did :type)
-            (romacs-agent-browser--after-input
-              (romacs-browser-call page "Input.insertText" (list :text value) 5)
-              (plist-get (romacs-browser-read-state page target) :line))
-          (plist-get did :line))
-        (format "%d (gone)" target))))
+    (when (plist-get did :type)
+      (let ((before (romacs-agent-browser--after-input
+                      (plist-get (romacs-agent-browser--ready page target) :line))))
+        (romacs-agent-browser--after-input
+          (romacs-browser-call page "Input.insertText" (list :text value) 5)
+          (setq did (romacs-browser-read-state page target)))
+        (when (and (plist-get did :left) (equal (plist-get did :line) before))
+          (user-error "Element %s shows no change. Focus moved during input to %s. Check the page before trying again"
+                      target (plist-get did :left)))))
+    (or (plist-get did :line) (format "%d (gone)" target))))
 
 (defun romacs-agent-browser--press (page press)
-  "Press PRESS, as `romacs-agent-browser-key-press' gives it, on PAGE.
-Through DevTools, as the browser's own keys are not: a page the session
-hides holds those until it is shown."
+  "Send PRESS through DevTools, even on a hidden PAGE."
   (pcase-let ((`(,key ,code ,text ,modifiers) press))
     (romacs-browser-call page "Input.dispatchKeyEvent"
                          (append (list :type (if text "keyDown" "rawKeyDown") :key key
@@ -496,15 +495,15 @@ hides holds those until it is shown."
   files)
 
 (defun romacs-agent-browser--perform (page action ref text presses files)
-  "Do ACTION to PAGE's element REF, with TEXT, PRESSES or FILES: a
-plist of what it did, `romacs-browser-read-act''s, with :fields, the
-lines of the fields it set, and :note."
+  "Act on PAGE by ACTION and REF with TEXT, PRESSES or FILES."
   (pcase action
     ("upload" (romacs-browser-read-upload page ref files)
               (list :note (format "Files selected: %d" (length files))))
     ("click" (romacs-agent-browser--act-on page ref 'click))
     ((or "type" "select") (list :fields (list (romacs-agent-browser--fill-one page ref text))))
-    ("press" (if ref (romacs-agent-browser--act-on page ref 'focus)
+    ("press" (if ref
+                 (progn (romacs-agent-browser--act-on page ref 'focus)
+                        (romacs-agent-browser--after-input (romacs-agent-browser--ready page ref t)))
                (romacs-agent-browser--press page (pop presses)))
              (romacs-agent-browser--after-input
                (dolist (press presses)
@@ -513,7 +512,7 @@ lines of the fields it set, and :note."
 
 (defun romacs-agent-browser--input (watch left action ref text presses files)
   "Fill LEFT then perform ACTION on REF with TEXT, PRESSES and FILES for WATCH."
-  (let ((page (car watch)) fields did acted asked)
+  (let ((page (car watch)) (steps left) fields did acted asked)
     (condition-case problem
         (progn
           (let* ((before (romacs-agent-browser--head page 1)) (state (romacs-agent-browser--state page)))
@@ -526,6 +525,10 @@ lines of the fields it set, and :note."
           (when action
             (romacs-agent-browser--step-page watch)
             (setq acted t did (romacs-agent-browser--perform page action ref text presses files))))
+      (user-error
+       (unless fields (signal (car problem) (cdr problem)))
+       (user-error "%s. %s" (error-message-string problem)
+                   (romacs-agent-browser--stopped-note left action nil nil (seq-take steps (length fields)))))
       (romacs-browser-asking
        (setq asked (or (nth 2 problem) 'interrupted))
        (when (and (eq asked 'not-sent) (gethash page romacs-agent-browser--opened))
@@ -596,34 +599,6 @@ lines of the fields it set, and :note."
     (romacs-agent-browser--call page "Page.captureScreenshot" '(:format "png") 10
                                 (lambda (reply) (romacs-agent-browser--picture page reply)))))
 
-(defun romacs-agent-browser--picture (page reply)
-  "Write PAGE's decoded PNG from REPLY, removing a partial file on failure."
-  (let* ((data (gethash "data" reply))
-         (png (and (stringp data) (base64-decode-string data)))
-         (coding-system-for-write 'binary)
-         file done)
-    (unless (and png (string-prefix-p (unibyte-string 137 80 78 71 13 10 26 10) png))
-      (error "The page gave no PNG picture"))
-    (unwind-protect
-        (progn
-          (let ((inhibit-quit t)) (setq file (make-temp-file "romacs-web-" nil ".png")))
-          (write-region png nil file nil 'silent)
-          (setq done (romacs-mcp--object "page" page "path" file)))
-      (when (and file (not done)) (delete-file file)))))
-
-(defun romacs-agent-browser--exception (details)
-  "Prefer a script error's stack, then its actual thrown value, in DETAILS."
-  (let ((ex (gethash "exception" details)))
-    (or (and (hash-table-p ex)
-             (or (gethash "description" ex)
-                 (pcase (gethash "value" ex 'missing)
-                   ('missing (gethash "unserializableValue" ex))
-                   ('t "true")
-                   (:false "false")
-                   (:null "null")
-                   (value value))))
-        (gethash "text" details))))
-
 (defun romacs-agent-browser--eval (arguments)
   "The value of the page's script ARGUMENTS give."
   (romacs-agent-browser--call
@@ -631,13 +606,6 @@ lines of the fields it set, and :note."
    (romacs-mcp--object "expression" (romacs-mcp-arg arguments "expression")
                        "returnByValue" t "awaitPromise" t "userGesture" t)
    10 #'romacs-agent-browser--eval-answer))
-
-(defun romacs-agent-browser--eval-answer (reply)
-  "Return the script value from REPLY or report what the script threw."
-  (let ((thrown (gethash "exceptionDetails" reply))
-        (result (gethash "result" reply)))
-    (when thrown (user-error "The script threw: %s" (romacs-agent-browser--exception thrown)))
-    (romacs-mcp--object "value" (or (gethash "unserializableValue" result) (gethash "value" result :null)))))
 
 (defun romacs-agent-browser--cdp (arguments)
   "The result of the DevTools call ARGUMENTS give."
@@ -746,12 +714,12 @@ from (next_from: a position in the list, not a ref, where the rest start, of ele
   (concat "Act on a page's elements by their snapshot refs, as the user would, and answer once what the act loads \
 is in and the page settled: its url and title, changed (url, content, fields or nothing), each field's line as it \
 was set (fields, before any following action), pages it opened (opened), the dialogs it answered (dialogs), \
-the files it downloaded (downloads), its mail links (mailto), and after \
-a press the element that has the focus (focus). fill, set first: [ref, value] pairs, in their order: text for a text \
-field (replaces its text), a date, time, number or \
+the files it downloaded (downloads), its mail links (mailto), and the focused control after a press (focus), if any. \
+If a ref passes focus elsewhere, the error names the new focus. \
+fill, set first: [ref, value] pairs, in order: text for a field (replaces its text), a date, time, number or \
 color; an option's value or text for a select; true or false for a checkbox or radio. action, after: click; type \
-(replaces the field's text with text); press (text is keys in `kbd' notation, RET, TAB, <down>, C-a, sent to \
-the element ref focuses, or omit ref to use the current focus); select (the option whose value or text is text); \
+(replaces the field's text with text); press (text is keys in `kbd' notation, RET, TAB, <down>, C-a. Optional ref \
+targets the first key. Later keys follow focus); select (by option value or text); \
 upload (ref of a file input, including a hidden one, and files: absolute local file paths, no directories; \
 selection can start sending immediately). \
 dialog: accept or dismiss a confirm or prompt the act brings up on a hidden page (dismiss by default). There, alerts are \

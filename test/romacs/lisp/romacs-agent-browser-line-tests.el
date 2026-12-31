@@ -381,6 +381,7 @@
                    (lambda (&rest _)
                      (when (= (cl-incf calls) (if (eq step 'up) 2 3))
                        (signal 'romacs-browser-asking '(1 not-sent)))))
+                  ((symbol-function 'romacs-browser-read-ready) #'ignore)
                   ((symbol-function 'romacs-browser-read-state)
                    (lambda (&rest _) (signal 'romacs-browser-asking '(1 not-sent)))))
           (let* ((args (if (eq step 'read) (romacs-mcp--object "page" 1 "fill" [[2 "a"]] "action" "click" "ref" 4)
