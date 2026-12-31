@@ -560,9 +560,10 @@ is read only when there is none."
     (should-error (romacs-agent-mail--action-tags (romacs-mcp--object "action" "bogus")) :type 'user-error)))
 
 (ert-deftest romacs-agent-mail-rows-renderers ()
-  (romacs-agent-mail-rows--define)
-  (let ((search-r (romacs-agent-rows-get "mail_search"))
-        (send-r (romacs-agent-rows-get "mail_send")))
+  (let* ((romacs-agent-rows (make-hash-table :test #'equal)) ; The session's can have others.
+         (_ (romacs-agent-mail-rows--define))
+         (search-r (romacs-agent-rows-get "mail_search"))
+         (send-r (romacs-agent-rows-get "mail_send")))
     (should search-r)
     (should (string-match-p "tag:inbox"
                             (funcall (plist-get search-r :row) (romacs-mcp--object "query" "tag:inbox"))))

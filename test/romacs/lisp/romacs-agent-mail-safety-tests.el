@@ -4,9 +4,8 @@
 
 ;;; Commentary:
 ;; A hook of the user's can go to another draft, fail, or outlast the call that
-;; ran it.  No daemon runs and no mail is sent.  The tests end only the buffers
-;; they or the tools they called made (`romacs-agent-mail-test--own'), so that they can run
-;; in a session that has its own.
+;; ran it.  No daemon runs and no mail is sent.  The tests refuse a session in
+;; use (`romacs-mail-test-buffers--excursion').
 
 ;;; Code:
 
@@ -15,7 +14,7 @@
 (require 'cl-lib)
 (let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
   (require 'romacs-agent-test-state)
-  (require 'romacs-agent-mail-test-support))
+  (require 'romacs-mail-buffer-test-support "mail/romacs-mail-buffer-test-support"))
 (require 'romacs-agent)
 (require 'romacs-mail-bridge)
 (require 'romacs-mail-search)
@@ -27,8 +26,15 @@
 (defvar romacs-agent-mail-safety-tests--asked nil
   "What the daemon was asked, newest first, each (METHOD PARAMS REPLY).")
 
+(defvar romacs-agent-mail-safety-tests--made nil
+  "The buffers a test made, newest first.")
+
 (defvar romacs-agent-mail-safety-tests--seen nil
   "The buffers in which functions of a hook ran, newest first.")
+
+(defun romacs-agent-mail-safety-tests--note ()
+  "Note that the test made the current buffer."
+  (cl-pushnew (current-buffer) romacs-agent-mail-safety-tests--made))
 
 (defun romacs-agent-mail-safety-tests--ask (method params &optional reply admit)
   "Note that METHOD was asked with PARAMS for REPLY, unless ADMIT withdraws it."
@@ -41,9 +47,9 @@
 Its files go to `dir', a directory of its own.  The buffer is a neutral one,
 so that a hook bound in BODY is bound for all."
   (declare (indent 0) (debug t))
-  `(ert-with-temp-directory dir
-     :suffix "-rmail"
-     (save-current-buffer
+  `(romacs-mail-test-buffers--excursion
+     (ert-with-temp-directory dir
+       :suffix "-rmail"
        (with-temp-buffer
          (let* ((process-environment (cons (concat "XDG_RUNTIME_DIR=" dir) process-environment))
                 (romacs-mail-accounts '(("Work" :address "me@example.org" :name "Me" :smtp "smtp.example.org:587")))
@@ -52,20 +58,16 @@ so that a hook bound in BODY is bound for all."
                 (romacs-mail--tags-asked 0) (romacs-mail--tags-read 0) (romacs-mail--tags-old 0)
                 (romacs-mail-changed-functions '(romacs-mail--tags-changed))
                 (romacs-mcp--active nil) (romacs-mcp--deferred nil)
-                (timer-list nil) (timer-idle-list nil) (undo-auto-current-boundary-timer nil)
-                (undo-auto--undoably-changed-buffers nil)
-                (romacs-agent-mail-safety-tests--asked nil) (romacs-agent-mail-safety-tests--seen nil)
-                (message-buffer-list nil) (message-auto-save-directory nil) (inhibit-message t)
-                (message-generate-new-buffers 'unsent))
-           (romacs-agent-mail-test--call-with-drafts
-            (lambda ()
-              (save-window-excursion
-                (cl-letf (((symbol-function 'romacs-mail-request) #'romacs-agent-mail-safety-tests--ask))
-                  ,@body)))))))))
+                (romacs-agent-mail-safety-tests--asked nil) (romacs-agent-mail-safety-tests--made nil)
+                (romacs-agent-mail-safety-tests--seen nil)
+                (message-auto-save-directory nil) (inhibit-message t) (message-generate-new-buffers 'unsent)
+                (message-mode-hook (cons #'romacs-agent-mail-safety-tests--note message-mode-hook)))
+           (cl-letf (((symbol-function 'romacs-mail-request) #'romacs-agent-mail-safety-tests--ask))
+             ,@body))))))
 
 (defun romacs-agent-mail-safety-tests--call (name &rest arguments)
   "MCP's answer of the tool NAME to ARGUMENTS: JSON, (error TEXT), or deferred."
-  (let ((answer (romacs-mcp--call (romacs-mcp--object "name" name "arguments" (apply #'romacs-agent-mail-test--arguments arguments)) t)))
+  (let ((answer (romacs-mcp--call (romacs-mcp--object "name" name "arguments" (apply #'romacs-mcp--object arguments)) t)))
     (if (consp answer) answer
       (let ((text (gethash "text" (aref (gethash "content" answer) 0))))
         (if (eq t (gethash "isError" answer)) (list 'error text) (json-parse-string text))))))
@@ -78,7 +80,7 @@ so that a hook bound in BODY is bound for all."
 
 (defun romacs-agent-mail-safety-tests--mine ()
   "A saved draft of the user's, with a copy to keep."
-  (with-current-buffer (romacs-agent-mail-test--own (generate-new-buffer "*mine*"))
+  (with-current-buffer (generate-new-buffer "*mine*")
     (insert "To: b@example.org\nFcc: ~/sent\nSubject: Mine\n" mail-header-separator "\nAs agreed.\n\n> > Nested.\n")
     (message-mode)
     (push-mark (point-min) t)
@@ -97,11 +99,9 @@ so that a hook bound in BODY is bound for all."
   (let ((stray (lambda () (push (current-buffer) romacs-agent-mail-safety-tests--seen) (set-buffer mine))))
     (list (lambda () (funcall stray)) (lambda () (ignore 'second) (funcall stray)))))
 
-(defun romacs-agent-mail-safety-tests--both-in (draft mine)
-  "Check that both functions of a hook that strays to MINE ran in DRAFT, once
-each.  What they did in a draft that a hook of the user's wrote is not counted."
-  (should (equal (list draft draft) (cl-remove-if-not (lambda (buffer) (memq buffer (list draft mine)))
-                                                      romacs-agent-mail-safety-tests--seen))))
+(defun romacs-agent-mail-safety-tests--both-in (draft)
+  "Check that both functions of a hook that strays ran in DRAFT, once each."
+  (should (equal (list draft draft) romacs-agent-mail-safety-tests--seen)))
 
 (ert-deftest romacs-agent-mail-safety-the-hooks-of-a-draft-s-modes-stay-in-it ()
   "What turns a draft into one of Romacs Mail changes no other draft,
@@ -115,14 +115,14 @@ wherever a hook of its minor modes goes."
             (with-temp-buffer
               (cl-progv (list hook) (list (romacs-agent-mail-safety-tests--strays mine))
                 (if (eq how 'compose) (romacs-mail-compose "a@example.org" "Plans" '(("Fcc" . "~/sent")))
-                  (set-buffer (romacs-agent-mail-test--own (generate-new-buffer "*restored*")))
+                  (set-buffer (generate-new-buffer "*restored*"))
                   (message-mode)
                   (romacs-mail-send--restore-transport '((message-send-mail-function . romacs-mail-send-it)))
                   (romacs-mail-send--restore-compose '((romacs-mail-send--kind . compose)))))
-              (let ((draft (romacs-agent-mail-test--own (current-buffer))))
+              (let ((draft (current-buffer)))
                 (should-not (eq draft mine))
                 (should (equal before (romacs-agent-mail-safety-tests--state mine)))
-                (romacs-agent-mail-safety-tests--both-in draft mine)
+                (romacs-agent-mail-safety-tests--both-in draft)
                 (should (equal '(t t compose) (list romacs-mail-send--transport-mode romacs-mail-compose-minor-mode
                                                     romacs-mail-send--kind)))
                 (should-not (message-fetch-field "Fcc"))))))))))
@@ -134,7 +134,7 @@ functions for it go."
     (ert-info ((symbol-name how) :prefix "Cites: ")
       (romacs-agent-mail-safety-tests--with
         (let* ((mine (romacs-agent-mail-safety-tests--mine)) (before (romacs-agent-mail-safety-tests--state mine))
-               (draft (progn (romacs-mail-compose "a@example.org" "Plans") (romacs-agent-mail-test--own (current-buffer)))))
+               (draft (progn (romacs-mail-compose "a@example.org" "Plans") (current-buffer))))
           (message-goto-body)
           (delete-region (point) (point-max))
           (let ((start (point)))
@@ -147,7 +147,7 @@ functions for it go."
                   (message-citation-line-function (lambda () (insert "They wrote:\n") (funcall one) (set-buffer draft) (funcall two))))
               (message-cite-original)))
           (should (eq draft (current-buffer)))
-          (romacs-agent-mail-safety-tests--both-in draft mine)
+          (romacs-agent-mail-safety-tests--both-in draft)
           (should (equal before (romacs-agent-mail-safety-tests--state mine)))
           (when (eq how 'line)
             (should (string-search "[Quoted text removed" (buffer-string)))
@@ -158,20 +158,10 @@ functions for it go."
     auto-save-mode-hook auto-fill-mode-hook abbrev-mode-hook mml-mode-hook text-mode-hook message-mode-hook)
   "Hooks that turning on `message-mode' can run.")
 
-(defconst romacs-agent-mail-safety-tests--known-hooks
-  '((change-major-mode-hook font-lock-change-mode flyspell--off) (hack-local-variables-hook flyspell--set-languages))
-  "What Font Lock and Flyspell add to the hooks of a buffer where they are on.")
-
 (defun romacs-agent-mail-safety-tests--local-hooks ()
-  "The mode hooks that have a value here alone, each with that value.
-One that is all of modes that are on here, in their order, and then what
-is global, is left out."
+  "The mode hooks that have a value here alone, each with that value."
   (cl-loop for hook in romacs-agent-mail-safety-tests--mode-hooks
-           for value = (symbol-value hook)
-           for known = (cl-remove-if-not (lambda (function) (memq function (ensure-list value)))
-                                         (alist-get hook romacs-agent-mail-safety-tests--known-hooks))
-           when (and (local-variable-p hook) (not (and known (equal value (append known '(t))))))
-           collect (cons hook value)))
+           when (local-variable-p hook) collect (cons hook (symbol-value hook))))
 
 (ert-deftest romacs-agent-mail-safety-no-hook-of-a-draft-stays-guarded ()
   "Once a draft has its mode, or did not get it, every hook in it is as it was."
@@ -179,8 +169,9 @@ is global, is left out."
     (dolist (how '(done error quit auto-save))
       (ert-info ((format "%s, visits a file %s" how file) :prefix "Mode: ")
         (romacs-agent-mail-safety-tests--with
-          (let ((message-auto-save-directory (and (not file) dir)) (draft (romacs-agent-mail-test--own (generate-new-buffer "*draft*"))))
+          (let ((message-auto-save-directory (and (not file) dir)) (draft (generate-new-buffer "*draft*")))
             (with-current-buffer draft
+              (romacs-agent-mail-safety-tests--note)
               (when file (setq buffer-file-name (expand-file-name "draft" dir)))
               (cl-letf* ((fail (lambda () (signal (if (eq how 'quit) 'quit 'error) nil)))
                          (message-mode-hook (if (memq how '(error quit)) (list fail) message-mode-hook))
@@ -194,12 +185,13 @@ is global, is left out."
   "What a hook adds to the other hooks of its draft runs there, once, and is kept."
   (romacs-agent-mail-safety-tests--with
     (let* ((mine (romacs-agent-mail-safety-tests--mine)) (before (romacs-agent-mail-safety-tests--state mine))
-           (draft (romacs-agent-mail-test--own (generate-new-buffer "*draft*"))) (ran nil)
+           (draft (generate-new-buffer "*draft*")) (ran nil)
            (global (lambda () (push (cons 'global (current-buffer)) ran) (set-buffer mine)))
            (first (lambda () (push (cons 'first (current-buffer)) ran) (set-buffer mine)))
            (last (lambda () (push (cons 'last (current-buffer)) ran) (set-buffer mine)))
            (after-change-major-mode-hook (list global))
-           (message-mode-hook (list (lambda ()
+           (message-mode-hook (list #'romacs-agent-mail-safety-tests--note
+                                    (lambda ()
                                       (add-hook 'after-change-major-mode-hook first nil t)
                                       (add-hook 'after-change-major-mode-hook last t t)
                                       (add-hook 'auto-save-mode-hook first nil t)))))
@@ -226,23 +218,24 @@ is global, is left out."
     (dolist (end (list 'wanted (if method 'withdrawn 'late)))
       (ert-info ((format "%s %s" (car tool) end) :prefix "Call: ")
         (romacs-agent-mail-safety-tests--with
-          (let ((shown nil) (call nil) (opened nil) (romacs-agent-mail--rpc-timeout (if (eq end 'late) 0 30)))
+          (let ((shown nil) (call nil) (buffers (buffer-list)) (romacs-agent-mail--rpc-timeout (if (eq end 'late) 0 30)))
             (setq romacs-mail--conn (romacs-mail--conn-make :index-path dir :db (sqlite-open)))
             (when-let* ((mails (and method (gethash "messages" result))))
               (puthash "path" (expand-file-name "mail" dir) (aref mails 0))
               (write-region "From: a@example.org\nTo: me@example.org\nSubject: Plans\n\nText.\n" nil (expand-file-name "mail" dir) nil 'silent))
-            (cl-letf (((symbol-function 'romacs-display-buffer-beside) (lambda (buffer &rest _) (push (romacs-agent-mail-test--own buffer) shown))))
+            (cl-letf (((symbol-function 'romacs-display-buffer-beside) (lambda (buffer &rest _) (push buffer shown))))
               (cl-progv (list hook)
                   (list (list (lambda ()
-                                ;; A draft is the tool's, which is known, or a hook's.
-                                (unless (derived-mode-p 'message-mode) (push (current-buffer) opened))
+                                (romacs-agent-mail-safety-tests--note)
                                 (when (eq end 'withdrawn) (funcall (nth 4 call))))))
                 (setq call (apply #'romacs-agent-mail-safety-tests--call tool))
                 (when method (romacs-agent-mail-safety-tests--reply method result))))
             (sqlite-close (romacs-mail--conn-db romacs-mail--conn))
-            (should (or opened romacs-agent-mail-test--drafts))
+            (should romacs-agent-mail-safety-tests--made)
             (should (= (if (eq end 'wanted) 1 0) (length shown)))
-            (should (eq (eq end 'wanted) (and (cl-some #'buffer-live-p (append opened romacs-agent-mail-test--drafts)) t)))))))))
+            (unless (eq end 'wanted)
+              (should-not (cl-set-difference (cl-remove-if (lambda (buffer) (string-prefix-p " " (buffer-name buffer))) (buffer-list))
+                                             buffers)))))))))
 
 (ert-deftest romacs-agent-mail-safety-an-account-has-the-folders-of-the-answer ()
   "Folders that mail changed under while they were read are read again, a few
@@ -302,11 +295,10 @@ times at most and only while the call waits."
   "The recipients, and those not allowed, are those of the mail as it goes out."
   (romacs-agent-mail-safety-tests--with
     (let ((process-environment (cons "ROMACS_MAIL_ALLOW_RCPT=a@example.org" process-environment))
-          (message-header-hook (list (romacs-agent-mail-test--for-own
-                                      (lambda ()
-                                        (romacs-agent-mail-safety-tests--put "Cc" "Ελένη <c@example.org>")
-                                        (romacs-agent-mail-safety-tests--put "Subject" "Σχέδια")
-                                        (romacs-agent-mail-safety-tests--put "Bcc" nil))))))
+          (message-header-hook (list (lambda ()
+                                       (romacs-agent-mail-safety-tests--put "Cc" "Ελένη <c@example.org>")
+                                       (romacs-agent-mail-safety-tests--put "Subject" "Σχέδια")
+                                       (romacs-agent-mail-safety-tests--put "Bcc" nil)))))
       (let ((answer (romacs-agent-mail-safety-tests--call "mail_send" "to" "a@example.org" "bcc" "d@example.org"
                                                           "subject" "Plans" "body" "As agreed." "dry_run" t)))
         (should (equal '("dry_run" "a@example.org" "Ελένη <c@example.org>" :null "Σχέδια" "As agreed.")
@@ -318,8 +310,7 @@ times at most and only while the call waits."
 (ert-deftest romacs-agent-mail-safety-a-sender-changed-last-must-be-one-that-sends ()
   "The account is that of the mail as it goes out."
   (romacs-agent-mail-safety-tests--with
-    (let* ((from "me@example.org")
-           (message-header-hook (list (romacs-agent-mail-test--for-own (lambda () (romacs-agent-mail-safety-tests--put "From" from)))))
+    (let* ((from "me@example.org") (message-header-hook (list (lambda () (romacs-agent-mail-safety-tests--put "From" from))))
            (romacs-mail-accounts (cons '("Home" :address "home@example.org" :smtp "smtp.example.org:587") romacs-mail-accounts))
            (send (lambda (&rest more) (apply #'romacs-agent-mail-safety-tests--call "mail_send" "to" "a@example.org" "body" "Text." more))))
       (funcall send)
@@ -333,7 +324,7 @@ times at most and only while the call waits."
     (ert-info ((symbol-name how) :prefix "Ends by: ")
       (romacs-agent-mail-safety-tests--with
         (let* ((buffers (buffer-list)) (fail (lambda (&rest _) (signal (if (eq how 'quit) 'quit 'error) '("Mine"))))
-               (message-header-hook (and (not (eq how 'encoding)) (list (romacs-agent-mail-test--for-own fail))))
+               (message-header-hook (and (not (eq how 'encoding)) (list fail)))
                ;; What signs it runs as it is encoded.
                (mml-sign-alist `(("pgpmime" ,fail list))))
           (should (string-search (if (eq how 'quit) "Quit" "Mine")
