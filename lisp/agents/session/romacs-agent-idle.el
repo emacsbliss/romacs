@@ -31,13 +31,16 @@ starts or stops the tick that compacts."
 to start while it is still warm.")
 
 (defun romacs-agent-idle--busy-p (session)
-  "Whether SESSION has an approval, queued prompt, or active worker."
+  "Whether SESSION has an approval, queued prompt, or active worker, or a
+worker of its own has, idle as it is."
   (or (> (hash-table-count (romacs-agent-approvals session)) 0)
       (romacs-agent-queue session)
       (and (romacs-agent-subagents session)
            (cl-some (lambda (row) (equal (plist-get row :state) "running"))
                     (hash-table-values (romacs-agent-subagents session))))
-      (cl-some (lambda (child) (memq (romacs-agent-state child) '(starting running waiting-approval)))
+      (cl-some (lambda (child)
+                 (or (memq (romacs-agent-state child) '(starting running waiting-approval))
+                     (romacs-agent-idle--busy-p child)))
                (romacs-agent-children session))))
 
 (defun romacs-agent-idle--warm-p (state context now)
@@ -61,7 +64,7 @@ to start while it is still warm.")
        (romacs-agent-idle--warm-p (romacs-agent-driver-state session) (romacs-agent-context-used session) now)
        (romacs-agent--open-p session nil)
        (not (romacs-agent-idle--busy-p session))
-       ;; An idle worker can wait on its own.
+       ;; Rows know the workers not loaded too, but only as of their last batch.
        (not (romacs-agent-ui--workers-live-p session))))
 
 (defun romacs-agent-idle--compact (session)

@@ -137,6 +137,35 @@ is sent."
         (rows)
         (should (romacs-agent-idle-due-p session 4550))))))
 
+(ert-deftest romacs-agent-idle-tick-waits-for-work-no-row-tells-yet ()
+  "Rows are made in batches, from below: work begun under an idle worker is
+at first only in the worker's, and at first of all in none."
+  (dolist (made '(() (leaf) (leaf worker)))
+    (ert-info ((format "%s" made))
+      (romacs-agent-idle-tests--with ()
+        (let* ((worker (romacs-agent--make :id "worker" :harness 'claude :state 'idle :caught-up t :options '(:parent "i")))
+               (leaf (romacs-agent--make :id "leaf" :harness 'claude :state 'idle :caught-up t :options '(:parent "worker")))
+               (rows (list (cons 'leaf leaf) (cons 'worker worker) (cons 'root session))))
+          (puthash "worker" worker romacs-agent--sessions)
+          (puthash "leaf" leaf romacs-agent--sessions)
+          (puthash "i" (list worker) romacs-agent--children)
+          (puthash "worker" (list leaf) romacs-agent--children)
+          (cl-letf (((symbol-function 'float-time) (lambda (&optional _) 4550.0)))
+            (mapc #'romacs-agent-ui--summarize-children (mapcar #'cdr rows))
+            (setf (romacs-agent-state leaf) 'running)
+            (dolist (name made) (romacs-agent-ui--summarize-children (alist-get name rows)))
+            (should-not (romacs-agent-ui--workers-live-p session))
+            (romacs-agent-idle--tick)
+            (should-not sent)
+            (mapc #'romacs-agent-ui--summarize-children (mapcar #'cdr rows))
+            ;; A worker not loaded is known by its row alone.
+            (let ((romacs-agent--children (make-hash-table :test #'equal))) (romacs-agent-idle--tick))
+            (should-not sent)
+            (setf (romacs-agent-state leaf) 'idle)
+            (mapc #'romacs-agent-ui--summarize-children (mapcar #'cdr rows))
+            (romacs-agent-idle--tick)
+            (should (equal sent '("/compact")))))))))
+
 (ert-deftest romacs-agent-idle-claude-reports-its-cache-life ()
   (let ((usage (lambda (h1 m5) (romacs-mcp--object "cache_creation" (romacs-mcp--object "ephemeral_1h_input_tokens" h1
                                                                                          "ephemeral_5m_input_tokens" m5)))))
