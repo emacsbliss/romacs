@@ -106,7 +106,8 @@ A module says what it has.  The shared parts show it.
 - The question stands alone over help of one page that describes the choices.
   Otherwise the choices stand named beside or below the question.
   Only when no named form fits do the keys stand alone.
-- A wrong key shows “✗ not a choice” or just “✗” in place at the prompt.
+- A wrong key shows “✗ not a choice” in place at the prompt, and just “✗” only
+  where the words do not fit.  The help key is never a wrong one.
 - Help hangs beside the innermost prompt.  Press =?= to open it and page ahead.
   It shares one outline with its question and starts with what that had no room
   for: hidden lines, a cut name.  Then it says what each key does.  It repeats

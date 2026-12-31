@@ -174,7 +174,12 @@ whole it ends in its keys, and in one that is free, whose card does."
                 (let ((full (eq how 'full)))
                   (cond ((or named lost) (cdr (rmc--lay-in-toast prompt choices how (and full refused))))
                         (layers (rmc--cut-to-keys prompt (and full help) choices)) (prompt)))))
-         (asked (copy-sequence (funcall lay 'full))) (read (lambda () (rmc--read-key-or-help asked prompt helps lay))) me)
+         (asked (copy-sequence (funcall lay 'full))) me
+         ;; The help's key answers nothing, nor is it refused where there is none.
+         (read (lambda ()
+                 (let (key)
+                   (while (progn (setq key (rmc--read-key-or-help asked prompt helps lay)) (and layers named (memq key helps))))
+                   key))))
     (if (not layers) (funcall read)
       (rmc--make-way)
       ;; Another over it took its toast down: that is back once nothing is over it.
@@ -367,7 +372,7 @@ by that key as ever."
 (defun rmc--answer-keys (prompt choices show)
   "This minibuffer's keys, but what refuses one says so by CHOICES.
 Unless a `help-form' has it, the key of their help has SHOW say what is hidden,
-and `?' does as that key does (`rmc--asks-help-p').
+if any, and `?' does as that key does (`rmc--asks-help-p').
 With CHOICES without names only that key is new, and only where PROMPT is cut."
   (let* ((map (make-sparse-keymap)) (keys (current-local-map))
          (refuse (romacs-refusing-command
@@ -386,8 +391,7 @@ With CHOICES without names only that key is new, and only where PROMPT is cut."
                        `(menu-item "" ,(lambda () (interactive) (funcall show t))
                                    :filter ,(lambda (command) (if (apply #'rmc--fits-p prompt `(,@(rmc--prompt-room prompt) t)) (lookup-key keys (vector key)) command)))
                      (lambda () (interactive)
-                       (if (rmc--hides-p (rmc--question prompt choices (rmc--prompt-room prompt)) prompt choices) (funcall show t)
-                         (funcall refuse)))))))
+                       (when (rmc--hides-p (rmc--question prompt choices (rmc--prompt-room prompt)) prompt choices) (funcall show t)))))))
     (when-let* (((rmc--asks-help-p keys choices)) (key (cadr (assq 'help choices))))
       (define-key map [??] (lookup-key map (vector key))))
     map))

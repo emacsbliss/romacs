@@ -555,7 +555,7 @@ PLACE is `rmc--card-place''s."
 (defconst rmc--sign-room 2
   "The columns of a refusal's mark: a blank and its own.")
 
-(defconst rmc--refusal-room (+ rmc--sign-room 3 (length rmc--refusal)) "Those of its mark and words, off the last key.")
+(defconst rmc--refusal-room (+ rmc--sign-room 1 (length rmc--refusal)) "Those of its mark and words.")
 
 (defun rmc--cursor (question)
   "Where the text cursor stands in QUESTION, as `rmc--question' has it."
@@ -578,7 +578,7 @@ answer's text, holds both.  Else in the mark alone, or in neither if REFUSED is
 
 (defun rmc--refusal-mark () "The mark of a refused key." (romacs-icon 'agent-failed '(:inherit warning :weight normal)))
 (defun rmc--refusal-said () "That mark and what it means."
-  (concat (propertize "   " 'rmc-gap t) (rmc--refusal-mark) " " rmc--refusal))
+  (concat (propertize " " 'rmc-gap t) (rmc--refusal-mark) " " rmc--refusal))
 
 (defun rmc--at-edge (text)
   "TEXT, with the refusal it ends in, if any, at its window's far edge.
@@ -594,7 +594,7 @@ It is for the current buffer, in the font of that."
   (when-let* ((window (and card (get-buffer-window card t))) (end (with-current-buffer card (point-max)))
               (turn (text-property-any 1 end 'rmc-turn t card)))
     ;; One blank parts them at least: more where there is room, off the last column.
-    (and (>= (window-body-width window) (+ (- end turn) rmc--refusal-room -1)) turn)))
+    (and (>= (window-body-width window) (+ (- end turn) rmc--refusal-room 1)) turn)))
 
 (defun rmc--refuse-in-card (said card)
   "End the foot of CARD (`rmc--card-foot') in a refusal, unless SAID does."
