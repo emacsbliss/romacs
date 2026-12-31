@@ -231,7 +231,7 @@ const USE_ALIAS: &str = "use-alias";
 const USE_GLOB: &str = "use-glob";
 const TYPE_ALIAS: &str = "type-alias";
 const FORMS: &[&str] = &[USE_HOST, USE_ALIAS, USE_GLOB, TYPE_ALIAS];
-/// The std paths that bear host APIs, which outside host.rs are only ever
+/// The paths that bear host APIs, which outside host.rs are only ever
 /// spelled in full.
 const HOST_PATHS: &[&[&str]] = &[
     &["std", "env"], &["std", "fs"], &["std", "process"], &["std", "net"],
@@ -239,7 +239,7 @@ const HOST_PATHS: &[&[&str]] = &[
     &["std", "os", "unix", "fs"], &["std", "os", "unix", "net"],
     &["rustix", "fs"], &["rustix", "process"], &["rustix", "thread"], &["rustix", "net"], &["rustix", "pipe"],
     &["rustix", "pty"], &["rustix", "event"], &["rustix", "system"], &["rustix", "param"], &["rustix", "time"],
-    &["rustix", "rand"],
+    &["rustix", "rand"], &["romacs_keeper", "process"], &["romacs_keeper", "spawn"],
 ];
 /// The crates whose items no import may rename or glob.
 const ROOTS: &[&str] = &["std", "core", "alloc", "libc", "rustix"];

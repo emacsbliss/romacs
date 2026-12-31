@@ -76,6 +76,11 @@ fn planted(p: &Path, dir: &Path, file: &File) {
 // rustix's host modules are spelled in full.
 use rustix::fs::{openat}; // expect: rustix::file use-host
 use rustix::net as network; // expect: use-alias use-host
+use romacs_keeper::process; // expect: use-host
+fn through_the_keeper() { process::kill(pid, 0); }
+use romacs_keeper::{spawn as start, Client}; // expect: use-host
+use romacs_keeper as keeper; // expect: use-host
+use romacs_keeper::spawn::*; // expect: use-host
 
 // Ordinary spellings that name a forbidden item another way.
 use std::env::{var}; // expect: std::env::var use-host
