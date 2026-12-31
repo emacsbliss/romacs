@@ -11,6 +11,7 @@ use alacritty_terminal::vte::ansi::{Color, NamedColor};
 use romacs_vm::TerminalImageKey;
 
 use super::images::Images;
+use super::placeholders::PLACEHOLDER;
 use super::proto::{self, Damage, GridDamage, Row, State, count};
 use super::rows::KnownRows;
 use super::wire_images::Pixels;
@@ -22,6 +23,22 @@ struct Screen {
     reflow: Vec<ReflowedRow>,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct Wanted {
+    /// Not the screen alone.
+    pub history: bool,
+    /// Whether text may name images.
+    pub placeholders: bool,
+}
+
+/// What decides which images a session needs, once it has the history: cells
+/// go with the rows it loses, and none come with a new row.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Needs {
+    cells: [u64; 2],
+    screens: [bool; 2],
+}
+
 /// The rows last sent to one session; resizes between publications accumulate.
 #[derive(Default)]
 pub(crate) struct Publisher {
@@ -30,6 +47,8 @@ pub(crate) struct Publisher {
     sent: u64,
     metadata: Option<State>,
     announced: HashSet<TerminalImageKey>,
+    /// What ANNOUNCED was made for.
+    needs: Option<Needs>,
 }
 
 fn remap(source: &SourceSpan, prior: &SourceSpan) -> Option<SourceSpan> {
@@ -120,14 +139,25 @@ fn row_of(row: &alacritty_terminal::grid::Row<Cell>, columns: usize, minimum: us
         .collect()
 }
 
+/// A placeholder shows an image or nothing. Its colours name the image.
+fn blank_placeholders(row: &mut Row) {
+    for cell in row.iter_mut().filter(|cell| cell.c == PLACEHOLDER) {
+        *cell = proto::Cell { bg: cell.bg, flags: cell.flags & Flags::WRAPLINE, ..proto::Cell::default() };
+    }
+}
+
 impl Screen {
     fn capture(
         &mut self,
         grid: &mut Grid<Cell>,
         alternate: bool,
-        history: bool,
+        Wanted { history, placeholders }: Wanted,
         images: &mut Images,
     ) -> Option<GridDamage> {
+        if placeholders {
+            let unread = images.unread(alternate);
+            images.read_text(alternate, grid, &self.known.changed(grid, history, unread.as_ref()));
+        }
         let dirty = images.take_dirty(alternate);
         let changes = self.known.capture(grid, history, dirty.as_ref());
         if history && changes.prune {
@@ -159,6 +189,11 @@ impl Screen {
             reflow: std::mem::take(&mut self.reflow),
         };
         fill_rows(&mut damage, changes.rows, grid, images);
+        if placeholders {
+            for (_, row) in &mut damage.rows {
+                blank_placeholders(row);
+            }
+        }
         Some(damage)
     }
 }
@@ -188,8 +223,10 @@ impl Publisher {
         compose(&mut self.alternate.reflow, lineage.alternate);
     }
 
-    fn pixels(&mut self, images: &Images, columns: usize) -> Pixels {
-        if !images.has_placements() && self.announced.is_empty() {
+    fn pixels(&mut self, images: &Images, columns: usize, history: bool) -> Pixels {
+        let screens = [self.primary.published, self.alternate.published];
+        let needs = history.then(|| Needs { cells: images.revisions(), screens });
+        if std::mem::replace(&mut self.needs, needs) == needs && history {
             return Pixels::default();
         }
         let (primary, alternate) = (&self.primary.known, &self.alternate.known);
@@ -214,7 +251,7 @@ impl Publisher {
         &mut self,
         (primary, alternate): (&mut Grid<Cell>, &mut Grid<Cell>),
         active_alt: bool,
-        history: bool,
+        wanted: Wanted,
         mut state: State,
         revision: u64,
         images: &mut Images,
@@ -222,18 +259,18 @@ impl Publisher {
         let mut grids = Vec::with_capacity(2);
         let columns = primary.columns();
         if (!active_alt || self.primary.published)
-            && let Some(damage) = self.primary.capture(primary, false, history, images)
+            && let Some(damage) = self.primary.capture(primary, false, wanted, images)
         {
             grids.push(damage);
         }
         if (active_alt || self.alternate.published)
-            && let Some(damage) = self.alternate.capture(alternate, true, history, images)
+            && let Some(damage) = self.alternate.capture(alternate, true, wanted, images)
         {
             grids.push(damage);
         }
         let one_shot = state.clipboard.is_some() || !state.side.notifications.is_empty() || !state.side.completions.is_empty();
         let meta_changed = one_shot || self.metadata.as_ref() != Some(&state);
-        let pixels = self.pixels(images, columns);
+        let pixels = self.pixels(images, columns, wanted.history);
         if grids.is_empty() && !meta_changed && pixels.retired.is_empty() && pixels.uploads.is_empty() {
             return None;
         }

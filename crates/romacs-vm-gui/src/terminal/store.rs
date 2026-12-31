@@ -40,6 +40,8 @@ pub(super) struct Rasters {
     bytes: usize,
     /// Dropped rasters a writer still holds.
     writing: Vec<(Weak<TerminalRaster>, usize)>,
+    /// Their bytes, all of them until the next look.
+    written: usize,
     last: u64,
 }
 
@@ -119,18 +121,25 @@ impl Rasters {
         self.bytes -= bytes;
         if Arc::strong_count(&kept.pixels) > 1 {
             self.writing.push((Arc::downgrade(&kept.pixels), bytes));
+            self.written += bytes;
         }
     }
 
-    /// Bytes and rasters in memory, with those only a writer still holds.
-    pub(super) fn used(&mut self) -> (usize, usize) {
+    /// Bytes and rasters in memory, with those only a writer still holds, or
+    /// did at the last look.
+    pub(super) fn used(&self) -> (usize, usize) {
+        (self.bytes + self.written, self.kept.len() + self.writing.len())
+    }
+
+    /// See which dropped rasters a writer still holds. There may be thousands,
+    /// so this is only for when there seems to be no room.
+    pub(super) fn look_at_writers(&mut self) {
         self.writing.retain(|(weak, _)| weak.strong_count() > 0);
-        let writing: usize = self.writing.iter().map(|(_, bytes)| bytes).sum();
-        (self.bytes + writing, self.kept.len() + self.writing.len())
+        self.written = self.writing.iter().map(|(_, bytes)| bytes).sum();
     }
 
     /// Whether they are over QUARTERS of their limits.
-    pub(super) fn over(&mut self, quarters: usize) -> bool {
+    pub(super) fn over(&self, quarters: usize) -> bool {
         let used = self.used();
         used.0 > MAX_TERMINAL_IMAGE_BYTES / 4 * quarters || used.1 > MAX_IMAGES / 4 * quarters
     }
@@ -138,6 +147,15 @@ impl Rasters {
     /// Whether COUNT more rasters of BYTES together could fit once everything
     /// but PINNED is gone.
     pub(super) fn could_fit(&mut self, bytes: usize, count: usize, pinned: &[TerminalImageKey]) -> bool {
+        if fits(self.used(), bytes, count) {
+            return true;
+        }
+        self.look_at_writers();
+        let pinned_bytes = pinned.iter().filter_map(|key| self.get(*key)).map(|(pixels, _)| pixels.rgba.len());
+        let least = pinned_bytes.fold((self.written, self.writing.len()), |used, bytes| (used.0 + bytes, used.1 + 1));
+        if !fits(least, bytes, count) {
+            return false;
+        }
         let used = self.used();
         let going = self.kept.iter().filter(|(key, _)| !pinned.contains(&TerminalImageKey(**key)));
         fit_without(used, going.map(|(_, kept)| kept), bytes, count)
@@ -146,8 +164,11 @@ impl Rasters {
     /// Make room for a raster of BYTES by dropping what nothing shows, oldest
     /// first. If all of that is not enough, drop nothing and return false.
     pub(super) fn spare_room(&mut self, bytes: usize) -> bool {
-        let used = self.used();
-        let fits_then = fit_without(used, self.spare.iter().filter_map(|key| self.kept.get(key)), bytes, 1);
+        if fits(self.used(), bytes, 1) {
+            return true;
+        }
+        self.look_at_writers();
+        let fits_then = fit_without(self.used(), self.spare.iter().filter_map(|key| self.kept.get(key)), bytes, 1);
         while fits_then && !fits(self.used(), bytes, 1) && self.drop_spare() {}
         fits_then
     }

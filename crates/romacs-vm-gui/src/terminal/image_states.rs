@@ -5,7 +5,7 @@ use super::seen::{Seen, cursor_of, paint, picture, plain, terminal};
 use super::*;
 use crate::terminal::kitty::{MAX_CELLS, MAX_IMAGES, MAX_TERMINAL_IMAGE_BYTES};
 
-fn sent(keys: &str, bytes: &[u8]) -> String {
+pub(super) fn sent(keys: &str, bytes: &[u8]) -> String {
     use base64::{Engine, engine::general_purpose::STANDARD};
     format!("\x1b_G{keys};{}\x1b\\", STANDARD.encode(bytes))
 }
@@ -35,7 +35,7 @@ fn used(h: &Harness) -> (usize, usize) {
 
 /// Each image's cells in the history and on the screen, oldest line first.
 fn cells_by_raster(seen: &Seen) -> std::collections::BTreeMap<u64, usize> {
-    let first = -isize::try_from(seen.history.len()).unwrap();
+    let first = -isize::try_from(seen.history().len()).unwrap();
     let mut cells = std::collections::BTreeMap::new();
     for slice in (first..24).flat_map(|line| seen.line(line)) {
         *cells.entry(slice.key.0).or_default() += 1;
@@ -80,7 +80,7 @@ fn an_image_in_a_scroll_region_leaves_the_lines_around_it_alone() {
     let mut seen = Seen::of(&mut h);
     assert_eq!(seen.extent(), Some([0, 1, 4, 4]));
     assert_eq!((seen.text(0), seen.text(23), cursor_of(&h)), ("above".into(), "below".into(), (4, 4)));
-    assert!(seen.history.is_empty());
+    assert!(seen.history().is_empty());
 
     // On the line below the region only the first row has a place.
     let rows = picture(1, 3, 4, |_, y| [u8::try_from(y).unwrap(), 0, 0, 255]);
@@ -163,7 +163,7 @@ fn a_picture_that_scrolls_off_as_it_is_placed_stays() {
     // The second alone is over three quarters of the cells.
     h.send(&(block(80, 200, 1, "") + &block(80, 700, 2, "")));
     let seen = Seen::of(&mut h);
-    let history = seen.history.len();
+    let history = seen.history().len();
     let pictured = (0..history).filter(|&line| !seen.line(-1 - isize::try_from(line).unwrap()).is_empty());
     assert_eq!((history, pictured.count(), used(&h).1), (900, 700, 1));
 }
@@ -296,6 +296,51 @@ fn there_are_never_more_rasters_than_a_session_takes() {
     assert_eq!((seen.rasters.len(), seen.pixel(0, 440)), (left, Some([newest, newest, newest, 255])));
 }
 
+/// Pixels that are gone stay in memory while a writer sends them. When it is
+/// done, their room is there again.
+#[test]
+fn an_original_is_kept_once_a_writer_is_done_with_others() {
+    let mut h = terminal();
+    lock(&h.tap.shared).cell = [40, 80];
+    h.dimensions(125, 80);
+    h.send(&blank("q=2,a=T", 5000, 4800));
+    let writing = h.capture();
+    h.send("\x1bc");
+    // Not a whole number of its pixels for each cell, so it is drawn anew.
+    let small = blank("q=2,a=T,i=1,c=3,r=2", 5000, 4800) + "\x1b_Ga=p,i=1,c=1,r=1\x1b\\";
+    h.send(&small);
+    assert!(h.replies.try_recv().unwrap().contains("ENOENT"), "both do not fit");
+    drop(writing);
+    h.send(&small);
+    assert!(h.replies.try_recv().unwrap().contains("OK"));
+}
+
+#[test]
+fn an_image_is_taken_once_a_writer_is_done_with_others() {
+    let mut h = terminal();
+    h.send(&block(1, 1, 1, "").repeat(MAX_IMAGES));
+    let writing = h.capture();
+    h.send("\x1bc");
+    let upload = UPLOAD.replace("q=2,", "");
+    h.send(&upload);
+    assert!(h.replies.try_recv().unwrap().contains("E2BIG"));
+    drop(writing);
+    h.send(&upload);
+    assert!(h.replies.try_recv().unwrap().contains("OK"));
+}
+
+#[test]
+fn pictures_stay_when_only_a_writer_had_too_many() {
+    let mut h = terminal();
+    h.send(&block(1, 1, 1, "").repeat(3_500));
+    let writing = h.capture();
+    h.send("\x1bc");
+    drop(writing);
+    // The last one is too many cells, so they go down to three quarters.
+    h.send(&(UPLOAD.to_owned() + &"\x1b_Gq=2,a=p,i=7,c=80,r=13\x1b\\".repeat(MAX_CELLS / 1_040 + 1)));
+    assert_eq!(lock(&h.tap.shared).images.placed(), MAX_CELLS / 4 * 3 / 1_040);
+}
+
 #[test]
 fn a_repeated_placement_draws_its_canvas_once() {
     let mut h = terminal();
@@ -386,6 +431,20 @@ fn a_window_split_and_closed_again_shows_whole_images() {
     h.dimensions(80, 24);
     seen.update(&mut h);
     assert_eq!((seen.extent(), used(&h)), (None, (0, 0)));
+}
+
+#[test]
+fn an_image_past_the_edge_comes_back_when_the_window_is_wide_again() {
+    let mut h = terminal();
+    h.send(&format!("\x1b[1;61H{}\x1b[H", block(10, 2, 1, ",C=1")));
+    let mut seen = Seen::of(&mut h);
+    h.dimensions(40, 24);
+    h.send(&block(4, 2, 2, ",C=1"));
+    seen.update(&mut h);
+    assert_eq!((seen.extent(), seen.rasters.len()), (Some([0, 0, 4, 2]), 1));
+    h.dimensions(80, 24);
+    seen.update(&mut h);
+    assert_eq!([5, 605].map(|x| seen.pixel(x, 5).map(|pixel| pixel[0])), [Some(2), Some(1)]);
 }
 
 #[test]
@@ -502,6 +561,38 @@ fn an_upload_ends_with_its_screen_or_a_reset() {
         assert_eq!(Seen::of(&mut h).extent().is_some(), shown, "{between:?}");
         assert_eq!(h.replies.try_iter().count(), usize::from(shown), "{between:?}");
         assert!(h.tap.deadline().is_none());
+    }
+}
+
+#[test]
+fn a_program_interrupted_inside_a_command_leaves_nothing_behind() {
+    let pixels = plain(20, 20, 7);
+    let keys = "a=T,i=3,f=32,s=20,v=20,m=1";
+    let (first, second) = (sent(keys, &pixels[..600]), sent("m=1", &pixels[600..900]));
+    let cuts = (1..first.len()).map(|cut| first[..cut].to_owned());
+    let cuts = cuts.chain((1..second.len()).map(|cut| first.clone() + &second[..cut]));
+    let whole = first.clone() + &sent("m=0", &pixels[600..]);
+    // The echo of the key and the colours of a prompt, or at once what the
+    // shell has to say, and then the same command again.
+    let (directory, prompt) = ("\x1b]7;file:///tmp\x07", "\x1b]133;A\x07");
+    let nexts = [
+        (format!("^C\r\n\x1b[32m$ \x1b[0m{directory}{prompt}"), 2),
+        (format!("{directory}{prompt}"), 0),
+        (format!("{prompt}{directory}"), 0),
+        (format!("^C{prompt}{directory}"), 0),
+    ];
+    for cut in cuts {
+        for (next, column) in &nexts {
+            let mut h = terminal();
+            h.send(&format!("{cut}{next}{whole}"));
+            let place = format!("{} bytes, then {next:?}", cut.len());
+            let side = lock(&h.tap.shared);
+            assert_eq!((side.commands.len(), &side.reported_cwd), (1, &Some(("/tmp".into(), None))), "{place}");
+            drop(side);
+            assert_eq!(Seen::of(&mut h).extent(), Some([*column, 0, 2, 1]), "{place}");
+            // Nobody reads an answer to what was cut off, but the shell.
+            assert_eq!(h.replies.try_iter().collect::<Vec<_>>(), ["\x1b_Gi=3;OK\x1b\\"], "{place}");
+        }
     }
 }
 

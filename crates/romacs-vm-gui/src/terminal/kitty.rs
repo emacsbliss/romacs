@@ -5,6 +5,7 @@ use base64::alphabet::STANDARD;
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
 
 use super::decode::Encoding;
+use super::geometry::Mode;
 
 pub(super) const MAX_TERMINAL_IMAGE_BYTES: usize = 160_000_000;
 pub(super) const MAX_IMAGES: usize = 4096;
@@ -70,6 +71,7 @@ pub(super) struct Placement {
     pub offset: [u32; 2],
     /// Leave the cursor and the screen where they are.
     pub still: bool,
+    pub mode: Mode,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -186,7 +188,7 @@ impl<'a> Fields<'a> {
             }
             Some(b"p") if payload.is_empty() => {
                 named?;
-                self.only(const { set(b"aqipIxywhcrXYzC") })?;
+                self.only(const { set(b"aqmipIxywhcrXYzCU") })?;
                 Ok(Action::Place(self.placement()?))
             }
             _ => Err(UNSUPPORTED),
@@ -194,7 +196,7 @@ impl<'a> Fields<'a> {
     }
 
     fn encoding(&self) -> Result<Encoding> {
-        self.only(const { set(b"aqipImtfosvSxywhcrXYzC") })?;
+        self.only(const { set(b"aqipImtfosvSxywhcrXYzCU") })?;
         self.optional(b'S', 0)?;
         if self.get(b't').is_some_and(|medium| medium != b"d") {
             return Err(UNSUPPORTED);
@@ -218,6 +220,11 @@ impl<'a> Fields<'a> {
             std::str::from_utf8(z).map_err(|_| INVALID)?.parse::<i32>().map_err(|_| INVALID)?;
         }
         let given = |key| self.optional(key, 0);
+        let mode = if given(b'U')? == 0 { Mode::Normal } else { Mode::Virtual };
+        if mode == Mode::Virtual && self.address.id == 0 {
+            // Text could not name it.
+            return Err(INVALID);
+        }
         Ok(Placement {
             source: [given(b'x')?, given(b'y')?, given(b'w')?, given(b'h')?],
             columns: given(b'c')?,
@@ -228,6 +235,7 @@ impl<'a> Fields<'a> {
                 1 => true,
                 _ => return Err(INVALID),
             },
+            mode,
         })
     }
 
@@ -315,7 +323,7 @@ mod tests {
     fn what_cannot_be_drawn_is_refused_before_its_pixels() {
         for (header, error) in [
             ("a=T,f=100,o=z", UNSUPPORTED),
-            ("a=T,U=1,f=32,s=1,v=1", UNSUPPORTED),
+            ("a=T,U=1,f=32,s=1,v=1", INVALID),
             ("a=q,i=1,f=24,t=s,s=1,v=1,S=19", UNSUPPORTED),
             ("a=q,i=1,f=24,s=1,v=1,m=1", INVALID),
             ("a=T,f=24,s=1,v=1,S=x", INVALID),

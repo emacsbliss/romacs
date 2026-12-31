@@ -9,7 +9,7 @@ use super::geometry::{Fit, Request};
 /// The recorded cells of `fit` as one RGBA raster: width, height, pixels.
 /// `rgba` is the source raster, `width` pixels wide. `fit` is not direct.
 pub(super) fn canvas(rgba: &[u8], width: u32, request: &Request, fit: &Fit) -> (u32, u32, Vec<u8>) {
-    let size = [fit.shown * fit.slice[0], fit.shown_rows * fit.slice[1]];
+    let size = fit.canvas();
     let source = Source { rgba, width: width as usize, rect: request.source.map(|n| n as usize) };
     let view = View::new(fit, size);
     let mut pixels = vec![0; view.width * size[1] as usize * 4];
