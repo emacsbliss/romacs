@@ -96,7 +96,7 @@ in, for their text to start where what is typed does.")
 ;; Romacs: the rows are as wide as the layer's candidate window.
 (defun romacs-complete--window-width ()
   "The width of the window showing the candidates, in columns of their text."
-  (let ((window (frame-root-window (romacs-complete--frame))))
+  (let ((window (frame-first-window (romacs-complete--frame))))
     (if (romacs-complete--text) (/ (window-body-width window t) (default-font-width))
       (window-width window))))
 
@@ -256,7 +256,9 @@ as `face-remapping-alist' has it, or nil: its candidates' does so too."
 (defun romacs-complete--choose-width ()
   "Size the layer before fitting its first rows, even after an interrupted opening."
   (unless romacs-complete--panel-columns
-    (setq romacs-complete--panel-columns
+    (setq romacs-complete--provider (alist-get (romacs-complete--metadata-get 'category)
+                                               romacs-complete-preview-functions)
+          romacs-complete--panel-columns
           (if (romacs-complete--has-notes-p) 100 60))
     (when (and (minibufferp) (not (romacs-complete--given)) (romacs--minibuffer-host))
       (romacs-complete--refit-panel (romacs-complete--frame) 0))))
@@ -451,7 +453,13 @@ With RESIZE, let the visible minibuffer wrap before recording its height."
 
 (defun romacs-complete--refit-panel (panel rows)
   "Place PANEL for ROWS candidates, refitting if the minibuffer height changes."
-  (romacs-complete--place panel rows)
+  (let* ((root (frame-parent panel))
+         (room (- (frame-text-width root) (* 2 (romacs-complete--border panel))))
+         (wide (romacs-complete--preview-width room (frame-char-width root))))
+    (if wide (setq rows (romacs-complete--rows))
+      (when romacs-complete--preview-window (romacs-complete--preview-clear)))
+    (romacs-complete--place panel rows)
+    (when wide (romacs-complete--preview-open panel)))
   (when (romacs--resize-mini-window)
     (romacs-complete--place panel rows)))
 
@@ -559,7 +567,7 @@ its input stays put.  At `bottom' grow upward from the mode line."
          (ch (frame-char-height root)) (cw (frame-char-width root))
          (mini (window-pixel-height (minibuffer-window root)))
          (room (- (frame-text-width root) (* 2 border)))
-         (normal (romacs-complete--panel-width room cw))
+         (normal (or (romacs-complete--preview-width room cw) (romacs-complete--panel-width room cw)))
          ;; A prompt with no candidates (notmuch-jump, a long y-or-n-p) was
          ;; laid out for a minibuffer as wide as the frame, as GNU's is.
          (prompt (and (= rows 0) romacs-complete--prompt-width))
@@ -646,7 +654,7 @@ show, of a mark or a selected row."
   "Show the minibuffer's layer with BUFFER's ROWS candidate rows, SELECTION
 the current one's, running `romacs-floater-show-functions' when shown anew."
   (let* ((frame (romacs-complete--frame))
-         (window (frame-root-window frame)))
+         (window (frame-first-window frame)))
     (unless (eq (frame-parameter frame 'romacs-layer-selection) selection)
       (set-frame-parameter frame 'romacs-layer-selection selection))
     (unless (eq (window-buffer window) buffer) (set-window-buffer window buffer))
