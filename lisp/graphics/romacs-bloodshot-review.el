@@ -69,8 +69,10 @@
     (cond
      ((and (integerp frame) (string-match "within \\[0,\\([0-9]+\\))" msg))
       (let ((n (string-to-number (match-string 1 msg))))
-        (if (> n 0) (format "Frame %d is outside 0..%d — press j to seek or g to retry" frame (1- n))
+        (if (> n 0) (format "Frame %d is outside 0..%d — press j to seek" frame (1- n))
           "Project has no frames — press o to edit source")))
+     ((integerp frame)
+      (format "Frame %d — %s" frame (if (string-empty-p msg) "Bloodshot failed — press g to retry" msg)))
      ((string-empty-p msg) "Bloodshot failed — press g to retry")
      (t msg))))
 
@@ -78,11 +80,14 @@
   (if s (mapconcat (lambda (p) (concat (car p) "=" (cdr p))) s ", ") "(default)"))
 
 (defun romacs-bloodshot-review--frame-line (st)
-  (let* ((f (plist-get st :frame)) (shown (plist-get (plist-get st :still) :frame))
+  (let* ((requested (plist-get st :frame))
+         (shown (plist-get (plist-get st :still) :frame))
+         (f (or shown requested))
          (info (plist-get st :info)) (n (plist-get info :frames)) (fps (plist-get info :fps))
          (parts (delq nil (list (if (and n (> n 0)) (format "Frame %d / %d" f (1- n)) (format "Frame %d" f))
-                                (when (and shown (/= shown f)) (format "showing %d" shown))
-                                (when (and fps (> fps 0)) (format "%.3f s" (/ (float (or shown f)) fps)))))))
+                                (when (and (eq (plist-get st :status) 'loading) (/= f requested))
+                                  (format "seeking %d" requested))
+                                (when (and fps (> fps 0)) (format "%.3f s" (/ (float f) fps)))))))
     (concat (propertize (string-join parts " · ") 'face 'bold)
             (pcase (plist-get st :status)
               ('loading (propertize "  rendering…" 'face 'romacs-ui-muted))
@@ -206,7 +211,11 @@
   (if (romacs-bloodshot-review--live-p buf gen job)
       (progn
         (when (eq (plist-get job :status) 'running)
-          (setf (plist-get job :quiet) t)
+          (setf (plist-get job :quiet) t
+                (plist-get job :on-cancel)
+                (lambda (cancelled)
+                  (when (romacs-bloodshot-review--live-p buf gen cancelled)
+                    (romacs-bloodshot-review-cancel buf))))
           (with-current-buffer buf
             (plist-put romacs-bloodshot-review--state :job job)))
         job)
@@ -225,18 +234,23 @@
         (plist-put st :job-kind job-kind)
         (plist-put st :export-error nil)
         (when (eq job-kind 'preview) (plist-put st :error nil))
-        (romacs-bloodshot-review--redraw)
-        (when (romacs-bloodshot-review--live-p buf gen nil)
-          (condition-case err
-              (romacs-bloodshot-review--track buf gen job-kind (funcall start gen))
-            (error
-             (when (romacs-bloodshot-review--live-p buf gen nil)
-               (plist-put st :job-kind nil)
-               (plist-put st :status 'error)
-               (plist-put st (if (eq job-kind 'preview) :error :export-error)
-                          (romacs-bloodshot-review--compact-error (error-message-string err) frame))
-               (romacs-bloodshot-review--redraw))
-             nil)))))))
+        (condition-case err
+            (progn
+              (romacs-bloodshot-review--redraw)
+              (when (romacs-bloodshot-review--live-p buf gen nil)
+                (romacs-bloodshot-review--track buf gen job-kind (funcall start gen))))
+          (quit
+           (when (romacs-bloodshot-review--live-p buf gen nil)
+             (romacs-bloodshot-review-cancel buf))
+           (signal (car err) (cdr err)))
+          (error
+           (when (romacs-bloodshot-review--live-p buf gen nil)
+             (plist-put st :job-kind nil)
+             (plist-put st :status 'error)
+             (plist-put st (if (eq job-kind 'preview) :error :export-error)
+                        (romacs-bloodshot-review--compact-error (error-message-string err) frame))
+             (romacs-bloodshot-review--redraw))
+           nil))))))
 
 (defun romacs-bloodshot-review--apply (buf gen frame settings out job)
   (if (not (romacs-bloodshot-review--live-p buf gen job))
@@ -303,7 +317,11 @@
   "Step forward COUNT frames (default 1) in BUFFER."
   (interactive "p" romacs-bloodshot-review-mode)
   (with-current-buffer (romacs-bloodshot-review--buf buffer)
-    (romacs-bloodshot-review-seek (max 0 (+ (plist-get romacs-bloodshot-review--state :frame) (or count 1))) (current-buffer))))
+    (let* ((st romacs-bloodshot-review--state)
+           (shown (plist-get (plist-get st :still) :frame))
+           (base (if (or (not shown) (eq (plist-get st :status) 'loading))
+                     (plist-get st :frame) shown)))
+      (romacs-bloodshot-review-seek (max 0 (+ base (or count 1))) (current-buffer)))))
 
 (defun romacs-bloodshot-review-previous-frame (&optional count buffer)
   "Step backward COUNT frames (default 1) in BUFFER."
