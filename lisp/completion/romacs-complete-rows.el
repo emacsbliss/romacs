@@ -66,6 +66,7 @@ the name keeps the default face.")
   "Use the panel scale over TEXT, leaving user-set faces alone."
   (cons (or text '(default romacs-complete-name default))
         (cl-loop for entry in '((completions-annotations romacs-complete-note)
+                                (completions-common-part romacs-complete-match)
                                 (romacs-ui-muted romacs-complete-note)
                                 (romacs-complete-directory romacs-complete-note)
                                 (romacs-complete-multiline romacs-complete-note)

@@ -257,6 +257,57 @@ heading, where another marked all of that directory."
           (run-hooks 'post-command-hook)
           (romacs-list-select-tests--rows))))))
 
+(ert-deftest romacs-list-results-keep-custom-match ()
+  (require 'grep)
+  (let ((weight (face-attribute 'match :weight))
+        (modified (get 'match 'face-modified)))
+    (unwind-protect
+        (progn
+          (set-face-attribute 'match nil :weight 'heavy)
+          (with-temp-buffer
+            (grep-mode)
+            (should-not (assq 'match face-remapping-alist))))
+      (set-face-attribute 'match nil :weight weight)
+      (put 'match 'face-modified modified))))
+
+(ert-deftest romacs-list-results-respect-a-match-only-theme ()
+  (require 'grep)
+  (deftheme romacs-list-test-match)
+  (custom-theme-set-faces 'romacs-list-test-match '(match ((t :weight light))))
+  (unwind-protect
+      (progn
+        (enable-theme 'romacs-list-test-match)
+        (with-temp-buffer
+          (grep-mode)
+          (should-not (assq 'match face-remapping-alist))))
+    (disable-theme 'romacs-list-test-match)))
+
+(ert-deftest romacs-list-search-and-region-cover-filled-hits ()
+  (require 'grep)
+  (require 'romacs-theme)
+  (let ((enabled custom-enabled-themes)
+        (custom-theme-load-path (list (expand-file-name "themes" data-directory))))
+    (unwind-protect
+        (with-temp-buffer
+          (grep-mode)
+          (dolist (row romacs-theme-bundled)
+            (load-theme (car row) t)
+            (ert-info ((symbol-name (car row)))
+              (dolist (face '(isearch lazy-highlight region))
+                (let ((own (face-attributes-as-vector face))
+                      (merged (face-attributes-as-vector (list face 'match))))
+                  ;; Inverse video swaps even the top face's colours after merging.
+                  (should-not (eq (aref merged 8) t))
+                  (dolist (slot '(9 10))
+                    (when (stringp (aref own slot))
+                      (should (equal (aref merged slot) (aref own slot)))))))
+              (let ((hit (face-attributes-as-vector 'match)))
+                (should (equal (aref hit 9) (face-background 'default nil t)))
+                (should (equal (aref hit 10) (face-foreground 'romacs-complete-match nil t)))
+                (should (>= (romacs-color-contrast (aref hit 9) (aref hit 10)) 4.5))))))
+      (mapc #'disable-theme custom-enabled-themes)
+      (mapc #'enable-theme (reverse enabled)))))
+
 (ert-deftest romacs-list-result-gaps-stay-in-the-view ()
   (require 'grep)
   (require 'xref)
@@ -276,6 +327,8 @@ heading, where another marked all of that directory."
              (let ((out (current-buffer)))
                (with-temp-buffer (insert "\n\nhit\n") (occur-engine "hit" (list (current-buffer)) out 0 nil nil nil 'match t))))))
         (goto-char (point-min))
+        (let ((face (if (eq mode 'xref--xref-buffer-mode) 'xref-match 'match)))
+          (should (equal (cdr (assq face face-remapping-alist)) '(romacs-list-match))))
         (dolist (text (if (eq mode 'grep-mode) '("3:hit" "4-context" "5=function") '("3:hit")))
           (search-forward text)
           (let ((start (- (point) (length text))))

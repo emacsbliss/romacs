@@ -22,7 +22,7 @@
 (declare-function treesit-defun-at-point "treesit" ())
 (declare-function treesit-defun-name "treesit" (node))
 
-(defface romacs-search-match '((t :inherit romacs-popup-key))
+(defface romacs-search-match '((t :inherit romacs-complete-match))
   "The match in a row.")
 
 (defface romacs-search-selected '((t :inherit romacs-layer-selection :extend t))

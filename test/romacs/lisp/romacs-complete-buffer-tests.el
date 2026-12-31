@@ -23,9 +23,19 @@
             (should-not (equal note ink))
             (should (>= (romacs-color-contrast ink bg) 4.5))))))))
 
+(defun romacs-complete-buffer-tests--match ()
+  "A match stands out from ordinary text and reads on either list row."
+  (let ((ink (face-foreground 'romacs-complete-match nil t)))
+    (should-not (romacs-color-alike-p ink (face-foreground 'default nil t)))
+    (should (eq (face-attribute 'romacs-complete-match :weight nil t) 'bold))
+    (dolist (face '(default romacs-list-row))
+      (should (>= (romacs-color-contrast ink (face-background face nil t)) 4.5)))))
+
 (ert-deftest romacs-complete-group-contrast ()
   (require 'romacs-theme)
   (require 'romacs-popup-view)
+  (require 'hl-line)
+  (require 'romacs-list-select)
   (let* ((enabled custom-enabled-themes)
          (custom-theme-load-path (list (expand-file-name "themes" data-directory)))
          (title (get-text-property 0 'face (romacs-complete--format-group-title "Stored" "Map collection")))
@@ -45,6 +55,7 @@
                                                (face-background 'romacs-layer-glass nil t)) 4.5))
             (should (>= (romacs-color-contrast (face-foreground drawer nil t)
                                                (face-background 'romacs-popup-drawer-header nil t)) 4.5))
+            (romacs-complete-buffer-tests--match)
             (romacs-complete-buffer-tests--contrast 'romacs-layer-glass faces)
             (romacs-complete-buffer-tests--contrast 'romacs-complete-current faces))
           (dolist (surface '(romacs-layer-glass romacs-popup))
@@ -86,6 +97,34 @@
          (list :group-function (lambda (_ transform) (if transform "Air" "Notes")))))
     (cl-letf (((symbol-function 'romacs-complete--window-width) (lambda () 40)))
       (should (equal (romacs-complete--panel-lines) '("Notes\n" "Air\n"))))))
+
+(ert-deftest romacs-complete-matches-agree-across-result-lists ()
+  ;; A group may add matches after the completion style has run.
+  (require 'library-ui-results)
+  (require 'romacs-search-floater)
+  (require 'romacs-mail-find)
+  (require 'ecomplete)
+  (require 'apropos)
+  (let ((ecomplete-database '((mail ("air" 1 1 "air@example.org")))))
+    (should (eq (get-text-property 0 'face (ecomplete-get-matches 'mail "air")) 'romacs-complete-match)))
+  (should (eq apropos-match-face 'romacs-complete-match))
+  (let* ((romacs-complete--candidates ["Notes: Air"])
+         (romacs-complete--total 1)
+         (completion-extra-properties
+          (list :group-function (lambda (_ transform)
+                                  (if transform (propertize "Air" 'face 'completions-common-part) "Notes"))))
+         (row (cadr (nth 2 (romacs-complete--prepare-rows 0 2))))
+         (face (get-text-property 0 'face row))
+         (library (library-ui-results--matches "Air" "air")))
+    (should (eq (cadr (assq face (romacs-complete--row-faces nil))) 'romacs-complete-match))
+    (with-temp-buffer
+      (completion-list-mode)
+      (should (eq (cadr (assq face face-remapping-alist)) 'romacs-complete-match)))
+    (dolist (role (list (get-text-property 0 'face library) 'romacs-search-match))
+      (should (eq (face-attribute role :inherit) 'romacs-complete-match)))
+    (with-temp-buffer
+      (romacs-mail-find-track-row)
+      (should (memq 'romacs-complete-match (cdr (assq 'romacs-mail-match face-remapping-alist)))))))
 
 (ert-deftest romacs-complete-sticky-heading-keeps-boundaries ()
   (with-temp-buffer
@@ -226,11 +265,14 @@
 (ert-deftest romacs-complete-steps-stay-on-screen ()
   (romacs-complete-tests--screens
    (lambda ()
-     (dolist (i (append (number-sequence 0 19) (number-sequence 19 0 -1)))
-       (romacs-complete--goto i)
-       (let* ((lines (romacs-complete--panel-lines))
-              (line (nth romacs-complete--current-line lines)))
-         (should (eq i (get-text-property 0 'romacs-complete-index line))))))))
+     (let (visible)
+       (dolist (i (append (number-sequence 0 19) (number-sequence 19 0 -1)))
+         (romacs-complete--goto i)
+         (let* ((lines (romacs-complete--panel-lines))
+                (ids (delq nil (mapcar (lambda (s) (get-text-property 0 'romacs-complete-index s)) lines))))
+           (when (memq i visible) (should (equal ids visible)))
+           (should (eq i (get-text-property 0 'romacs-complete-index (nth romacs-complete--current-line lines))))
+           (setq visible ids)))))))
 
 (ert-deftest romacs-complete-pages-leave-no-gaps ()
   (romacs-complete-tests--screens
