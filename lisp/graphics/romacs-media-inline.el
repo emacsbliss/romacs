@@ -14,11 +14,33 @@
 (require 'dnd)
 
 (defvar romacs-markdown-link-at-point-function)
+(declare-function org-link-make-string "ol" (link &optional description))
 (declare-function org-element-context "org-element" (&optional element))
 (declare-function org-element-type "org-element-ast" (node &optional anonymous))
 (declare-function org-element-property "org-element-ast" (property node &optional dflt force-undefer))
 
 (defvar-local romacs-media-inline--overlay nil)
+
+(defun romacs-media-inline--local-p (file)
+  (not (or (string-match-p "\\`[[:alpha:]][[:alnum:]+.-]*:\\|[\r\n]" file)
+           (file-remote-p file)
+           (and (not (file-name-absolute-p file)) (file-remote-p default-directory)))))
+
+(defun romacs-media-inline--local-file (file)
+  (unless (romacs-media-inline--local-p file) (user-error "Choose a local media file"))
+  (romacs-media-inline--source file))
+
+;;;###autoload
+(defun romacs-media-insert-link (file &optional description)
+  "Insert a local MP4 FILE as an Org media link with optional DESCRIPTION.
+In a Gnosis draft, insert it in the question or Parathema.
+Leave DESCRIPTION blank to show the file path."
+  (interactive (list (read-file-name "Local MP4: " nil nil t)
+                     (read-string "Description (optional): ")) org-mode)
+  (unless (derived-mode-p 'org-mode) (user-error "Open an Org note or Gnosis draft"))
+  (unless (string-suffix-p ".mp4" file t) (user-error "Choose an MP4 file"))
+  (let ((path (romacs-media-inline--local-file file)))
+    (insert (org-link-make-string (concat "media:" path) description))))
 
 (defun romacs-media-inline--org ()
   (let ((link (org-element-context)))
@@ -99,11 +121,26 @@
               (buffer (overlay-buffer overlay))
               ((eq window (get-buffer-window buffer t)))
               (video (overlay-get overlay 'romacs-media-video)))
-    (romacs-media-inline--display overlay (apply #'romacs-media-inline--surface window video))))
+    (romacs-media-inline--display overlay window video)))
 
-(defun romacs-media-inline--display (overlay display)
-  (unless (equal display (overlay-get overlay 'display))
-    (overlay-put overlay 'display display)))
+(defun romacs-media-inline--display (overlay window video &optional label)
+  (let* ((caption (overlay-get overlay 'romacs-media-caption))
+         ;; Reserve a widescreen box until the decoder reports the aspect ratio.
+         (surface (and (or video caption)
+                       (apply #'romacs-media-inline--surface window (or video '(nil 16 9)))))
+         (width (plist-get (cdr surface) :width))
+         (display (cond (video surface)
+                        (caption `(space :width (,width) :height (,(plist-get (cdr surface) :height))))
+                        (t label))))
+    (when caption
+      (let ((padding (/ (- (window-body-width window t) width) 2)))
+        (unless (equal padding (overlay-get overlay 'romacs-media-padding))
+          (overlay-put overlay 'romacs-media-padding padding)
+          (overlay-put overlay 'before-string
+                       (concat caption (propertize "\n\n" 'face '(:inherit default :underline nil))
+                               (propertize " " 'display `(space :align-to (,padding))))))))
+    (unless (equal display (overlay-get overlay 'display))
+      (overlay-put overlay 'display display))))
 
 (defun romacs-media-inline--show (overlay surface status)
   (when-let* ((buffer (overlay-buffer overlay)))
@@ -117,12 +154,10 @@
         (overlay-put overlay 'keymap (and video romacs-media-bar-map))
         (overlay-put overlay 'romacs-media-video video))
       (romacs-media-inline--display
-       overlay (if video
-                   (apply #'romacs-media-inline--surface
-                          (or (get-buffer-window buffer t) (selected-window)) video)
-                 (if (alist-get 'pause status) "[Paused]" "[Playing]"))))))
+       overlay (or (get-buffer-window buffer t) (selected-window)) video
+       (if (alist-get 'pause status) "[Paused]" "[Playing]")))))
 
-(defun romacs-media-inline--start (beg end source)
+(defun romacs-media-inline--start (beg end source &optional centered)
   (romacs-media-inline--stop)
   (let ((overlay (make-overlay beg end nil t))
         (owner (generate-new-buffer " *inline media*"))
@@ -134,7 +169,12 @@
     (add-hook 'window-buffer-change-functions #'romacs-media-inline--resize nil t)
     (add-hook 'before-change-functions #'romacs-media-inline--check nil t)
     (overlay-put overlay 'modification-hooks '(romacs-media-inline--edited))
-    (overlay-put overlay 'display "[Loading media]")
+    (when (and centered (string-suffix-p ".mp4" source t))
+      (overlay-put overlay 'romacs-media-caption (buffer-substring beg end))
+      (overlay-put overlay 'after-string "\n")
+      (overlay-put overlay 'face '(:underline nil)))
+    (romacs-media-inline--display overlay (or (get-buffer-window (current-buffer) t) (selected-window))
+                                  nil "[Loading media]")
     (add-hook 'kill-buffer-hook #'romacs-media-inline--stop nil t)
     (add-hook 'change-major-mode-hook #'romacs-media-inline--stop nil t)
     (with-current-buffer owner
@@ -147,6 +187,41 @@
          (when (buffer-live-p owner)
            (kill-buffer owner)
            (message "Playback failed: %s" reason)))))))
+
+(defun romacs-media-inline-local-links ()
+  "Collect visible local Org media spans (BEGIN END PATH), last shown first.
+Only read the displayed text.  A described link may retain just its label."
+  (let ((pos (point-min)) links)
+    (while (setq pos (text-property-not-all pos (point-max) 'htmlize-link nil))
+      (let ((end (next-single-property-change pos 'htmlize-link nil (point-max)))
+            (uri (plist-get (get-text-property pos 'htmlize-link) :uri)))
+        (when (and (stringp uri) (string-prefix-p "media:" uri))
+          (while (and (< pos end) (invisible-p pos))
+            (setq pos (next-char-property-change pos end)))
+          (when (and (< pos end) (romacs-media-inline--local-p (substring uri 6)))
+            (push (list pos (next-single-char-property-change pos 'invisible nil end)
+                        (substring uri 6)) links)))
+        (setq pos end)))
+    links))
+
+(defun romacs-media-inline-cycle (links &optional centered)
+  "Play the next readable local entry in LINKS, stopping after the last.
+If CENTERED is non-nil, show MP4 video on its own centered line.
+Each entry is (BEGIN END FILE) in the current buffer, in playback order."
+  (unless (display-graphic-p) (user-error "Playback needs a graphical display"))
+  (let* ((position (and romacs-media-inline--overlay (overlay-start romacs-media-inline--overlay)))
+         (current (and position (assq position links)))
+         (remaining (if current (cdr (memq current links)) links))
+         (next (seq-some
+                (lambda (entry)
+                  (condition-case nil
+                      (list (car entry) (cadr entry)
+                            (romacs-media-inline--local-file (nth 2 entry)) centered)
+                    ((user-error file-error) nil)))
+                remaining)))
+    (cond (next (apply #'romacs-media-inline--start next))
+          (current (romacs-media-inline--stop))
+          (t (user-error "No readable local media files in these links")))))
 
 ;;;###autoload
 (defun romacs-media-inline (&optional stop)
