@@ -103,6 +103,17 @@ function save() {
            "action" "click" "ref" (ref "Pay")))
     (should (equal (romacs-agent-browser-tests--value page "paid.join()") "12,123"))))
 
+(ert-deftest romacs-agent-browser-refill-after-document-write-on-cef ()
+  (romacs-agent-browser-tests--on-form "<p>Loading</p>"
+    (romacs-agent-browser-tests--value page
+      "document.open(); document.write('<input name=Code oninput=nextField.focus()><input id=nextField name=Next>');
+       document.close(); 1")
+    (let* ((fresh (romacs-agent-browser-tests--call #'romacs-agent-browser--snapshot "page" page "include" "elements"))
+           (code (romacs-agent-browser-tests--ref (gethash "elements" fresh) "Code")))
+      (dotimes (_ 2)
+        (let ((answer (act "action" "type" "ref" code "text" "one")))
+          (should (string-match-p "text Code = one" (gethash "fields" answer))))))))
+
 (ert-deftest romacs-agent-browser-focus-leaves-during-input-on-cef ()
   (romacs-agent-browser-tests--on-form
       "<input name=Code value=old onbeforeinput='event.preventDefault();nextField.focus()'><input id=nextField name=Next>"

@@ -514,11 +514,15 @@
                   'aria-checked', 'aria-selected', 'aria-disabled'];
   let mutations = 0, inputs = 0, last = performance.now();
   const received = new WeakSet();
-  addEventListener('change', () => inputs++, true);
-  addEventListener('input', (event) => {
+  const noteInput = (event) => {
     inputs++;
-    received.add(event.composedPath()[0]);
-  }, true);
+    if (event.type === 'input') received.add(event.composedPath()[0]);
+  };
+  const listen = () => {
+    addEventListener('input', noteInput, true);
+    addEventListener('change', noteInput, true);
+  };
+  listen();
   // Nested editors send input to the editing host. Native fields send it to themselves.
   const inputTarget = (el) => {
     if (!field(el)) while (parent(el)?.isContentEditable) el = parent(el);
@@ -692,6 +696,8 @@
     ready(ref, keys) {
       const el = elementOf(ref);
       if (!el) return {gone: true};
+      // document.open() clears listeners but keeps this world. Reusing the handler avoids duplicates.
+      listen();
       if (!keys) received.delete(inputTarget(el));
       return refusal(el, keys) || (keys ? {} : {line: lineOf(el, true)});
     },
@@ -713,6 +719,11 @@
   "The read world's functions, installed once in it as
 `window.__romacsRead': `read', `upload', `act', `ready', `state', `head'
 and `call'.  Returns the world's token, which its callers check it still has.")
+
+;; Bump the world name when the script changes so open pages install it.
+(defconst romacs-browser--read-world
+  (list "romacs-read-3" "__romacsRead" romacs-browser--read-script)
+  "The read world, as `romacs-browser-world-call' takes it.")
 
 (provide 'romacs-browser-read-script)
 ;;; romacs-browser-read-script.el ends here
