@@ -262,5 +262,59 @@
         (should (equal started (list persistent)))
         (should (equal (plist-get (romacs-agent-options persistent) :model) "new"))))))
 
+(ert-deftest romacs-agent-before-launch-unstarted-live-replay-keeps-armed-switch ()
+  ;; A live, uncaught-up attachment with an unstarted record must keep an armed
+  ;; provider switch pending across a user send until replay catches up (G45-08).
+  (romacs-agent-before-launch-tests--with
+    (let* ((d1 (expand-file-name "c1" root)) (d2 (expand-file-name "c2" root))
+           (romacs-agent-providers (list (list "codex" :harness 'codex :config-dir d1)
+                                         (list "codex-alt" :harness 'codex :config-dir d2)))
+           (session (romacs-agent--create :id (romacs-agent--uuid) :harness 'codex :provider "codex"
+                                          :config-dir d1 :cwd root :title "Replay" :state 'unstarted))
+           (conn (make-pipe-process :name "replay-conn" :noquery t))
+           restarted)
+      (make-directory d1 t)
+      (make-directory d2 t)
+      (unwind-protect
+          ;; SMELL(test-stub): Count selection restarts without running a real supervisor.
+          (cl-letf (((symbol-function 'romacs-agent--restart) (lambda (s) (push s restarted))))
+            (romacs-agent--manifest session nil)
+            (setf (romacs-agent-connection session) conn (romacs-agent-caught-up session) nil)
+            (romacs-agent-select session "new-model" nil "codex-alt")
+            (should (eq (plist-get (romacs-agent-pending-selection session) :state) 'armed))
+            (romacs-agent-send session "hello during replay" nil nil nil nil t)
+            (should (eq (plist-get (romacs-agent-pending-selection session) :state) 'armed))
+            (should (equal (romacs-agent-provider session) "codex"))
+            (romacs-agent--set-run-state session 'idle)
+            (setf (romacs-agent-caught-up session) t)
+            (romacs-agent--settle session)
+            (should (equal restarted (list session))))
+        (when (process-live-p conn) (delete-process conn))))))
+
+(ert-deftest romacs-agent-before-launch-unstarted-listening-socket-keeps-armed-switch ()
+  ;; An unstarted session whose supervisor still listens on its socket is not
+  ;; offline, so user send must leave an armed provider switch pending.
+  (romacs-agent-before-launch-tests--with
+    (let* ((d1 (expand-file-name "c1" root)) (d2 (expand-file-name "c2" root))
+           (romacs-agent-providers (list (list "codex" :harness 'codex :config-dir d1)
+                                         (list "codex-alt" :harness 'codex :config-dir d2)))
+           (session (romacs-agent--create :id (romacs-agent--uuid) :harness 'codex :provider "codex"
+                                          :config-dir d1 :cwd root :title "Listening" :state 'unstarted))
+           (sock (expand-file-name "host.sock" (romacs-agent-dir session)))
+           srv)
+      (make-directory d1 t)
+      (make-directory d2 t)
+      (unwind-protect
+          (progn
+            (romacs-agent--manifest session nil)
+            (setq srv (make-network-process :name "srv" :family 'local :server t :service sock :noquery t))
+            (setf (romacs-agent-host-socket session) sock)
+            (romacs-agent-select session "new-model" nil "codex-alt")
+            (should (eq (plist-get (romacs-agent-pending-selection session) :state) 'armed))
+            (romacs-agent-send session "msg" nil nil nil nil t)
+            (should (eq (plist-get (romacs-agent-pending-selection session) :state) 'armed))
+            (should (equal (romacs-agent-provider session) "codex")))
+        (when (process-live-p srv) (delete-process srv))))))
+
 (provide 'romacs-agent-launch-owner-tests)
 ;;; romacs-agent-launch-owner-tests.el ends here
