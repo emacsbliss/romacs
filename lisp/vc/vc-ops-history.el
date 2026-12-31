@@ -198,7 +198,7 @@ loses and overwrites, ask, and reset to that id; then FINISH."
           (vc-ops--hard-losses
            root id finish
            (lambda (losses)
-             (vc-ops-ask finish (vc-ops--hard-question id (length (nth 2 losses)) (length (nth 3 losses)))
+             (vc-ops-ask finish (romacs-icons-question 'delete (vc-ops--hard-question id (length (nth 2 losses)) (length (nth 3 losses))))
                          (lambda () (vc-ops--reset-hard-as-asked root id losses finish)))))
         (funcall finish (format "No revision %s" revision)))))))
 

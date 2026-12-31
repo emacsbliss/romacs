@@ -140,6 +140,10 @@ what `vc-status-worktrees-select' gave for the last good listing, with an
   "MAIN, the main worktree, when ROOT is another one, else nil."
   (and main (not (vc-status-worktrees--same-dir-p main root)) main))
 
+(defun vc-status-worktrees-owner (root)
+  "The live agent that owns the worktree ROOT, or nil."
+  (run-hook-with-args-until-success 'vc-review-owner-functions root))
+
 (defun vc-status-worktrees--candidates (worktrees root)
   "Those of WORKTREES that may show in ROOT's status, each with its :owner,
 the live agent there: neither the main one, nor ROOT, nor one gone.
@@ -148,7 +152,7 @@ It asks the disk and `vc-review-owner-functions' of each: once a listing."
     (cl-loop for wt in worktrees for path = (plist-get wt :path)
              unless (or (plist-get wt :main) (plist-get wt :prunable)
                         (and path (equal (vc-status-worktrees--true-directory path) here)))
-             collect (if-let* ((owner (and path (run-hook-with-args-until-success 'vc-review-owner-functions path))))
+             collect (if-let* ((owner (and path (vc-status-worktrees-owner path))))
                          (append (list :owner owner) wt)
                        wt))))
 

@@ -2616,7 +2616,7 @@ In other modes, call `vc-deduce-fileset' to determine files to stash."
   "Delete the stash at point."
   (interactive)
   (let ((stash (vc-git-stash-get-at-point (point))))
-    (when (y-or-n-p (format "Remove stash %s ? " stash))
+    (when (y-or-n-p (romacs-icons-question 'delete (format "Remove stash %s ? " stash)))
       (vc-git--run-command-string nil "stash" "drop" (format "stash@%s" stash))
       (vc-dir-refresh))))
 

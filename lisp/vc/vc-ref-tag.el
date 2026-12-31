@@ -21,7 +21,7 @@
   '((current accent branch "*") (head accent commit)
     (bisect-first error error) (bisect-current warning search)
     (bisect-bad error error) (bisect-good success check) (bisect-skip muted missing)
-    (branch info vc-branch) (remote muted remote) (tag note tag) (other muted vc-stash) (worktree muted worktree) (commit muted commit))
+    (branch info branch) (remote muted remote) (tag note tag) (other muted vc-stash) (worktree muted worktree) (commit muted commit))
   "Each kind of ref in the order they show: (KIND TONE ICON-ROLE PLAIN), PLAIN
 its sign without icons where the role's symbol is another kind's: Git's own
 star for the branch checked out.  Last, what a status says of a linked

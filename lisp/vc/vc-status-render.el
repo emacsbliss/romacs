@@ -99,14 +99,16 @@ another script may be drawn wider than its columns."
                           'display `(space :align-to (- right ,(string-width age))))
               (propertize age 'face 'vc-change-time)))))
 
+(defun vc-status-render--marked-count (count role mark face)
+  "COUNT after ROLE's icon, or MARK where it has none, in FACE; nil for none."
+  (when (and (numberp count) (> count 0))
+    (concat (vc-icon-mark role mark face) (propertize (number-to-string count) 'face face))))
+
 (defun vc-status-render--ab (ahead behind)
-  "Format AHEAD and BEHIND counts as colored arrow badges, or empty string."
-  (let ((parts (delq nil
-                     (list (and (numberp ahead) (> ahead 0)
-                                (propertize (format "↑%d" ahead) 'face 'vc-status-ahead))
-                           (and (numberp behind) (> behind 0)
-                                (propertize (format "↓%d" behind) 'face 'vc-status-behind))))))
-    (if parts (string-join parts " ") "")))
+  "Format AHEAD and BEHIND counts as colored badges, or empty string."
+  (string-join (delq nil (list (vc-status-render--marked-count ahead 'vc-ahead "+" 'vc-status-ahead)
+                               (vc-status-render--marked-count behind 'vc-behind "-" 'vc-status-behind)))
+               " "))
 
 (defun vc-status-render--label (name)
   "Format header label NAME padded to `vc-status-render--label-width'."
@@ -391,10 +393,9 @@ unix time and WIDTH is window width in columns."
   "A section heading with TITLE, ICON, COUNT and optional EXTRA text after
 it, ruled to the edge: a function of whether the section is open, for
 `romacs-sections-insert'."
-  (let ((icon (vc-icon icon 'romacs-ui-section-heading))
-        (meta (and extra (not (string-empty-p extra)) extra)))
+  (let ((meta (and extra (not (string-empty-p extra)) extra)))
     (lambda (open)
-      (romacs-ui-section-heading title :icon icon :count count :open open :meta meta :rule t))))
+      (romacs-ui-section-heading title :icon (vc-icon icon 'romacs-ui-section-heading) :count count :open open :meta meta :rule t))))
 
 (defun vc-status-render-file-totals (files)
   "Return `+N −M' for FILES when any line counts are known, else nil."

@@ -88,6 +88,42 @@ A module says what it has.  The shared parts show it.
 (samples-mode)
 #+end_src
 
+** Icons
+
+- An icon says what a row is, or what an action does.  One thing has one icon
+  and one hue in every view.  A column where every row would have the same
+  icon has none, and a wrong icon is worse than none.
+- Lisp names a role (=romacs-icons-roles=), never a glyph's code.  Every glyph is
+  in the bundled font.  =romacs-icons-for-role=, =-for-command=, =-for-mode=,
+  =-for-buffer= and =-for-file= give an icon in its hue.
+- Rows put it in =romacs-icons-cell=: two columns, blank where a row has no
+  icon, so text starts at the same place in each.  Never pad one by hand.
+- The hue says what kind of act it is: green makes or keeps, blue looks or
+  opens, yellow changes, cyan goes or sends, and red destroys or is an error.
+  The rest are dim.  Hues are the faces =romacs-icons-green= and so on, never a
+  color.  An icon is quieter than the chosen row's text, and the words
+  say all that it says.
+- =romacs-icons-mode=, =romacs-icons-surfaces=, =romacs-icons-source= and
+  =romacs-icons-ascii= are the user's.  Off means no icon and no gap.
+- Only rows on screen pay for theirs.
+- A command's icon comes from its name: =samples-refresh= refreshes.  Where the
+  name misleads or says nothing, the command says its role.  In a view's own menu
+  leave out the owner's icon, which each row would repeat, with the second
+  argument of =romacs-icons-for-command=.
+
+#+begin_src emacs-lisp
+(put 'samples-open 'romacs-icon 'view)
+#+end_src
+
+- A question about a file on disk, a lock, something that does not come back
+  or an agent leads with that kind's icon: wrap its prompt in
+  =romacs-icons-question= with =file=, =lock=, =delete= or =agent=.  A plain yes or
+  no has none.  A notice names its kind, a role, as the second argument of
+  =romacs-layer-toast= or =romacs-layer-notify=; =error= glows too.
+- A mode has the icon of its row in =romacs-icons-modes=, a glyph or the role it
+  shares with its commands, else of what its name is about, else its parent's.
+  A view with none has Romacs's R in its header.
+
 ** Questions
 
 - Every key that answers is on screen.  Give =read-multiple-choice= a

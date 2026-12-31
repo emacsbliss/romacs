@@ -79,7 +79,7 @@
      90
      (lambda (_file row start end)
        (push (substring row 6) drawn)
-       (push (substring (filter-buffer-substring start end) 6) copied))
+       (push (substring (filter-buffer-substring start end) 4) copied))
      (mapcar (lambda (name) (list :file name :status 'untracked)) names))
     (dolist (shown (list drawn copied))
       (should (equal (nreverse shown) '("␊news" "\\nnews" "dev\\x2ddisk" "␡x" "\\177x"))))))
