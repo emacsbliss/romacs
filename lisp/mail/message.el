@@ -186,7 +186,6 @@ Otherwise, most addresses look like `angles', but they look like
  'message-from-style
  "Only the `angles' value is valid according to RFC2822" "27.1")
 
-
 (defcustom message-insert-canlock t
   "Whether to insert a Cancel-Lock header in news postings."
   :version "22.1"
@@ -4312,6 +4311,7 @@ Instead, just auto-save the buffer and then bury it."
 	(let ((message-draft-article draft-article))
 	  (message-disassociate-draft)))
       (message-do-actions actions))))
+(put 'message-kill-buffer 'romacs-danger t)
 
 (defun message-bury (buffer)
   "Bury this mail BUFFER."

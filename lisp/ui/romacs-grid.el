@@ -33,7 +33,7 @@
 (require 'subr-x)
 (require 'romacs-truncate)
 
-(defconst romacs-grid-gap 3
+(defvar romacs-grid-gap 3
   "Columns between two columns of blocks.")
 
 (defun romacs-grid--width (lines)
@@ -300,9 +300,10 @@ spaces displayed as one stretch to TARGET."
       (dolist (line lines) (push line out)))))
 
 (defun romacs-grid--key-stop (line)
-  "Return the first alignment stop on LINE, or nil for headings."
+  "The first shared stop on LINE, nil for headings and group-local stops."
   (when-let* ((pos (text-property-not-all 0 (length line) 'romacs-grid-align nil line)))
-    (get-text-property pos 'romacs-grid-align line)))
+    (unless (get-text-property pos 'romacs-grid-local line)
+      (get-text-property pos 'romacs-grid-align line))))
 
 (defun romacs-grid--shift-key (line stop)
   "Right-align LINE's key at STOP, leaving unmarked lines alone."
@@ -407,6 +408,15 @@ No blocks is one empty page."
           (if (and (cdr pages) (not (romacs-grid--fits-p shared columns)))
               (romacs-grid--slotted chunks rows columns (length shared))
             (mapcar (lambda (page) (romacs-grid--page-lines page shared)) pages))))))))
+
+(defun romacs-grid-menu-pages (groups rows columns bands)
+  "Lay out menu GROUPS as in `romacs-grid-pages' with ROWS, COLUMNS and BANDS.
+Use a smaller gap only when it saves a page."
+  (let ((pages (romacs-grid-pages groups rows columns bands)))
+    (if (and (cdr pages) (> romacs-grid-gap 2))
+        (let* ((romacs-grid-gap 2) (tight (romacs-grid-pages groups rows columns bands)))
+          (if (< (length tight) (length pages)) tight pages))
+      pages)))
 
 (defun romacs-grid-width (pages)
   "The widest line of PAGES, in columns."

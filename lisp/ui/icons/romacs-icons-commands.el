@@ -24,7 +24,7 @@
           "scratch-buffer" "context-menu-open" "goto-address-at" dired recentf
           "select" "goto-error" compile-goto-error compile-mouse-goto-error)
     (view "view" "show" "inspect" "preview" "source" "reveal" "review" "display" "print-current")
-    (hide "hide" ibuffer-kill-line vc-dir-kill-line dired-do-kill-lines dired-kill-subdir dired-kill-tree)
+    (hide "hide" ibuffer-kill-line ibuffer-do-kill-lines vc-dir-kill-line dired-do-kill-lines dired-kill-subdir dired-kill-tree)
     (tree "romacs-mail-search-tree" "romacs-mail-tree")
     (message "vc-log-graph-describe" "commit-message")
     (save "save" bookmark-edit-annotation-confirm "write" "backup" "append-to-file" "do-auto-save" basic-save-buffer)
@@ -44,7 +44,8 @@
            delete-whitespace-rectangle close-rectangle diff-delete-trailing-whitespace backward-delete-char backward-delete-char-untabify
            flush-lines keep-lines just-one-space cycle-spacing canonically-space-region whitespace-cleanup
            whitespace-cleanup-region unix-word-rubout unix-filename-rubout)
-    (delete "delete" ibuffer-do-delete bookmark-bmenu-execute-deletions "trash" "move-file-to-trash" "drop" "remove" "forget" "discard" message-kill-buffer kill-all-abbrevs kill-local-variable org-agenda-kill)
+    (delete "delete" ibuffer-do-delete ibuffer-do-kill-on-deletion-marks bookmark-bmenu-execute-deletions
+            "trash" "move-file-to-trash" "drop" "remove" "forget" "discard" message-kill-buffer kill-all-abbrevs kill-local-variable org-agenda-kill)
     (undo "undo" "restore" "recover" "undelete")
     (redo "redo" undo-redo)
     (refresh "refresh" "revert-buffer" "reload" "sync" "update" "upgrade" "recompile" "byte-recompile" "byte-force-recompile" "rebuild" "redraw" "restart" "db-sync" "db-force-sync")
@@ -140,7 +141,7 @@
     (blame "blame" "annotate")
     (commit-merge "merge" "resolve")
     (commit-revert "revert" "uncommit")
-    (danger "reset-hard")
+    (danger "reset-hard" ibuffer-do-revert)
     (worktree "worktree" "worktrees")
     ;; Mail.
     (mail-replied "reply")
@@ -218,7 +219,7 @@ else does: a file for \"unix-sync-file\", but sending for \"lua-send-file\"."
     (remote "romacs-remote" "tramp")
     (pass "romacs-pass" "romacs-otp" "romacs-authenticator")
     (dired "dired" "dired-do" "dired-do-flagged" "image-dired" "image-dired-dired" "image-dired-do" "wdired")
-    (buffer "ibuffer" "recentf-list" "buffer")
+    (buffer "ibuffer" "ibuffer-do" "recentf-list" "buffer")
     (lisp "emacs-lisp" "elisp" "lisp" "romacs-lisp" "romacs-live" "ielm")
     (lsp "eglot")
     (help "help" "info" "Info" "romacs-manuals" "romacs-manual" "man" "woman" "shortdoc")

@@ -12,6 +12,19 @@
 (define-derived-mode romacs-view-keys-test-help-mode help-mode "Child"
   (setq-local header-line-format "Columns"))
 
+(ert-deftest romacs-view-keys-full-menu-beside-a-personal-menu ()
+  (require 'vc-status)
+  (with-temp-buffer
+    (vc-status-mode)
+    (use-local-map (copy-keymap (current-local-map)))
+    (let ((romacs-mode-menu--modes (cons (make-hash-table) (cdr romacs-mode-menu--modes))))
+      (romacs-mode-menu-register major-mode (define-keymap "z" #'ignore))
+      (keymap-local-set "h" #'ignore)
+      (keymap-local-set "H" #'vc-status-mode-map-popup)
+      (should (equal (romacs-view-keys-after "" nil t) "H full menu · ? keys"))
+      (keymap-local-unset "H")
+      (should (equal (romacs-view-keys-after "" nil t) "? keys")))))
+
 (ert-deftest romacs-view-keys-keep-an-early-menu-setting ()
   (dolist (setting '(nil ((ignore . "custom"))))
     (let ((romacs-view-keys-menu setting))

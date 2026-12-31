@@ -29,6 +29,14 @@
         (with-current-buffer keymap-popup--buffer-name (buffer-string)))
     (keymap-popup-dismiss)))
 
+(ert-deftest keymap-popup-declarations-groups-size-their-own-keys ()
+  "A long sequence must not push the next group's keys away from its heading."
+  (let ((map (make-sparse-keymap)))
+    (keymap-popup-attach map '(:group "First" "C-c C-c" ("One" ignore)
+                               :row :group "Second" "f" ("Two" ignore)))
+    (let ((text (keymap-popup--render (keymap-popup--collect-descriptions map))))
+      (should (string-search "Second\n  f  Two" text)))))
+
 (ert-deftest keymap-popup-declarations-test-add-submenu ()
   "A runtime submenu has both native prefix dispatch and popup navigation."
   (keymap-popup-declarations-test--with-popup

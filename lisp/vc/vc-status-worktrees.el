@@ -439,6 +439,7 @@ changes when no commits are ahead, or open its status when clean."
   (let ((row (vc-status-worktrees--require)))
     (vc-ops-drop (vc-status-worktrees--repository) (plist-get row :path) (plist-get row :branch)
                  (plist-get row :head) (plist-get row :ahead))))
+(put 'vc-status-worktrees-drop 'romacs-danger t)
 
 (defun vc-status-worktrees-remove ()
   "Remove the worktree at point, keeping its branch."
@@ -446,6 +447,7 @@ changes when no commits are ahead, or open its status when clean."
   (let ((row (vc-status-worktrees--require)))
     (vc-ops-worktree-remove (plist-get row :path)
                             (list :branch (plist-get row :branch) :head (plist-get row :head)))))
+(put 'vc-status-worktrees-remove 'romacs-danger t)
 
 (defun vc-status-worktrees-main ()
   "Open the `vc-status' buffer of the repository's main worktree."

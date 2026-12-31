@@ -1581,7 +1581,6 @@ probably because we were called from there."
   (when (bookmark-time-to-save-p)
     (bookmark-save)))
 
-
 ;;;###autoload
 (defun bookmark-delete-all (&optional no-confirm)
   "Permanently delete all bookmarks.
@@ -1606,7 +1605,6 @@ confirmation."
     (bookmark-bmenu-surreptitiously-rebuild-list)
     (when (bookmark-time-to-save-p)
       (bookmark-save))))
-
 
 (defun bookmark-time-to-save-p (&optional final-time)
   "Return t if it is time to save bookmarks to disk, nil otherwise.

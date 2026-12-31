@@ -7,6 +7,152 @@
 (require 'ert)
 (require 'cl-lib)
 (require 'romacs-click-menu)
+(require 'romacs-mode-menu)
+
+(ert-deftest romacs-menus-icon-coverage ()
+  "Only visible actions count, and a submenu has its target's icon."
+  (require 'vc-status)
+  (let* ((romacs-icons-mode t) (romacs-icons-source 'text)
+         (romacs-icons-surfaces '(menu))
+         (branch (romacs-icons-for-role 'branch))
+         (rows '(((:entries ((:key "b" :description "Branch" :type keymap :target vc-ops-branch-map)
+                             (:key "d" :description "Other" :command ignore)
+                             (:key "c" :description "Hidden" :command ignore :if ignore))))))
+         (text (keymap-popup--render rows)))
+    (should (string-search (concat (romacs-icons-cell branch 'menu) "Branch") text))
+    (should (= (string-search "Other" (cadr (split-string text "\n")))
+               (string-search "Branch" text)))
+    (let* ((map '(keymap (a menu-item "Copy" kill-ring-save)
+                         (b menu-item "Other" ignore) (c menu-item "Again" ignore)))
+           (sparse (car (romacs-click-menu--text (romacs-click-menu--rows map) 60))))
+      (should (string-prefix-p " Copy" sparse)))))
+
+(ert-deftest romacs-menus-danger-before-loading-the-view ()
+  "Audit even nested menus before loading the libraries behind their actions."
+  (let ((audit
+         '(let ((maps (make-hash-table :test 'eq)) commands)
+            (mapatoms
+             (lambda (symbol)
+               (when (and (boundp symbol) (keymapp (symbol-value symbol)))
+                 (dolist (sub (accessible-keymaps (symbol-value symbol)))
+                   (puthash (cdr sub) t maps)))))
+            (dolist (map (hash-table-keys maps))
+              (map-keymap
+               (lambda (_ item)
+                 ;; Read the declared command without running a menu filter.
+                 (let ((command (cond ((eq (car-safe item) 'menu-item) (nth 2 item))
+                                      ((stringp (car-safe item)) (keymap--menu-item-binding item)))))
+                   (when (and command (symbolp command)) (push command commands))))
+               map))
+            (unless commands (error "No startup menus found"))
+            (dolist (command (delete-dups commands))
+              (when (and (memq (romacs-icons-command-role command t) '(delete danger commit-revert))
+                         (not (eq command 'comint-delete-output)) ; Only clears displayed output.
+                         (not (get command 'romacs-danger)))
+                (princ (symbol-name command)) (terpri))))))
+    (with-temp-buffer
+      (should (zerop (call-process (expand-file-name invocation-name invocation-directory)
+                                   nil t nil "-Q" "--batch" "--eval" (prin1-to-string audit))))
+      (should (equal (buffer-string) "")))))
+
+(defun romacs-menus-test--commands ()
+  "Commands in registered menus, including generated views and attached submenus."
+  (with-temp-buffer
+    (use-local-map (make-sparse-keymap))
+    (let (menus commands)
+      (dolist (registry (list romacs-mode-menu--modes romacs-mode-menu--prefixes))
+        (dolist (table (list (car registry) (cdr registry)))
+          (maphash
+           (lambda (owner target)
+             (ert-info ((format "%S opens %S" owner target))
+               ;; The composer hides itself and opens its owning chat's menu.
+               (let ((map (if (eq target 'romacs-agent-composer-menu)
+                              (symbol-value 'romacs-agent-menu-map)
+                            (romacs-mode-menu--target-keymap target))))
+                 (should (keymapp map))
+                 (push (keymap-popup--collect-descriptions map) menus))))
+           table)))
+      (mapatoms
+       (lambda (symbol)
+         (when-let* (((boundp symbol)) (map (symbol-value symbol)) ((keymapp map))
+                     (rows (keymap-popup--meta map 'descriptions)))
+           (push rows menus))))
+      (dolist (rows (append menus (hash-table-keys romacs-mode-menu--own-rows)))
+        (dolist (entry (keymap-popup--flatten-with-groups rows))
+          (when-let* ((command (keymap-popup--row-command entry)) ((symbolp command)))
+            (push command commands))))
+      (delete-dups commands))))
+
+(ert-deftest romacs-menus-dangerous-commands ()
+  "Audit the shipped menus, including actions hidden behind another role or a click."
+  (dolist (lib '(romacs-icons vc-status vc-review vc-git bookmark message image-dired epa
+                 romacs-agent-log romacs-agent-board romacs-term gnosis-dashboard library-ui
+                 romacs-evil-leader romacs-evil-views romacs-browser-video documents romacs-remote-ui
+                 romacs-bloodshot-review romacs-media emoji nix-tools romacs-mail-commands
+                 romacs-mail-home romacs-mail-search romacs-mail-send romacs-mail-show romacs-mail-tree
+                 gnosis-agent-review gnosis-export-import gnosis-review gnosis-study
+                 romacs-menus-editing romacs-menus-prefixes romacs-menus-tools romacs-menus-views))
+    (require lib))
+  (let ((exceptions '(bookmark-bmenu-delete bookmark-bmenu-delete-backwards bookmark-bmenu-delete-all ; Flags only.
+                      recentf-list-remove ; Leaves the file alone.
+                      eshell-delete-output)) ; Clears displayed output.
+        (other '(process-menu-delete-process ; A regular binding in the process list, with the process icon.
+                 vc-ops-abort vc-git-stash-delete vc-git-stash-delete-at-point romacs-agent-chat-rollback
+                 message-kill-buffer image-dired-do-flagged-delete epa-delete-keys
+                 dired-do-delete dired-do-flagged-delete bookmark-bmenu-execute-deletions
+                 ibuffer-do-kill-on-deletion-marks delete-file delete-directory)))
+    (dolist (command (romacs-menus-test--commands))
+      (when (and (memq (romacs-icons-command-role command t) '(delete danger))
+                 (not (memq command exceptions)))
+        (push command other)))
+    (dolist (command other)
+      (ert-info ((symbol-name command)) (should (get command 'romacs-danger))))))
+
+(ert-deftest romacs-menus-status-on-a-short-frame ()
+  "Keep the icon column without adding a fifth page at 650 by 400."
+  (require 'vc-status)
+  (with-temp-buffer
+    (vc-status-mode)
+    (let* ((romacs-icons-mode t) (romacs-icons-source 'text) (romacs-icons-surfaces '(menu))
+           (map vc-status-mode-map) (state (keymap-popup--state-for-keymap map))
+           (rows (keymap-popup--rows-to-columns (plist-get state :descriptions)))
+           (pages (keymap-popup--pages rows 8 53 map)))
+      (should (<= (length pages) 4))
+      (should (<= (romacs-grid-width pages) 53)))))
+
+(ert-deftest romacs-menus-switch-label ()
+  "The force switch reports its visible label in both states."
+  (require 'vc-ops-remote)
+  (with-temp-buffer
+    (should (equal (call-interactively (keymap-lookup vc-ops-push-map "f")) "Force with lease: on"))
+    (should (equal (call-interactively (keymap-lookup vc-ops-push-map "f")) "Force with lease: off"))
+    (eval '(keymap-popup-define romacs-menus-test-map
+             :group "Options" "v" ((lambda () nil) :switch romacs-menus-test-verbose)))
+    (should (equal (call-interactively (keymap-lookup (symbol-value 'romacs-menus-test-map) "v"))
+                   "romacs-menus-test-verbose: on"))))
+
+(ert-deftest romacs-menus-push-warns-when-forced ()
+  (require 'vc-ops-remote)
+  (with-temp-buffer
+    (let ((romacs-icons-mode t) (romacs-icons-source 'text) (romacs-icons-surfaces '(menu)))
+      (setq-local vc-ops-push-force t)
+      (let ((text (keymap-popup--render (keymap-popup--collect-descriptions vc-ops-push-map))))
+        (should (string-search (concat (romacs-icons-cell (romacs-icons-for-role 'danger) 'menu)
+                                       "Force push to upstream") text))))
+    (dolist (force '(nil t))
+      (setq-local vc-ops-push-force force)
+      (let ((text (keymap-popup--render (keymap-popup--collect-descriptions vc-ops-push-map))))
+        (should (eq (get-text-property (string-search "Force with lease" text) 'face text) 'romacs-menu-danger))
+        (should (eq (eq (get-text-property (string-search "upstream" text) 'face text) 'romacs-menu-danger) force))))))
+
+(ert-deftest romacs-click-menu-danger-follows-the-command ()
+  "A relabelled hard reset is still dangerous, a command named Delete need not be."
+  (require 'vc-ops-history)
+  (let* ((map '(keymap (a menu-item "Start over" vc-ops-reset-hard)
+                       (b menu-item "Delete" ignore)))
+         (text (car (romacs-click-menu--text (romacs-click-menu--rows map) 60))))
+    (should (eq (get-text-property (string-search "Start over" text) 'face text) 'romacs-menu-danger))
+    (should-not (eq (get-text-property (string-search "Delete" text) 'face text) 'romacs-menu-danger))))
 
 (ert-deftest romacs-click-menu-a-click-on-a-keymap-ends-its-keys ()
   "A command's click bound to a keymap asks for a menu; read again with
@@ -60,9 +206,9 @@ the choice behind it, it is that item's prefix."
     (dlet ((state state))
       (let ((rows (romacs-click-menu--rows map)))
         (should (equal (mapcar #'substring-no-properties (romacs-click-menu-tests--lines (car (romacs-click-menu--text rows 40))))
-                       (list " Title      " " x On       " "   Off    Z "
-                             (substring-no-properties (concat " " (romacs-ui-rule :width 10) " "))
-                             "   More   > ")))
+                       (list " Title   " " On    x " " Off   Z "
+                             (substring-no-properties (concat " " (romacs-ui-rule :width 7) " "))
+                             " More >  ")))
         ;; No row is wider than the room, and none loses its keys.
         (dolist (line (romacs-click-menu-tests--lines (car (romacs-click-menu--text rows 9))))
           (should (<= (string-width line) 9)))
@@ -90,7 +236,7 @@ the choice behind it, it is that item's prefix."
       (let ((lines (romacs-click-menu-tests--lines (car (romacs-click-menu--text rows 14)))))
         (should (equal (mapcar #'string-pixel-width lines) '(14 14)))
         (should (string-match-p "\\` [🎉r].*… +Z \\'" (car lines)))
-        (should (eq (get-text-property (string-search "…" (car lines)) 'face (car lines)) 'romacs-complete-name))))))
+        (should (eq (get-text-property (string-search "…" (car lines)) 'face (car lines)) 'romacs-popup-description))))))
 
 (ert-deftest romacs-click-menu-cuts-keys-wider-than-the-menu ()
   (let* ((row (romacs-click-menu--row :kind 'item :label "Open" :keys "C-x C-longer-than-it" :enabled t))
