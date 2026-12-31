@@ -64,7 +64,7 @@ It runs as in an editor in use, and leaves nothing in it."
          (romacs-agent--record-before-function nil) (romacs-agent--advance-function nil)
          (romacs-agent--forget-ask-function nil) (romacs-agent--settle-function nil)
          (romacs-agent--held nil) (romacs-agent--write-group nil) (romacs-mcp--catalog-cache nil)
-         (undo-auto-current-boundary-timer t)) ; No boundary is asked for.
+         (undo-auto-current-boundary-timer t) (romacs-agent--drain-turn 3600)) ; No boundary asked for, no batch cut by a busy machine.
     (puthash (romacs-agent-id session) session romacs-agent--sessions)
     ;; SMELL(test-stub): each would start this editor's own endpoint for its relays.
     (cl-letf (((symbol-function 'romacs-agent-relay-attached) #'ignore)
@@ -168,6 +168,12 @@ the observers are told of an event of TYPE."
         (set-process-sentinel process #'ignore)
         (delete-process process)
         (when (buffer-live-p (process-buffer process)) (kill-buffer (process-buffer process)))))))
+
+(defun romacs-agent-replaced-tests--wait (done)
+  "Handle what processes send until DONE returns non-nil, ten seconds at most.
+On a busy machine what was sent comes late: silence says nothing."
+  (let ((end (+ (float-time) 10)))
+    (while (not (or (funcall done) (> (float-time) end))) (accept-process-output nil 0.02))))
 
 (defun romacs-agent-replaced-tests--check (session how where late told ending)
   "Call ENDING, SESSION taken HOW (`romacs-agent-replaced-tests--take') at WHERE.
@@ -606,24 +612,12 @@ A launch that fails twice ends once, for the reason its harness gave."
                   (should (eq (romacs-agent-replaced-tests--check
                                session how where nil nil (lambda () (romacs-agent--attach session 0 steal)))
                               (and (eq how 'attached) (romacs-agent-connection session))))
+                  (when (eq how 'attached) (romacs-agent-replaced-tests--wait (lambda () (string-search "\n" asked))))
                   (accept-process-output nil 0.05)))
                (should-not (seq-difference (process-list) before))
                ;; Whoever is attached asked, once.
                (should (= (cl-count ?\n asked) (if (eq how 'attached) 1 0)))))
            :state 'detached))))))
-
-(ert-deftest romacs-agent-replaced-one-tries-no-more ()
-  "A resume asked for before the next run is not made in it."
-  (romacs-agent-replaced-tests--call
-   (lambda (session)
-     (write-region "" nil (romacs-agent-host-socket session) nil 'silent) ; Nothing listens at it.
-     (let ((resume (symbol-function 'romacs-agent-resume)) (calls 0))
-       ;; SMELL(test-stub): a second would run a harness.
-       (cl-letf (((symbol-function 'romacs-agent-resume) (lambda (&rest args) (when (= (cl-incf calls) 1) (apply resume args)))))
-         (romacs-agent-replaced-tests--check session 'resumed '(romacs-agent--read-status . 1) nil nil
-                                             (lambda () (romacs-agent--continue session))))
-       (should (= calls 1))))
-   :state 'detached))
 
 ;;; Which run a host is of
 
@@ -631,15 +625,21 @@ A launch that fails twice ends once, for the reason its harness gave."
   "Have a host listen for SESSION.  Return a function: called with lines, it
 sends them to who attached last and ends that; with none, what was asked.
 OWN is called with each process this makes."
-  (let ((asked "") (last nil))
+  (let ((asked "") (last nil) (seen nil) (from 0))
     (romacs-agent-replaced-tests--listen
      session (lambda (process) (setq last process) (funcall own process)) (lambda (text) (setq asked (concat asked text))))
     (lambda (&optional lines)
-      (while (accept-process-output nil 0.02))
-      (when lines
-        (process-send-string last (apply #'concat lines))
-        (delete-process last)
-        (while (accept-process-output nil 0.02)))
+      (let ((attached (romacs-agent-connection session)))
+        ;; One attached since the last look has asked.
+        (when (and (process-live-p attached) (not (eq attached seen)))
+          (romacs-agent-replaced-tests--wait (lambda () (> (length asked) from))))
+        (while (accept-process-output nil 0.02))
+        (setq seen attached from (length asked))
+        (when lines
+          (process-send-string last (apply #'concat lines))
+          (delete-process last)
+          (romacs-agent-replaced-tests--wait (lambda () (not (process-live-p attached))))
+          (while (accept-process-output nil 0.02))))
       asked)))
 
 (defun romacs-agent-replaced-tests--awaiting (function &rest fields)

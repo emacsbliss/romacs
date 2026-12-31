@@ -183,6 +183,19 @@ none and changes nothing."
            (should (eq timers armed))))))
    :state 'starting))
 
+(ert-deftest romacs-agent-replaced-one-tries-no-more ()
+  "A resume asked for before the next run is not made in it."
+  (romacs-agent-replaced-tests--call
+   (lambda (session)
+     (write-region "" nil (romacs-agent-host-socket session) nil 'silent) ; Nothing listens at it.
+     (let ((resume (symbol-function 'romacs-agent-resume)) (calls 0))
+       ;; SMELL(test-stub): a second would run a harness.
+       (cl-letf (((symbol-function 'romacs-agent-resume) (lambda (&rest args) (when (= (cl-incf calls) 1) (apply resume args)))))
+         (romacs-agent-replaced-tests--check session 'resumed '(romacs-agent--read-status . 1) nil nil
+                                             (lambda () (romacs-agent--continue session))))
+       (should (= calls 1))))
+   :state 'detached))
+
 (ert-deftest romacs-agent-replaced-launch-is-not-the-one-never-heard-of ()
   "What a first launch given up wrote after is its own, whoever reads it: the
 next is awaited still, until its own first note."
@@ -193,9 +206,7 @@ next is awaited still, until its own first note."
          (romacs-agent-replaced-tests--owning
           (lambda (own)
             (cl-letf (((symbol-function 'run-at-time) #'ignore))
-              (let ((romacs-agent-event-functions (list #'romacs-agent--attempt-ended)) (lines nil) (run nil)
-                    ;; Its lines are one batch, however busy the machine is.
-                    (romacs-agent--drain-turn 3600))
+              (let ((romacs-agent-event-functions (list #'romacs-agent--attempt-ended)) (lines nil) (run nil))
                 (romacs-agent-replaced-tests--resume session)
                 (setq lines (list (format "{\"seq\":1,\"t\":1,\"note\":{\"type\":\"run\",\"hostRun\":\"%s\"}}"
                                           (romacs-agent--awaited-run session))
