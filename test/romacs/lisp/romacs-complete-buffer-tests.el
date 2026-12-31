@@ -68,6 +68,8 @@
                      (row (nth 2 (romacs-complete--arrange-candidates rows 1 nil width nil nil))))
                 (should (eq (get-text-property (string-search "…" row) 'face row) 'romacs-ui-muted))
                 row)))
+    (should (equal (line "Call completion-at-point" nil 17) "Air  Call …\n"))
+    (should (equal (line "Call completion-at-point" nil 18) "Air  Call complet…\n"))
     (should (equal (line "which definition to visit" nil 16) "Air  which …\n"))
     (should (equal (line "abcdefghijk" nil 13) "Air  abcdefg…\n"))
     (should (equal (line "  12345" 'file 8) "Air  …\n"))))

@@ -211,7 +211,8 @@ While nerd-icons-completion's mode is on, that package's show instead."
 
 (defun romacs-complete--cut (text width &optional words)
   "Cut TEXT within WIDTH without leaving a partial size.
-For WORDS leave a space before the mark only at a word boundary."
+For WORDS leave a space before the mark only at a word boundary.
+For a note, keep at most six columns empty to finish on a whole word."
   (if (not (romacs--string-cut text width)) text
     (let* ((end (romacs--string-cut text (max 0 (1- width))))
            (number (and (<= ?0 (aref text end) ?9)
@@ -221,11 +222,13 @@ For WORDS leave a space before the mark only at a word boundary."
        ((and words (> width 2))
         (let* ((truncate-string-ellipsis " …")
                (cut (romacs-truncate-words text width))
-               (at (- (length cut) 2)))
-          (if (memq (aref text at) '(?\s ?\t ?, ?: ?\;)) cut
-            (if-let* ((space (string-match-p " +[^ ]*\\'" (substring text 0 at))))
-                (romacs-truncate-mark text space " …")
-              (romacs-truncate-mark text end "…")))))
+               (at (- (length cut) 2))
+               (whole (if (memq (aref text at) '(?\s ?\t ?, ?: ?\;)) cut
+                        (when-let* ((space (string-match-p " +[^ ]*\\'" (substring text 0 at))))
+                          (romacs-truncate-mark text space " …")))))
+          (if (and whole (or (not (eq words 'note)) (<= (- width (string-width whole)) 6)))
+              whole
+            (romacs-truncate-mark text end "…"))))
        (t (romacs-truncate-mark text end "…"))))))
 
 ;; Romacs: a file candidate shown as a file finder shows it, its name
@@ -329,7 +332,7 @@ Measure all NAMES but only the display text and prefixes in visible ROWS."
          (available (- room column cost)))
     (concat (when (and (>= column (+ used 2)) (not (string-empty-p note))
                        (>= available (min 8 (string-width note))))
-              (concat (make-string (- column used) ?\s) (romacs-complete--cut note available t)))
+              (concat (make-string (- column used) ?\s) (romacs-complete--cut note available 'note)))
             (when (> cost 0) (romacs-ui-at-right key 1 1)))))
 
 (defun romacs-complete--fit-name (name prefix suffix room column kind)
