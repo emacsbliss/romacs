@@ -282,7 +282,9 @@ requires `gnosis-nodes-db-force-sync'."
                                         gnosis-nodes-create-as-gpg gnosis-nodes-timestring))
          (stem (string-remove-suffix ".org" (string-remove-suffix ".gpg" name)))
          (suffix (substring name (length stem)))
-         (base (file-name-concat directory (if (string-empty-p stem) "Note" stem)))
+         ;; Leave room for a numbered suffix and .org.gpg, even in UTF-8.
+         (short (if (> (string-bytes stem) 230) (substring stem 0 57) stem))
+         (base (file-name-concat directory (if (string-empty-p short) "Note" short)))
          (file (concat base suffix)) (n 1))
     (while (or (file-exists-p file) (file-symlink-p file) (get-file-buffer file))
       (setq file (format "%s-%d%s" base (cl-incf n) suffix)))

@@ -46,6 +46,21 @@
                 (should-not (file-name-directory (gnosis-get 'file 'nodes `(= id ,id))))))
           (set-buffer-modified-p nil))))))
 
+(ert-deftest gnosis-link-parent-number ()
+  "Cut the heading before losing the only difference between two parents."
+  (cl-loop for width from 13 to 60
+           for first = (gnosis-backlinks--title "Lecture 12:Filtration pressure in the body" '(nil nil nil (10)) width)
+           for second = (gnosis-backlinks--title "Lecture 13:Filtration pressure in the body" '(nil nil nil (10)) width)
+           do (should (<= (string-width first) width))
+           (should-not (equal first second))))
+
+(ert-deftest gnosis-link-long-title ()
+  "Keep a long title intact inside a note with a legal filename."
+  (gnosis-test-with-db
+    (let* ((gnosis-nodes-dir gnosis-dir) (title (make-string 300 ?λ))
+           (id (substring (car (gnosis-nodes-create-link title)) 3)))
+      (should (equal title (gnosis-get 'title 'nodes `(= id ,id)))))))
+
 (ert-deftest gnosis-link-create-rollback ()
   "A failed save must leave neither a file nor a visiting draft."
   (gnosis-test-with-db
