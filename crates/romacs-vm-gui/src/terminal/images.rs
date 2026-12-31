@@ -154,6 +154,7 @@ impl Images {
 
     #[cfg(test)]
     pub(super) fn used(&mut self) -> (usize, usize) {
+        self.rasters.look_at_writers();
         self.rasters.used()
     }
 
@@ -371,6 +372,7 @@ impl Images {
         if !self.over(target, FULL).any() {
             return;
         }
+        self.rasters.look_at_writers();
         let first = std::mem::replace(prune, false);
         if first {
             self.prune_lost_rows(view);
@@ -388,7 +390,7 @@ impl Images {
     }
 
     /// Whether anything is over QUARTERS of its limit.
-    fn over(&mut self, target: usize, quarters: Quarters) -> Over {
+    fn over(&self, target: usize, quarters: Quarters) -> Over {
         let cells = self.screens[target].len() > MAX_CELLS / 4 * quarters.cells;
         Over { cells, shared: self.rasters.over(quarters.shared) }
     }

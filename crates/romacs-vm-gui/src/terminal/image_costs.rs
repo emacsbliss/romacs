@@ -2,7 +2,7 @@
 //! images, by the instructions of this thread.
 
 use super::seen::terminal;
-use super::states::{blank, block};
+use super::states::{blank, block, sent};
 use super::*;
 use crate::terminal::kitty::{MAX_CELLS, MAX_IMAGES};
 
@@ -270,4 +270,37 @@ fn attaching_to_a_long_gallery_costs_what_its_lines_do() {
     let (short, long) = (attach(800), attach(9_600));
     eprintln!("instructions a line: {short}, then {long}");
     assert!(long < short * 2, "{short} instructions a line, then {long}");
+}
+
+/// A canvas that can never fit is refused without a look at the thousands of
+/// small images, which a program may ask for as often.
+#[test]
+fn refusing_a_canvas_does_not_look_at_the_other_images() {
+    let refused = |others: u32| {
+        let mut h = terminal();
+        lock(&h.tap.shared).cell = [40, 80];
+        h.send(&(100..100 + others).map(|id| sent(&format!("q=2,a=t,f=24,s=1,v=1,i={id}"), &[1; 3])).collect::<String>());
+        h.send(&blank("q=2,a=t,i=1", 5000, 5000));
+        cost(&mut h, STEPS, &"\x1b_Gq=2,a=p,i=1,c=80,r=93\x1b\\".repeat(STEPS as usize))
+    };
+    let (few, many) = (refused(10), refused(4_000));
+    assert!(many * 2 < few * 3, "{few} instructions, then {many}");
+}
+
+/// A slow session holds the pixels of thousands of images that are gone.
+#[test]
+fn placing_does_not_look_at_what_a_writer_holds() {
+    let place = |held: usize| {
+        let mut h = terminal();
+        h.dimensions(80, 900);
+        h.send(&block(1, 1, 1, "").repeat(held));
+        let writing = h.capture();
+        h.send("\x1b_Gq=2,a=d,d=A\x1b\\");
+        h.send(UPLOAD);
+        let spent = cost(&mut h, STEPS, &placed(0..STEPS));
+        assert_eq!(writing.unwrap().pixels.uploads.len(), held);
+        spent
+    };
+    let (few, many) = (place(10), place(800));
+    assert!(many * 2 < few * 3, "{few} instructions, then {many}");
 }
