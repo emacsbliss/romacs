@@ -196,6 +196,30 @@
       (should (equal (sort (mapcar #'cadr romacs-org-table--views) #'<)
                      (sort (mapcar #'window-max-chars-per-line (list w1 w2)) #'<))))))
 
+(ert-deftest org-table-display-scroll-fits-each-view ()
+  "Scrolling unequal windows gives each the rows and wrapping of a full refresh."
+  (org-table-display-tests--with
+      (apply #'concat (make-list 50 (concat org-table-display-tests--wide "\n")))
+    (let* ((left (selected-window)) (right (split-window left 30 'right))
+           (rows (lambda (window)
+                   (cl-loop for ov in (sort (org-table-display-tests--ovs window)
+                                            :key #'overlay-start)
+                            collect (list (overlay-start ov) (overlay-end ov)
+                                          (overlay-get ov 'display)
+                                          (overlay-get ov 'invisible))))))
+      (set-window-buffer (split-window left nil 'below) (other-buffer))
+      (romacs-org-table-refresh)
+      (forward-line 60)
+      (set-window-start left (point))
+      (forward-line 80)
+      (set-window-start right (point))
+      (run-window-scroll-functions left)
+      (let ((a (funcall rows left)) (b (funcall rows right)))
+        (should (and a b (not (equal a b))))
+        (romacs-org-table-refresh)
+        (should (equal a (funcall rows left)))
+        (should (equal b (funcall rows right)))))))
+
 (ert-deftest org-table-display-resizing-one-window-keeps-the-others ()
   "Resizing a window re-fits its rows alone: another view's overlays stay."
   (org-table-display-tests--with org-table-display-tests--wide
