@@ -346,6 +346,7 @@ text the view was opened on where the file had another."
   :interactive nil
   (setq-local header-line-format '((:eval (vc-region-history--header-line)))
               revert-buffer-function (lambda (&rest _) (vc-region-history-refresh))
+              vc-icon-redraw-function #'vc-region-history--replace-header
               truncate-lines nil
               word-wrap t))
 

@@ -879,7 +879,7 @@ and status buffers.
               revert-buffer-function (lambda (&rest _) (vc-change-refresh)))
   (setq vc-change--reviewed (make-hash-table :test #'equal))
   (romacs-fit-watch (lambda (columns) (vc-change-fit-files (romacs-sections-roots) columns)))
-  (setq header-line-format '(:eval (vc-change--hints))))
+  (setq header-line-format '(:eval (vc-change--hints)) vc-icon-redraw-function #'vc-change--redraw-icons))
 
 ;; Across a restart: the change, then the files unfolded and the one at point.
 (romacs-desktop-view-define 'vc-change-mode

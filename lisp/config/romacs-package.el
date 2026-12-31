@@ -347,13 +347,16 @@ the same.  One that is back is as wide as it was."
           (setf (nthcdr 1 column) (list 0 (nth 2 column) :pad-right 0 :shown (nthcdr 1 column))))))))
 
 (defun romacs-package--marks ()
-  "The package menu's marked rows, a table of each one's mark by its ID."
+  "The package menu's marked rows, a table of each one's mark by its ID,
+those a narrowing leaves out too."
   (let ((marks (make-hash-table :test #'eq)))
     (save-excursion
-      (dolist (overlay (overlays-in (point-min) (point-max)) marks)
-        (when (overlay-get overlay 'pkg-menu-ov)
-          (goto-char (overlay-start overlay))
-          (puthash (tabulated-list-get-id) (string (char-after)) marks))))))
+      (save-restriction
+        (widen)
+        (dolist (overlay (overlays-in (point-min) (point-max)) marks)
+          (when (overlay-get overlay 'pkg-menu-ov)
+            (goto-char (overlay-start overlay))
+            (puthash (tabulated-list-get-id) (string (char-after)) marks)))))))
 
 (defun romacs-package--mark-again (marks)
   "Give the package menu's rows their MARKS (`romacs-package--marks') again."
@@ -363,14 +366,29 @@ the same.  One that is back is as wide as it was."
       (if-let* ((mark (gethash (tabulated-list-get-id) marks))) (package-menu--put-mark mark)
         (forward-line)))))
 
+(defun romacs-package--narrowed-to ()
+  "The IDs of the first and last rows the package menu is narrowed to, or nil."
+  (when (buffer-narrowed-p)
+    (save-excursion
+      (list (progn (goto-char (point-min)) (tabulated-list-get-id))
+            (progn (goto-char (point-max)) (when (bolp) (forward-line -1)) (tabulated-list-get-id))))))
+
+(defun romacs-package--narrow-to (rows)
+  "Narrow the package menu to ROWS (`romacs-package--narrowed-to')."
+  (let ((ends (mapcar (lambda (id) (and id (text-property-any (point-min) (point-max) 'tabulated-list-id id))) rows)))
+    (unless (memq nil ends)
+      (narrow-to-region (car ends) (save-excursion (goto-char (cadr ends)) (pos-bol 2))))))
+
 (defun romacs-package--redraw ()
-  "Draw the package menu again, its header too, and keep its marks."
-  (let ((marks (romacs-package--marks)))
+  "Draw the package menu again, its header too, and keep its marks and the
+rows it is narrowed to."
+  (let ((marks (romacs-package--marks)) (rows (romacs-package--narrowed-to)))
     (tabulated-list-init-header)
     (tabulated-list-print t)
     (unless (hash-table-empty-p marks)
-      (romacs-package--mark-again marks)
-      (romacs-list-highlight))))
+      (romacs-package--mark-again marks))
+    (when rows (romacs-package--narrow-to rows))
+    (romacs-list-highlight)))
 
 (defun romacs-package--fit ()
   "Draw the package menu again if its window has room for other columns now.
@@ -405,13 +423,21 @@ Say which rows those are, whole ones, so that none is done for each part."
         (while (< (point) end)
           (when-let* ((entry (tabulated-list-get-entry))
                       (icon (romacs-icons-for-role (intern-soft (concat "package-" (aref entry 2))))))
-            (put-text-property (+ (point) 2) (+ (point) 3) 'display icon))
+            (add-text-properties (+ (point) 2) (+ (point) 3) (list 'display icon 'romacs-package-icon t)))
           (forward-line 1)))
       `(jit-lock-bounds ,start . ,end))))
 
+(defun romacs-package--without-icons (text)
+  "TEXT, copied from the package menu, without the icons drawn in it."
+  (let ((at 0) (end (length text)))
+    (while (setq at (text-property-any at end 'romacs-package-icon t text))
+      (remove-list-of-text-properties at (1+ at) '(display romacs-package-icon) text))
+    text))
+
 (defun romacs-package--follow-icons ()
-  "Draw this package menu's icons as its rows show."
-  (jit-lock-register #'romacs-package--show-icons))
+  "Draw this package menu's icons as its rows show, and in no copy of them."
+  (jit-lock-register #'romacs-package--show-icons)
+  (add-function :filter-return (local 'filter-buffer-substring-function) #'romacs-package--without-icons))
 
 (defun romacs-package--icons-changed ()
   "Draw every package menu again, with icons or without as they are wanted now."

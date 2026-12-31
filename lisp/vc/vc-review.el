@@ -611,7 +611,8 @@ the next work to review.
               romacs-list-hint-function #'vc-review--hints
               romacs-list-banner t
               romacs-list-live-function #'vc-review--live-p
-              vc-review--timers (cons nil nil))
+              vc-review--timers (cons nil nil)
+              vc-icon-redraw-function (lambda () (when vc-review--work (vc-review--draw))))
   (romacs-view-keys-live-header
    #'vc-review--header
    (lambda () (list vc-review--root vc-review--trunk vc-review--tally (vc-icon 'worktree) (vc-icon 'branch))))

@@ -513,7 +513,11 @@ its name stood for another act."
          (should (romacs-icons-tests--is (romacs-icons-for-mode 'grep-mode) "nf-oct-star"))
          (should (romacs-icons-tests--is (romacs-icon-text 'agent-search) "nf-oct-star"))
          (should (romacs-icons-tests--is (romacs-icon-text 'agent-warning) "nf-md-alert_outline"))
-         (should (romacs-icons-tests--is (romacs-icon-text 'vc-branch) "nf-oct-flame")))
+         (should (romacs-icons-tests--is (romacs-icon-text 'vc-branch) "nf-oct-flame"))
+         ;; Text in place of the glyph shows for those modes and commands alike.
+         (setopt romacs-icons-roles '((search nil "?" "/")))
+         (dolist (icon (list (romacs-icons-for-mode 'grep-mode) (romacs-icons-for-command 'grep) (romacs-icons-for-command 'grep-mode)))
+           (should (equal (substring-no-properties icon) "?"))))
       (setopt romacs-icons-roles roles))))
 
 ;;; romacs-icons-tests.el ends here

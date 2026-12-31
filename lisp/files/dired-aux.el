@@ -2607,8 +2607,8 @@ Type \\`SPC' or \\`y' to overwrite file `%s',
 \\`DEL' or \\`n' to skip to next,
 \\`ESC' or \\`q' to not overwrite any of the remaining files,
 \\`!' to overwrite all remaining files with no more questions.") to)))
-                           (dired-query 'overwrite-query
-                                        (romacs-icons-question 'file "Overwrite `%s'?") to))))
+                           (dired-query 'overwrite-query "%s"
+                                        (romacs-icons-question 'file (format-message "Overwrite `%s'?" to))))))
                    ;; must determine if FROM is marked before file-creator
                    ;; gets a chance to delete it (in case of a move).
                    (actual-marker-char

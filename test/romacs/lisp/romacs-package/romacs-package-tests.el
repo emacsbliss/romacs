@@ -330,8 +330,34 @@ row's text, of its button or of the room a name has."
                                  (when-let* ((drawn (funcall icon))) (substring-no-properties drawn))))
                   (should (string-match-p (if shown "\\`I   simple-single " "\\`I simple-single ")
                                           (buffer-substring-no-properties (pos-bol) (pos-eol))))
-                  (should (equal (button-label (button-at (+ (pos-bol) (if shown 4 2)))) "simple-single")))))
+                  (should (equal (button-label (button-at (+ (pos-bol) (if shown 4 2)))) "simple-single")))
+                ;; A row put elsewhere takes no icon along.
+                (funcall icon)
+                (let ((row (filter-buffer-substring (pos-bol) (pos-eol))))
+                  (should-not (seq-some (lambda (at) (stringp (get-text-property at 'display row)))
+                                        (number-sequence 0 (1- (length row))))))))
           (romacs-icons-mode (if mode 1 -1)))))))
+
+(ert-deftest romacs-package-menu-narrowed-keeps-marks-and-rows ()
+  "Icons turned off while a marked row is out of sight leave its mark and
+the narrowing as they were."
+  (romacs-package-tests--with-archive
+    (with-temp-buffer
+      (let ((romacs-icons--font t) (romacs-icons-mode t))
+        (cl-letf (((symbol-function 'window-body-width) (lambda (&rest _) 120)))
+          (package-menu-mode)
+          (package-menu--generate nil '(simple-single simple-depend))
+          (goto-char (point-min))
+          (search-forward "simple-depend")
+          (save-excursion (package-menu-mark-install))
+          (goto-char (point-min))
+          (search-forward "simple-single")
+          (narrow-to-region (pos-bol) (pos-bol 2))
+          (romacs-icons-mode -1)
+          (should (string-match-p "\\`  simple-single .*\n\\'" (buffer-substring-no-properties (point-min) (point-max))))
+          (widen)
+          (goto-char (point-min))
+          (should (re-search-forward "^I simple-depend " nil t)))))))
 
 (ert-deftest romacs-package-menu-keeps-manual-name-width ()
   (romacs-package-tests--with-archive
