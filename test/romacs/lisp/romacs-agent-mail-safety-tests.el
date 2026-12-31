@@ -315,6 +315,22 @@ the mail encrypted that had it, and by hand as by a tool."
           (should (string-search "Bcc" (car asked)))
           (should (length= sent (if yes 1 0))))))))
 
+(ert-deftest romacs-agent-mail-safety-a-bcc-is-asked-about-once-for-each-way-that-sends ()
+  "Not for one that does not take the mail, and each is asked once if it does."
+  (dolist (takes '(nil t))
+    (ert-info ((format "%s" takes) :prefix "The other takes it: ")
+      (romacs-agent-mail-safety-tests--with
+        (let* ((asked 0) (wondered 0) (others 0) (sent 0)
+               (message-send-method-alist `((other ,(lambda () (cl-incf wondered) takes) ,(lambda (_) (cl-incf others)))
+                                            ,@message-send-method-alist)))
+          (romacs-mail-compose "a@example.org" "Plans" '(("Bcc" . "d@example.org")))
+          (mml-secure-message-encrypt-pgpmime 'dontsign)
+          (setq-local message-send-mail-function (lambda () (cl-incf sent)))
+          (cl-letf (((symbol-function 'yes-or-no-p) (lambda (_) (cl-incf asked) t))
+                    (mml-encrypt-alist `(("pgpmime" ,(lambda (&rest _) (goto-char (point-min)) (insert "Content-Type: text/x-keyed\n\n")) list))))
+            (should (message-send)))
+          (should (equal (if takes '(1 1 1 2) '(1 0 1 1)) (list wondered others sent asked))))))))
+
 (ert-deftest romacs-agent-mail-safety-a-citation-stays-in-its-draft ()
   "What cites an original writes in the draft alone, wherever the user's
 functions for it go."
