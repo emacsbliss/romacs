@@ -140,6 +140,7 @@
 
 (defvar-local vc-log-track-caps nil "Lanes and last child indices for excluded parents.")
 (defvar-local vc-log-track-sparse nil "Whether the backend omits commits.")
+(defvar-local vc-log-track--moving nil "Window using the feed projection during rapid motion.")
 (defvar-local vc-log-track--shown nil "One (WINDOW (CHOICE VIEW SLOTS) . STRIPS) per window displaying the log.")
 
 (defun vc-log-track-width (width)
@@ -241,14 +242,24 @@
 
 (defun vc-log-track--update (&optional window start)
   "Refresh each window independently.  WINDOW may be scrolling to START."
-  (let ((windows (get-buffer-window-list (current-buffer) nil t))
-        (sparse (or vc-log-track-sparse (romacs-list-rows-filter-text))))
+  ;; During a burst, the connected rows already carry one consistent
+  ;; projection.  Keep explicit links for filters and excluded parents.
+  (let* ((sparse (or vc-log-track-sparse (romacs-list-rows-filter-text)))
+         (windows (get-buffer-window-list (current-buffer) nil t)))
+    (unless (or sparse vc-log-track-caps)
+      (setq windows (remq vc-log-track--moving windows)))
     (dolist (entry vc-log-track--shown)
       (unless (memq (car entry) windows)
         (mapc #'delete-overlay (cddr entry))
         (setq vc-log-track--shown (delq entry vc-log-track--shown))))
     (dolist (w windows)
       (vc-log-track--paint w (or (and (eq w window) start) (window-start w)) sparse))))
+
+(defun vc-log-track-motion (window)
+  "Use the feed's own projection while WINDOW moves.  Pass nil to settle."
+  (unless (and window (eq vc-log-track--moving window))
+    (setq vc-log-track--moving window)
+    (vc-log-track--update)))
 
 (defun vc-log-track--copy-cells (text from at glyph)
   "Copy the part of GLYPH at AT included in TEXT starting at FROM."

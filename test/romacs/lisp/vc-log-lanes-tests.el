@@ -200,6 +200,33 @@
                             (overlays-at at))))
     (and overlay (overlay-get overlay 'display))))
 
+(ert-deftest vc-log-lanes-burst-restores-only-the-moving-view ()
+  (require 'vc-log-graph)
+  (save-window-excursion
+    (delete-other-windows)
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (vc-log-graph-mode)
+      (let ((a (selected-window)) (b (split-window-below)))
+        (setq vc-log-graph--feed (vc-log-lanes-tests--feed) vc-log-graph--preview nil)
+        (romacs-list-rows-show (vc-log-graph-source vc-log-graph--feed))
+        (vc-log-track--update)
+        (let ((other (vc-log-lanes-tests--display b)))
+          (should other)
+          (forward-line 1)
+          (vc-log-graph--schedule-follow)
+          (forward-line 1)
+          (vc-log-graph--schedule-follow)
+          (save-excursion
+            (goto-char (point-min))
+            (should-not (vc-log-lanes-tests--display a))
+            (should (eq other (vc-log-lanes-tests--display b))))
+          (cancel-timer vc-log-graph--follow-timer)
+          (vc-log-graph--follow-update (current-buffer) vc-log-graph--feed)
+          (should (vc-log-lanes-tests--display a))
+          (goto-char (point-min))
+          (should (eq other (vc-log-lanes-tests--display b))))))))
+
 (ert-deftest vc-log-lanes-two-windows-filter-and-copy ()
   (require 'vc-log-graph)
   (save-window-excursion
@@ -224,11 +251,43 @@
           (should (string-search "show d" copy))
           (should-not (string-match-p "[│╮┤\uF5EE-\uF612]" copy)))))))
 
+(defmacro vc-log-lanes-tests--with-frame (&rest body)
+  "Use the Log dimensions of a 1400 by 900 frame."
+  (declare (indent 0))
+  `(let ((width (frame-width)) (height (frame-height)))
+     (save-window-excursion
+       (delete-other-windows)
+       (unwind-protect
+           (progn (set-frame-size nil 137 37) ,@body)
+         (set-frame-size nil width height)))))
+
+(ert-deftest vc-log-inspector-leaves-a-short-log-for-manual-inspection ()
+  (require 'vc-log-graph)
+  (require 'vc-git-log)
+  (vc-log-lanes-tests--with-frame
+    (select-window (split-window-below -18))
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (vc-log-graph-mode)
+      (setq vc-log-graph--root default-directory vc-log-graph--backend 'Git
+            vc-log-graph--feed (vc-log-lanes-tests--feed))
+      (cl-letf (((symbol-function 'vc-git-commit-info) (lambda (&rest _) #'ignore)))
+        (unwind-protect
+            (progn
+              (romacs-list-rows-show (vc-log-graph-source vc-log-graph--feed))
+              (cancel-timer vc-log-graph--follow-timer)
+              (vc-log-graph--follow-update (current-buffer) vc-log-graph--feed)
+              (should-not (vc-log-graph--inspector-window))
+              (should (>= (window-body-height) 16))
+              (call-interactively (key-binding "i"))
+              (should (vc-log-graph--inspector-window)))
+          (when-let* ((pane (vc-log-graph--inspector-window)))
+            (kill-buffer (window-buffer pane))))))))
+
 (ert-deftest vc-log-inspector-auto-follows-and-closes ()
   (require 'vc-log-graph)
   (require 'vc-git-log)
-  (save-window-excursion
-    (delete-other-windows)
+  (vc-log-lanes-tests--with-frame
     (with-temp-buffer
       (switch-to-buffer (current-buffer))
       (vc-log-graph-mode)
@@ -245,12 +304,17 @@
                 (vc-log-graph--follow-update log vc-log-graph--feed)
                 (should (vc-log-graph--inspector-window))
                 (setq pane (window-buffer (vc-log-graph--inspector-window)))
-                (funcall answer '(:id "a" :subject "First choice") nil)
+                (should (>= (window-body-height) 16))
+                (funcall answer '(:id "a" :subject "First choice" :parents ("b")) nil)
+                (should (with-current-buffer pane (next-button (point-min))))
                 (forward-line 1)
                 (vc-log-graph--follow-update log vc-log-graph--feed)
+                (forward-line 1)
+                (funcall answer '(:id "b" :subject "Passed choice") nil)
                 (should (string-search "First choice" (with-current-buffer pane (buffer-string))))
-                (funcall answer '(:id "b" :subject "Second choice") nil)
-                (should (string-search "Second choice" (with-current-buffer pane (buffer-string))))
+                (vc-log-graph--follow-update log vc-log-graph--feed)
+                (funcall answer '(:id "c" :subject "Final choice") nil)
+                (should (string-search "Final choice" (with-current-buffer pane (buffer-string))))
                 (run-hooks 'quit-window-hook)
                 (should-not (get-buffer-window pane)))
             (when (buffer-live-p pane) (kill-buffer pane))))))))

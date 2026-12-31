@@ -84,11 +84,15 @@
     (unless (romacs-list-goto id) (user-error "Parent is no longer shown"))
     (romacs-list-highlight)))
 
+(defvar-local vc-commit-parent-loaded-function nil
+  "Function in a log that checks whether a parent ID has a visible row.")
+
 (defun vc-commit--parent (id)
   "A link to ID only when the log has its row."
   (let ((short (propertize (vc-change-short id) 'face 'vc-commit-stat)))
     (if (and (buffer-live-p vc-commit--log)
-             (with-current-buffer vc-commit--log (save-excursion (romacs-list-goto id))))
+             (with-current-buffer vc-commit--log
+               (and vc-commit-parent-loaded-function (funcall vc-commit-parent-loaded-function id))))
         (buttonize short #'vc-commit--visit-parent id "Go to parent in log")
       short)))
 
@@ -175,8 +179,12 @@ NOW is the listing time.  HIGHLIGHT marks matching message text."
 
 (defun vc-commit--came (info error)
   "The commit's INFO came, or the ERROR reading it."
-  (setq vc-commit--info info vc-commit--error error)
-  (vc-commit--render))
+  (unless (and (eq vc-commit--log (window-buffer (selected-window)))
+               (not (equal vc-commit--id
+                           (with-current-buffer vc-commit--log
+                             (get-text-property (pos-bol) 'romacs-list-id)))))
+    (setq vc-commit--info info vc-commit--error error)
+    (vc-commit--render)))
 
 (defun vc-commit-refresh ()
   "Fetch and display the current commit's metadata, message and diffstat."
@@ -184,8 +192,7 @@ NOW is the listing time.  HIGHLIGHT marks matching message text."
   (setq vc-commit--error nil)
   (vc-request 'vc-commit--reading #'vc-commit--came
               vc-commit--backend 'commit-info vc-commit--root vc-commit--id)
-  (if (and vc-commit--reading (> (buffer-size) 0))
-      (force-mode-line-update)
+  (when (and vc-commit--reading (zerop (buffer-size)))
     (vc-commit--render)))
 
 (defun vc-commit-open-change ()
@@ -235,14 +242,18 @@ NOW is the listing time.  HIGHLIGHT marks matching message text."
             (generate-new-buffer-name (format "%s <%s>" name (abbreviate-file-name root)))
           name))))
 
+(defun vc-commit-preview-height ()
+  "Height to split off below the selected log, or nil for a side pane."
+  (when (< (window-total-width) 150)
+    (min 14 (round (* (window-total-height) 0.4)))))
+
 (defun vc-commit--display (buffer)
   "Display BUFFER beside a wide log and below a narrower one."
   (or (get-buffer-window buffer)
       (let* ((window (selected-window))
-             (right (>= (window-total-width window) 150))
-             (size (if right (min 68 (/ (window-total-width window) 3))
-                     (min 14 (round (* (window-total-height window) 0.4))))))
-        (when-let* ((pane (split-window-no-error window (- size) (if right 'right 'below))))
+             (height (vc-commit-preview-height))
+             (size (or height (min 68 (/ (window-total-width window) 3)))))
+        (when-let* ((pane (split-window-no-error window (- size) (if height 'below 'right))))
           (window--display-buffer buffer pane 'window '((dedicated . preview)))
           (with-selected-window window
             (unless (pos-visible-in-window-p (point) window) (recenter)))

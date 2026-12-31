@@ -346,7 +346,8 @@ every ref's name besides."
 say as they stop goes nowhere."
   (when vc-log-graph--follow-timer
     (cancel-timer vc-log-graph--follow-timer)
-    (setq vc-log-graph--follow-timer nil))
+    (setq vc-log-graph--follow-timer nil)
+    (vc-log-track-motion nil))
   (let ((stops vc-log-graph--stops))
     (setq vc-log-graph--feed nil vc-log-graph--stops nil)
     (mapc #'vc-change-cancel stops)))
@@ -521,6 +522,12 @@ the older to the other (`vc-log-graph--marked-range')."
   "Whether this log, as listed so far, has commit ID."
   (and vc-log-graph--feed (not (null (vc-log-graph--find vc-log-graph--feed id)))))
 
+(defun vc-log-graph--loaded-p (id)
+  "Whether the feed's decoded row for ID occurs in the displayed page."
+  (when-let* ((feed vc-log-graph--feed) (i (vc-log-graph--find feed id))
+              (row (aref (vc-log-graph--feed-lines feed) i)))
+    (and (vectorp row) (text-property-any (point-min) (point-max) 'romacs-list-row row))))
+
 (defun vc-log-graph--range-at-point ()
   "The marked range around point's commit (`vc-log-graph--marked-range'),
 or nil with no commit marked."
@@ -553,9 +560,9 @@ or nil with no commit marked."
               (window-list))))
 
 (defun vc-log-graph--preview-room ()
-  "Whether this log has room to open the inspector automatically."
-  (or (>= (window-total-width) 150)
-      (and (>= (window-total-width) 75) (>= (window-total-height) 17))))
+  "Allow a side pane or a lower pane that leaves at least 16 commit rows."
+  (let ((height (vc-commit-preview-height)))
+    (or (null height) (and (>= (window-total-width) 75) (>= (- (window-body-height) height) 16)))))
 
 (defun vc-log-graph--close-preview ()
   "Close only the inspector window opened automatically by this log."
@@ -570,8 +577,8 @@ or nil with no commit marked."
   (when (and (buffer-live-p buffer) (eq feed (buffer-local-value 'vc-log-graph--feed buffer)))
     (with-current-buffer buffer
       (setq vc-log-graph--follow-timer nil)
+      (vc-log-track-motion nil)
       (when (eq buffer (window-buffer (selected-window)))
-        (vc-log-track--update)
         (let ((id (vc-log-graph--commit-at-point))
               (pane (vc-log-graph--inspector-window)))
           (cond
@@ -585,10 +592,10 @@ or nil with no commit marked."
 
 (defun vc-log-graph--schedule-follow ()
   "Let one idle timer follow the latest choice across repeated keys."
-  (when (and vc-log-graph--feed (not vc-log-graph--follow-timer))
-    (setq vc-log-graph--follow-timer
-          (run-with-idle-timer 0.06 nil #'vc-log-graph--follow-update
-                               (current-buffer) vc-log-graph--feed))))
+  (cond (vc-log-graph--follow-timer (vc-log-track-motion (selected-window)))
+        (vc-log-graph--feed
+         (setq vc-log-graph--follow-timer
+               (run-with-idle-timer 0.2 nil #'vc-log-graph--follow-update (current-buffer) vc-log-graph--feed)))))
 
 (defun vc-log-graph-describe ()
   "Inspect the commit at point's full message, trailers and diffstat.
@@ -650,8 +657,6 @@ without the rows between; any command meanwhile stays where it is."
   "A log of commits, a line each under their graph.
 \\{vc-log-graph-mode-map}"
   :interactive nil
-  ;; A row takes some 30 microseconds to read, lay out and print in Lisp:
-  ;; a hundred a slice keeps idle growth to a few milliseconds a turn.
   (setq-local desktop-save-buffer #'romacs-desktop-view-save
               romacs-list-rows-slice 100
               romacs-list-rows-columns (vc-log-graph--columns 9)
@@ -662,6 +667,7 @@ without the rows between; any command meanwhile stays where it is."
               vc-ops-revision-function #'vc-log-graph--commit-at-point
               vc-ops-range-function #'vc-log-graph--range-at-point
               vc-ops-name-function #'vc-log-graph--name-at-point
+              vc-commit-parent-loaded-function #'vc-log-graph--loaded-p
               vc-ops-shows-function #'vc-log-graph--shows-p)
   (romacs-view-keys-live-header
    #'vc-log-graph--header
