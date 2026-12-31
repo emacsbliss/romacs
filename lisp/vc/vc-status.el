@@ -126,7 +126,7 @@ Recent commits exclude commits already listed in Unpushed."
   (let ((tree (vc-status--tree-summary)))
     (vc-status-render-header-line
      (vc-status--root) vc-status--data (vc-status-worktrees-summary)
-     (or vc-status--reading (vc-status-worktrees-busy-p)) tree
+     (and vc-status--reading (or (null vc-status--data) vc-status--slow)) tree
      (vc-status--hint-forms (plist-get tree :stageable)))))
 
 (defvar-local vc-status--header-keys nil
@@ -325,8 +325,8 @@ new one comes, folds and point kept."
   (unless (romacs-desktop-view-refill) (vc-status--read (vc-status--kept))))
 
 (defun vc-status--read (state)
-  "Read the status for `vc-status-refresh', STATE kept.  The header line says
-whether one is read then: a read that cannot start has stopped the last."
+  "Read the status for `vc-status-refresh', STATE kept.
+Update the header even if the new read stops the last but cannot start."
   (unwind-protect (vc-status--start-read state)
     (vc-status--show-header-line)))
 
