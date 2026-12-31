@@ -163,10 +163,9 @@ answer not handled leaves its session starting)."
 (defun romacs-agent--own-attachment-p (session process)
   "Whether PROCESS, one of SESSION's connections, has not been replaced.
 One to a notes-only host holds no lease: it is SESSION's while its table has it."
-  (if (process-get process 'notes-only)
-      (eq (gethash (romacs-agent-id session) romacs-agent--note-hosts) process)
-    (let ((lease (process-get process 'lease)))
-      (or (null lease) (romacs-agent--leased-p session lease)))))
+  (let ((lease (process-get process 'lease)))
+    (cond ((process-get process 'note-host) (eq (gethash (romacs-agent-id session) romacs-agent--note-hosts) process))
+          (t (or (null lease) (romacs-agent--leased-p session lease))))))
 
 (defun romacs-agent--apply-attachment-record (session process record)
   "Handle RECORD from PROCESS, one of SESSION's attachment connections."
@@ -658,7 +657,7 @@ while it does not yet listen; given up, its notes stay held."
     (when (eq (gethash id romacs-agent--note-hosts) t)
       (condition-case nil
           (progn
-            (setq process (romacs-agent--dial session "romacs-agent-notes" #'ignore 'notes-only t))
+            (setq process (romacs-agent--dial session "romacs-agent-notes" #'ignore 'notes-only t 'note-host t))
             ;; SESSION's before it is asked: its answer can come as the ask waits.
             (puthash id process romacs-agent--note-hosts)
             (romacs-agent--ask-host process "from" (max 1 (romacs-agent-seq session)) "storageWarnings" t "steal" :false)
@@ -720,6 +719,7 @@ frees the session's lock, once let go (or, never attached, a moment
 later).  An attachment that meets it where a supervisor is looked for
 lets it go and looks again; notes it did not echo stay held."
   (let ((host (gethash (romacs-agent-id session) romacs-agent--note-hosts)))
+    (when (processp host) (process-put host 'note-host t))
     (remhash (romacs-agent-id session) romacs-agent--note-hosts)
     (when (and (processp host) (process-live-p host)) (delete-process host))))
 
