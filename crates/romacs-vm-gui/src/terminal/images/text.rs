@@ -68,7 +68,7 @@ impl Images {
         }
         if self.over(target, FEWER_CELLS).cells {
             let screen = &self.screens[target];
-            let mut spared = screen.in_rows(ids(grid, line..grid.bottommost_line() + 1));
+            let mut spared = screen.direct_in_rows(ids(grid, line..grid.bottommost_line() + 1));
             spared.extend(screen.virtuals());
             self.evict(target, FEWER_CELLS, |screen, serial| screen != target || spared.contains(&serial));
             above.empty = self.over(target, FEWER_CELLS).cells;
