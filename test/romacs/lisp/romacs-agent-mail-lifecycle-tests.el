@@ -263,7 +263,7 @@ own.  It neither writes in the user's nor ends it."
   (romacs-agent-mail-lifecycle-tests--with romacs-agent-mail-lifecycle-tests--work
     (let* ((file (expand-file-name "mail" dir))
            (mail (romacs-mcp--object "mail" "a@example.org" "path" file "body" "As agreed." "tags" [] "attachments" []))
-           (message-mode-hook (append message-mode-hook (list (lambda () (error "No such mode"))))))
+           (message-mode-hook (cons (lambda () (error "No such mode")) message-mode-hook)))
       (write-region "From: a@example.org\nTo: me@example.org\nSubject: Plans\n\nAs agreed.\n" nil file nil 'silent)
       (dolist (mode '("compose" "reply" "reply_all" "forward"))
         (ert-info (mode :prefix "Mode: ")
@@ -277,7 +277,7 @@ own.  It neither writes in the user's nor ends it."
   "A hook function that writes a draft to side@example.org, but not for its own."
   (let ((inside nil))
     (lambda ()
-      (unless inside
+      (when (and (not inside) (romacs-agent-mail-test--own-p))
         (setq inside t)
         (romacs-mail-compose "side@example.org" "Side")
         (romacs-agent-mail-test--own (current-buffer))
@@ -410,12 +410,14 @@ the hooks of the mode do."
     (ert-info ((symbol-name hook) :prefix "Hook: ")
       (romacs-agent-mail-lifecycle-tests--with romacs-agent-mail-lifecycle-tests--work
         (let* ((saved (romacs-agent-mail-lifecycle-tests--saved dir)) (before (romacs-agent-mail-lifecycle-tests--state saved)) (seen nil)
+               (stray (lambda () (when (romacs-agent-mail-test--own-p) (set-buffer saved))))
                (next (lambda ()
-                       (push (current-buffer) seen)
-                       (goto-char (point-min))
-                       (insert "X-Next: 1\n")))
+                       (when (romacs-agent-mail-test--own-p)
+                         (push (current-buffer) seen)
+                         (goto-char (point-min))
+                         (insert "X-Next: 1\n"))))
                (message-mode-hook (cons next message-mode-hook)) (message-auto-save-directory (file-name-as-directory dir)))
-          (cl-progv (list hook) (list `(,(romacs-agent-mail-lifecycle-tests--stray saved nil) ,next ,@(ensure-list (symbol-value hook))))
+          (cl-progv (list hook) (list `(,stray ,next ,@(ensure-list (symbol-value hook))))
             (let ((wire (apply #'romacs-agent-mail-lifecycle-tests--wire romacs-agent-mail-lifecycle-tests--mail)))
               (should (string-match-p "^To: original@example\\.org$" wire))
               (should (string-match-p "^X-Next: 1$" wire))))

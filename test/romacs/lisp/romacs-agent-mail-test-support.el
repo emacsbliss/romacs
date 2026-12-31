@@ -32,6 +32,11 @@
   "The buffers in which mails are being encoded."
   (cl-remove-if-not (lambda (buffer) (string-prefix-p " *romacs-agent-mail-encode*" (buffer-name buffer))) (buffer-list)))
 
+(defun romacs-agent-mail-test--own-p ()
+  "Non-nil in what a test made, or where a mail is encoded.
+What a test puts on a hook is for these, and not for a draft of the user's."
+  (or (memq (current-buffer) romacs-agent-mail-test--drafts) (memq (current-buffer) (romacs-agent-mail-test--encoding))))
+
 (defun romacs-agent-mail-test--end-drafts ()
   "Kill what a test made."
   (dolist (draft romacs-agent-mail-test--drafts)
