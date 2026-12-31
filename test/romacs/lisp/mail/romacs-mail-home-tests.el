@@ -29,13 +29,14 @@
     (should (string-prefix-p " %% new search" (eval (cadar header-line-format))))))
 
 (ert-deftest romacs-mail-home-menu-hint-fits-whole ()
-  (with-temp-buffer
-    (romacs-mail-home-mode)
-    (dolist (width '(5 6 7))
-      (cl-letf (((symbol-function 'window-width) (lambda (&rest _) width)))
-        (let ((hint (eval (cadar header-line-format))))
-          (should (<= (string-width hint) width))
-          (when (= width 7) (should (equal hint " ? keys"))))))))
+  (romacs-mail-test-buffers--excursion
+    (with-temp-buffer
+      (romacs-mail-home-mode)
+      (dolist (width '(5 6 7))
+        (cl-letf (((symbol-function 'window-width) (lambda (&rest _) width)))
+          (let ((hint (eval (cadar header-line-format))))
+            (should (<= (string-width hint) width))
+            (when (= width 7) (should (equal hint " ? keys")))))))))
 
 (ert-deftest romacs-mail-home-shows-no-sync-of-a-daemon-that-left ()
   (romacs-mail-tests--with-daemon
