@@ -711,8 +711,8 @@
   return token;
 })()"
   "The read world's functions, installed once in it as
-`window.__romacsRead': `read', `act', `ready', `state' and `head'.  Returns the
-world's token, which its callers check it still has.")
+`window.__romacsRead': `read', `upload', `act', `ready', `state', `head'
+and `call'.  Returns the world's token, which its callers check it still has.")
 
 (provide 'romacs-browser-read-script)
 ;;; romacs-browser-read-script.el ends here
