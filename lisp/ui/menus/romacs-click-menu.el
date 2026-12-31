@@ -48,7 +48,7 @@
   "A row: KIND `item', `submenu', `back', `title' or `rule'.  An item's CONTENT is
 its value, a submenu's its keymap; its PATH, the events that lead to it.
 ANSWER is the character that chooses it, or nil."
-  kind label content path keys on help (enabled t) answer)
+  kind label content command path keys on help (enabled t) answer)
 
 (defun romacs-click-menu--ask (form)
   "The value of FORM, a menu item's property; nil when it signals."
@@ -74,7 +74,7 @@ ANSWER is the character that chooses it, or nil."
   (let ((map (and definition (keymapp definition) (indirect-function definition)))
         (state (cdr-safe (plist-get properties :button))))
     (romacs-click-menu--row
-     :kind (if map 'submenu 'item) :label label :content (or map path) :path path
+     :kind (if map 'submenu 'item) :label label :command definition :content (or map path) :path path
      :keys (and (not map) (romacs-click-menu--keys definition properties))
      :on (and state (romacs-click-menu--ask state))
      :help (let ((help (romacs-click-menu--ask (plist-get properties :help)))) (and (stringp help) help))
@@ -153,41 +153,43 @@ nobody can choose, or a rule, \"--\" or nil."
 
 ;;;; The menu as text
 
-(defun romacs-click-menu--mark (row marks)
-  "What stands before ROW's label: its state where MARKS, some row having one."
-  (let ((on (alist-get 'on romacs-click-menu-glyphs "")))
-    (cond ((not marks) "")
-          ((romacs-click-menu-row-on row) (concat on " "))
-          (t (make-string (1+ (string-width on)) ?\s)))))
-
 (defun romacs-click-menu--tail (row)
-  "What stands at ROW's right: its keys, or the sign of a submenu."
-  (pcase (romacs-click-menu-row-kind row)
-    ('submenu (propertize (alist-get 'submenu romacs-click-menu-glyphs "") 'face 'romacs-complete-note))
-    (_ (propertize (or (romacs-click-menu-row-keys row) "")
-                   'face (if (romacs-click-menu-row-enabled row) 'romacs-complete-note 'romacs-click-menu-disabled)))))
+  "ROW's keys and check mark, at its right edge."
+  (propertize (string-join (delq nil (list (romacs-click-menu-row-keys row)
+                                           (and (romacs-click-menu-row-on row) (alist-get 'on romacs-click-menu-glyphs)))) " ")
+              'face (if (romacs-click-menu-row-enabled row) 'romacs-popup-key 'romacs-click-menu-disabled)))
 
-(defun romacs-click-menu--head (row marks)
-  "ROW's own words, after a margin and, where MARKS, its state."
-  (propertize (concat " " (romacs-click-menu--mark row marks) (romacs-click-menu-row-label row))
-              'face (cond ((eq (romacs-click-menu-row-kind row) 'title) 'romacs-popup-title)
-                          ((romacs-click-menu-row-enabled row) 'romacs-complete-name)
-                          (t 'romacs-click-menu-disabled))))
+(defun romacs-click-menu--icon-entry (row)
+  "Role of an anonymous submenu or action, by event, independent of its label."
+  (when (memq (romacs-click-menu-row-kind row) '(item submenu))
+    (unless (symbolp (romacs-click-menu-row-command row))
+      (when-let* ((role (alist-get (car (last (romacs-click-menu-row-path row)))
+                                  '((paste-from-menu . paste) (select-paste . paste) (select-region . region)
+                                    (send . send) (org . org) (table . table) (headings . heading)
+                                    (show . view) (hide . hide) (text . text)))))
+        (list :icon role)))))
 
-(defun romacs-click-menu--measured (row marks)
-  "ROW and its two texts as painted, (ROW HEAD PIXELS TAIL PIXELS), with
-MARKS as `romacs-click-menu--head'; a rule has none."
+(defun romacs-click-menu--head (row)
+  "ROW's margin, icon and label."
+  (let ((kind (romacs-click-menu-row-kind row)) (label (romacs-click-menu-row-label row)))
+    (concat " " (if (eq kind 'title) (propertize label 'face 'romacs-popup-title)
+                  (let ((text (romacs-menu-row (romacs-click-menu-row-command row)
+                                               (propertize label 'face 'romacs-popup-description)
+                                               (and (eq kind 'submenu) (alist-get 'submenu romacs-click-menu-glyphs))
+                                               (romacs-click-menu--icon-entry row))))
+                    (if (romacs-click-menu-row-enabled row) text (propertize text 'face 'romacs-click-menu-disabled)))))))
+
+(defun romacs-click-menu--measured (row)
+  "ROW with (HEAD PIXELS TAIL PIXELS) unless it is a rule."
   (if (eq (romacs-click-menu-row-kind row) 'rule) (list row)
-    (let ((head (romacs-click-menu--head row (and marks (not (eq (romacs-click-menu-row-kind row) 'title)))))
-          (tail (romacs-click-menu--tail row)))
+    (let ((head (romacs-click-menu--head row)) (tail (romacs-click-menu--tail row)))
       (list row head (string-pixel-width head) tail (if (string-empty-p tail) 0 (string-pixel-width tail))))))
 
 (defun romacs-click-menu--cut (text pixels cell)
   "TEXT, painted wider than PIXELS, cut to them with an ellipsis in its face.
 CELL is a column's pixels."
-  (let ((face (get-text-property 0 'face text)))
-    (romacs-truncate-painted (lambda (columns) (propertize (romacs-truncate text columns) 'face face))
-                             (min (/ pixels cell) (1- (string-width text))) pixels)))
+  (romacs-truncate-painted (lambda (columns) (romacs-truncate-words text columns))
+                           (min (/ pixels cell) (1- (string-width text))) pixels))
 
 (defun romacs-click-menu--line (measured width cell)
   "MEASURED, a row's (HEAD PIXELS TAIL PIXELS), as a line of WIDTH columns
@@ -211,10 +213,13 @@ of CELL pixels."
 (defun romacs-click-menu--text (rows most)
   "ROWS as the menu's text, at most MOST columns wide, and its width.
 Each line is that wide and ends in a blank, `romacs-click-menu--edge''s."
-  (let* ((marks (seq-some #'romacs-click-menu-row-on rows))
+  (let* ((romacs-menu-icon-column
+          (romacs-menu-varied-icons-p
+           (seq-filter (lambda (r) (memq (romacs-click-menu-row-kind r) '(item submenu))) rows)
+           (lambda (r) (romacs-menu-icon (romacs-click-menu-row-command r) (romacs-click-menu--icon-entry r)))))
          (cell (frame-char-width (romacs-chrome-root-frame)))
          ;; Each row is measured once: a menu can have hundreds.
-         (measured (mapcar (lambda (row) (romacs-click-menu--measured row marks)) rows))
+         (measured (mapcar #'romacs-click-menu--measured rows))
          (width (romacs-click-menu--width measured most cell)))
     (cons (mapconcat
            (pcase-lambda (`(,row . ,texts))
