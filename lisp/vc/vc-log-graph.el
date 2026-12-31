@@ -704,6 +704,10 @@ without the rows between; any command meanwhile stays where it is."
 
 ;;; Opening a log
 
+(defun vc-log-graph--suffix (title)
+  "Distinguish named histories from the default log."
+  (if (member title '(nil "head" "log")) "" (concat " · " title)))
+
 (defun vc-log-graph--buffer-name (root title)
   "Reuse the log of ROOT called TITLE, including a view awaiting restore."
   (or (cl-loop for buffer in (buffer-list)
@@ -711,10 +715,11 @@ without the rows between; any command meanwhile stays where it is."
                          (with-current-buffer buffer
                            (let ((recipe (romacs-desktop-view-recipe)))
                              (and (equal root (or vc-log-graph--root (caar recipe)))
-                                  (equal title (or vc-log-graph--title (plist-get (cdr recipe) :title)))))))
+                                  (equal (vc-log-graph--suffix title)
+                                         (vc-log-graph--suffix (or vc-log-graph--title (plist-get (cdr recipe) :title))))))))
                return (buffer-name buffer))
       (let ((name (format "Log · %s%s" (file-name-nondirectory (directory-file-name root))
-                          (if (member title '("log" "head")) "" (concat " · " title)))))
+                          (vc-log-graph--suffix title))))
         (if (get-buffer name)
             (generate-new-buffer-name (format "%s <%s>" name (abbreviate-file-name root)))
           name))))

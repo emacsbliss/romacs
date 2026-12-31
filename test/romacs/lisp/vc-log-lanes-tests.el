@@ -31,6 +31,7 @@
               (setq vc-commit--root root)))
           (mapc #'kill-buffer (nthcdr 2 buffers))
           (should (eq (get-buffer (vc-log-graph--buffer-name y "head")) (cadr buffers)))
+          (should (eq (get-buffer (vc-log-graph--buffer-name y "log")) (cadr buffers)))
           (should (eq (get-buffer (vc-commit-buffer-name y)) (car buffers))))
       (mapc (lambda (b) (when (buffer-live-p b) (kill-buffer b))) buffers))))
 
@@ -294,6 +295,60 @@
 (ert-deftest vc-log-lanes-missing-parents-mark-connected-rows ()
   (let ((romacs-icons-ascii nil))
     (should (string-search "┊" (vc-log-graph--graph [106 6] 4)))))
+
+(defun vc-log-lanes-tests--wide-feed (count)
+  "COUNT consecutive commits on the thirteenth branch of a merge."
+  (let ((feed (vc-log-graph--feed-make
+               :parse (lambda (line) (list :id (car line) :short (car line) :time 0
+                                           :parents (cadr line) :subject (or (caddr line) "branch"))))))
+    (vc-log-graph--feed-add
+     feed (cons (list "m" (append (mapcar #'number-to-string (number-sequence 1 12)) '("b0")) "merge")
+                (cl-loop for i below count collect (list (format "b%d" i) (list (format "b%d" (1+ i)))))))
+    (vc-log-graph--feed-end feed nil)
+    feed))
+
+(ert-deftest vc-log-lanes-copy-continues-past-window-edge ()
+  (save-window-excursion
+    (delete-other-windows)
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (vc-log-graph-mode)
+      (let ((n (+ 6 (window-body-height))))
+        (setq vc-log-graph--feed (vc-log-lanes-tests--wide-feed n) vc-log-graph--preview nil)
+        (romacs-list-rows-show (vc-log-graph-source vc-log-graph--feed))
+        (romacs-list-rows--grow-once 'more)
+        (forward-line 1)
+        (vc-log-track--update)
+        (let* ((copy (filter-buffer-substring (point) (point-max)))
+               (lines (split-string copy "\n" t))
+               (slot (string-search "*" (car lines))))
+          (should (= n (length lines)))
+          (should slot)
+          (dolist (line (cdr lines)) (should (= slot (string-search "*" line)))))))))
+
+(ert-deftest vc-log-lanes-sparse-last-strip-sees-its-parent ()
+  (save-window-excursion
+    (delete-other-windows)
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (vc-log-graph-mode)
+      (let ((romacs-icons-ascii nil))
+        (setq vc-log-graph--feed (vc-log-lanes-tests--wide-feed (+ 6 (window-body-height)))
+              vc-log-graph--preview nil)
+        (romacs-list-rows-show (vc-log-graph-source vc-log-graph--feed))
+        (romacs-list-rows--filter "branch" nil)
+        (romacs-list-rows--grow-once 'more)
+        (vc-log-track--update)
+        (goto-char (window-start))
+        (forward-line (window-body-height))
+        (should (string-prefix-p "\uF5FA" (vc-log-lanes-tests--display (selected-window))))))))
+
+(ert-deftest vc-log-lanes-motion-retains-a-visible-branch ()
+  (let* ((rows '([3 3 3 3 19] [3 3 19 3 3] [3 19 3 3 3] [3 19 3 3 3]))
+         (slots (vc-log-lanes-columns rows 4 4 4)))
+    (should (equal slots '(0 1 4)))
+    (should (equal (vc-log-lanes-columns rows 4 1 1 slots) slots))
+    (should (member 2 (vc-log-lanes-columns rows 4 2 2 slots)))))
 
 (provide 'vc-log-lanes-tests)
 ;;; vc-log-lanes-tests.el ends here

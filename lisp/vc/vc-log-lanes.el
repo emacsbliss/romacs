@@ -70,7 +70,7 @@ so leave a gap."
         (aset result lane (if (= (aref graph lane) 140) 12 0))))
     (or result graph)))
 
-(defun vc-log-lanes-columns (rows width chosen first)
+(defun vc-log-lanes--rank (rows width chosen first)
   "Choose stable lane slots for ROWS displayed together in WIDTH cells.
 Keep CHOSEN, FIRST and the trunk, then favour lanes with the most
 visible commits.  Reserve the last column for overflow if needed."
@@ -90,6 +90,12 @@ visible commits.  Reserve the last column for overflow if needed."
                                  (lambda (a b) (> (aref scores a) (aref scores b))))
                            (1- width))))
     (sort (copy-sequence live) #'<)))
+
+(defun vc-log-lanes-columns (rows width chosen first &optional previous)
+  "Retain PREVIOUS for the same ROWS if CHOSEN and FIRST still fit in WIDTH."
+  (if (and previous (or (null chosen) (memq chosen previous)) (or (null first) (memq first previous)))
+      previous
+    (vc-log-lanes--rank rows width chosen first)))
 
 (defun vc-log-lanes-project (row columns)
   "Route ROW through COLUMNS, gathering hidden endpoints at the right.

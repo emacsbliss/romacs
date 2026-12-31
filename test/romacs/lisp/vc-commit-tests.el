@@ -116,6 +116,16 @@
                         "Signed-off-by: A\nCloses #42"))
       (should (equal (vc-commit-unfill text) text)))))
 
+(ert-deftest vc-commit-unfills-sentences-with-two-spaces ()
+  (let ((prefix "The sides are compared by all their room again")
+        (suffix " the room over the\npane's header counts in whole rows."))
+    (dolist (break '(".  Only" "!  Μόνο" "?  Только" ":  (only)" ".  `only'"))
+      (let ((text (concat prefix break suffix)))
+        (should (equal (vc-commit-unfill text) (string-replace "\n" " " text)))))
+    (dolist (break '("  Only" ".  only" ".   Only" ".  Only  aligned"))
+      (let ((text (concat prefix break suffix)))
+        (should (equal (vc-commit-unfill text) text))))))
+
 ;;;; Real git integration
 
 (defmacro vc-commit-tests--with-repo (&rest body)

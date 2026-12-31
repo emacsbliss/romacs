@@ -139,9 +139,16 @@ Only trailing trailer paragraphs at the end of BODY are separated into
                 (concat "  " (propertize date 'face 'vc-commit-date))
               ""))))
 
+(defun vc-commit--aligned-p (line)
+  "Look for aligned columns in LINE, ignoring two spaces between sentences."
+  (and (string-search "  " line)
+       (let ((case-fold-search nil))
+         (string-search "  " (replace-regexp-in-string "\\([.!?:]\\)  \\([[:upper:]`(]\\)" "\\1 \\2" line t)))))
+
 (defun vc-commit--literal-line-p (line)
   "Whether LINE has structure that reflow could damage."
-  (or (string-match-p "\\b\\(?:https?\\|ftp\\)://\\|  \\|[\t|]" line)
+  (or (string-match-p "\\b\\(?:https?\\|ftp\\)://\\|[\t|]" line)
+      (vc-commit--aligned-p line)
       (string-match-p "\\`\\(?:[ >#({;$•]\\|[-+*] \\|[=~-]\\{3\\}\\|[[:word:]-]+: \\)" line)
       (string-match-p "\\`\\(?:[[:alpha:]])\\|[0-9]+[.)]?\\|[[:word:]]+ -[^ ]+\\) " line)))
 
