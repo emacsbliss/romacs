@@ -48,6 +48,7 @@
 (declare-function romacs-popup-room "romacs-popup" (kind))
 (defvar romacs-complete-position)
 (defvar romacs-layer--question)
+(defvar romacs-layer--question-depths)
 (defvar romacs-layer-toast-lines)
 
 (defun rmc--add-key-description (elem)
@@ -604,7 +605,10 @@ Usage example:
 That is the string this question has asked, still up if it says the same.
 Whose the toast is goes by the very string: another can say the same too.
 With HOW it is only drawn again: a message since, maybe a prompt, stays."
-  (let ((since (and how asked (rmc--card-p) (not (member (current-message) (list nil asked))))))
+  (let ((since (and how asked (rmc--card-p) (not (member (current-message) (list nil asked)))))
+        (depth (and asked (boundp 'romacs-layer--question-depths) (gethash asked romacs-layer--question-depths))))
+    ;; Drawn while another reads, it is still asked where it was.
+    (when depth (puthash text depth romacs-layer--question-depths))
     (if (and asked (eq asked (bound-and-true-p romacs-layer--question)) (equal-including-properties text asked)) (setq text asked)
       (when (fboundp 'romacs-layer-question) (romacs-layer-question text)))
     (unless since (message "%s" text))

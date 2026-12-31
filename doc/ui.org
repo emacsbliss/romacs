@@ -120,7 +120,8 @@ A module says what it has.  The shared parts show it.
 - Say what an answer does to the user's work, in a few words.
 - A menu under a question is dim until the question ends, however it does.
 - The completion card by the text closes when a question by key starts, and
-  none opens while one waits.  The next character typed after it opens it again.
+  none opens while one has the next key.  One that opens as you type is back
+  with the next character, one opened by a key with that key.
 - Prose wraps to the card's width.  A page never ends inside a choice.
 
 ** Lists

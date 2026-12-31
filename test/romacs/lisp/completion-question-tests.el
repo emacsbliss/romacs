@@ -96,5 +96,66 @@
     (completion-at-point)
     (should shown)))
 
+;; Red when a search puts back the keys of a card that closed meanwhile: they do nothing.
+(ert-deftest completion-question-in-a-search-leaves-no-keys ()
+  (completion-question-tests--with-source
+    (let ((overriding-terminal-local-map nil) (indented 0))
+      (local-set-key "\r" #'newline)
+      (local-set-key "\C-n" #'next-line)
+      (local-set-key "\t" (lambda () (interactive) (setq indented (1+ indented))))
+      (insert "a\nb")
+      (goto-char 2)
+      (completion-at-point)
+      (execute-kbd-macro (kbd "C-n"))
+      (should (romacs-capf--chosen-p))
+      (isearch-forward nil t)
+      (should isearch-mode)
+      ;; As a timer asks.
+      (let ((unread-command-events (list ?\r)))
+        (should (equal (cadr (read-multiple-choice "Go on?" '((?\r "go") (?n "no")))) "go")))
+      (should-not romacs-capf--source)
+      (should isearch-mode)
+      (condition-case nil (execute-kbd-macro (kbd "C-g")) (quit nil))
+      (should-not isearch-mode)
+      (execute-kbd-macro (kbd "RET"))
+      (should (equal (buffer-string) "a\n\nb"))
+      (execute-kbd-macro (kbd "C-n TAB"))
+      (should (eq (char-after) ?b))
+      (should (= indented 1))
+      ;; The next card has its keys, and takes them along.
+      (goto-char 2)
+      (completion-at-point)
+      (execute-kbd-macro (kbd "C-n RET"))
+      (should-not romacs-capf--source)
+      (should (string-prefix-p "a" (buffer-string)))
+      (should-not (string-prefix-p "a\n" (buffer-string)))
+      (should-not overriding-terminal-local-map))))
+
+;; Red when a prompt over a question that waits has no completion of its own.
+(ert-deftest completion-question-gives-a-later-prompt-its-card ()
+  (completion-question-tests--with-source
+    (let* ((width (frame-width)) during name
+           (completion-question-tests--waiting
+            (lambda ()
+              (unless during
+                (let ((map (make-sparse-keymap)))
+                  (set-keymap-parent map minibuffer-local-map)
+                  (define-key map "\t" #'completion-at-point)
+                  (define-key map [f8] (lambda () (interactive)
+                                         ;; The question is laid out for less room, and still does not read.
+                                         (set-frame-width nil 35)
+                                         (run-hooks 'text-scale-mode-hook)
+                                         (push (and romacs-capf--source t) during)
+                                         (push (and (rmc--asking-toast (romacs-chrome-root-frame)) t) during)))
+                  (minibuffer-with-setup-hook
+                      (lambda () (setq-local completion-at-point-functions
+                                             (list (lambda () (list (minibuffer-prompt-end) (point) '("alpha" "atom"))))))
+                    (setq name (read-from-minibuffer "Name? " nil map))))))))
+      (unwind-protect (execute-kbd-macro [f9 ?a ?\t f8 ?\C-g ?\r ?\r])
+        (set-frame-width nil width))
+      (should (equal during '(t t)))
+      (should (equal name "a"))
+      (should (equal answer "go")))))
+
 (provide 'completion-question-tests)
 ;;; completion-question-tests.el ends here
