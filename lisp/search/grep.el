@@ -597,10 +597,8 @@ This variable's value takes effect when `grep-compute-defaults' is called."
   "Set up colours and exit reporting for `grep', then run `grep-setup-hook'."
   (when (eq grep-highlight-matches 'auto-detect)
     (grep-compute-defaults))
-  (unless (or (eq grep-highlight-matches 'auto-detect)
-	      (null grep-highlight-matches)
-	      ;; Only request escapes when `grep-filter' can highlight the hits.
-	      (null font-lock-mode))
+  ;; Only request escapes when `grep-filter' can highlight the hits.
+  (when (and font-lock-mode (not (memq grep-highlight-matches '(nil auto-detect))))
     ;; `setenv' modifies `process-environment' let-bound in `compilation-start'
     ;; Any TERM except "dumb" allows GNU grep to use `--color=auto'
     (setenv "TERM" "emacs-grep")
@@ -620,7 +618,9 @@ This variable's value takes effect when `grep-compute-defaults' is called."
      ((and hits (memq code '(1 123))
            (save-excursion
              (goto-char (point-min))
-             (not (re-search-forward (rx bol (or "grep" "rg" "fatal" "error" "find" "xargs") ": ") nil t))))
+             (not (re-search-forward
+                   (rx bol (? (* (not (any ":\0\n"))) "/")
+                       (or "grep" "egrep" "fgrep" "zgrep" "ggrep" "rg" "fatal" "error" "find" "xargs") ": ") nil t))))
       (cons msg hits))
      (t (cons msg (concat (and hits (concat hits " · "))
                           (propertize "failed" 'face 'compilation-mode-line-fail 'romacs-pane-reserve t)))))))

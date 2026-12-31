@@ -459,13 +459,13 @@
 (ert-deftest grep-batches-report-errors-beside-hits ()
   "An empty batch and a missing file can give xargs the same exit status."
   (ert-with-temp-directory dir :suffix "-grep"
-    (let ((default-directory dir))
-      (with-temp-file "hit" (insert "grep: found this text\n"))
+    (let ((default-directory dir) (grep (executable-find "grep")))
+      (with-temp-file "hit" (insert "grep: found dir/grep: x\n"))
       (with-temp-file "empty" (insert "nothing here\n"))
       (dolist (other '("empty" "missing"))
         (with-temp-buffer
           (insert "hit\n" other "\n")
-          (let ((code (call-process-region nil nil "xargs" t t nil "-n" "1" "grep" "-nH" "found")))
+          (let ((code (call-process-region nil nil "xargs" t t nil "-n" "1" grep "-nH" "found")))
             (should (memq code '(1 123)))
             (grep-mode)
             (let ((compilation-exit-message-function #'grep-exit-message)
@@ -474,7 +474,12 @@
                   (noninteractive nil))
               (compilation-handle-exit 'exit code "finished")
               (should (equal (format-mode-line mode-line-process nil nil (current-buffer))
-                             (if (equal other "missing") "1 match · failed" "1 match"))))))))))
+                             (if (equal other "missing") "1 match · failed" "1 match")))))))))
+  (dolist (tool '("grep" "egrep" "fgrep" "zgrep" "ggrep"))
+    (with-temp-buffer
+      (insert tool ": missing: No such file or directory\n")
+      (let ((grep-num-matches-found 1))
+        (should (equal (cdr (grep-exit-message 'exit 1 "finished")) "1 match · failed"))))))
 
 (ert-deftest compile-filter-grep-counts-unterminated-match ()
   "Grep's exit function sees the last match before it formats the result."
