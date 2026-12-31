@@ -33,6 +33,9 @@
 (declare-function romacs-browser--navigate "prims/browser.rs" (id url))
 (declare-function romacs-browser--close "prims/browser.rs" (id))
 (declare-function romacs-browser-page-state "prims/browser.rs" (id))
+(declare-function romacs-browser--send "prims/browser.rs" (id method params))
+(declare-function romacs-browser--take-reply "prims/browser.rs" (ticket))
+(declare-function romacs-browser--cancel "prims/browser.rs" (ticket))
 (declare-function romacs-browser--call "prims/browser.rs" (id method params &optional timeout))
 (declare-function romacs-browser--wait "prims/browser.rs" (id &optional timeout))
 (declare-function romacs-browser--take-events "prims/browser.rs" ())
@@ -251,6 +254,23 @@ what the user is in (an agent clicks there), composes nothing."
   "VALUE as JSON text, a multibyte string as the helper and pages take it."
   (decode-coding-string (json-serialize value) 'utf-8))
 
+(defvar romacs-browser-replies-ready-hook nil
+  "Hook signalling that deferred callers should check their tickets.")
+
+(defun romacs-browser-send (page method params)
+  "Send DevTools METHOD with PARAMS to PAGE and return its ticket.
+Take the reply once or cancel.  Check immediately, then after each
+`romacs-browser-replies-ready-hook' until the operation times out."
+  (romacs-browser--send page method (if params (romacs-browser-json params) "{}")))
+
+(defun romacs-browser-take-reply (ticket)
+  "Consume TICKET's raw JSON or signal its browser error, nil if pending."
+  (romacs-browser--take-reply ticket))
+
+(defun romacs-browser-cancel (ticket)
+  "Discard TICKET's reply even if still to come.  This cannot undo effects."
+  (romacs-browser--cancel ticket))
+
 (put 'romacs-browser-call 'romacs-lint-cost '(wait . "waits for the browser's answer"))
 (defun romacs-browser-call (page method &optional params timeout)
   "Call the DevTools METHOD on PAGE with PARAMS and return its result.
@@ -458,7 +478,11 @@ gives up the event being delivered; the rest follow from a timer."
 (defun romacs-browser--deliver-batch ()
   "Deliver one batch of events from the browser helper, after those a
 quit left: whether there were any."
-  (setq romacs-browser--events (append romacs-browser--events (romacs-browser--take-events)))
+  (let* ((batch (romacs-browser--take-events))
+         (ready (eq (cadar batch) 'reply-ready)))
+    (setq romacs-browser--events (append romacs-browser--events (if ready (cdr batch) batch)))
+    ;; A page handler may park and prevent another batch from running.
+    (when ready (run-hooks 'romacs-browser-replies-ready-hook)))
   (when romacs-browser--events
     (while-let ((event (pop romacs-browser--events)))
       ;; One event's failure (a page closed meanwhile) is said, and the

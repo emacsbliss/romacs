@@ -30,7 +30,7 @@
   (let ((calls 0))
     (cl-letf (((symbol-function 'romacs-browser-page-buffer) (lambda (_) (current-buffer)))
               ((symbol-function 'romacs-browser-page-state) (lambda (_) '(:title "a")))
-              ((symbol-function 'romacs-browser--call)
+              ((symbol-function 'romacs-browser-send)
                (lambda (&rest _) (cl-incf calls) (signal 'romacs-browser-asking '(7)))))
       (dolist (handler '(romacs-agent-browser--eval romacs-agent-browser--cdp))
         (let ((err (should-error (romacs-agent-browser-call-tests--run
@@ -38,21 +38,73 @@
           (should (string-match-p "Check for effects before retrying" (cadr err)))))
       (should (= calls 2)))))
 
-(ert-deftest romacs-agent-browser-eval-keeps-primitives-and-timeout ()
+(ert-deftest romacs-agent-browser-eval-keeps-primitives ()
   "Do not replace a false, null, empty or non-JSON throw with generic text."
-  (dolist (pair '(("value\":false" . "false") ("value\":null" . "null") ("value\":0" . "0")
-                  ("value\":\"\"" . "") ("unserializableValue\":\"NaN\"" . "NaN")))
-    (let (deadline)
+  (pcase-dolist (`(,field ,value ,text) '(("value" :false "false") ("value" :null "null")
+                                          ("value" 0 "0") ("value" "" "") ("unserializableValue" "NaN" "NaN")))
+    (let* ((exception (romacs-mcp--object field value))
+           (details (romacs-mcp--object "exception" exception "text" "Uncaught"))
+           (json (romacs-browser-json (romacs-mcp--object "exceptionDetails" details))))
       (cl-letf (((symbol-function 'romacs-browser-page-buffer) (lambda (_) (current-buffer)))
                 ((symbol-function 'romacs-browser-page-state) (lambda (_) '(:title "a")))
-                ((symbol-function 'romacs-browser--call)
-                 (lambda (_page _method _params &optional timeout)
-                   (setq deadline timeout)
-                   (format "{\"exceptionDetails\":{\"text\":\"Uncaught\",\"exception\":{\"%s}}}" (car pair)))))
+                ((symbol-function 'romacs-browser-send) (lambda (&rest _) 4))
+                ((symbol-function 'romacs-browser-take-reply) (lambda (_) json)))
         (let ((err (should-error (romacs-agent-browser-call-tests--run
                                   #'romacs-agent-browser--eval "page" 7 "expression" "throw 0") :type 'user-error)))
-          (should (equal (cadr err) (concat "The script threw: " (cdr pair))))
-          (should (equal deadline 10)))))))
+          (should (equal (cadr err) (concat "The script threw: " text))))))))
+
+(ert-deftest romacs-agent-browser-ticket-retry-keeps-reply ()
+  "An unwound finisher must not lose or reissue the operation."
+  (let ((sends 0) (takes 0) (tries 0) retired)
+    (cl-letf (((symbol-function 'romacs-browser-send) (lambda (&rest _) (cl-incf sends)))
+              ((symbol-function 'romacs-browser-take-reply)
+               (lambda (_) (cl-incf takes) "{\"ok\":true}"))
+              ((symbol-function 'romacs-browser-cancel) (lambda (id) (push id retired))))
+      (let* ((job (romacs-agent-browser--call
+                   5 "Page.reload" nil 10
+                   (lambda (reply) (if (= (cl-incf tries) 1) (throw 'escape 'left) (gethash "ok" reply)))))
+             (poll (nth 1 job)))
+        (should (eq (catch 'escape (funcall poll)) 'left))
+        (should (equal (funcall poll) '(t)))
+        (funcall (nth 3 job))
+        (should (equal (list sends takes tries retired) '(1 1 2 nil)))))))
+
+(ert-deftest romacs-agent-browser-ticket-cancel-and-expiry ()
+  "Withdraw before first poll, during a call, or on its original deadline."
+  (let ((now 50.0) (sends 0) (retired nil) alarm)
+    (cl-letf (((symbol-function 'romacs-browser-page-buffer) (lambda (_) (current-buffer)))
+              ((symbol-function 'romacs-browser-page-state) (lambda (_) '(:title "a")))
+              ((symbol-function 'float-time) (lambda (&rest _) now))
+              ((symbol-function 'romacs-browser-send) (lambda (&rest _) (cl-incf sends)))
+              ((symbol-function 'romacs-browser-take-reply) #'ignore)
+              ((symbol-function 'romacs-browser-cancel) (lambda (id) (push id retired)))
+              ((symbol-function 'romacs-mcp-deferred-retime) (lambda (at) (setq alarm at))))
+      (let ((job (romacs-agent-browser--call 7 "Page.reload" nil 1)))
+        (funcall (nth 3 job))
+        (should (zerop sends)))
+      (dolist (expiry '(nil t))
+        (let ((job (if expiry (romacs-agent-browser--call 7 "Page.reload" nil 0.125)
+                     (romacs-agent-browser--eval (romacs-mcp--object "page" 7 "expression" "1")))))
+          (should-not (funcall (nth 1 job)))
+          (should (= alarm (if expiry 50.125 60.0)))
+          (when expiry
+            (setq now 50.125)
+            (should (string-match-p "Timed out" (cadr (should-error (funcall (nth 1 job)))))))
+          (funcall (nth 3 job))))
+      (should (equal (list sends retired) '(2 (2 1)))))))
+
+(ert-deftest romacs-agent-browser-ready-before-parked-page-handler ()
+  "A page handler can park indefinitely, even in a batch with a reply."
+  (let* ((romacs-browser--events nil) (romacs-browser--dispatching nil)
+         (romacs-browser-dispatched-hook nil) (trace nil)
+         (romacs-browser-replies-ready-hook (list (lambda () (push 'wake trace))))
+         (romacs-browser-event-handlers
+          (list (cons 'prompt (lambda (_page _fields) (push 'prompt trace) (throw 'parked t))))))
+    (cl-letf (((symbol-function 'romacs-browser--take-events)
+               (lambda () '((0 reply-ready) (4 prompt) (5 state)))))
+      (should (catch 'parked (romacs-browser--deliver-batch)))
+      (should (equal trace '(prompt wake)))
+      (should (equal romacs-browser--events '((5 state)))))))
 
 (defun romacs-agent-browser-call-tests--question (page handler)
   "Interrupt HANDLER on PAGE. Its effects and dismissal occur just once."

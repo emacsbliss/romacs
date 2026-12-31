@@ -28,17 +28,16 @@
 (require 'romacs-mcp)
 (require 'romacs-agent-browser-keys)
 (require 'romacs-agent-browser-wait)
+(require 'romacs-agent-browser-call)
 
 (declare-function romacs-browser-open-page "romacs-browser" (url &optional buffer width height scale))
 (declare-function romacs-browser-own-page "romacs-browser" (page buffer))
 (declare-function romacs-browser-close-page "romacs-browser" (page))
 (declare-function romacs-browser-call "romacs-browser" (page method &optional params timeout))
-(declare-function romacs-browser-json "romacs-browser" (value))
 (declare-function romacs-browser-answer "romacs-browser" (prompt ok &optional values))
 (declare-function romacs-browser-page-buffer "romacs-browser" (page))
 (declare-function romacs-browser-pages "romacs-browser" ())
 (declare-function romacs-browser-page-state "prims/browser.rs" (id))
-(declare-function romacs-browser--call "prims/browser.rs" (id method params &optional timeout))
 (declare-function romacs-browser--hidden "prims/browser.rs" (id flag))
 (declare-function romacs-browser-read "romacs-browser-read" (page options &optional timeout))
 (declare-function romacs-browser-read-upload "romacs-browser-read" (page ref files))
@@ -599,15 +598,6 @@ did is in."
       (error (delete-file file) (signal (car err) (cdr err))))
     (romacs-mcp--object "page" page "path" file)))
 
-(defun romacs-agent-browser--call (page method params timeout)
-  "Call the DevTools METHOD on PAGE with PARAMS, an object, and return its
-result as one, waiting TIMEOUT seconds at most."
-  (condition-case nil
-      (json-parse-string (romacs-browser--call page method (romacs-browser-json params) timeout)
-                         :object-type 'hash-table :null-object :null :false-object :false)
-    (romacs-browser-asking
-     (user-error "A page question interrupted this call. No result is available. Check for effects before retrying."))))
-
 (defun romacs-agent-browser--exception (details)
   "Prefer a script error's stack, then its actual thrown value, in DETAILS."
   (let ((ex (gethash "exception" details)))
@@ -622,14 +612,16 @@ result as one, waiting TIMEOUT seconds at most."
 
 (defun romacs-agent-browser--eval (arguments)
   "The value of the page's script ARGUMENTS give."
-  (let* ((page (romacs-agent-browser--page arguments))
-         (reply (romacs-agent-browser--call
-                 page "Runtime.evaluate"
-                 (romacs-mcp--object "expression" (romacs-mcp-arg arguments "expression")
-                                     "returnByValue" t "awaitPromise" t "userGesture" t)
-                 10))
-         (thrown (gethash "exceptionDetails" reply))
-         (result (gethash "result" reply)))
+  (romacs-agent-browser--call
+   (romacs-agent-browser--page arguments) "Runtime.evaluate"
+   (romacs-mcp--object "expression" (romacs-mcp-arg arguments "expression")
+                       "returnByValue" t "awaitPromise" t "userGesture" t)
+   10 #'romacs-agent-browser--eval-answer))
+
+(defun romacs-agent-browser--eval-answer (reply)
+  "Return the script value from REPLY or report what the script threw."
+  (let ((thrown (gethash "exceptionDetails" reply))
+        (result (gethash "result" reply)))
     (when thrown (user-error "The script threw: %s" (romacs-agent-browser--exception thrown)))
     (romacs-mcp--object "value" (or (gethash "unserializableValue" result) (gethash "value" result :null)))))
 
@@ -773,12 +765,12 @@ take over (a captcha, a login). Once shown it is theirs, as any browser buffer. 
 
 (romacs-mcp-register-instance-tool "browser_eval"
   (concat "The JSON value of a JavaScript expression in a page, a promise's once it settles; NaN, Infinity, -0 \
-and big integers as their text. " romacs-agent-browser--which)
+and big integers as their text. Await one call before sending another that depends on it. " romacs-agent-browser--which)
   '(("page" . "integer") ("expression" . "string")) '("expression") #'romacs-agent-browser--eval)
 
 (romacs-mcp-register-instance-tool "browser_cdp"
   (concat "Call a Chrome DevTools Protocol method on a page with params, and answer its result. "
-          romacs-agent-browser--which)
+          "Await one call before sending another that depends on it. " romacs-agent-browser--which)
   '(("page" . "integer") ("method" . "string") ("params" . "object")) '("method") #'romacs-agent-browser--cdp)
 
 (romacs-mcp-register-instance-tool "browser_close"

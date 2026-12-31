@@ -59,13 +59,21 @@ struct Page {
     changed: bool,
 }
 
-/// A request's slot: the page it calls, the descriptor its waiter blocks
-/// on, and the answer once in.
+/// One request and its wake destination. A deferred caller has no
+/// descriptor and looks again when the next event batch arrives.
 struct Reply {
     /// None for a call on the helper itself.
     page: Option<u64>,
-    ready: OwnedFd,
+    ready: Option<OwnedFd>,
     answer: Option<Result<String, BrowserCallError>>,
+}
+
+impl Reply {
+    /// Complete a still-pending slot. Deferred wakes coalesce until drain.
+    fn complete(&mut self, answer: Result<String, BrowserCallError>, pending: &mut bool) {
+        self.answer = Some(answer);
+        if let Some(fd) = &self.ready { signal(fd); } else { *pending = true; }
+    }
 }
 
 #[derive(Default)]
@@ -75,6 +83,7 @@ pub(crate) struct Mirror {
     changed: Vec<u64>,
     edges: Vec<BrowserEvent>,
     replies: HashMap<u64, Reply>,
+    replies_ready: bool,
     /// Watches: the page each is on, and its descriptor.
     watchers: HashMap<u64, (u64, OwnedFd)>,
     /// The prompts pages wait on Lisp to answer, and the downloads running.
@@ -127,7 +136,7 @@ impl Mirror {
     }
 
     /// Whether events wait for Lisp.
-    pub(crate) fn pending(&self) -> bool { !self.changed.is_empty() || !self.edges.is_empty() || !self.downloads.is_empty() }
+    pub(crate) fn pending(&self) -> bool { self.replies_ready || !self.changed.is_empty() || !self.edges.is_empty() || !self.downloads.is_empty() }
 
     /// Apply PUSH. Ready is the service's, not the mirror's.
     pub(crate) fn apply(&mut self, push: Push) {
@@ -174,8 +183,7 @@ impl Mirror {
         let (stall, fields) = self.asks.ask(page, prompt, ask);
         let stalls = stall >= Stall::Calls;
         for reply in self.replies.values_mut().filter(|reply| stalls && reply.page == Some(page) && reply.answer.is_none()) {
-            reply.answer = Some(Err(BrowserCallError::Asking(page)));
-            signal(&reply.ready);
+            reply.complete(Err(BrowserCallError::Asking(page)), &mut self.replies_ready);
         }
         self.push_fields(page, BrowserEventKind::Prompt, fields);
     }
@@ -282,8 +290,7 @@ impl Mirror {
     fn answer(&mut self, request: u64, answer: Result<String, BrowserCallError>) {
         // A request given up has no slot: its late answer is dropped.
         if let Some(reply) = self.replies.get_mut(&request) && reply.answer.is_none() {
-            reply.answer = Some(answer);
-            signal(&reply.ready);
+            reply.complete(answer, &mut self.replies_ready);
         }
     }
 
@@ -332,8 +339,7 @@ impl Mirror {
 
     fn fail_calls(&mut self, why: &str, affected: impl Fn(Option<u64>) -> bool) {
         for reply in self.replies.values_mut().filter(|reply| reply.answer.is_none() && affected(reply.page)) {
-            reply.answer = Some(Err(BrowserCallError::Failed(why.to_owned())));
-            signal(&reply.ready);
+            reply.complete(Err(BrowserCallError::Failed(why.to_owned())), &mut self.replies_ready);
         }
     }
 
@@ -344,10 +350,12 @@ impl Mirror {
     /// Await request ID's answer, a call on PAGE or the helper, on READY: whether to send
     /// the call. One on a page that waits on a prompt whose answer may block
     /// it is answered here; none is awaited when no helper serves the page.
-    pub(crate) fn expect_reply(&mut self, id: u64, page: Option<u64>, ready: OwnedFd) -> Result<bool, String> {
+    pub(crate) fn expect_reply(&mut self, id: u64, page: Option<u64>, ready: impl Into<Option<OwnedFd>>) -> Result<bool, String> {
         if let Some(why) = &self.gone { return Err(why.clone()) }
         let asking = page.filter(|&id| self.asks.stall(id) >= Stall::Calls);
-        if asking.is_some() { signal(&ready); }
+        // The submitting poll checks for an immediate refusal itself.
+        let ready = ready.into();
+        if asking.is_some() && let Some(fd) = &ready { signal(fd); }
         self.replies.insert(id, Reply { page, ready, answer: asking.map(|id| Err(BrowserCallError::Asking(id))) });
         Ok(asking.is_none())
     }
@@ -368,6 +376,9 @@ impl Mirror {
     /// The events since the last drain: one `state` per changed page, the
     /// edges in order, then one `download` per changed download.
     pub(crate) fn take_events(&mut self) -> Vec<BrowserEvent> {
+        let wake = std::mem::take(&mut self.replies_ready).then(|| BrowserEvent {
+            kind: BrowserEventKind::ReplyReady, ..BrowserEvent::default()
+        });
         let changed = std::mem::take(&mut self.changed);
         let states = changed.into_iter().filter_map(|id| {
             let page = self.pages.get_mut(&id)?;
@@ -376,7 +387,7 @@ impl Mirror {
         });
         let downloads = std::mem::take(&mut self.downloads).into_iter()
             .map(|(id, page, download)| BrowserEvent { page, kind: BrowserEventKind::Download, fields: browser_prompts::download_fields(id, &download), ..BrowserEvent::default() });
-        states.collect::<Vec<_>>().into_iter().chain(std::mem::take(&mut self.edges)).chain(downloads).collect()
+        wake.into_iter().chain(states).chain(std::mem::take(&mut self.edges)).chain(downloads).collect()
     }
 }
 
@@ -450,6 +461,26 @@ mod tests {
         assert_eq!(mirror.settled(1), Ok(true));
         let kinds: Vec<_> = mirror.take_events().iter().map(|e| (e.kind, e.status)).collect();
         assert_eq!(kinds, [(BrowserEventKind::LoadFinished, 0), (BrowserEventKind::LoadFinished, 200)], "Lisp sees both");
+    }
+
+    #[test]
+    fn deferred_replies_wake_once_even_without_a_page_event() {
+        let mut mirror = Mirror::default();
+        for id in 1..=2 {
+            mirror.expect_reply(id, Some(1), None).unwrap();
+            mirror.apply(Push::Reply { request: id, ok: true, result: "null".into() });
+        }
+        assert!(mirror.pending());
+        mirror.cancel(1);
+        let batch = mirror.take_events();
+        assert_eq!(batch.len(), 1);
+        assert_eq!(batch[0].kind, BrowserEventKind::ReplyReady);
+        assert!(!mirror.pending());
+        assert_eq!(mirror.take_reply(1), None);
+        assert_eq!(mirror.take_reply(2), Some(Ok("null".into())));
+        assert_eq!(mirror.take_reply(2), None);
+        mirror.apply(Push::Reply { request: 1, ok: true, result: "{}".into() });
+        assert!(!mirror.pending());
     }
 
     #[test]

@@ -36,6 +36,8 @@ pub struct BrowserPageState {
 pub enum BrowserEventKind {
     #[default]
     State,
+    /// Internal wake for deferred calls. Precedes all page events in the batch.
+    ReplyReady,
     LoadFinished,
     LoadFailed,
     Crashed,
@@ -66,6 +68,7 @@ impl BrowserEventKind {
     pub fn name(self) -> &'static str {
         match self {
             BrowserEventKind::State => "state",
+            BrowserEventKind::ReplyReady => "reply-ready",
             BrowserEventKind::LoadFinished => "load-finished",
             BrowserEventKind::LoadFailed => "load-failed",
             BrowserEventKind::Crashed => "crashed",
@@ -275,6 +278,9 @@ pub trait BrowserHost {
     fn settled(&mut self, page: u64) -> Result<bool, String>;
     /// Call the `DevTools` METHOD with PARAMS (a JSON object) on PAGE.
     fn call(&mut self, page: u64, method: &str, params: &str) -> Result<BrowserTicket, String>;
+    /// Like `call`, but wake the event loop on completion instead of a
+    /// waiting descriptor. Take or cancel the returned request id.
+    fn send_call(&mut self, page: u64, method: &str, params: &str) -> Result<u64, String>;
     /// The answer to request ID once it is in: the result's JSON, or why
     /// there is none. Taking it retires the request.
     fn take_reply(&mut self, id: u64) -> Option<Result<String, BrowserCallError>>;

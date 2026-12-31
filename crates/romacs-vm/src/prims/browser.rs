@@ -100,6 +100,23 @@ fn romacs_browser_call(cx, id: Value, method: Value, params: Value; optional tim
     cx.browser_call(id, method, params, timeout)
 }}
 
+// Send METHOD with PARAMS (JSON) to page ID. Take or cancel the returned ticket.
+defsubr! { name = "romacs-browser--send", gnu = "romacs:browser", effect = Global,
+fn romacs_browser_send(cx, id: Value, method: Value, params: Value) { cx.browser_send(id, method, params) }}
+
+// Consume TICKET's answer once, as JSON or a browser error. Nil while pending.
+defsubr! { name = "romacs-browser--take-reply", gnu = "romacs:browser", effect = Global,
+fn romacs_browser_take_reply(cx, ticket: Value) {
+    cx.browser_reply(crate::prim::leaf::natural_number(ticket)?)
+}}
+
+// Discard TICKET's reply, including one still to come.
+defsubr! { name = "romacs-browser--cancel", gnu = "romacs:browser", effect = Global,
+fn romacs_browser_cancel(cx, ticket: Value) {
+    let id = crate::prim::leaf::natural_number(ticket)?;
+    cx.browser_do(|host| { host.cancel(id); Ok(()) })
+}}
+
 // Wait until page ID's current load ends (finished, failed, or the page is
 // dead), at most TIMEOUT seconds, and return its state as
 // `romacs-browser-page-state' does. Other turns can run. C-g quits the wait.
@@ -108,7 +125,8 @@ fn romacs_browser_wait(cx, id: Value; optional timeout: Value) -> Next {
     cx.browser_wait(id, timeout)
 }}
 
-// The page events queued since the last call, each (ID TYPE . PLIST),
+// An optional leading (0 reply-ready ...) when deferred replies arrived,
+// followed by the page events since the last call, each (ID TYPE . PLIST),
 // drained.  TYPE `state' carries the page's state plist, one per page
 // however often it changed; `load-finished', `load-failed', `crashed',
 // `dead' and `closed' carry (:status N); `start-failed', the page's
