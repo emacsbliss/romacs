@@ -2,7 +2,8 @@
 //! safely. Each is a small safe function around one unsafe call, declared
 //! with its reason. With macOS's process table (`proc_table.rs`) and its
 //! Mach and spawn calls (`darwin.rs`), it is the whole of the host
-//! boundary's unsafe code. host.rs records, refuses and replays; these only call.
+//! boundary's unsafe code. host.rs records, refuses and replays; these only
+//! call. Signals by number are romacs-keeper's (`romacs_keeper::process`).
 //!
 //! rustix, the system-call layer, has no user database (NSS is the C
 //! library's), `posix_spawn`, getaddrinfo, sysconf, alarm, getrusage,
@@ -15,8 +16,8 @@
 //!
 //! On macOS: no `ioprio_set` (a priority class or a thread's quality of
 //! service stands in), no
-//! `perf_event_open` (no instruction counter), entropy from
-//! `getentropy`, and no pidfd (`ENOSYS`).
+//! `perf_event_open` (no instruction counter), and entropy from
+//! `getentropy`.
 use super::Priority;
 use std::ffi::{CStr, CString};
 use std::fs::File;

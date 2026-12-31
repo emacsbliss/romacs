@@ -218,8 +218,8 @@ pub fn recv_packet(socket: BorrowedFd<'_>, capacity: usize) -> io::Result<Option
 /// PIDFD, SIGNAL and the requested target.
 // HOST(escape): a signal to a process
 pub fn pidfd_send_signal(pidfd: BorrowedFd<'_>, signal: i32, group: bool) -> io::Result<()> {
-    gate(|| format!("pidfd signal {signal}"))?;
     use romacs_keeper::process::{PidfdTarget, pidfd_send_signal as send};
+    gate(|| format!("pidfd signal {signal}"))?;
     send(pidfd, signal, if group { PidfdTarget::Group } else { PidfdTarget::Process })
 }
 
