@@ -1,0 +1,74 @@
+;;; romacs-browser-menu-items.el --- Targets of a page click  -*- lexical-binding: t; -*-
+;; SPDX-License-Identifier: GPL-3.0-or-later
+;; Purity: core
+
+;;; Commentary:
+;; A site may decline any click.  Only a matching reply from Chromium
+;; and the end of the same click together make a menu.
+
+;;; Code:
+
+(defun romacs-browser--menu-step (click page input)
+  "Next CLICK for PAGE given INPUT, a release or Chromium's targets.
+A different page or place, another input or a duplicate ends the click."
+  (when (eq page (plist-get click :page))
+    (cond
+     ((eq input 'release)
+      (unless (plist-get click :released) (cons :released (cons t click))))
+     ((and (consp input) (not (plist-get click :targets))
+           ;; At fractional scale Chromium can round a subframe's
+           ;; origin and its local point separately, a pixel apart.
+           (let ((xy (plist-get click :xy)))
+             (and (<= (abs (- (car xy) (plist-get input :x))) 1)
+                  (<= (abs (- (cdr xy) (plist-get input :y))) 1))))
+      (cons :targets (cons input click))))))
+
+(defun romacs-browser--menu-word-p (word)
+  "Whether WORD is short, printable and safe as a literal menu label."
+  (and (stringp word) (< 0 (length word) 49)
+       (not (string-prefix-p "--" word))
+       (not (string-match-p "[[:cntrl:]\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]" word))))
+
+(defun romacs-browser--menu-edits (target paste)
+  "Spelling and editing groups for TARGET, given PASTE availability.
+Chromium reports even a password's masked selection.  Its edit flags
+are authoritative for Cut (4), Copy (8) and Paste (16)."
+  (let ((flags (or (plist-get target :edit-flags) 0))
+        (editable (plist-get target :editable))
+        (selected (not (string-empty-p (or (plist-get target :selection) "")))))
+    (list
+     (when (and editable (not (string-empty-p (or (plist-get target :misspelling) ""))))
+       (delq nil (mapcar (lambda (word)
+                           (when (romacs-browser--menu-word-p word)
+                             (list 'romacs-browser-menu-replace word t)))
+                         (plist-get target :suggestions))))
+     (cond
+      (editable
+       (list (list 'romacs-browser-kill-region "Cut" (and selected (/= 0 (logand flags 4))))
+             (list 'romacs-browser-kill-ring-save "Copy" (and selected (/= 0 (logand flags 8))))
+             (list 'romacs-browser-yank "Paste" (and paste (/= 0 (logand flags 16))))))
+      (selected (list (list 'romacs-browser-kill-ring-save "Copy" (/= 0 (logand flags 8)))))))))
+
+(defun romacs-browser--menu-items (target state paste)
+  "Groups of (COMMAND LABEL ENABLED) for TARGET, page STATE and PASTE."
+  (let* ((link (or (plist-get target :link) ""))
+         (raw (or (plist-get target :raw-link) ""))
+         (image (or (plist-get target :image) ""))
+         (web (lambda (url) (or (string-prefix-p "https://" url) (string-prefix-p "http://" url))))
+         (links (delq nil
+                      (list (when (or (funcall web link) (string-prefix-p "file://" link))
+                              '(romacs-browser-menu-open-link "Open Link in New Buffer" t))
+                            (unless (string-empty-p raw)
+                              '(romacs-browser-menu-copy-link "Copy Link URL" t)))))
+         (images (unless (string-empty-p image)
+                   (list (list 'romacs-browser-menu-save-image "Save Image…"
+                               (or (funcall web image) (string-prefix-p "data:" image) (string-prefix-p "blob:" image)))
+                         '(romacs-browser-menu-copy-image "Copy Image URL" t)))))
+    (or (delq nil (append (romacs-browser--menu-edits target paste) (list links images)))
+        (list (list (list 'romacs-browser-back "Back" (plist-get state :can-go-back))
+                    (list 'romacs-browser-forward "Forward" (plist-get state :can-go-forward))
+                    '(romacs-browser-reload "Reload" t))
+              '((romacs-browser-copy-url "Copy Page URL" t))))))
+
+(provide 'romacs-browser-menu-items)
+;;; romacs-browser-menu-items.el ends here
