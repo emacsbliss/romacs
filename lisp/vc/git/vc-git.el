@@ -1876,7 +1876,6 @@ log entries."
 	    ("^\\(?:Date:   \\|AuthorDate: \\|CommitDate: \\)\\(.+\\)" (1 'change-log-date))
 	    ("^summary:[ \t]+\\(.+\\)" (1 'log-view-message)))))))
 
-
 (defun vc-git-show-log-entry (revision)
   "Move to the log entry for REVISION.
 REVISION may have the form BRANCH, BRANCH~N,
@@ -2122,7 +2121,6 @@ This requires git 1.8.4 or later, for the \"-L\" option of \"git log\"."
 (defun vc-git-retrieve-tag (dir name _update)
   (let ((default-directory dir))
     (vc-git-command nil 0 nil "checkout" name)))
-
 
 ;;; MISCELLANEOUS
 
@@ -2581,6 +2579,7 @@ then the most recently pushed stash is the default selection."
   (vc-git-command "*vc-git-stash*" 0 nil "stash" "drop" "-q" name)
   (vc-resynch-buffer (vc-git-root default-directory) t t))
 (put 'vc-git-stash-delete 'romacs-danger t)
+
 (defun vc-git-stash-snapshot ()
   "Create a stash with the current uncommitted changes.
 In `vc-dir-mode', if there are files marked, stash the changes to those.
@@ -2620,6 +2619,7 @@ In other modes, call `vc-deduce-fileset' to determine files to stash."
       (vc-git--run-command-string nil "stash" "drop" (format "stash@%s" stash))
       (vc-dir-refresh))))
 (put 'vc-git-stash-delete-at-point 'romacs-danger t)
+
 (defun vc-git-stash-show-at-point ()
   "Show the stash at point."
   (interactive)

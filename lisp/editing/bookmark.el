@@ -1580,7 +1580,6 @@ probably because we were called from there."
         (1+ bookmark-alist-modification-count))
   (when (bookmark-time-to-save-p)
     (bookmark-save)))
-(put 'bookmark-delete 'romacs-danger t)
 
 ;;;###autoload
 (defun bookmark-delete-all (&optional no-confirm)
@@ -1606,7 +1605,6 @@ confirmation."
     (bookmark-bmenu-surreptitiously-rebuild-list)
     (when (bookmark-time-to-save-p)
       (bookmark-save))))
-(put 'bookmark-delete-all 'romacs-danger t)
 
 (defun bookmark-time-to-save-p (&optional final-time)
   "Return t if it is time to save bookmarks to disk, nil otherwise.

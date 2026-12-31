@@ -720,7 +720,7 @@ MAP-NAME and COMMANDS are passed down to the entry forms."
                       ,(format "Toggle `%s' in the current buffer." var)
                       (interactive)
                       (setq ,var (not ,var))
-                      (message "%s: %s" (keymap-popup-command-description ,map-name #',toggle) (if ,var "on" "off"))))))
+                      (message "%s: %s" (or (keymap-popup-command-description ,map-name #',toggle) ',var) (if ,var "on" "off"))))))
 
 (defun keymap-popup--build-enter-forms (map-name entries)
   "Build sub-menu enter defun forms for keymap ENTRIES in MAP-NAME."

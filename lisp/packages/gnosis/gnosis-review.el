@@ -2115,7 +2115,6 @@ Missing assets and cancellation never produce a grade."
     (user-error "Thema is not a model-name question"))
   (gnosis-review-model id))
 
-
 ;;; Image encounters
 
 (defun gnosis-review--image-thema (id)
@@ -2641,7 +2640,6 @@ This is a helper function for `gnosis-review-session'."
     (force-mode-line-update)
     state)))
 
-
 (defun gnosis-review-session (state)
   "Review the bounded remaining queue in review STATE.
 Return STATE after completion."
@@ -3104,6 +3102,7 @@ From a summary, require its original database and unchanged checkpoint."
           (gnosis-review--save-history state))
         (gnosis--delete 'study-session)))))
 (put 'gnosis-review-discard 'romacs-danger t)
+
 ;;;###autoload
 (defun gnosis-review-continue ()
   "Select another batch, ending unfinished progress only after selection.
@@ -3587,6 +3586,7 @@ Discard the unaccepted pending RESULT for ID.  Void the prior event through
   (interactive nil gnosis-review-feedback-mode)
   (gnosis-review--feedback-select ?d))
 (put 'gnosis-review-feedback-delete 'romacs-danger t)
+
 (defun gnosis-review-feedback-cancel ()
   "Abort feedback input without accepting the pending answer."
   (interactive nil gnosis-review-feedback-mode)

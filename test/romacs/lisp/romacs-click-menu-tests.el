@@ -27,15 +27,39 @@
            (sparse (car (romacs-click-menu--text (romacs-click-menu--rows map) 60))))
       (should (string-prefix-p " Copy" sparse)))))
 
+(ert-deftest romacs-menus-danger-before-loading-the-view ()
+  "The startup menus must warn even before the first bookmark or VC operation."
+  (with-temp-buffer
+    (should (zerop (call-process
+                    (expand-file-name invocation-name invocation-directory) nil t nil "-Q" "--batch" "--eval"
+                    (prin1-to-string
+                     '(dolist (command '(vc-revert vc-revert-or-delete-revision bookmark-delete bookmark-delete-all
+                                         process-menu-delete-process))
+                        (unless (get command 'romacs-danger) (princ (symbol-name command)) (terpri)))))))
+    (should (equal (buffer-string) ""))))
+
 (defun romacs-menus-test--commands ()
   "Commands in registered menus, including generated views and attached submenus."
   (with-temp-buffer
     (use-local-map (make-sparse-keymap))
     (let (menus commands)
       (dolist (registry (list romacs-mode-menu--modes romacs-mode-menu--prefixes))
-        (dolist (target (append (hash-table-values (car registry)) (hash-table-values (cdr registry))))
-          (when-let* ((map (romacs-mode-menu--target-keymap target)))
-            (push (keymap-popup--collect-descriptions map) menus))))
+        (dolist (table (list (car registry) (cdr registry)))
+          (maphash
+           (lambda (owner target)
+             (ert-info ((format "%S opens %S" owner target))
+               ;; The composer hides itself and opens its owning chat's menu.
+               (let ((map (if (eq target 'romacs-agent-composer-menu)
+                              (symbol-value 'romacs-agent-menu-map)
+                            (romacs-mode-menu--target-keymap target))))
+                 (should (keymapp map))
+                 (push (keymap-popup--collect-descriptions map) menus))))
+           table)))
+      (mapatoms
+       (lambda (symbol)
+         (when-let* (((boundp symbol)) (map (symbol-value symbol)) ((keymapp map))
+                     (rows (keymap-popup--meta map 'descriptions)))
+           (push rows menus))))
       (dolist (rows (append menus (hash-table-keys romacs-mode-menu--own-rows)))
         (dolist (entry (keymap-popup--flatten-with-groups rows))
           (when-let* ((command (keymap-popup--row-command entry)) ((symbolp command)))
@@ -44,17 +68,18 @@
 
 (ert-deftest romacs-menus-dangerous-commands ()
   "Audit the shipped menus, including actions hidden behind another role or a click."
-  (dolist (lib '(romacs-icons vc-status vc-review vc-ops-remote vc-ops-history
-                 vc-ops-branch vc-ops-stash vc-git bookmark gnosis-dashboard-themata gnosis-dashboard-tags
-                 gnosis-review romacs-agent-menu message image-dired epa romacs-mail-commands
-                 romacs-mail-home romacs-mail-search romacs-mail-tree romacs-mail-show))
+  (dolist (lib '(romacs-icons vc-status vc-review vc-git bookmark message image-dired epa
+                 romacs-agent-log romacs-agent-board romacs-term gnosis-dashboard library-ui
+                 romacs-evil-leader romacs-evil-views romacs-browser-video documents romacs-remote-ui
+                 romacs-bloodshot-review romacs-media emoji nix-tools romacs-mail-commands
+                 romacs-mail-home romacs-mail-search romacs-mail-send romacs-mail-show romacs-mail-tree
+                 gnosis-agent-review gnosis-export-import gnosis-review gnosis-study
+                 romacs-menus-editing romacs-menus-prefixes romacs-menus-tools romacs-menus-views))
     (require lib))
   (let ((exceptions '(bookmark-bmenu-delete bookmark-bmenu-delete-backwards bookmark-bmenu-delete-all ; Flags only.
                       recentf-list-remove ; Leaves the file alone.
                       eshell-delete-output)) ; Clears displayed output.
-        (other '(vc-revert vc-ops-abort vc-git-stash-delete vc-git-stash-delete-at-point
-                 bookmark-delete bookmark-delete-all gnosis-dashboard-delete gnosis-dashboard-delete-tag
-                 gnosis-review-feedback-delete gnosis-review-discard romacs-agent-chat-rollback
+        (other '(vc-ops-abort vc-git-stash-delete vc-git-stash-delete-at-point romacs-agent-chat-rollback
                  message-kill-buffer image-dired-do-flagged-delete epa-delete-keys
                  dired-do-delete dired-do-flagged-delete bookmark-bmenu-execute-deletions
                  delete-file delete-directory)))
@@ -82,7 +107,11 @@
   (require 'vc-ops-remote)
   (with-temp-buffer
     (should (equal (call-interactively (keymap-lookup vc-ops-push-map "f")) "Force with lease: on"))
-    (should (equal (call-interactively (keymap-lookup vc-ops-push-map "f")) "Force with lease: off"))))
+    (should (equal (call-interactively (keymap-lookup vc-ops-push-map "f")) "Force with lease: off"))
+    (eval '(keymap-popup-define romacs-menus-test-map
+             :group "Options" "v" ((lambda () nil) :switch romacs-menus-test-verbose)))
+    (should (equal (call-interactively (keymap-lookup (symbol-value 'romacs-menus-test-map) "v"))
+                   "romacs-menus-test-verbose: on"))))
 
 (ert-deftest romacs-menus-push-warns-when-forced ()
   (require 'vc-ops-remote)

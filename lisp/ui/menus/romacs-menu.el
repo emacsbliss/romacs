@@ -22,7 +22,8 @@
 
 ;; Built-in deletion commands can occur in click menus before a view loads.
 (dolist (command '(delete-file delete-directory dired-do-delete dired-do-flagged-delete
-                   bookmark-bmenu-execute-deletions))
+                   bookmark-delete bookmark-delete-all bookmark-bmenu-execute-deletions
+                   vc-revert vc-revert-or-delete-revision process-menu-delete-process))
   (put command 'romacs-danger t))
 
 (defvar romacs-menu-icon-column nil
