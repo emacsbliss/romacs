@@ -27,6 +27,8 @@
     ;; The cue uses 21 pixels above the baseline and six below it.
     (let* ((height (plist-get (cdr video) :height))
            (rise (/ (* height (plist-get (cdr reserved) :ascent)) 100)))
+      ;; The end-of-line caret extends from the text top to the row bottom.
+      (should (<= (+ 21 (- height rise)) (+ (frame-char-height) 5)))
       (should (= (+ (max rise 21) (max (- height rise) 6)) height)))))
 
 (defun romacs-media-inline-test--loading (overlay)

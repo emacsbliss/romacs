@@ -131,6 +131,16 @@ Leave DESCRIPTION blank to show the file path."
               (video (overlay-get overlay 'romacs-media-video)))
     (romacs-media-inline--display overlay window video)))
 
+(defun romacs-media-inline--space (window surface width lone-cue)
+  "Reserve WIDTH and the height of SURFACE in WINDOW until playback starts."
+  (let* ((line (frame-char-height (window-frame window)))
+         (height (plist-get (cdr surface) :height))
+         ;; The caret extends to the row bottom.  Leave a third of a line
+         ;; for the cue's descent.  Adjacent text already provides it.
+         (ascent (if lone-cue (max 50 (- 100 (ceiling (* 100 line) (* 3 height)))) 100)))
+    ;; Stretch height counts rows and truncates to pixels.
+    `(space :width (,width) :ascent ,ascent :height ,(/ (+ 0.5 height) line))))
+
 (defun romacs-media-inline--display (overlay window video &optional label)
   (let* ((caption (overlay-get overlay 'romacs-media-caption))
          (loading (overlay-get overlay 'romacs-media-loading-width))
@@ -140,14 +150,10 @@ Leave DESCRIPTION blank to show the file path."
          (width (plist-get (cdr surface) :width))
          (cue (and loading (< 0 loading width) romacs-media-inline--cue))
          (display (cond (video surface)
-                        ;; Stretch height counts rows and truncates to pixels.
-                        ;; A lone cue needs room for its descent inside the box.
-                        ;; Beside text, keep the same baseline as the movie.
                         (surface
-                         `(space :width (,(if cue (- width loading) width))
-                                 :ascent ,(if (and cue (overlay-get overlay 'romacs-media-own-line)) 50 100)
-                                 :height ,(/ (+ 0.5 (plist-get (cdr surface) :height))
-                                             (frame-char-height (window-frame window)))))
+                         (romacs-media-inline--space
+                          window surface (if cue (- width loading) width)
+                          (and cue (overlay-get overlay 'romacs-media-own-line))))
                         (t label))))
     (when (and loading (not (eq cue (overlay-get overlay 'before-string))))
       (overlay-put overlay 'before-string cue))
