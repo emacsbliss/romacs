@@ -119,13 +119,17 @@ Its shadow is taken first: an exit clears what a late record is judged by."
 ;;; Launching
 
 (defun romacs-agent--lease-before (session lease)
-  "The shadow of the last run that began before SESSION's next, LEASE its last."
-  (cond ((not (or (eq (romacs-agent-lease-phase lease) 'begun)
-                  (plist-get (romacs-agent-driver-state session) :run)))
-         (romacs-agent-lease-predecessor lease))
-        ;; Its shadow is from before its end, which is told once.
-        ((romacs-agent-lease-ended lease) (romacs-agent--snapshot session))
-        (t (romacs-agent--shadow session lease))))
+  "The shadow of the last run that began before SESSION's next, LEASE its last.
+One launched and never heard of can have left records unread: with none begun
+before it, they are its own.  Nil when none was launched before."
+  (let ((unheard (not (or (eq (romacs-agent-lease-phase lease) 'begun)
+                          (plist-get (romacs-agent-driver-state session) :run))))
+        (before (romacs-agent-lease-predecessor lease)))
+    ;; Records alone tell of no run: a note can be written before the first.
+    (cond ((and unheard (or before (null (romacs-agent-lease-phase lease)))) before)
+          ;; Its shadow is from before its end, which is told once.
+          ((romacs-agent-lease-ended lease) (romacs-agent--snapshot session))
+          (t (romacs-agent--shadow session lease)))))
 
 (defun romacs-agent--begin-run (session launch)
   "Call LAUNCH, which launches SESSION's next run, that run's lease taken.
