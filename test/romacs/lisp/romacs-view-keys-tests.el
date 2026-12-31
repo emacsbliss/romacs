@@ -220,7 +220,7 @@
       (let* ((romacs-pane-header-segments '(tab))
              (room (- (window-total-width) (string-width (romacs--pane-header-text)) 2))
              (romacs-icons--font t)
-             (mark (string (romacs-icons-glyph "nf-md-filter"))))
+             (mark (vc-icon 'filter)))
         (should (< 0 room 30))
         (dolist (state '(to-end done running failed))
           (setq vc-log-graph--to-end (eq state 'to-end)

@@ -95,7 +95,7 @@ branch and the trunk then.")
 (defun vc-review--branch-line (row width counts)
   "Render branch ROW at WIDTH with COUNTS widths."
   (romacs-list-cells (vc-review--branch-columns width counts vc-review--progress-width)
-                     row width (vc-review--head row 'vc-branch)))
+                     row width (vc-review--head row 'branch)))
 
 (defun vc-review--line (row width)
   "ROW as a line WIDTH wide."
@@ -158,7 +158,7 @@ nothing is in flight."
   "Keep the change key ahead of the trunk, path and row counts."
   (pcase-let* ((`(,worktrees ,branches ,dirty) vc-review--tally)
                (trunk (concat (propertize "against " 'face 'vc-review-hint)
-                              (vc-icon-space 'vc-branch 'vc-review-chip)
+                              (vc-icon-space 'branch 'vc-review-chip)
                               (propertize (string-replace "%" "%%" (or vc-review--trunk "...")) 'face 'vc-review-chip)))
                (repo (concat (vc-icon-space 'worktree 'vc-review-path)
                              (propertize (string-replace "%" "%%" (abbreviate-file-name (or vc-review--root "")))
@@ -614,7 +614,7 @@ the next work to review.
               vc-review--timers (cons nil nil))
   (romacs-view-keys-live-header
    #'vc-review--header
-   (lambda () (list vc-review--root vc-review--trunk vc-review--tally (vc-icon 'worktree) (vc-icon 'vc-branch))))
+   (lambda () (list vc-review--root vc-review--trunk vc-review--tally (vc-icon 'worktree) (vc-icon 'branch))))
   (add-hook 'window-scroll-functions #'vc-review--scrolled nil t)
   (add-hook 'keymap-popup-open-hook #'vc-review--note-row nil t)
   (add-hook 'kill-buffer-hook #'vc-review--stop nil t))
