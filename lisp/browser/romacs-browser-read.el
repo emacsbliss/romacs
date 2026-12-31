@@ -337,6 +337,7 @@
     };
     const put = (text, level = 0) => {
       if (!text) return;
+      if (gap === ' ' && (text === '\\n' || text === '\\t' || pieces.at(-1) === '\\n')) gap = '';
       if (length && gap) { pieces.push(gap); length += gap.length; }
       if (level) {
         headings.push({text, level, offset: length});
@@ -348,32 +349,39 @@
     };
     return {separate, put, done: () => ({text: pieces.join(''), headings})};
   };
+  // A named control can shadow even its form's DOM properties.
+  const getter = (proto, key) => Function.call.bind(Object.getOwnPropertyDescriptor(proto, key).get);
+  const parent = getter(Node.prototype, 'parentElement'), children = getter(Node.prototype, 'childNodes');
+  const rendered = getter(HTMLElement.prototype, 'innerText');
   const TITLES = 'h1, h2, h3, h4, h5, h6';
   const viewer = (area, first, root) => {
-    let box = area.parentElement;
-    for (let hops = 0; box && box !== root && hops < 4; hops++, box = box.parentElement) {
-      const shown = box.innerText;
+    for (let box = parent(area), hops = 0; box && box !== root && hops < 4; hops++, box = parent(box)) {
+      if (!(box instanceof HTMLElement)) continue;
+      const shown = rendered(box);
       if (shown.includes(first))
-        return !box.querySelector(TITLES) && shown.length <= 2 * area.value.length + 400 ? box : null;
+        return !Element.prototype.querySelector.call(box, TITLES) && shown.length <= 2 * area.value.length + 400 ? box : null;
     }
   };
   const sources = (root) => {
-    const titles = new Set(root.querySelectorAll(TITLES)), views = new Map(), tail = [];
-    for (const area of root.querySelectorAll('textarea[readonly], textarea[aria-readonly=true]')) {
+    const all = (selector) => Element.prototype.querySelectorAll.call(root, selector);
+    const titles = new Set(all(TITLES)), views = new Map(), tail = [];
+    for (const area of all('textarea[readonly], textarea[aria-readonly=true]')) {
       const value = area.value;
       if (!value.trim()) continue;
       const first = value.split('\\n').map((l) => l.trim()).find((l) => l.length > 8);
       const box = first && viewer(area, first, root);
-      if (box) views.set(box, value);
-      else tail.push([first || value.trim(), value]);
+      if (box) {
+        if (!views.has(box)) views.set(box, []);
+        views.get(box).push(value);
+      } else tail.push([first || value.trim(), value]);
     }
     const branches = new Set();
     for (const el of [...titles, ...views.keys()])
-      for (let p = el.parentElement; p && !branches.has(p); p = p.parentElement) branches.add(p);
+      for (let p = parent(el); p && !branches.has(p); p = parent(p)) branches.add(p);
     return {titles, views, branches, tail};
   };
   // Only text directly on a path to a heading or code viewer lacks its own innerText.
-  const direct = (node, out) => {
+  const direct = (node, out, range) => {
     const css = getComputedStyle(node.parentElement);
     if (css.visibility !== 'visible') return;
     let text = node.data;
@@ -383,6 +391,10 @@
       if (text.startsWith(' ')) out.separate(' ');
       text = text.replace(/^ | $/g, '');
     }
+    // A soft wrap can leave a separator without a box. Words need a rendered range.
+    if (!text) return;
+    range.selectNodeContents(node);
+    if (!range.getClientRects().length) return;
     if (css.textTransform === 'uppercase' || css.textTransform === 'lowercase') {
       const lang = node.parentElement.closest('[lang]')?.lang?.match(/^[a-z]{2,3}(?=-|$)/i)?.[0] || 'und';
       text = css.textTransform === 'uppercase' ? text.toLocaleUpperCase(lang) : text.toLocaleLowerCase(lang);
@@ -391,35 +403,35 @@
     if (collapse && /[ \\t\\n\\r]$/.test(node.data)) out.separate(' ');
   };
   const boundary = (el, display) => {
-    if (display === 'contents' || display.startsWith('inline') || el instanceof SVGElement) return '';
-    if (display === 'table-cell') return '';
+    if (/^(text|foreignObject|SELECT)$/.test(el.tagName)) return '\\n';
+    if (display === 'contents' || display.startsWith('inline') || display === 'table-cell') return '';
     return el.tagName === 'P' && display === 'block' ? '\\n\\n' : '\\n';
   };
   const reading = () => {
     const root = main(), out = output();
     if (!root) return out.done();
     const {titles, views, branches, tail} = sources(root);
-    const stack = [root];
+    const stack = [root], range = document.createRange();
     while (stack.length) {
       const el = stack.pop();
       if (typeof el === 'string') { out.separate(el); continue; }
-      if (el.nodeType === Node.TEXT_NODE) { direct(el, out); continue; }
-      if (el.nodeType !== Node.ELEMENT_NODE) continue;
+      if (el instanceof Text) { direct(el, out, range); continue; }
+      if (!(el instanceof Element)) continue;
       const style = getComputedStyle(el), display = style.display;
-      if (display === 'none' || (el === root && display !== 'contents' && !el.checkVisibility())) continue;
-      if (display === 'table-cell' && el.previousElementSibling) out.put('\\t');
+      if (display !== 'contents' && !Element.prototype.checkVisibility.call(el)) continue;
+      if ((branches.has(el) || views.has(el)) && style.contentVisibility === 'hidden') continue;
+      if (display === 'table-cell' && el.cellIndex > 0) out.put('\\t');
       const title = titles.has(el), gap = title ? '\\n' : boundary(el, display);
       out.separate(gap);
-      if (title) out.put(squash(el.innerText), Number(el.tagName[1]));
-      else if (views.has(el)) out.put(views.get(el));
-      else if (branches.has(el) && style.contentVisibility !== 'hidden' && !(el.tagName === 'DETAILS' && !el.open)) {
+      if (title) out.put(squash(rendered(el)), Number(el.tagName[1]));
+      else if (views.has(el)) out.put(views.get(el).join('\\n\\n'));
+      else if (branches.has(el) || !(el instanceof HTMLElement)) {
         if (gap) stack.push(gap);
-        for (let child = el.lastChild; child; child = child.previousSibling) stack.push(child);
+        const nodes = el instanceof HTMLDetailsElement && !el.open ? [el.querySelector(':scope > summary')] : children(el);
+        for (let i = nodes.length; i--;) stack.push(nodes[i]);
         continue;
       } else if (el.tagName === 'BR') out.put('\\n');
-      else if (el instanceof SVGElement) {
-        for (const t of el.querySelectorAll('text')) if (drawn(t, false)) out.put(t.textContent);
-      } else out.put(el.innerText);
+      else out.put(rendered(el));
       out.separate(gap);
     }
     const doc = out.done();
