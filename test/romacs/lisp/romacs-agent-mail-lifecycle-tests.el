@@ -14,7 +14,8 @@
 (require 'ert-x)
 (require 'cl-lib)
 (let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
-  (require 'romacs-agent-test-state))
+  (require 'romacs-agent-test-state)
+  (require 'romacs-agent-mail-test-support))
 (require 'romacs-agent)
 (require 'romacs-mail-bridge)
 (require 'romacs-mail-search)
@@ -25,21 +26,11 @@
 (defvar romacs-agent-mail-lifecycle-tests--asked nil
   "What the daemon was asked, newest first, each (METHOD PARAMS REPLY).")
 
-(defvar romacs-agent-mail-lifecycle-tests--drafts nil
-  "The buffers that became drafts, newest first.")
-
 (defun romacs-agent-mail-lifecycle-tests--ask (method params &optional reply admit)
   "Note that METHOD was asked with PARAMS for REPLY, unless ADMIT withdraws it."
   (if (and admit (not (funcall admit)))
       (funcall reply nil (romacs-mail--error "withdrawn" "Withdrawn"))
     (push (list method params reply) romacs-agent-mail-lifecycle-tests--asked)))
-
-(defun romacs-agent-mail-lifecycle-tests--end-drafts ()
-  "Kill the drafts of a test."
-  (dolist (draft romacs-agent-mail-lifecycle-tests--drafts)
-    (when (buffer-live-p draft)
-      (with-current-buffer draft (set-buffer-modified-p nil))
-      (let ((kill-buffer-query-functions nil)) (kill-buffer draft)))))
 
 (defmacro romacs-agent-mail-lifecycle-tests--with (accounts &rest body)
   "Run BODY with the mail ACCOUNTS and nothing of the session that runs it.
@@ -55,16 +46,14 @@ Its files go to `dir', a directory of its own."
                 (romacs-mcp--active nil) (romacs-mcp--deferred nil)
                 (timer-list nil) (timer-idle-list nil) (undo-auto-current-boundary-timer nil)
                 (undo-auto--undoably-changed-buffers nil)
-                (romacs-agent-mail-lifecycle-tests--asked nil) (romacs-agent-mail-lifecycle-tests--drafts nil)
+                (romacs-agent-mail-lifecycle-tests--asked nil)
                 (message-buffer-list nil) (message-auto-save-directory nil) (inhibit-message t)
-                (message-generate-new-buffers 'unsent)
-                (message-mode-hook (cons (lambda () (push (current-buffer) romacs-agent-mail-lifecycle-tests--drafts))
-                                         message-mode-hook)))
-           (unwind-protect
-               (save-window-excursion
-                 (cl-letf (((symbol-function 'romacs-mail-request) #'romacs-agent-mail-lifecycle-tests--ask))
-                   ,@body))
-             (romacs-agent-mail-lifecycle-tests--end-drafts)))))))
+                (message-generate-new-buffers 'unsent))
+           (romacs-agent-mail-test--call-with-drafts
+            (lambda ()
+              (save-window-excursion
+                (cl-letf (((symbol-function 'romacs-mail-request) #'romacs-agent-mail-lifecycle-tests--ask))
+                  ,@body)))))))))
 
 (defconst romacs-agent-mail-lifecycle-tests--work
   '(("Work" :address "me@example.org" :name "Me" :smtp "smtp.example.org:587"))
@@ -92,7 +81,7 @@ Its files go to `dir', a directory of its own."
   (insert "As agreed.\n")
   (mml-attach-file file "text/plain" nil "attachment")
   (set-buffer-modified-p nil)
-  (current-buffer))
+  (romacs-agent-mail-test--own (current-buffer)))
 
 (defun romacs-agent-mail-lifecycle-tests--state (draft)
   "All of DRAFT that a call that fails must leave as it was."
@@ -237,17 +226,17 @@ question is asked of whoever sits there."
         (dolist (tool '(("mail_draft" "show" :false) ("mail_send" "dry_run" t) ("mail_send")))
           (dolist (how '(header quit))
             (ert-info ((format "%S by %s" tool how))
-              (setq romacs-agent-mail-lifecycle-tests--drafts nil)
+              (setq romacs-agent-mail-test--drafts nil)
               (cl-letf* ((quoting (symbol-function 'mml-quote-region))
                          ((symbol-function 'mml-quote-region)
                           (lambda (&rest args) (if (eq how 'quit) (signal 'quit nil) (apply quoting args)))))
                 (apply #'romacs-agent-mail-lifecycle-tests--refused (car tool)
                        (append (cdr tool) text (and (eq how 'header) (list "headers" (romacs-mcp--object "Bad Name" "x"))))))
-              (should romacs-agent-mail-lifecycle-tests--drafts)
-              (should-not (cl-some #'buffer-live-p romacs-agent-mail-lifecycle-tests--drafts))
+              (should romacs-agent-mail-test--drafts)
+              (should-not (cl-some #'buffer-live-p romacs-agent-mail-test--drafts))
               (should-not asked))))
         (should (hash-table-p (apply #'romacs-agent-mail-lifecycle-tests--call "mail_send" "dry_run" t text)))
-        (should-not (cl-some #'buffer-live-p romacs-agent-mail-lifecycle-tests--drafts))
+        (should-not (cl-some #'buffer-live-p romacs-agent-mail-test--drafts))
         (should-not asked)))))
 
 (ert-deftest romacs-agent-mail-lifecycle-a-draft-is-made-anew ()
@@ -277,11 +266,11 @@ own.  It neither writes in the user's nor ends it."
       (write-region "From: a@example.org\nTo: me@example.org\nSubject: Plans\n\nAs agreed.\n" nil file nil 'silent)
       (dolist (mode '("compose" "reply" "reply_all" "forward"))
         (ert-info (mode :prefix "Mode: ")
-          (setq romacs-agent-mail-lifecycle-tests--drafts nil)
+          (setq romacs-agent-mail-test--drafts nil)
           (should (equal '(error "No such mode")
                          (should-error (romacs-agent-mail--build-compose mode (romacs-mcp--object "to" "a@example.org") mail))))
-          (should (length= romacs-agent-mail-lifecycle-tests--drafts 1))
-          (should-not (cl-some #'buffer-live-p romacs-agent-mail-lifecycle-tests--drafts)))))))
+          (should (length= romacs-agent-mail-test--drafts 1))
+          (should-not (cl-some #'buffer-live-p romacs-agent-mail-test--drafts)))))))
 
 (defun romacs-agent-mail-lifecycle-tests--side-hook ()
   "A hook function that writes a draft to side@example.org, but not for its own."
@@ -290,13 +279,14 @@ own.  It neither writes in the user's nor ends it."
       (unless inside
         (setq inside t)
         (romacs-mail-compose "side@example.org" "Side")
+        (romacs-agent-mail-test--own (current-buffer))
         (message-goto-body)
         (insert "Not saved.")
         (setq inside nil)))))
 
 (defun romacs-agent-mail-lifecycle-tests--live (address)
   "The live drafts to ADDRESS as (TEXT MODIFIED UNDO), UNDO if it can be undone."
-  (cl-loop for draft in romacs-agent-mail-lifecycle-tests--drafts
+  (cl-loop for draft in romacs-agent-mail-test--drafts
            for said = (and (buffer-live-p draft) (romacs-agent-mail--compose-summary draft))
            when (and said (equal address (gethash "to" said)))
            collect (list (gethash "body" said) (buffer-modified-p draft)
@@ -317,7 +307,7 @@ that `message' would go on in for it."
         (cl-progv (list hook) (list (append (symbol-value hook) (list (romacs-agent-mail-lifecycle-tests--side-hook))))
           (dolist (tool `(("mail_send" "dry_run" t) ("mail_send" ,@bad) ("mail_draft" "show" :false)))
             (ert-info ((format "%S %S %S" hook naming tool))
-              (setq romacs-agent-mail-lifecycle-tests--drafts nil)
+              (setq romacs-agent-mail-test--drafts nil)
               (let ((answer (apply #'romacs-agent-mail-lifecycle-tests--call (car tool) "to" "original@example.org" "body" "Mine." (cdr tool)))
                     (sides (romacs-agent-mail-lifecycle-tests--live "side@example.org")))
                 (unless (member "headers" tool) (should (equal "original@example.org" (gethash "to" answer))))
@@ -328,10 +318,10 @@ that `message' would go on in for it."
                 (when (equal "mail_draft" (car tool))
                   (should (eq #'romacs-mail-send-it
                               (buffer-local-value 'message-send-mail-function (get-buffer (gethash "draft" answer))))))
-                (romacs-agent-mail-lifecycle-tests--end-drafts))
+                (romacs-agent-mail-test--end-drafts))
               (should (buffer-live-p saved))
               (should (equal before (romacs-agent-mail-lifecycle-tests--state saved)))))
-          (setq romacs-agent-mail-lifecycle-tests--drafts (list saved)))))))
+          (setq romacs-agent-mail-test--drafts (list saved)))))))
 
 (ert-deftest romacs-agent-mail-lifecycle-an-answer-goes-to-whom-it-answers ()
   "Also where a hook of the user's writes to another as the answer is made."
@@ -346,7 +336,7 @@ that `message' would go on in for it."
                        (romacs-agent-mail--build-compose mode (romacs-mcp--object "body" "Mine.") mail))))
             (should (equal (list to subject) (list (gethash "to" said) (gethash "subject" said))))
             (should (equal '(("Not saved." t t)) (romacs-agent-mail-lifecycle-tests--live "side@example.org")))
-            (romacs-agent-mail-lifecycle-tests--end-drafts)))))))
+            (romacs-agent-mail-test--end-drafts)))))))
 
 (defun romacs-agent-mail-lifecycle-tests--saved (dir)
   "A saved draft in DIR that `message' goes on in where it goes on in any.
@@ -450,7 +440,8 @@ can go elsewhere too.  So can the mode of a draft that comes back unsent."
         (should (string-search "original@example.org writes:" (gethash "body" said))))
       (let* ((message-mode-hook (append message-mode-hook (list (romacs-agent-mail-lifecycle-tests--stray saved nil))))
              (mml-mode-hook (romacs-agent-mail-lifecycle-tests--stray saved nil))
-             (back (romacs-mail-send--reopen-draft (concat "To: b@example.org\n" mail-header-separator "\nUnsent.") nil "Refused" "Refused")))
+             (back (romacs-agent-mail-test--own
+                    (romacs-mail-send--reopen-draft (concat "To: b@example.org\n" mail-header-separator "\nUnsent.") nil "Refused" "Refused"))))
         (should (string-suffix-p "Unsent." (with-current-buffer back (buffer-string)))))
       (should (equal before (romacs-agent-mail-lifecycle-tests--state saved))))))
 
@@ -543,7 +534,7 @@ a hook left without recipients is refused."
           (ert-info ((format "%s %S" how dry))
             (should (string-search "no recipients" (apply #'romacs-agent-mail-lifecycle-tests--refused "mail_send"
                                                           (append dry romacs-agent-mail-lifecycle-tests--mail))))))))
-    (should-not (cl-some #'buffer-live-p romacs-agent-mail-lifecycle-tests--drafts))
+    (should-not (cl-some #'buffer-live-p romacs-agent-mail-test--drafts))
     (should-not (directory-files-recursively dir "\\.eml\\'"))))
 
 (ert-deftest romacs-agent-mail-lifecycle-a-mail-is-encrypted-to-its-own-recipients ()
