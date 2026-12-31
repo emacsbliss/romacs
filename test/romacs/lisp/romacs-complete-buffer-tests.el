@@ -226,11 +226,14 @@
 (ert-deftest romacs-complete-steps-stay-on-screen ()
   (romacs-complete-tests--screens
    (lambda ()
-     (dolist (i (append (number-sequence 0 19) (number-sequence 19 0 -1)))
-       (romacs-complete--goto i)
-       (let* ((lines (romacs-complete--panel-lines))
-              (line (nth romacs-complete--current-line lines)))
-         (should (eq i (get-text-property 0 'romacs-complete-index line))))))))
+     (let (visible)
+       (dolist (i (append (number-sequence 0 19) (number-sequence 19 0 -1)))
+         (romacs-complete--goto i)
+         (let* ((lines (romacs-complete--panel-lines))
+                (ids (delq nil (mapcar (lambda (s) (get-text-property 0 'romacs-complete-index s)) lines))))
+           (when (memq i visible) (should (equal ids visible)))
+           (should (eq i (get-text-property 0 'romacs-complete-index (nth romacs-complete--current-line lines))))
+           (setq visible ids)))))))
 
 (ert-deftest romacs-complete-pages-leave-no-gaps ()
   (romacs-complete-tests--screens

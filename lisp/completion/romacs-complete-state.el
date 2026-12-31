@@ -68,7 +68,7 @@ format the input itself shows only the total.  Custom formats get
 - directory: Like first, but select the prompt if it is a directory."
   :type '(choice (const prompt) (const first) (const no-prompt) (const directory)))
 
-(defcustom romacs-complete-scroll-margin 2
+(defcustom romacs-complete-scroll-margin 0
   "Number of lines at the top and bottom when scrolling.
 The value should lie between 0 and romacs-complete-count/2."
   :type 'natnum)
