@@ -26,7 +26,7 @@
 (defface romacs-search-match '((t :inherit romacs-complete-match))
   "The match in a row.")
 
-(defface romacs-search-selected '((t :inherit romacs-layer-selection :extend t))
+(defface romacs-search-selected '((t :inherit (romacs-layer-selection romacs-complete-name) :extend t))
   "The row of the current match: the band the display draws under it.")
 
 (defface romacs-search-number '((t :inherit romacs-popup-also))

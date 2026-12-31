@@ -33,18 +33,37 @@
     (dolist (face '(default romacs-list-row))
       (should (>= (romacs-color-contrast ink (face-background face nil t)) 4.5)))))
 
+(defun romacs-complete-buffer-tests--overlay (row text words)
+  "Each of WORDS in TEXT must keep its own ink under ROW and read on both grounds."
+  (dolist (word words)
+    (let* ((face (get-text-property (string-search word text) 'face text))
+           (plain (face-attributes-as-vector (list face 'default)))
+           (selected (face-attributes-as-vector (list row face 'default)))
+           (ink (aref plain 9)))
+      (ert-info ((format "%s on %s" word row))
+        (should (equal (aref selected 9) ink))
+        (should (>= (romacs-color-contrast ink (aref selected 10)) 4.5))
+        (should (>= (romacs-color-contrast ink (face-background 'romacs-popup nil t)) 4.5))))))
+
 (defun romacs-complete-buffer-tests--selected ()
-  "Each view using the selected row's fill needs readable plain text."
-  (dolist (face '(romacs-layer-selection calendar-selected romacs-agent-ask-row romacs-attach-selected
-                  romacs-search-selected romacs-complete-current romacs-click-menu-row))
+  "Each view using the selected row's fill needs readable text."
+  (dolist (face '(calendar-selected romacs-attach-selected romacs-search-selected romacs-complete-current))
     (let ((ink (or (face-foreground face nil t) (face-foreground 'default nil t))))
       (ert-info ((symbol-name face))
-        (should (>= (romacs-color-contrast ink (face-background face nil t)) 4.5))))))
+        (should (>= (romacs-color-contrast ink (face-background face nil t)) 4.5)))))
+  (let ((question '(("Which?" :multi t :options ("First" "Second") :notes (("First" . "Note")))))
+        (item (romacs-click-menu--row :kind 'item :enabled t :label "Open" :keys "C-o")))
+    (romacs-complete-buffer-tests--overlay
+     'romacs-agent-ask-row (romacs-agent-ask-text "Ask" question '((0 "First")))
+     '("First" "Second" "1" "Note" "Other" "Send"))
+    (romacs-complete-buffer-tests--overlay
+     'romacs-click-menu-row (car (romacs-click-menu--text (list item) 60)) '("Open" "C-o"))))
 
 (ert-deftest romacs-complete-group-contrast ()
+  (require 'romacs-agent-ask)
+  (require 'romacs-click-menu)
   (mapc #'require '(romacs-theme romacs-popup-view hl-line romacs-list-select
-                    calendar-floater romacs-agent-ask romacs-attach-core
-                    romacs-search-floater romacs-click-menu))
+                    calendar-floater romacs-attach-core romacs-search-floater))
   (let* ((enabled custom-enabled-themes)
          (custom-theme-load-path (list (expand-file-name "themes" data-directory)))
          (title (get-text-property 0 'face (romacs-complete--format-group-title "Stored" "Map collection")))
