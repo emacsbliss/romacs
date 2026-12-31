@@ -1039,11 +1039,10 @@ the test records each that would be asked."
                (file (expand-file-name "saved/saved.txt" dir))
                (saved (funcall act "action" "click" "ref" ref))
                (path (gethash "downloads" saved))
-               (note (gethash "note" saved))
-               (pending (equal note (concat "Download started. Still downloading to " file))))
+               (note (gethash "note" saved)))
           (ert-info ((format "Save returned %S" (json-serialize saved)))
             (if path (should (equal path file))
-              (should (or pending (equal note "Download requested. It has not begun yet")))))
+              (should (equal note "Download requested; no file yet"))))
           (should (romacs-agent-browser-tests--until
                    (lambda () (and (file-exists-p file) (or path (gethash page romacs-agent-browser--late))))))
           (let ((fetched (romacs-agent-browser-tests--call #'romacs-agent-browser--navigate
@@ -1051,7 +1050,7 @@ the test records each that would be asked."
             (should (string-prefix-p (expand-file-name "saved/" dir) (gethash "downloads" fetched)))
             (should (equal (gethash "earlier" fetched)
                            (unless path
-                             (format "after browser_act click %d: download%s: %s" ref (if pending " complete" "") file))))))
+                             (format "after browser_act click %d: download: %s" ref file))))))
         (let ((asked (funcall act "action" "click" "ref" (romacs-agent-browser-tests--ref lines "button ask") "dialog" "accept")))
           (should (equal (gethash "dialogs" asked) "confirm: Sure? (accepted)"))
           (should (equal (gethash "title" asked) "yes")))

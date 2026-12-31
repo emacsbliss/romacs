@@ -94,11 +94,6 @@ meanwhile.")
 (defvar romacs-agent-browser--opened (make-hash-table)
   "The pages agents opened and have not shown: page id to (BUFFER . LAST-USED).")
 
-(defvar romacs-agent-browser--downloads (make-hash-table)
-  "Running downloads reported or left pending by an earlier call, by id.
-The value is t for a known path, or (LABEL . DESTINATION) when the
-call ended before the path arrived and still owes the outcome.")
-
 (defvar romacs-agent-browser--late (make-hash-table)
   "What pages did while no tool waited on them, for their next answer:
 page id to its lines, oldest first.")
@@ -167,6 +162,10 @@ focused."
       (setq note (string-join (delq nil (list (format "The load failed (net error %d)" (plist-get failure :code)) note)) ". ")))
     (when note (puthash "note" note answer))
     answer))
+
+(defun romacs-agent-browser--read-object (page state read)
+  "PAGE's READ and latest STATE as a snapshot."
+  (romacs-agent-browser--with-read (romacs-agent-browser--page-object page state read) read))
 
 (defun romacs-agent-browser--answer-object (page state head note told before fields)
   "PAGE's answer: its URL and title as its document's HEAD (as
@@ -251,10 +250,7 @@ section it took by its words and of matches with only some of them."
       ('prompt (if (eq (plist-get plist :type) 'download) watch
                  (plist-put watch :asked (romacs-agent-browser--question-name plist))))
       ((or 'popup 'mailto) (plist-put watch :popped t))
-      ('download
-       (let ((id (plist-get plist :download)))
-         (setq watch (plist-put watch :saving (cl-remove id (plist-get watch :saving) :key #'car)))
-         (plist-put (plist-put watch :downloaded t) :look-at nil)))
+      ('download (plist-put (plist-put watch :downloaded t) :look-at nil))
       (_ watch))))
 
 (defun romacs-agent-browser--began-p (watch count)
@@ -262,24 +258,21 @@ section it took by its words and of matches with only some of them."
   (> (or count 0) (or (plist-get watch :navigations) 0)))
 
 (defun romacs-agent-browser--load (watch state ended now)
-  "Return a future deadline, an expiry reason, or nil to settle WATCH.
+  "Return a future deadline, an expiry reason, or nil if WATCH can settle now.
 ENDED is the session's load result.  An act owns only a new navigation,
 even if the page STATE still says loading at NOW."
   (let* ((session (eq (plist-get watch :kind) 'session))
          (began (romacs-agent-browser--began-p watch (plist-get state :navigations)))
          (before (plist-get watch :from))
          (until (plist-get watch :until)))
-    (cond ((or (plist-get watch :gone) (plist-get watch :asked)) nil)
-          ((plist-get watch :saving)
-           (let ((by (if session until (plist-get watch :until-start))))
-             (if (< now by) by 'downloading)))
-          ((plist-get watch :downloaded) nil)
+    (cond ((or (plist-get watch :gone) (plist-get watch :asked) (plist-get watch :downloaded)) nil)
+          ((plist-get watch :requested)
+           (let ((by (or (plist-get watch :until-start) until))) (if (< now by) by 'requested)))
           ((or (and session (not ended)) (and (or session began) (plist-get state :loading)))
            (if (< now until) until 'late))
           ((or session began (plist-get watch :popped)
                (and before (not (equal before (plist-get state :url))))) nil)
-          ((< now (or (plist-get watch :until-start) 0)) (plist-get watch :until-start))
-          ((eq (plist-get watch :download-request) 'requested) 'requested))))
+          ((< now (or (plist-get watch :until-start) 0)) (plist-get watch :until-start)))))
 
 (defconst romacs-agent-browser--asking "The page asks the user, who answers in Romacs")
 
@@ -291,9 +284,7 @@ even if the page STATE still says loading at NOW."
           (gone "The page crashed, or its browser ended: open it again")
           ((plist-get watch :asked)
            (concat romacs-agent-browser--asking ": " (plist-get watch :asked)))
-          ((eq verdict 'requested) "Download requested. It has not begun yet")
-          ((eq verdict 'downloading)
-           (concat "Download started. Still downloading to " (mapconcat #'cdr (plist-get watch :saving) ", ")))
+          ((eq verdict 'requested) "Download requested; no file yet")
           ((eq verdict 'late) (format "Still loading after %d s" romacs-agent-browser--load-seconds)))))
 
 (defun romacs-agent-browser--question-line (plist ok &optional text)
@@ -423,31 +414,6 @@ answer tells LINE (VALUE when nil) as what came after its last."
   "Keep LINE from PAGE for the answer after LABEL."
   (let ((late (append (gethash page romacs-agent-browser--late) (list (romacs-agent-browser--late-line label line)))))
     (puthash page (last late romacs-agent-browser--late-limit) romacs-agent-browser--late)))
-
-(defun romacs-agent-browser--download (page plist told)
-  "Report PAGE's download PLIST once if its events are TOLD.
-A first path or a pathless end of an accepted download resolves a wait."
-  (let* ((id (plist-get plist :download))
-         (known (gethash id romacs-agent-browser--downloads))
-         (status (plist-get plist :status))
-         (ended (memq status '(complete canceled interrupted)))
-         (path (plist-get plist :path))
-         (file (unless (member path '(nil "")) path)))
-    (when ended (remhash id romacs-agent-browser--downloads))
-    (cond
-     ((and (consp known) ended (or told (gethash page romacs-agent-browser--opened)))
-      (romacs-agent-browser--later page (car known) (format "download %s: %s" status (or file (cdr known))))
-      nil)
-     ((or known (not told)) nil)
-     (file
-      (unless ended (puthash id t romacs-agent-browser--downloads))
-      (romacs-agent-browser--tell page :downloads file (concat "download: " file))
-      t)
-     (ended
-      (when-let* ((watch (romacs-agent-browser--owner page))
-                  (saving (assq id (plist-get (cdr watch) :saving))))
-        (romacs-agent-browser--tell page :download-notes (format "Download %s: %s" status (cdr saving)))
-        t)))))
 
 (defun romacs-agent-browser--take-late (page)
   "The lines PAGE's next answer tells as `earlier', now told."
@@ -579,9 +545,8 @@ Reconsider both after each HEAD and inline READ, begun at BEGAN, which can park.
                       (t state)))
          (interrupted (and (plist-get w :interrupted) (not (or (plist-get w :questions) (plist-get w :asked)))
                            (romacs-agent-browser--stopped-note nil (plist-get w :interrupted) nil 'interrupted)))
-         (notes (delq nil (append (list (unless (and interrupted (equal note romacs-agent-browser--unreadable)) note)
-                                        interrupted (plist-get w :note))
-                                  (plist-get w :download-notes))))
+         (notes (delq nil (list (unless (and interrupted (equal note romacs-agent-browser--unreadable)) note)
+                                interrupted (plist-get w :note))))
          (answer (romacs-agent-browser--answer-object
                   page state head (and notes (string-join notes ". ")) nil
                   (plist-get w :before) (romacs-agent-browser--mark-focus (plist-get w :fields) (plist-get head :focus)))))
@@ -681,15 +646,12 @@ then performing or withdrawn while on the stack, then nil."
   "Release WATCH and wake the next turn.  A performer releases itself."
   (if (memq (plist-get (cdr watch) :run) '(performing withdrawn))
       (romacs-agent-browser--put watch :run 'withdrawn)
-    (let* ((page (car watch)) (w (cdr watch)) (first (eq watch (assq page romacs-agent-browser--watches))))
-      (when (and first (not (eq (plist-get w :gone) 'closed)))
-        (dolist (line (reverse (plist-get w :untold)))
-          (romacs-agent-browser--later page (plist-get w :label) line))
-        (when (and (plist-get w :saving) (not (romacs-agent-browser--terminal w (romacs-agent-browser--state page))))
-          (dolist (saving (plist-get w :saving))
-            (puthash (car saving) (cons (plist-get w :label) (cdr saving)) romacs-agent-browser--downloads))))
+    (let ((first (eq watch (assq (car watch) romacs-agent-browser--watches))))
+      (when (and first (not (eq (plist-get (cdr watch) :gone) 'closed)))
+        (dolist (line (reverse (plist-get (cdr watch) :untold)))
+          (romacs-agent-browser--later (car watch) (plist-get (cdr watch) :label) line)))
       (setq romacs-agent-browser--watches (delq watch romacs-agent-browser--watches))
-      (when (and first (assq page romacs-agent-browser--watches))
+      (when (and first (assq (car watch) romacs-agent-browser--watches))
         (romacs-mcp-deferred-wake)))))
 
 (defun romacs-agent-browser--wanted (watch)
