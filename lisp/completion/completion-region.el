@@ -491,7 +491,8 @@ Only roll back our own change, even if a later change hook signals."
 (defun romacs-capf--place (window)
   "WINDOW, its buffer, its point, the state of the text and whose completion it is.
 That ends with the major mode, as the card does (`romacs-capf--hooks').
-Last is whether an open card's keys have no newer ones over them, which they would cover once back."
+Last is whether an open card's keys have no newer ones over them, which they
+would cover once back."
   (with-current-buffer (window-buffer window)
     (list window (current-buffer) (window-point window) (buffer-chars-modified-tick)
           ;; Copied, as either can be edited in place; the buffer's own leaves the rest to the default by its t.
