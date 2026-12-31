@@ -409,6 +409,60 @@ that one is as it was."
             (should-not romacs-agent-mail-safety-tests--asked)
             (should-not (directory-files-recursively dir "\\.eml\\'"))))))))
 
+(ert-deftest romacs-agent-mail-safety-a-hook-does-not-change-how-a-mail-goes ()
+  "Where `message-header-hook' resets the draft's variables, or says how to send
+it, it goes by the outbox all the same, once and whole."
+  (dolist (hook '(fundamental-mode kill-all-local-variables send split))
+    (dolist (how '(live dry hand))
+      (ert-info ((format "%s, %s" hook how) :prefix "The hook, sent: ")
+        (romacs-agent-mail-safety-tests--with
+          (cl-letf* ((others 0) (other (lambda () (cl-incf others)))
+                     ((symbol-function 'message-y-or-n-p) #'always)
+                     ;; SMELL(test-stub): the toast it shows needs a frame, and batch has none.
+                     ((symbol-function 'romacs-mail--notify) #'ignore)
+                     (message-send-mail-function (if (eq how 'hand) other #'romacs-mail-send-it))
+                     (message-header-hook (list (pcase hook
+                                                  ('send (lambda () (setq-local message-send-mail-real-function other)))
+                                                  ('split (lambda () (setq-local message-send-mail-partially-limit 1)))
+                                                  (_ hook)))))
+            (if (eq how 'hand)
+                (with-current-buffer (save-window-excursion (romacs-mail-compose "a@example.org" "Plans") (current-buffer))
+                  (setq-local message-romacs-mail-replied-id "b@example.org")
+                  (should (message-send)))
+              (let ((answer (romacs-agent-mail-safety-tests--call "mail_send" "to" "a@example.org" "subject" "Plans" "body" "Text."
+                                                                  "dry_run" (if (eq how 'dry) t :false))))
+                (if (eq how 'dry) (should (equal "dry_run" (gethash "status" answer)))
+                  (should-not (eq 'error (car-safe answer))))))
+            (should (= 0 others))
+            (should (equal (if (eq how 'dry) nil '("send")) (mapcar #'car romacs-agent-mail-safety-tests--asked)))
+            (unless (eq how 'dry)
+              (let ((sent (nth 1 (car romacs-agent-mail-safety-tests--asked))))
+                (should (equal "me@example.org" (gethash "from" sent)))
+                (with-temp-buffer
+                  (insert-file-contents (gethash "path" sent))
+                  (should (equal "Plans" (mail-fetch-field "subject")))
+                  (should-not (string-search "message/partial" (buffer-string))))))
+            (when (eq how 'hand)
+              ;; What it answers is known still, and is tagged.
+              (romacs-agent-mail-safety-tests--reply "send" (romacs-mcp--object))
+              (should (equal '("tag") (mapcar #'car romacs-agent-mail-safety-tests--asked))))))))))
+
+(ert-deftest romacs-agent-mail-safety-an-empty-sender-is-none ()
+  "Also where no account is there to check it against."
+  (dolist (how '(live dry hand))
+    (ert-info ((symbol-name how) :prefix "Sent: ")
+      (romacs-agent-mail-safety-tests--with
+        (let* ((romacs-mail-accounts nil) (user-mail-address "me@example.org")
+               (message-header-hook (list (lambda () (romacs-agent-mail-safety-tests--put "From" "<>"))))
+               (answer (if (eq how 'hand)
+                           (progn (romacs-mail-compose "a@example.org" "Plans")
+                                  (condition-case failure (message-send) (error (list 'error (cadr failure)))))
+                         (romacs-agent-mail-safety-tests--call "mail_send" "to" "a@example.org" "body" "Text."
+                                                               "dry_run" (if (eq how 'dry) t :false)))))
+          (should (eq 'error (car-safe answer)))
+          (should (string-search "From address" (cadr answer)))
+          (should-not romacs-agent-mail-safety-tests--asked))))))
+
 (ert-deftest romacs-agent-mail-safety-a-draft-is-not-encoded-in-its-own-buffer ()
   "Even where `message-header-hook' kills what Message encodes mail in."
   (dolist (how '(tool hand))

@@ -89,8 +89,9 @@ it might be a separate recipient missing a comma."
     (save-excursion
       (save-restriction
         (message-narrow-to-headers)
-        (when-let* ((from (mail-fetch-field "from")))
-          (car-safe (car (ignore-errors (mail-header-parse-addresses from)))))))))
+        (when-let* ((from (mail-fetch-field "from"))
+                    (address (car-safe (car (ignore-errors (mail-header-parse-addresses from))))))
+          (unless (string-blank-p address) address))))))
 
 (defun romacs-mail-address-sender (buffer)
   "The address that BUFFER, a mail as it goes out, says it is from.
