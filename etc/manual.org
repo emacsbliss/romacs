@@ -165,6 +165,10 @@ absolute path. Existing =.cut= and =.fcproj= workflows use FilmCraft.
    Give the render command a prefix argument to choose a range. Frame
    numbers start at zero and the end frame is excluded.
 
+In review, press =?= for the menu, =n= or =p= to step one frame, and
+=j= to jump. For a film, =s= changes a control and renders the frame
+again. Press =w= to save a PNG you can keep.
+
 Keep source clips with the project. Its JSON refers to the media by path.
 Give every export a new name so you can compare versions.
 
@@ -205,6 +209,10 @@ starts only on request. The link refers to a local file. Keep the movie
 when moving or backing up the note or card.
 
 ** Review Bloodshot results with an agent
+
+In a review buffer, =(romacs-bloodshot-review-context)= returns both
+the requested frame and the displayed frame and settings. The preview
+file is temporary. Export a PNG before handing it to someone else.
 
 The project and film operations return jobs immediately. Keep the job
 and check its =:status= later. On =done= read =:result= for the path or
