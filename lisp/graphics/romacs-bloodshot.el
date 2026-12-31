@@ -1,6 +1,11 @@
 ;;; romacs-bloodshot.el --- Bloodshot video jobs  -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
+;;; Commentary:
+
+;; Project and film commands share executable discovery, output staging
+;; and JSON response handling here.  The video runner owns job lifetimes.
+
 ;;; Code:
 
 (require 'romacs-video)
