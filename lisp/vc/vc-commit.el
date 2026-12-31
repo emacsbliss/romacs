@@ -343,9 +343,8 @@ NOW is the listing time.  HIGHLIGHT marks matching message text."
              (right (>= (window-total-width window) 150))
              (size (if right (min 68 (/ (window-total-width window) 3))
                      (min 14 (max 8 (/ (window-total-height window) 3))))))
-        (when-let* ((pane (ignore-errors (split-window window (- size) (if right 'right 'below)))))
-          (set-window-buffer pane buffer)
-          pane))
+        (when-let* ((pane (split-window-no-error window (- size) (if right 'right 'below))))
+          (window--display-buffer buffer pane 'window '((dedicated . preview)))))
       (display-buffer buffer '((display-buffer-reuse-window display-buffer-below-selected)
                                (window-height . 0.35)))))
 

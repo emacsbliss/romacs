@@ -280,7 +280,7 @@ every ref's name besides."
 (defvar-local vc-log-graph--backend nil "The backend listing the log.")
 (defvar-local vc-log-graph--scope nil "What the log lists, as `vc-log-graph-show' takes it.")
 (defvar-local vc-log-graph--base-scope nil "The initial scope before interactive filters.")
-(defvar-local vc-log-graph--preview 'auto "Open automatically once, then respect a closed pane.")
+(defvar-local vc-log-graph--preview 'auto "An automatic inspector window, `auto' to open one, or nil.")
 (defvar-local vc-log-graph--follow-timer nil "Idle timer updating a visible commit inspector.")
 (defvar-local vc-log-graph--title nil "What the header calls the log.")
 (defvar-local vc-log-graph--feed nil "The lines of the log's current listing.")
@@ -543,31 +543,38 @@ or nil with no commit marked."
   (or (>= (window-total-width) 150)
       (and (>= (window-total-width) 75) (>= (window-total-height) 17))))
 
-(defun vc-log-graph--follow-update (buffer feed id)
-  "Follow ID only while BUFFER still shows that choice from FEED."
-  (when (and (buffer-live-p buffer) (eq buffer (window-buffer (selected-window))))
+(defun vc-log-graph--close-preview ()
+  "Close only the inspector window opened automatically by this log."
+  (when (and (windowp vc-log-graph--preview) (window-live-p vc-log-graph--preview)
+             (eq vc-log-graph--preview (vc-log-graph--inspector-window))
+             (window-deletable-p vc-log-graph--preview))
+    (delete-window vc-log-graph--preview)
+    (setq vc-log-graph--preview 'auto)))
+
+(defun vc-log-graph--follow-update (buffer feed)
+  "Follow BUFFER's current choice once motion in FEED settles."
+  (when (and (buffer-live-p buffer) (eq feed (buffer-local-value 'vc-log-graph--feed buffer)))
     (with-current-buffer buffer
-      (vc-log-track--update)
-      (when (and (eq feed vc-log-graph--feed)
-                 (equal id (vc-log-graph--commit-at-point))
-                 (or (vc-log-graph--inspector-window)
-                     (and (eq vc-log-graph--preview 'auto) (vc-log-graph--preview-room)))
+      (setq vc-log-graph--follow-timer nil)
+      (when (eq buffer (window-buffer (selected-window)))
+        (vc-log-track--update)
+        (let ((id (vc-log-graph--commit-at-point))
+              (pane (vc-log-graph--inspector-window)))
+          (cond
+           ((not id) (when (vc-log-graph--feed-done feed) (vc-log-graph--close-preview)))
+           ((and vc-log-graph--root
+                 (or pane (and (eq vc-log-graph--preview 'auto) (vc-log-graph--preview-room)))
                  (vc-find-backend-function vc-log-graph--backend 'commit-info))
-        (setq vc-log-graph--follow-timer nil vc-log-graph--preview nil)
-        (vc-commit-show vc-log-graph--root vc-log-graph--backend id
-                        (vc-log-filter-highlight-regexp vc-log-graph--scope))))))
+            (vc-commit-show vc-log-graph--root vc-log-graph--backend id
+                            (vc-log-filter-highlight-regexp vc-log-graph--scope))
+            (unless pane (setq vc-log-graph--preview (vc-log-graph--inspector-window))))))))))
 
 (defun vc-log-graph--schedule-follow ()
-  "Coalesce movement before fetching the message and files."
-  (when vc-log-graph--follow-timer
-    (cancel-timer vc-log-graph--follow-timer)
-    (setq vc-log-graph--follow-timer nil))
-  (when-let* ((vc-log-graph--root)
-              ((or vc-log-graph--preview (vc-log-graph--inspector-window)))
-              (id (vc-log-graph--commit-at-point)))
+  "Let one idle timer follow the latest choice across repeated keys."
+  (when (and vc-log-graph--feed (not vc-log-graph--follow-timer))
     (setq vc-log-graph--follow-timer
-          (run-with-idle-timer 0.08 nil #'vc-log-graph--follow-update
-                               (current-buffer) vc-log-graph--feed id))))
+          (run-with-idle-timer 0.06 nil #'vc-log-graph--follow-update
+                               (current-buffer) vc-log-graph--feed))))
 
 (defun vc-log-graph-describe ()
   "Inspect the commit at point's full message, trailers and diffstat.
@@ -649,6 +656,8 @@ without the rows between; any command meanwhile stays where it is."
   (romacs-list-inset 6)
   (vc-log-track-setup)
   (add-hook 'romacs-list-highlight-hook #'vc-log-graph--show-mark nil t)
+  (dolist (hook '(quit-window-hook kill-buffer-hook change-major-mode-hook))
+    (add-hook hook #'vc-log-graph--close-preview nil t))
   (add-hook 'post-command-hook #'vc-log-graph--schedule-follow nil t)
   (add-hook 'romacs-list-highlight-hook #'vc-log-graph--schedule-follow nil t)
   (vc-ops-refresh-when-shown (lambda () (unless (romacs-desktop-view-supersede) (vc-log-graph--list t))))

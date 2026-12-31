@@ -194,7 +194,6 @@
   "Follow point and scrolling within this log."
   (add-function :filter-return (local 'filter-buffer-substring-function) #'vc-log-track--copy)
   (add-hook 'romacs-list-highlight-hook #'vc-log-track--update nil t)
-  (add-hook 'post-command-hook #'vc-log-track--update nil t)
   (add-hook 'window-scroll-functions #'vc-log-track--update nil t))
 
 (provide 'vc-log-track)
