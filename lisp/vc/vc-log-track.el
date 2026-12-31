@@ -1,0 +1,165 @@
+;;; vc-log-track.el --- Visible ancestry in the commit list  -*- lexical-binding: t -*-
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;;; Code:
+
+(require 'cl-lib)
+(require 'romacs-list-rows)
+(require 'romacs-theme)
+(require 'romacs-icons-roles)
+
+(defface vc-log-graph-commit '((t :inherit bold))
+  "A commit's mark in a log's graph.")
+
+(defface vc-log-graph-lane-1 '((t :inherit romacs-icons-cyan)) "First log lane.")
+(defface vc-log-graph-lane-2 '((t :inherit romacs-icons-magenta)) "Second log lane.")
+(defface vc-log-graph-lane-3 '((t :inherit romacs-icons-green)) "Third log lane.")
+(defface vc-log-graph-lane-4 '((t :inherit romacs-icons-yellow)) "Fourth log lane.")
+(defface vc-log-graph-lane-5 '((t :inherit romacs-icons-blue)) "Fifth log lane.")
+(defface vc-log-graph-lane-6 '((t :inherit romacs-icons-orange)) "Sixth log lane.")
+
+(defconst vc-log-graph--lanes
+  [vc-log-graph-lane-1 vc-log-graph-lane-2 vc-log-graph-lane-3
+   vc-log-graph-lane-4 vc-log-graph-lane-5 vc-log-graph-lane-6])
+
+(defconst vc-log-track--bright
+  [romacs-icons-cyan romacs-icons-magenta romacs-icons-green
+   romacs-icons-yellow romacs-icons-blue romacs-icons-orange])
+
+(defun vc-log-track--colours (&rest _)
+  "Keep inactive lines quieter than the selected path across theme changes."
+  (when-let* ((bg (romacs-color-hex (face-background 'default nil t))))
+    (dotimes (i (length vc-log-graph--lanes))
+      (when-let* ((fg (romacs-color-hex (face-foreground (aref vc-log-track--bright i) nil t))))
+        (set-face-foreground (aref vc-log-graph--lanes i)
+                             (romacs-color-floor (romacs-color-mix fg bg 0.3) bg 3.0))))))
+
+(add-hook 'enable-theme-functions #'vc-log-track--colours)
+(add-hook 'disable-theme-functions #'vc-log-track--colours)
+(vc-log-track--colours)
+
+(defun vc-log-graph--lane (index)
+  "The hue of the lane at INDEX."
+  (aref vc-log-graph--lanes (% index (length vc-log-graph--lanes))))
+
+(defun vc-log-graph--node (graph)
+  "The lane that owns the commit in GRAPH."
+  (cl-position-if (lambda (mask) (/= 0 (logand mask 48))) graph))
+
+(defconst vc-log-graph--strokes
+  [" " "╵" "╷" "│" "╴" "╯" "╮" "┤" "╶" "╰" "╭" "├" "─" "┴" "┬" "┼"]
+  "Box drawing strokes indexed by the four edges of a lane.")
+
+(defun vc-log-graph--glyph (mask)
+  "One cell of the graph for MASK from `vc-log-lanes-step'."
+  (cond ((/= 0 (logand mask 32)) "◆")
+        ((/= 0 (logand mask 16)) "●")
+        (t (aref vc-log-graph--strokes mask))))
+
+(defun vc-log-graph--graph (graph width)
+  "Draw GRAPH in WIDTH columns, folding excess lanes into the final cell."
+  (let* ((fold (> (length graph) width))
+         (end (min (length graph) (if fold (1- width) width)))
+         (node (vc-log-graph--node graph))
+         (pieces nil))
+    (dotimes (i end)
+      (let* ((mask (aref graph i))
+             (lane (vc-log-graph--lane (if (= mask 12) node i))))
+        (push (propertize (vc-log-graph--glyph mask) 'face
+                          (if (= i node) (list lane 'vc-log-graph-commit) lane)) pieces)))
+    (when fold
+      (push (if (>= node end)
+                (propertize (vc-log-graph--glyph (aref graph node)) 'face (vc-log-graph--lane node))
+              (propertize "┊" 'face 'vc-log-graph-hint)) pieces))
+    (concat (apply #'concat (nreverse pieces)) (make-string (if fold 0 (- width end)) ?\s))))
+
+(defvar-local vc-log-track-sparse nil "Whether the backend omits commits.")
+(defvar-local vc-log-track--shown nil "The visible lane strips.")
+(defvar-local vc-log-track--last nil "The last visible span and selection.")
+
+(defun vc-log-track-width (width)
+  "Lane columns in a subject cell of WIDTH."
+  (if width (max 2 (min 12 (/ width 9))) 12))
+
+(defun vc-log-track--sparse (previous record next)
+  "Draw only proven edges among consecutive visible records."
+  (let ((parents (plist-get record :parents)))
+    (+ (if (cdr parents) 32 16)
+       (if (member (plist-get record :id) (plist-get previous :parents)) 1 0)
+       (cond ((null parents) 0) ((member (plist-get next :id) parents) 2) (t 64)))))
+
+(defun vc-log-track--record ()
+  "The log record on the present line."
+  (when-let* ((row (get-text-property (pos-bol) 'romacs-list-row)))
+    (aref row 6)))
+
+(defun vc-log-track--strip (start text window)
+  "Show TEXT across the graph at START in WINDOW, preserving copy text."
+  (let ((strip (make-overlay start (+ start (length text)))))
+    (overlay-put strip 'window window)
+    (overlay-put strip 'display text)
+    (push strip vc-log-track--shown)))
+
+(defun vc-log-track--light (at graph lane first width window)
+  "Light the visible portion of LANE as it turns towards FIRST at AT."
+  (let* ((end (if (> (length graph) width) (1- width) (length graph)))
+         (face (aref vc-log-track--bright (% lane (length vc-log-track--bright))))
+         (to (or first lane)))
+    (cl-loop for i from (min lane to) to (min (1- end) (max lane to))
+             for mask = (aref graph i)
+             unless (and (= mask 12) (= lane to))
+             do (let ((glyph (pcase mask (3 "┃") (12 "━") (_ (vc-log-graph--glyph mask)))))
+                  (vc-log-track--strip (+ at i) (propertize glyph 'face (list face 'bold)) window)))))
+
+(defun vc-log-track--trace (window start sparse)
+  "Trace the chosen commit through WINDOW's visible rows from START."
+  (goto-char start)
+  (let* ((chosen (save-excursion (goto-char (window-point window)) (pos-bol)))
+         (offset (1+ (nth 2 (assoc "Commit" romacs-list-rows-columns))))
+         (previous (save-excursion (when (zerop (forward-line -1)) (vc-log-track--record))))
+         (record (vc-log-track--record))
+         lane)
+    (dotimes (_ (1+ (window-body-height window)))
+      (when record
+        (let* ((at (point))
+               (row (get-text-property at 'romacs-list-row))
+               (graph (plist-get record :graph))
+               (width (vc-log-track-width (aref row 7)))
+               (node (vc-log-graph--node graph))
+               (next (progn (forward-line 1) (vc-log-track--record))))
+          (when (= at chosen) (setq lane node))
+          (cond
+           (sparse
+            (let* ((mask (vc-log-track--sparse previous record next))
+                   (glyph (vc-log-graph--glyph mask)))
+              (vc-log-track--strip (+ at offset)
+                                   (propertize (concat glyph (if (>= mask 64) "┊" " ")
+                                                       (make-string (- width 2) ?\s))
+                                               'face 'vc-log-graph-lane-1) window)))
+           (lane
+            (vc-log-track--light (+ at offset) graph lane
+                                 (and (= lane node) (plist-get record :first-lane)) width window)))
+          (when (eq lane node) (setq lane (plist-get record :first-lane)))
+          (setq previous record record next))))))
+
+(defun vc-log-track--update (&optional window start)
+  "Update the visible path after selection, growth or a scroll to START."
+  (when-let* ((window (or window (get-buffer-window (current-buffer)))))
+    (let* ((start (or start (window-start window)))
+           (sparse (or vc-log-track-sparse (romacs-list-rows-filter-text)))
+           (key (list window start (window-point window) (window-body-height window)
+                      (buffer-chars-modified-tick) sparse)))
+      (unless (equal key vc-log-track--last)
+        (setq vc-log-track--last key)
+        (mapc #'delete-overlay vc-log-track--shown)
+        (setq vc-log-track--shown nil)
+        (save-excursion (vc-log-track--trace window start sparse))))))
+
+(defun vc-log-track-setup ()
+  "Follow point and scrolling within this log."
+  (add-hook 'romacs-list-highlight-hook #'vc-log-track--update nil t)
+  (add-hook 'post-command-hook #'vc-log-track--update nil t)
+  (add-hook 'window-scroll-functions #'vc-log-track--update nil t))
+
+(provide 'vc-log-track)
+;;; vc-log-track.el ends here

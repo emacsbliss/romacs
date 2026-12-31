@@ -44,7 +44,7 @@
   "List SCOPE as in `vc-log-graph-show'.  For a review, :branch and
 :exclude-branch name local branches even when tags share their names."
   (let ((file (plist-get scope :file)) (all (plist-get scope :all)))
-    (append (list "log" "--topo-order" "--no-color" "--no-show-signature" "--decorate=full"
+    (append (list "log" "--topo-order" "--no-patch" "--no-notes" "--no-color" "--no-show-signature" "--decorate=full"
                   (concat "--format=" vc-git--log-format))
             (vc-git--log-filter-args scope)
             (and file '("--follow"))

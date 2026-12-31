@@ -39,7 +39,7 @@
 (require 'vc-icon)
 (require 'romacs-quantity)
 (require 'vc-review-probe)
-(require 'romacs-theme)
+(require 'vc-log-track)
 (require 'romacs-truncate)
 (require 'vc-change)
 (require 'vc-commit)
@@ -61,9 +61,6 @@
 (defface vc-log-graph-id '((t :inherit vc-change-id))
   "A commit's short id in a log.")
 
-(defface vc-log-graph-commit '((t :inherit bold))
-  "A commit's mark in a log's graph.")
-
 (defface vc-log-graph-marked '((t :inherit secondary-selection :extend t))
   "The marked commit's line in a log.")
 
@@ -71,58 +68,12 @@
   "A log's header hints.")
 
 (defvar-local vc-log-graph--trunk nil "The preferred branch for ref tags.")
-(defface vc-log-graph-lane-1 '((t :inherit romacs-icons-cyan)) "First log lane.")
-(defface vc-log-graph-lane-2 '((t :inherit romacs-icons-magenta)) "Second log lane.")
-(defface vc-log-graph-lane-3 '((t :inherit romacs-icons-green)) "Third log lane.")
-(defface vc-log-graph-lane-4 '((t :inherit romacs-icons-yellow)) "Fourth log lane.")
-(defface vc-log-graph-lane-5 '((t :inherit romacs-icons-blue)) "Fifth log lane.")
-(defface vc-log-graph-lane-6 '((t :inherit romacs-icons-orange)) "Sixth log lane.")
-
-(defconst vc-log-graph--lanes
-  [vc-log-graph-lane-1 vc-log-graph-lane-2 vc-log-graph-lane-3
-   vc-log-graph-lane-4 vc-log-graph-lane-5 vc-log-graph-lane-6])
-
-(defun vc-log-graph--lane (index)
-  "The hue of the lane at INDEX."
-  (aref vc-log-graph--lanes (% index (length vc-log-graph--lanes))))
-
-(defun vc-log-graph--node (graph)
-  "The lane that owns the commit in GRAPH."
-  (cl-position-if (lambda (mask) (/= 0 (logand mask 48))) graph))
-
 (defconst vc-log-graph--subject-room 24
   "The columns a subject keeps before tags are cut, when it is that long.")
 
 (defconst vc-log-graph--author-from 68
   "The columns a log takes at least to show its authors: in fewer they
 would leave a subject no room.")
-
-(defconst vc-log-graph--strokes
-  [" " "╵" "╷" "│" "╴" "╯" "╮" "┤" "╶" "╰" "╭" "├" "─" "┴" "┬" "┼"]
-  "Box drawing strokes indexed by the four edges of a lane.")
-
-(defun vc-log-graph--glyph (mask)
-  "One cell of the graph for MASK from `vc-log-lanes-step'."
-  (cond ((/= 0 (logand mask 32)) "◆")
-        ((/= 0 (logand mask 16)) "●")
-        (t (aref vc-log-graph--strokes mask))))
-
-(defun vc-log-graph--graph (graph width)
-  "Draw GRAPH in WIDTH columns, folding excess lanes into the final cell."
-  (let* ((fold (> (length graph) width))
-         (end (min (length graph) (if fold (1- width) width)))
-         (node (vc-log-graph--node graph))
-         (pieces nil))
-    (dotimes (i end)
-      (let* ((mask (aref graph i))
-             (lane (vc-log-graph--lane (if (= mask 12) node i))))
-        (push (propertize (vc-log-graph--glyph mask) 'face
-                          (if (= i node) (list lane 'vc-log-graph-commit) lane)) pieces)))
-    (when fold
-      (push (if (>= node end)
-                (propertize (vc-log-graph--glyph (aref graph node)) 'face (vc-log-graph--lane node))
-              (propertize "┊" 'face 'vc-log-graph-hint)) pieces))
-    (concat (apply #'concat (nreverse pieces)) (make-string (if fold 0 (- width end)) ?\s))))
 
 (defun vc-log-graph--subject (subject)
   "Dim the scope prefix of SUBJECT.  Leave the action prominent."
@@ -146,7 +97,7 @@ would leave a subject no room.")
 (defun vc-log-graph-row (index record now &optional width previous)
   "Make a row for RECORD at INDEX, with WIDTH columns for graph and subject.
 NOW is the listing time, PREVIOUS the preceding commit's record."
-  (let* ((span (if width (max 2 (min 12 (/ width 9))) 12))
+  (let* ((span (vc-log-track-width width))
          (graph (vc-log-graph--graph (plist-get record :graph) span))
          (refs (plist-get record :refs))
          (author (or (plist-get record :author) "")))
@@ -189,7 +140,8 @@ the same as reading the first page."
       (let ((step (vc-log-lanes-step (vc-log-graph--feed-lanes feed) (car line) (cadr line)
                                      (vc-log-graph--feed-filtered feed))))
         (setf (vc-log-graph--feed-lanes feed) (car step))
-        (aset vector count (cons (cdr step) line))
+        (let ((first (and (cadr line) (cl-position (caadr line) (car step) :test #'equal))))
+          (aset vector count (cons (cdr step) (cons first line))))
         (setq count (1+ count))))
     (setf (vc-log-graph--feed-count feed) count)))
 
@@ -203,10 +155,11 @@ WIDTH function gives now: those not made yet, or for another width."
     (cl-loop for i from start below end
              for line = (aref lines i)
              unless (and (vectorp line) (eql (aref line 7) width))
-             do (let* ((record (if (consp line) (cons :graph (cons (car line) (funcall parse (cdr line))))
+             do (let* ((record (if (consp line) (append (list :graph (car line) :first-lane (cadr line))
+                                                    (funcall parse (cddr line)))
                                 (aref line 6)))
                        (prior (and (> i 0) (aref lines (1- i))))
-                       (previous (and prior (if (vectorp prior) (aref prior 6) (funcall parse (cdr prior)))))
+                       (previous (and prior (if (vectorp prior) (aref prior 6) (funcall parse (cddr prior)))))
                        (row (vc-log-graph-row i record now width previous)))
                   (when (consp line)
                     (puthash (aref row 0) i (vc-log-graph--feed-positions feed)))
@@ -449,7 +402,8 @@ The row filter stays."
                 :parse (vc-log-graph--bisect-parse (vc-find-backend-function vc-log-graph--backend 'log-graph-parse)
                                                    (vc-log-graph-bisect-refs (ignore-errors (vc-ops-bisect-state vc-log-graph--root))))
                 :width (lambda () (and (buffer-live-p buffer) (with-current-buffer buffer (vc-log-graph--fill-width)))))))
-    (setq vc-log-graph--feed feed vc-log-graph--fitted nil vc-ops-stale nil
+    (setq vc-log-track-sparse (vc-log-graph--feed-filtered feed)
+          vc-log-graph--feed feed vc-log-graph--fitted nil vc-ops-stale nil
           vc-log-graph--trunk (vc-review-named-trunk vc-log-graph--root))
     (vc-log-graph--fit-columns 9)
     (push (vc-call-backend vc-log-graph--backend 'log-graph vc-log-graph--root vc-log-graph--scope
@@ -654,6 +608,7 @@ without the rows between; any command meanwhile stays where it is."
    (lambda () (list vc-log-graph--title vc-log-graph--scope (vc-log-graph--status) (vc-icon 'commit))))
   (romacs-set-page-default 160)         ; A subject stands after its graph and names.
   (romacs-list-inset 6)
+  (vc-log-track-setup)
   (add-hook 'romacs-list-highlight-hook #'vc-log-graph--show-mark nil t)
   (add-hook 'post-command-hook #'vc-log-graph--schedule-follow nil t)
   (vc-ops-refresh-when-shown (lambda () (unless (romacs-desktop-view-supersede) (vc-log-graph--list t))))
