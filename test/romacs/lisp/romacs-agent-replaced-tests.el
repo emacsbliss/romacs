@@ -38,9 +38,9 @@ It runs as in an editor in use, and leaves nothing in it."
   (let* ((dir (romacs-test-socket-directory "romacs-replaced-"))
          (process-environment (cons (concat "XDG_STATE_HOME=" (expand-file-name "state" dir)) process-environment))
          (session (apply #'romacs-agent--make
-                         (append fields (list :id "replaced" :harness 'claude :provider "claude" :title "t"
-                                              :dir dir :cwd dir :host-socket (expand-file-name "host.sock" dir)
-                                              :journal-start 0))))
+                         (append (copy-tree fields) (list :id "replaced" :harness 'claude :provider "claude" :title "t"
+                                                          :dir dir :cwd dir :host-socket (expand-file-name "host.sock" dir)
+                                                          :journal-start 0))))
          (romacs-agent--sessions (make-hash-table :test #'equal))
          (romacs-agent--summaries (make-hash-table :test #'equal))
          (romacs-agent--children (make-hash-table :test #'equal))
@@ -48,15 +48,15 @@ It runs as in an editor in use, and leaves nothing in it."
          (romacs-agent--pending-stops (make-hash-table :test #'eq :weakness 'key))
          (romacs-agent--attempts (make-hash-table :test #'eq :weakness 'key))
          (romacs-agent--segments (make-hash-table :test #'eq :weakness 'key))
-         (romacs-agent--resuming (make-hash-table :test #'equal))
-         (romacs-agent--launched (make-hash-table :test #'equal))
+         (romacs-agent--resuming (make-hash-table :test #'equal)) (romacs-agent--notes-retrying (make-hash-table :test #'equal))
+         (romacs-agent--launched (make-hash-table :test #'equal)) (romacs-agent--notes-tried (make-hash-table :test #'equal))
          (romacs-agent--leading (make-hash-table :test #'equal))
          (romacs-agent--copies (make-hash-table :test #'eq :weakness 'key))
          (romacs-agent--turns-partial (make-hash-table :test #'eq :weakness 'key))
          (romacs-agent--reattaching (make-hash-table :test #'eq :weakness 'key))
          (romacs-agent--ends-partial (make-hash-table :test #'eq :weakness 'key))
          (romacs-agent--manifest-owed (make-hash-table :test #'eq :weakness 'key))
-         (romacs-agent--held-notes (make-hash-table :test #'equal))
+         (romacs-agent--held-notes (make-hash-table :test #'equal)) (romacs-agent--note-hosts (make-hash-table :test #'equal))
          (romacs-agent--relaunching (make-hash-table :test #'eq :weakness 'key))
          (romacs-agent-event-functions nil) (romacs-agent-hold-functions nil) (romacs-agent-caught-up-functions nil)
          ;; A replay cut short writes the manifest it owed.
