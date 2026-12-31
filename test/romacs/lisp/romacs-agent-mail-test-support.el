@@ -6,12 +6,16 @@
 ;; The tests of the mail tools can run in a session that has its own drafts,
 ;; and a hook of the user's can write one meanwhile, by a tool too.  So a test
 ;; ends only what it made itself, and the draft of a tool that it called: the
-;; one composed from the very arguments of its call.
+;; one composed from the very arguments of its call.  Any other call of a tool
+;; has the session's own accounts, and not the test's.
 
 ;;; Code:
 
 (require 'cl-lib)
 (require 'romacs-agent-mail-compose)
+(require 'romacs-mcp)
+
+(defvar romacs-mail-accounts)
 
 (defvar romacs-agent-mail-test--drafts nil
   "What a test made, or a tool that it called, newest first.")
@@ -52,7 +56,8 @@ What a test puts on a hook is for that, and not for a mail of the user's."
   (let ((romacs-agent-mail-test--drafts nil) (romacs-agent-mail-test--calls nil) (romacs-agent-mail-test--encodes nil)
         (compose (symbol-function 'romacs-agent-mail--compose-in))
         (spool (symbol-function 'romacs-agent-mail--encode-to-spool))
-        (encode (symbol-function 'romacs-agent-mail--encode-message)))
+        (encode (symbol-function 'romacs-agent-mail--encode-message))
+        (call (symbol-function 'romacs-mcp--call)))
     (unwind-protect
         ;; SMELL(test-stub): It does as ever.  Its arguments say whose the draft is.
         (cl-letf (((symbol-function 'romacs-agent-mail--compose-in)
@@ -67,7 +72,13 @@ What a test puts on a hook is for that, and not for a mail of the user's."
                   ((symbol-function 'romacs-agent-mail--encode-message)
                    (lambda ()
                      (when (cl-shiftf romacs-agent-mail-test--encodes nil) (romacs-agent-mail-test--own (current-buffer)))
-                     (funcall encode))))
+                     (funcall encode)))
+                  ;; SMELL(test-stub): As above.  A mail sent by a hook meanwhile is from the session's accounts.
+                  ((symbol-function 'romacs-mcp--call)
+                   (lambda (params &rest more)
+                     (let ((romacs-mail-accounts (if (memq (gethash "arguments" params) romacs-agent-mail-test--calls) romacs-mail-accounts
+                                                   (default-toplevel-value 'romacs-mail-accounts))))
+                       (apply call params more)))))
           (funcall body))
       (romacs-agent-mail-test--end-drafts))))
 
