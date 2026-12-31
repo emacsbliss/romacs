@@ -50,6 +50,7 @@
 (declare-function romacs-browser-downloads-quietly "romacs-browser-downloads" (id))
 (declare-function romacs-browser-downloads-release "romacs-browser-downloads" (id))
 (defvar romacs-browser-page)
+(defvar romacs-browser-popup-p)
 (defvar romacs-browser-download-prompt)
 
 (defcustom romacs-agent-browser-idle-close 1800
@@ -273,6 +274,7 @@ one is an agent's too, for browser_pages to say so."
          (state (romacs-agent-browser--state page)))
     (when (and state (gethash opener romacs-agent-browser--opened))
       (let ((buffer (generate-new-buffer " *agent web*")))
+        (with-current-buffer buffer (setq-local romacs-browser-popup-p t))
         (romacs-browser-own-page page buffer)
         (romacs-agent-browser--keep page buffer (gethash opener romacs-agent-browser--owners))
         (unless (plist-get state :dead) (romacs-browser--hidden page nil))
