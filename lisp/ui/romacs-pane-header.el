@@ -740,6 +740,7 @@ restore the bindings it replaced; a press starts no drag."
   "Add the header's hooks when ON, else remove them."
   (let ((hook (if on (lambda (h f) (add-hook h f 90)) #'remove-hook)))
     (funcall hook 'after-change-major-mode-hook #'romacs-pane-header--refresh-mode-icon)
+    (funcall hook 'after-set-visited-file-name-hook #'romacs-pane-header--refresh-mode-icon)
     (funcall hook 'after-change-major-mode-hook #'romacs-pane-header--column-mode)
     (funcall hook 'after-change-major-mode-hook #'romacs-pane-header-sync-buffer)
     (funcall hook 'ruler-mode-hook #'romacs-pane-header--ruler)

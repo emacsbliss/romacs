@@ -934,7 +934,7 @@ rows of the old width: the next resize fits them."
     (vc-status-tests--open root)
     (let ((text (buffer-substring-no-properties (point-min) (point-max))))
       (should (string-match-p "Head.*main" text))
-      (should (string-match-p "Upstream.*origin/main.*↑1" text))
+      (should (string-match-p "Upstream.*origin/main.*\\+1" text))
       (should (string-match-p "stash@{0}" text)))
     (goto-char (romacs-section-start (car (romacs-section-children (vc-status-tests--section 'unpushed)))))
     (vc-status-tests--visit-change)

@@ -1388,8 +1388,8 @@ PROMPT overrides the default one used to ask user for a file name."
 		  file (or mm-default-directory default-directory))))
     (setq mm-default-directory (file-name-directory file))
     (and (or (not (file-exists-p file))
-	     (yes-or-no-p (format "File %s already exists; overwrite? "
-				  file)))
+	     (yes-or-no-p (romacs-icons-question 'file (format "File %s already exists; overwrite? "
+				                               file))))
 	 (progn
 	   (mm-save-part-to-file handle file)
 	   file))))

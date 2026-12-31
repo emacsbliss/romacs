@@ -622,22 +622,22 @@ KIND is as for `romacs-layer-toast'."
 
 (defun romacs-layer-toast (text &optional kind)
   "Show TEXT as a toast for `romacs-layer-toast-timeout' seconds.
-KIND `error' draws it with `romacs-layer-toast-error''s glow.  The same
-TEXT as the newest toast, faces and KIND too, shows that one longer
-instead, untouched.  With the most toasts shown, the oldest's layer shows
-TEXT in its place.  The question the next key answers takes no other's
-place, and shows once wherever it is."
+KIND `error' draws it with `romacs-layer-toast-error''s glow, any other is
+a role whose icon leads it (`romacs-icons-lead').  The same TEXT as the
+newest toast, faces and KIND too, shows that one longer, untouched.  With
+the most toasts shown, the oldest's layer shows TEXT in its place.  The
+question the next key answers takes no other's place, and shows once."
   (let* ((question (equal text romacs-layer--question))
          (up (if question (seq-find #'romacs-layer--question-p romacs-layer--toasts) (car romacs-layer--toasts))))
     (if (and up (or question (and (equal-including-properties text (nth 3 up)) (eq kind (nth 5 up)))))
         (timer-set-time (nth 2 up) (timer-relative-time nil romacs-layer-toast-timeout))
       (let* ((buffer (or (and (not question) (romacs-layer--toast-make-room)) (romacs-layer--toast-buffer)))
-             (glyph (and (eq kind 'error) (fboundp 'romacs-icon) (romacs-icon 'error 'romacs-layer-toast-error)))
-             (glyph (and glyph (not (string-empty-p glyph)) (concat glyph " ")))
+             (glyph (and kind (fboundp 'romacs-icon)
+                         (if (eq kind 'error) (and (romacs-icons-show-p 'toast) (romacs-icon 'error 'romacs-layer-toast-error)) (romacs-icons-lead kind "" 'toast))))
+             (glyph (and glyph (not (string-empty-p glyph)) (concat (string-trim-right glyph) " ")))
              (columns (nth 4 (romacs-layer--toast-area)))
-             ;; An error leads with the error glyph, shaped with its text in
-             ;; one budget; the text keeps the toast's foreground.
-             ;; A question was cut for its room, which can be more, by what asks it.
+             ;; The icon is shaped with the text in one budget; the text keeps the toast's
+             ;; foreground.  A question was cut for its room, which can be more, by what asks it.
              (shown (romacs-layer--toast-text (if glyph (concat glyph text) text) columns (and question (1+ (length text))))))
         (with-current-buffer buffer
           (let ((inhibit-read-only t)) (erase-buffer) (insert shown))

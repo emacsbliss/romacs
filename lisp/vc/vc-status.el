@@ -553,7 +553,7 @@ before its own delete.  One refused or failing then says what is gone."
         ((not (vc-change--current-p status change)))
         ((null files) (message "No untracked file in %s" directory))
         (t (let ((entries (mapcar (lambda (file) (vc-change-fingerprint (list :file file :change change) root)) files)))
-             (when (y-or-n-p (format "Delete the %d untracked %s in %s? " (length files) (if (cdr files) "files" "file") directory))
+             (when (y-or-n-p (romacs-icons-question 'delete (format "Delete the %d untracked %s in %s? " (length files) (if (cdr files) "files" "file") directory)))
                (vc-status--delete status change root entries directory))))))
 
 (defun vc-status--discard-untracked (entry)
@@ -563,7 +563,7 @@ before its own delete.  One refused or failing then says what is gone."
         (root (file-truename (vc-status--root)))
         (change vc-change--change))
     (cond ((not (string-suffix-p "/" file))
-           (when (y-or-n-p (format "Delete %s? " file)) (vc-status--delete status change root (list entry))))
+           (when (y-or-n-p (romacs-icons-question 'delete (format "Delete %s? " file))) (vc-status--delete status change root (list entry))))
           (t (message "Listing the untracked files in %s..." file)
              (vc-call-backend (vc-change-backend-name change) 'untracked-files (vc-status--root) file
                               (lambda (files error)
@@ -731,6 +731,8 @@ a file's line, the full review dashboard, or toggle a section."
         vc-ops-stash-function #'vc-status--stash-at-point
         vc-ops-shows-function #'vc-status--shows-p)
   (romacs-fit-watch #'vc-status--fit)
+  (setq vc-icon-redraw-function (lambda () (vc-change-redraw-headings (romacs-sections-roots))
+                                  (romacs-fit-draw #'vc-status--fit)))
   (add-hook 'pre-redisplay-functions #'vc-status--freshen-header nil t)
   (push (current-buffer) vc-status--buffers)
   (add-hook 'after-save-hook #'vc-status--saved)

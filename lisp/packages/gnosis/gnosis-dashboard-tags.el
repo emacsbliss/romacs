@@ -133,7 +133,7 @@ Keep marks on cancellation or mutation failure."
   (interactive)
   (let ((owner (gnosis-dashboard--command-owner))
         (tags (gnosis-dashboard--target-ids nil tag)))
-    (when (y-or-n-p (format "Delete %d tag(s)?" (length tags)))
+    (when (y-or-n-p (romacs-icons-question 'delete (format "Delete %d tag(s)?" (length tags))))
       (gnosis-dashboard--command-owner owner)
       (let ((db (gnosis--ensure-db)))
         (gnosis-sqlite-with-transaction db
