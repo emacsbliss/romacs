@@ -21,6 +21,7 @@
 (require 'romacs-agent-relay)
 (require 'romacs-agent-state)
 (require 'romacs-agent-attach)
+(require 'romacs-agent-line)
 (require 'romacs-agent-delivery)
 (require 'romacs-agent-queue)
 

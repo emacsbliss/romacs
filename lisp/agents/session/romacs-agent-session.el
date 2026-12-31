@@ -108,17 +108,28 @@ Interactively, open the chat without sending an initial prompt."
                  (romacs-agent--changed session)
                  (romacs-agent--manifest session nil)
                  (when prompt (romacs-agent-send session prompt)))
-        (romacs-agent--launch-attempt
-         session
-         (lambda ()
-           (romacs-agent--launch session (romacs-agent--argv session nil))
-           ;; Its first prompt goes once its harness is ready.  Queued before
-           ;; attaching, which may find the harness ended already; one refused
-           ;; leaves no supervisor unattached.
-           (unwind-protect (when prompt (romacs-agent-send session prompt))
-             (romacs-agent--attach session romacs-agent--launch-tries))))))
+        (romacs-agent--first-launch
+         session (lambda () (romacs-agent--argv session nil))
+         ;; Its first prompt goes once its harness is ready.  Queued before
+         ;; attaching, which may find the harness ended already.
+         (lambda () (when prompt (romacs-agent-send session prompt))))))
     (when (called-interactively-p 'any) (romacs-agent-show session))
     session))
+
+(defun romacs-agent--first-launch (session argv &optional launched)
+  "Launch new SESSION on what ARGV gives, and attach it once LAUNCHED is called.
+Should that signal, no supervisor is left unattached."
+  (romacs-agent--begin-run
+   session
+   (lambda ()
+     (let ((lease (romacs-agent--lease session)))
+       (romacs-agent--launch-attempt
+        session
+        (lambda ()
+          (romacs-agent--launch-under session lease (funcall argv))
+          (unwind-protect (when launched (funcall launched))
+            (when (romacs-agent--leased-p session lease)
+              (romacs-agent--attach session romacs-agent--launch-tries)))))))))
 
 (defun romacs-agent--create (&rest fields)
   "A new session of FIELDS (`romacs-agent--make''s, :id among them),
@@ -173,10 +184,7 @@ THREAD itself as their id."
             (let ((argv (romacs-agent--argv session t)))
               ;; Its supervisor's from here.
               (setq dir nil)
-              (romacs-agent--launch-attempt
-               session (lambda ()
-                         (romacs-agent--launch session argv)
-                         (romacs-agent--attach session romacs-agent--launch-tries)))))
+              (romacs-agent--first-launch session (lambda () argv))))
           (setq dir nil)
           (when (romacs-agent--per-turn-p session)
             (romacs-agent--set-run-state session 'idle)
@@ -334,6 +342,7 @@ a restart before the turn end could be recorded."
 It reads ended, not detached: its supervisor, stopped too, journals no end.
 REAPED: its task is done and it only sleeps (`romacs-agent-reaped-p'); it
 reads idle, and its next message resumes it."
+  (romacs-agent--void-run session)
   (condition-case err
       (if reaped (romacs-agent--set-stopped session 'reaped)
         (let ((work (romacs-agent--stop-work-p session)))
@@ -400,7 +409,8 @@ neither callback runs after it."
 
 (defun romacs-agent--ask-event (session event)
   "Forward EVENT to SESSION's one-shot `romacs-agent-ask' handler, if any."
-  (when-let* ((handler (gethash (romacs-agent-id session) romacs-agent--asks)))
+  (when-let* (((not (romacs-agent--late-p session event)))
+              (handler (gethash (romacs-agent-id session) romacs-agent--asks)))
     (funcall handler event)))
 
 ;; Finish one-shot sessions after ordinary observers, before launch cleanup.
