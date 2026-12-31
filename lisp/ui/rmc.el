@@ -30,7 +30,7 @@
 (require 'rmc-card)
 
 (autoload 'romacs-truncate-middle-part "romacs-truncate")
-(declare-function romacs-truncate--dots "romacs-truncate" (width))
+(autoload 'romacs-truncate-middle "romacs-truncate")
 (declare-function romacs-chrome-root-frame "romacs-chrome" (&optional frame))
 (declare-function romacs-complete--prompt-follow "romacs-complete" (buffer))
 (declare-function romacs-complete--given-placement "romacs-complete-panel" (frame rows))

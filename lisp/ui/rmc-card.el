@@ -415,15 +415,9 @@ word, which can have it, is cut."
     (`(,from . ,to)
      (let* ((dots (truncate-string-ellipsis)) (mark (or (string-match-p "[^ ] *\\'" line) (length line)))
             (room (- width (string-width dots) (string-width line mark))) (word (or (string-search " " line) (length line))))
-       (cond ((and (>= (string-width line to) 4) (or (>= from word) (> (string-width line 0 word) room))) (rmc--cut-line line width))
+       (cond ((and (>= (string-width line to) 4) (or (>= from word) (> (string-width line 0 word) room))) (romacs-truncate-middle line width))
              ((< room 0) dots)
              (t (concat (substring line 0 (romacs--string-cut line room)) dots (substring line mark))))))
-    (_ line)))
-
-(defun rmc--cut-line (line width)
-  "LINE without its middle, in WIDTH columns."
-  (pcase (romacs-truncate-middle-part line width)
-    (`(,from . ,to) (concat (substring line 0 from) (romacs-truncate--dots width) (substring line to)))
     (_ line)))
 
 (defun rmc--cut (question columns rows fits)
@@ -436,7 +430,7 @@ What it lacks is `rmc--left-out''s to say."
                  (funcall cut (rmc--most (lambda (width) (funcall fits (funcall cut width))) (min cells (string-width text)))))))
     (cond ((and (<= (string-width question) cells) (funcall fits question)) question)
           ((rmc--cut-names question fits))
-          ((not (cdr lines)) (funcall most question (lambda (width) (rmc--cut-line question width))))
+          ((not (cdr lines)) (funcall most question (lambda (width) (romacs-truncate-middle question width))))
           ((> rows 1)
            (or (rmc--cut-lines lines columns rows fits)
                (let ((last (car (last lines))) (more (car (rmc--more (rmc--saying (butlast (cdr lines)))))))
