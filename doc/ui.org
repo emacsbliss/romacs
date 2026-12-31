@@ -127,9 +127,10 @@ A module says what it has.  The shared parts show it.
   mode or window has changed, or newer keys lay over its own.  A draft's then
   has the rows that came meanwhile too.  One that was still searching, or was
   kept from opening, comes with the next character.
-- What waits under a question by key names no key: a list in the minibuffer, an
-  agent's draft.  The list also hides its caret and takes no new rows.  Text
-  keeps its caret, as that is where the user returns.
+- A list in the minibuffer and an agent's draft name no key while they wait
+  under a question by key.  Header lines stay as they are: changed for each
+  question they would flicker.  The list also hides its caret and takes no new
+  rows.  Text keeps its caret, as that is where the user returns.
 - Prose wraps to the card's width.  A page never ends inside a choice.
 
 ** Lists
