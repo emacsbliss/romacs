@@ -343,7 +343,7 @@ Measure all NAMES but only the display text and prefixes in visible ROWS."
      ((eq kind 'file)
       (romacs-complete--file-text name (max 1 (/ width 2) (- width (string-width suffix)))))
      ;; Allow at least sixteen columns for a command.  A key alone needs no column.
-     ((and (memq kind '(command columns)) (>= (- column start 2) 16)
+     ((and (memq kind '(command library-item)) (>= (- column start 2) 16)
            (not (string-empty-p suffix)) (not (eq (get-text-property 0 'face suffix) 'romacs-popup-key)))
       (romacs-complete--middle name (- column start 2)))
      (t (romacs-complete--middle name width)))))
@@ -368,7 +368,7 @@ INDENT gives a boxed row its padding.  HINT is (KEY . UNIT)."
       ;; Let a note extend into free space, unless the name itself filled its row.
       (let ((used (string-width cand)))
         (when (and gutter (< used room)) (setq room (+ room gutter)))
-        (setq suffix (romacs-complete--note suffix column used room (memq kind '(command columns))))))
+        (setq suffix (romacs-complete--note suffix column used room (memq kind '(command library-item))))))
     (setq cand (concat cand suffix))
     (when (and (eq kind 'file) (or (not (string-empty-p suffix)) (string-search "/" cand)))
       (setq cand (romacs-complete--cut cand room)))
@@ -390,7 +390,7 @@ INDENT gives a boxed row its padding.  HINT is (KEY . UNIT)."
 (defun romacs-complete--prepare-rows (start count &optional titles)
   "Decorate the candidates fitting COUNT lines from START in the source.
 TITLES gives the group of each candidate.  Repeat the top heading.
-Return the row kind (file, columns or nil) followed by the rows."
+Return the row kind (file, command, library-item or nil) followed by the rows."
   (pcase-let* ((first start)
                (capacity (if titles (romacs-complete--capacity titles count start 1) count))
                (`(,category ,group ,affixes) (romacs-complete--visible-candidates start capacity))
@@ -409,7 +409,7 @@ Return the row kind (file, columns or nil) followed by the rows."
     ;; A heading and its first candidate move together.
     (when (and titles (or (< start romacs-complete--total) (> first 0)))
       (dotimes (_ (- count (length rows))) (push "\n" rows)))
-    (cons (pcase category ((or 'file 'project-file) 'file) ('command 'command) ('library-item 'columns)) (nreverse rows))))
+    (cons (pcase category ((or 'file 'project-file) 'file) ('command 'command) ('library-item 'library-item)) (nreverse rows))))
 
 (defun romacs-complete--heading (line width indent)
   "Fit a heading LINE inside WIDTH with the candidates’ INDENT."
@@ -423,7 +423,7 @@ Return the row kind (file, columns or nil) followed by the rows."
   (let ((column (romacs-complete--cached-column width)))
     (when (and (not column) (not (eq (car prepared) 'file)) (seq-some #'consp (cdr prepared)))
       ;; Command names keep their half of the panel as the matches narrow.
-      (setq column (if (or (eq (car prepared) 'columns) (and names (eq (car prepared) 'command)))
+      (setq column (if (or (eq (car prepared) 'library-item) (and names (eq (car prepared) 'command)))
                        (/ width 2)
                      (romacs-complete--column (cdr prepared) names (and names (/ (* width 36) 100))))
             romacs-complete--note-column (cons width column)))
@@ -439,7 +439,10 @@ Above the last line, notes can use the GUTTER reserved for the count.
 Return (CURRENT-LINE TITLES-ABOVE . LINES)."
   (let* ((rows (cdr prepared))
          (kind (car prepared))
-         (column (unless (eq kind 'file) (min (/ width 2) (or column (romacs-complete--column rows)))))
+         (column (pcase kind
+                   ('file nil)
+                   ('library-item (max (/ width 2) (- width 21)))
+                   (_ (min (/ width 2) (or column (romacs-complete--column rows))))))
          (current (or (if (natnump selected)
                           (cl-position selected rows :key #'car-safe)
                         (cl-position-if #'consp rows)) 0))

@@ -127,6 +127,22 @@
             ((symbol-function 'window-pixel-height) (lambda (_) 34)))
     (should (> (romacs-layer--question-start 'root 42 12) 82))))
 
+(ert-deftest romacs-complete-preview-pages-follow-the-selection ()
+  "Scrolling in both directions and replacing the names must agree with a fresh page."
+  (with-temp-buffer
+    (let ((romacs-complete--metadata '(metadata (category . file)))
+          (romacs-complete--candidates ["a" "ax" "b" "c" "cx" "d"])
+          (romacs-complete--total 6))
+      (dolist (start '(0 1 4 3 0))
+        (setq romacs-complete--index (1+ start))
+        (let ((page (romacs-complete--preview-page start 2 40)))
+          (should (= (car page) 1))
+          (should (equal (cdr page)
+                         (let (romacs-complete--page)
+                           (cdr (romacs-complete--preview-page start 2 40)))))))
+      (setq romacs-complete--candidates ["ax" "cx"] romacs-complete--total 2)
+      (should (string-match-p "cx\n" (nth 3 (romacs-complete--preview-page 0 2 40)))))))
+
 (ert-deftest romacs-complete-placement-old-preview-cannot-replace-new ()
   (save-window-excursion
     (with-temp-buffer

@@ -133,29 +133,32 @@ is a field, where such text would look marked."
   (or (romacs-complete--metadata-get 'annotation-function)
       (romacs-complete--metadata-get 'affixation-function)))
 
-(defun romacs-complete--panel-lines ()
-  "Prepare and fit the reader's visible rows, holding them still during a press."
-  (let* ((romacs-complete--metadata
-          (if (and romacs-complete--preview-limit
-                   (eq (romacs-complete--metadata-get 'affixation-function) 'read-extended-command--affixation))
-              (cons 'metadata (cons '(affixation-function . romacs-complete--command-keys)
-                                    (cdr romacs-complete--metadata)))
-            romacs-complete--metadata))
-         (held (romacs-gesture-shows-p (list romacs-complete--candidates)))
-         (start (if held romacs-complete--scroll (romacs-complete--compute-scroll romacs-complete-count)))
-         (rows (romacs-complete--prepare-rows start romacs-complete-count romacs-complete--titles))
-         (width (- (romacs-complete--window-width) (if (romacs-complete--given) 4 1)))
+(defun romacs-complete--row-width ()
+  (- (romacs-complete--window-width) (if (romacs-complete--given) 4 1)))
+
+(defun romacs-complete--panel-layout (start held)
+  "Fit the rows from START, keeping the headings still while HELD."
+  (let* ((rows (romacs-complete--prepare-rows start romacs-complete-count romacs-complete--titles))
+         (width (romacs-complete--row-width))
          (indent (and (romacs-complete--given) romacs-complete-indent))
          (hint (and indent
                     ;; Without its key the row of a field still looks as one.
                     (cons (if (romacs-layer-question-reads-p) ""
                             (string-trim (substring-no-properties (romacs-key-hints '((romacs-complete-insert . ""))))))
-                          (if (romacs-complete--text) (list (default-font-width)) 1))))
-         (layout (romacs-complete--layout
-                  rows romacs-complete-count romacs-complete--index width indent hint
-                  (and held romacs-complete--titles-above)
-                  (and (not romacs-complete--preview-limit) (not (romacs-complete--cached-column width)) (romacs-complete--has-notes-p)
-                       romacs-complete--candidates))))
+                          (if (romacs-complete--text) (list (default-font-width)) 1)))))
+    (romacs-complete--layout
+     rows romacs-complete-count romacs-complete--index width indent hint
+     (and held romacs-complete--titles-above)
+     (and (not romacs-complete--preview-limit) (not (romacs-complete--cached-column width))
+          (romacs-complete--has-notes-p) romacs-complete--candidates))))
+
+(defun romacs-complete--panel-lines ()
+  "Prepare the visible rows, holding them still during a press."
+  (let* ((held (romacs-gesture-shows-p (list romacs-complete--candidates)))
+         (start (if held romacs-complete--scroll (romacs-complete--compute-scroll romacs-complete-count)))
+         (layout (or (and romacs-complete--preview-limit
+                          (romacs-complete--preview-page start romacs-complete-count (romacs-complete--row-width)))
+                     (romacs-complete--panel-layout start held))))
     (setq romacs-complete--current-line (car layout)
           romacs-complete--titles-above (cadr layout))
     (when (and romacs-complete--preview-limit romacs-complete--current-line)
@@ -275,7 +278,7 @@ as `face-remapping-alist' has it, or nil: its candidates' does so too."
 
 (defun romacs-complete--preview-width (room column)
   "Total width of a two-pane picker in ROOM pixels, or nil."
-  (when (and romacs-complete--file-preview romacs-complete--provider
+  (when (and romacs-complete-file-preview romacs-complete--provider
              (memq romacs-complete-position '(top center))
              (>= room (* 90 column)))
     (min (* 142 column) (- room (* 2 column)))))
@@ -714,7 +717,7 @@ FRAME, by default the selected one, had a window change size or move."
         ;; The rows are cut to its width, and to what its input leaves them.
         (romacs-complete--refit-panel panel (min (length romacs-complete--lines) (romacs-complete--rows)))
         (romacs-complete--lay-out)
-        (when romacs-complete--file-preview
+        (when romacs-complete-file-preview
           (romacs-complete--preview panel)))))))
 
 (provide 'romacs-complete-panel)

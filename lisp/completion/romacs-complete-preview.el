@@ -13,7 +13,7 @@
   (require 'subr-x))
 (require 'romacs-layer)
 (require 'romacs-popup)
-(require 'romacs-complete-state)
+(require 'romacs-complete-rows)
 (require 'romacs-media-preview)
 (require 'romacs-key-hint)
 (require 'romacs-quantity)
@@ -26,7 +26,6 @@ provider.  Playback starts only on request."
   :group 'romacs-complete
   :type 'boolean)
 
-(defvar-local romacs-complete--file-preview nil)
 (defvar-local romacs-complete--preview-limit nil "Rows reserved for a two-pane picker.")
 (defvar-local romacs-complete--list-columns nil "Width chosen from the opening page.")
 (defun romacs-complete--command-keys (names)
@@ -34,6 +33,41 @@ provider.  Playback starts only on request."
   (cl-loop for (name prefix suffix) in (read-extended-command--affixation names)
            for key = (text-property-any 0 (length suffix) 'face 'romacs-popup-key suffix)
            collect (list name prefix (if key (substring suffix key) ""))))
+
+(defvar-local romacs-complete--page nil "Last ordinary page beside a preview, without its band.")
+
+(defun romacs-complete--page-lines (start end width)
+  "Draw only rows START to END not already on the last page."
+  (when (< start end)
+    (let ((count (- end start)))
+      (cddr (romacs-complete--layout (romacs-complete--prepare-rows start count) count nil width nil nil nil)))))
+
+(defun romacs-complete--preview-page (start count width)
+  "Reuse the overlap on plain file and command pages.  Other tables may
+annotate a whole page at once and must see every name together."
+  (let* ((affix (romacs-complete--metadata-get 'affixation-function))
+         (commands (eq affix 'read-extended-command--affixation)))
+    (when (and (not (romacs-complete--metadata-get 'group-function))
+               (or commands (and (not affix) (not (romacs-complete--metadata-get 'annotation-function))
+                                 (eq (romacs-complete--metadata-get 'category) 'file))))
+      (let* ((romacs-complete--metadata
+              (if commands '(metadata (category . command) (affixation-function . romacs-complete--command-keys))
+                romacs-complete--metadata))
+             (key (list width romacs-icons-mode romacs-icons-source romacs-icons-ascii romacs-icons-surfaces
+                        (and commands (with-current-buffer (window-buffer (minibuffer-selected-window))
+                                        (romacs-key-hint-generation)))))
+             (old (and (eq (car romacs-complete--page) romacs-complete--candidates)
+                       (equal key (cadr romacs-complete--page)) (cddr romacs-complete--page)))
+             (end (min (+ start count) romacs-complete--total))
+             (first (or (car old) end))
+             (low (min end (max start first)))
+             (high (min end (max low (+ first (length (cdr old))))))
+             (rows (append (romacs-complete--page-lines start low width)
+                           (take (- high low) (nthcdr (max 0 (- low first)) (cdr old)))
+                           (romacs-complete--page-lines high end width)))
+             (selected (- romacs-complete--index start)))
+        (setq romacs-complete--page (cl-list* romacs-complete--candidates key start rows))
+        (cl-list* (and (<= 0 selected) (< selected (length rows)) selected) 0 (copy-sequence rows))))))
 
 (defvar romacs-complete--preview-state nil
   "The selection last considered for preview, and where it would fit.")
@@ -124,15 +158,16 @@ callback for its snapshot.  It runs in the reader, after a short idle.")
 
 (defun romacs-complete--preview-clear ()
   "Release the preview even if its window has already gone."
-  (romacs-complete--preview-stop)
-  (let ((window romacs-complete--preview-window))
-    (setq romacs-complete--preview-window nil)
-    (when (window-live-p window) (delete-window window)))
-  (when-let* ((buffer (get-buffer romacs-complete--preview-buffer)))
-    (with-current-buffer buffer
-      (romacs-media-preview-clear)
-      (erase-buffer))
-    (romacs--release-claim buffer)))
+  (when (or romacs-complete--preview-state romacs-complete--preview-window)
+    (romacs-complete--preview-stop)
+    (let ((window romacs-complete--preview-window))
+      (setq romacs-complete--preview-window nil)
+      (when (window-live-p window) (delete-window window)))
+    (when-let* ((buffer (get-buffer romacs-complete--preview-buffer)))
+      (with-current-buffer buffer
+        (romacs-media-preview-clear)
+        (erase-buffer))
+      (romacs--release-claim buffer))))
 
 (defun romacs-complete--preview-draw (state content)
   "Draw CONTENT only while STATE is still the active request."
@@ -181,7 +216,9 @@ callback for its snapshot.  It runs in the reader, after a short idle.")
               (run-with-idle-timer 0.09 nil #'romacs-complete--preview-start state))))))
 
 (defun romacs-complete--preview-heading (category name fact width)
-  (let* ((icon (and (romacs-icons-p 'completion) (romacs-icons-for-completion category name)))
+  (let* ((icon (if (eq category 'command)
+                   (romacs-icons-cell (romacs-icons-for-command (intern-soft name)) 'completion)
+                 (romacs-icons-for-completion category name)))
          (title (romacs-truncate-middle name (max 6 (- width 2 (string-width (or icon "")) (string-width fact))))))
     (concat icon (propertize title 'face 'romacs-popup-title) "  "
             (propertize fact 'face 'romacs-complete-note) "\n\n")))
@@ -195,7 +232,7 @@ callback for its snapshot.  It runs in the reader, after a short idle.")
                (let ((doc (documentation command))
                      (key (where-is-internal command overriding-local-map t)))
                  (concat (romacs-complete--preview-heading 'command name (if key (key-description key) "") width)
-                         (when doc (romacs-complete--prose doc width))))))))
+                         (when doc (romacs-complete-preview-prose doc width))))))))
 
 (defun romacs-complete--excerpt (lines)
   "Copy faces alone from LINES around point, bounded even on a single line."
@@ -212,7 +249,8 @@ callback for its snapshot.  It runs in the reader, after a short idle.")
             (setq at next)))
         text))))
 
-(defun romacs-complete--prose (text width)
+(defun romacs-complete-preview-prose (text width)
+  "Wrap TEXT at WIDTH columns for a preview pane."
   (with-temp-buffer
     (insert text)
     (let ((fill-column (max 10 width))) (fill-region (point-min) (point-max)))
@@ -225,7 +263,7 @@ callback for its snapshot.  It runs in the reader, after a short idle.")
              (with-current-buffer source
                (let ((text (romacs-complete--excerpt lines)))
                  (concat (romacs-complete--preview-heading 'buffer name (format-mode-line mode-name) width)
-                         (if (derived-mode-p 'text-mode) (romacs-complete--prose text width) text)))))))
+                         (if (derived-mode-p 'text-mode) (romacs-complete-preview-prose text width) text)))))))
 
 (defun romacs-complete--read-head (file lines)
   "Read local FILE in a worker.  Never open a device, pipe or handler."
@@ -255,11 +293,11 @@ callback for its snapshot.  It runs in the reader, after a short idle.")
     (concat (romacs-complete--preview-heading 'file title (if dir "Directory" (car result)) width)
             (cond
              (dir (mapconcat (lambda (entry)
-                               (concat (when (romacs-icons-p 'completion) (romacs-icons-for-completion 'file entry))
+                               (concat (romacs-icons-for-completion 'file entry)
                                        entry))
                              text "\n"))
              ((not text) nil)
-             ((string-match-p "\\.\\(txt\\|md\\|org\\|rst\\)\\'" file) (romacs-complete--prose text width))
+             ((string-match-p "\\.\\(txt\\|md\\|org\\|rst\\)\\'" file) (romacs-complete-preview-prose text width))
              (t (with-temp-buffer
                   (insert text)
                   (let ((mode (cdr (assoc-string (or (file-name-extension file) "")

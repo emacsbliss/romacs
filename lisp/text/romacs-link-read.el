@@ -137,18 +137,28 @@ A stored TARGET is a pair of link and title, a type is a string."
 (declare-function romacs-complete-preview-file "romacs-complete-preview" (name width lines deliver))
 (autoload 'library-ui-pick-preview-link "library-ui-pick")
 
+(defvar gnosis-nodes-dir)
+(declare-function gnosis-get "gnosis-db")
+
+(defun romacs-link-read--note-file (id)
+  "Use the open index only.  Following ID can refresh it on acceptance."
+  (when-let* ((dir (bound-and-true-p gnosis-nodes-dir))
+              ((bound-and-true-p gnosis-db))
+              (file (gnosis-get 'file 'nodes `(= id ,id))))
+    (expand-file-name file dir)))
+
 (defun romacs-link-read--preview (reader name width lines deliver)
   "Show the destination of NAME in READER without following the link."
   (pcase-let* ((`(,_ ,group ,icon ,target ,origin . ,_) (assoc name (romacs-link-read--rows reader)))
                (link (car-safe target))
                (id (and (stringp link) (romacs-link-path "id" link)))
                (item (and (stringp link) (romacs-link-path "library" link)))
-               (file (and (stringp link) (if id (romacs-link-note-file id) (romacs-link-path "file" link)))))
+               (file (and (stringp link) (if id (romacs-link-read--note-file id) (romacs-link-path "file" link)))))
     (cond
      (item (library-ui-pick-preview-link item width lines deliver))
      (file (romacs-complete-preview-file (substring file 0 (string-search "::" file)) width lines deliver))
      (t (funcall deliver
-                 (concat (when (and icon (romacs-icons-p 'completion)) (concat (if (stringp icon) icon (romacs-icon icon)) " "))
+                 (concat (romacs-icons-cell (if (stringp icon) icon (and icon (romacs-icon icon))) 'completion)
                          (propertize name 'face 'romacs-popup-title) "  "
                          (propertize (or origin group "") 'face 'romacs-complete-note)
                          (when (stringp link) (concat "\n\n" link))))))))
@@ -177,7 +187,7 @@ A stored TARGET is a pair of link and title, a type is a string."
   "Affix the icon and source of NAME in READER."
   (let* ((row (assoc name (romacs-link-read--rows reader)))
          (icon (nth 2 row)) (note (nth 4 row)))
-    (list name (concat (if (stringp icon) icon (romacs-icon icon 'romacs-ui-accent)) "  ")
+    (list name (romacs-icons-cell (if (stringp icon) icon (romacs-icon icon 'romacs-ui-accent)) 'completion)
           (if note (romacs-ui-at-right (propertize note 'face 'completions-annotations) 1 2)
             ""))))
 

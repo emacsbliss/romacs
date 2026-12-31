@@ -245,8 +245,7 @@ Its caret is its own even if the mode is off by now."
 (defun romacs-complete-toggle-preview ()
   "Toggle previews for this and subsequent readers."
   (interactive nil minibuffer-mode)
-  (setq-local romacs-complete--file-preview (not romacs-complete--file-preview))
-  (customize-set-variable 'romacs-complete-file-preview romacs-complete--file-preview)
+  (customize-set-variable 'romacs-complete-file-preview (not romacs-complete-file-preview))
   (romacs-complete--preview-resize))
 
 (defun romacs-complete-choice (&optional refresh)
@@ -290,7 +289,6 @@ Under another prompt the minibuffer refreshes once that is left."
                 romacs-complete--reader-map (current-local-map)
                 romacs-complete--input-face (face-remap-add-relative 'default 'romacs-complete-name)
                 romacs-complete--input t
-                romacs-complete--file-preview romacs-complete-file-preview
                 romacs-complete--count-ov (make-overlay (point-min) (point-min) nil t t))
     ;; Romacs: the prompt's label recedes; the input is what the panel shows.
     (let ((inhibit-read-only t))
@@ -592,8 +590,8 @@ Restore the outer panel before its minibuffer becomes current again."
            (romacs-complete--show candidates (min (length romacs-complete--lines) (romacs-complete--rows))
                                   (unless romacs-complete--preview-limit (romacs-complete--marked-line)))
            (when romacs-complete--preview-limit
-             (romacs-complete--preview-open romacs-complete--layer)
-             (romacs-complete--preview romacs-complete--layer))))
+             (romacs-complete--preview-open romacs-complete--layer))
+           (romacs-complete--preview romacs-complete--layer)))
         (_ (romacs-floater-hide-frame romacs-complete--layer :keep-focus t))))))
 
 ;;;; Messages (Romacs): toasts (romacs-layer.el)
