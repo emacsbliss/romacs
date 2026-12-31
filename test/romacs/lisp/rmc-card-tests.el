@@ -592,6 +592,50 @@ SAY takes how it is said, of PROMPT and CHOICES."
                 (romacs-layer-question nil)))
           (kill-buffer card))))))
 
+;; Red when a question under a prompt's long list touches the frame's bottom.
+(ert-deftest rmc-question-keeps-the-margin-below-a-long-list ()
+  (rmc-card-tests--short-pane
+    (let* ((list (get-buffer-create " *list*")) (floor (* 4 plain)) host (height (symbol-function 'frame-native-height)))
+      (cl-letf (((symbol-function 'romacs--minibuffer-host) (lambda (&rest _) host))
+                ((symbol-function 'frame-native-height)
+                 (lambda (&optional frame) (if (and frame (frame-parent frame)) (funcall height frame) floor))))
+        (unwind-protect
+            (pcase-dolist (`(,end . ,over) `((60) (,(- floor 30) . t)))
+              (setq host nil)
+              (setq host (romacs-layer-show list :position '(pixel 0 30) :columns (frame-width) :lines (/ (- end 30) (float (frame-char-height)))))
+              (romacs-layer-question "Go on?")
+              (romacs-layer-toast "Go on?")
+              (pcase-let ((`(,_ ,top ,_ ,bottom) (romacs-layer--box (romacs-layer--frame-of (caar romacs-layer--toasts) (romacs-chrome-root-frame)))))
+                (should (<= bottom (- floor romacs-layer-margin)))
+                (should (if over (= top romacs-layer-margin) (> top (nth 3 (romacs-layer--box host))))))
+              (romacs-layer-question nil))
+          (kill-buffer list))))))
+
+;; Red when a question's words have the accent of its keys, a changed prompt face is lost, or
+;; another prompt or message changes too.
+(ert-deftest rmc-question-leaves-the-accent-to-its-keys ()
+  (let ((shown (lambda () (cadr (assq 'minibuffer-prompt face-remapping-alist)))) seen)
+    (rmc-card-tests--short-pane
+      (dolist (own '(nil t))
+        (let ((modified (get 'minibuffer-prompt 'face-modified)))
+          (unwind-protect
+              (progn
+                (put 'minibuffer-prompt 'face-modified own)
+                (romacs-layer-question "Go on?")
+                (romacs-layer-toast "Go on?")
+                (should (eq (with-current-buffer (caar romacs-layer--toasts) (funcall shown)) (if own nil 'bold))))
+            (put 'minibuffer-prompt 'face-modified modified)))
+        (romacs-layer-question nil)
+        (romacs-layer-toast "Saved")
+        (should-not (with-current-buffer (caar romacs-layer--toasts) (funcall shown)))))
+    (let ((look (lambda () (interactive) (push (funcall shown) seen))) (noninteractive nil) (y-or-n-p-use-read-key nil))
+      (dolist (rmc-tests--asker '(y-or-n-p read-string))
+        (let ((map (current-global-map)))
+          (unwind-protect
+              (progn (define-key map [f9] look) (rmc-tests--ask (vconcat [f9] (if (eq rmc-tests--asker 'y-or-n-p) "n" "\r")) "Go on? "))
+            (define-key map [f9] nil)))))
+    (should (equal (nreverse seen) '(bold nil)))))
+
 ;; Red when a question is cut though the frame has room, or takes what the user gave the minibuffer.
 (ert-deftest rmc-question-has-half-of-the-frame ()
   "Of 25 rows it has 12, and a prompt its quarter, 6."

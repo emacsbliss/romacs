@@ -285,6 +285,7 @@ That it is, or no more, is said first, and laid out if its room changed then."
         ;; A Chinese question has wide blanks, no mistyped ones to mark.
         (with-current-buffer (overlay-buffer over)
           (setq-local nobreak-char-display nil)
+          (romacs-faces-remap '(minibuffer-prompt) 'bold)
           (rmc--grow-room)))
       (when (and over (overlay-buffer over))
         (with-current-buffer (overlay-buffer over)
@@ -473,8 +474,8 @@ they give way before the card does, but not one that says whose it is."
          (height (cond ((integerp most) (* most (frame-char-height root)))
                        ((and rmc--grown (not names)) (rmc--question-height root host))
                        ((floor (* most (frame-native-height root)))))))
-    (list (max 1 (1- (floor width (if face-remapping-alist (default-font-width) (frame-char-width root)))))
-          (max 1 (floor height (if face-remapping-alist (default-font-height) (frame-char-height root))))
+    (list (max 1 (1- (floor width (if (assq 'default face-remapping-alist) (default-font-width) (frame-char-width root)))))
+          (max 1 (floor height (if (assq 'default face-remapping-alist) (default-font-height) (frame-char-height root))))
           height (current-buffer))))
 
 (defun rmc--toast-rooms ()
