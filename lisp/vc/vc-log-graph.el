@@ -337,7 +337,9 @@ every ref's name besides."
   "Keep the listing state and active filters ahead of the log title."
   (let* ((badges (vc-log-filter-badges vc-log-graph--scope))
          (status (vc-log-graph--status))
-         (filter (when (vc-log-filter-active-p vc-log-graph--scope)
+         (file (plist-get vc-log-graph--scope :file))
+         (filter (when (or (vc-log-filter-active-p vc-log-graph--scope)
+                           (and file (not (equal file (plist-get vc-log-graph--base-scope :file)))))
                    (propertize (or (vc-icon 'filter 'vc-log-graph-hint) "[F]") 'help-echo "Filtered")))
          (icon (vc-icon-space 'commit))
          (names (vc-ref-tag-header-names (or vc-log-graph--title "")))
@@ -345,7 +347,7 @@ every ref's name besides."
                           collect (concat icon (propertize (string-replace "%" "%%" name) 'face 'vc-change-title)
                                           (when badges (concat "  " badges))))))
     (romacs-view-keys-forms (cons badges titles) vc-log-graph--hints
-                            (if (and filter status) (concat filter " " status) (or filter status)))))
+                            (if (and filter status) (concat filter "  " status) (or filter status)))))
 
 (defun vc-log-graph--empty ()
   "What the log shows with no row: why, or that it is still listing."
