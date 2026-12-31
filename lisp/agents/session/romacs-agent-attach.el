@@ -160,14 +160,23 @@ answer not handled leaves its session starting)."
       (setf (romacs-agent-caught-up session) t)
       (romacs-agent--release-after-replay session process))))
 
+(defun romacs-agent--own-attachment-p (session process)
+  "Whether PROCESS, one of SESSION's connections, has not been replaced.
+One to a notes-only host holds no lease: it is SESSION's while its table
+has it, or t, which it has until the connection is made."
+  (if (process-get process 'notes-only)
+      (memq (gethash (romacs-agent-id session) romacs-agent--note-hosts) (list process t))
+    (let ((lease (process-get process 'lease)))
+      (or (null lease) (romacs-agent--leased-p session lease)))))
+
 (defun romacs-agent--apply-attachment-record (session process record)
   "Handle RECORD from PROCESS, one of SESSION's attachment connections."
-  (let* ((notes-only (process-get process 'notes-only)) (lease (process-get process 'lease))
-         (own (or (null lease) (romacs-agent--leased-p session lease))))
+  (let ((notes-only (process-get process 'notes-only)) (lease (process-get process 'lease))
+        (own (romacs-agent--own-attachment-p session process)))
     (pcase (romacs-agent--attachment-record-kind record notes-only)
       ;; Sent before another took its place: only what its run did counts.
       ((and 'journal (guard (not own))) (romacs-agent--record session record lease))
-      ((and (or 'storage-failing 'storage-gap 'refused) (guard (not own))))
+      ((and (or 'storage-failing 'storage-gap 'refused 'notes-attached) (guard (not own))))
       ('journal
        (unless (or notes-only (romacs-agent-caught-up session)) (romacs-agent--answer-gap session record))
        (unless notes-only (romacs-agent--kept session process))

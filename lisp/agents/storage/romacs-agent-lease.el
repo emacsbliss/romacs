@@ -230,13 +230,16 @@ run launched is its own even before that launch has returned."
 (defun romacs-agent--before-run (session record floor)
   "The shadow of the run before SESSION's launched one, when RECORD is its.
 A note but of a run or a stop is the session's own, whichever run was on.
-FLOOR as `romacs-agent--begins-p'."
-  (when-let* ((lease (romacs-agent--lease session))
-              (before (romacs-agent-lease-predecessor lease)))
-    (and (cond ((romacs-agent--note-p record "run") (not (romacs-agent--begins-p session record floor)))
-               ((romacs-agent--note-p record "stopped") t)
-               (t (not (hash-table-p (gethash "note" record)))))
-         before)))
+A run this editor knew nothing of (one before it started) is known by its
+note: a shadow is taken for it then.  FLOOR as `romacs-agent--begins-p'."
+  (when-let* ((lease (romacs-agent--lease session)))
+    (let ((run (romacs-agent--note-p record "run")))
+      (and (cond (run (not (romacs-agent--begins-p session record floor)))
+                 ((romacs-agent--note-p record "stopped") t)
+                 (t (not (hash-table-p (gethash "note" record)))))
+           (or (romacs-agent-lease-predecessor lease)
+               (and run (memq (romacs-agent-lease-phase lease) '(preparing awaited))
+                    (setf (romacs-agent-lease-predecessor lease) (romacs-agent--snapshot session))))))))
 
 (provide 'romacs-agent-lease)
 ;;; romacs-agent-lease.el ends here
