@@ -339,7 +339,8 @@ has no binding of its own, =C-w= opens the window prefix and =/= starts
 incremental search. In Terminal Attention, =K= asks before closing a
 running terminal. On the board,
 =K= stops an agent. In Mail, =J= jumps to a saved search and =K= jumps
-to a tag where supported. In VC changes and rebase plans, =x= reverts
+to a tag where supported. On the Mail home page =H= opens the full menu.
+In VC changes and rebase plans, =x= reverts
 or drops the current item.
 
 Dired and VC status also keep their native actions.
