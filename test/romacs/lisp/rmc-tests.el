@@ -682,7 +682,9 @@ The card is back as its own question is read on, however the other ended."
     (should (equal (rmc--card-place (list 200 top 624 bottom) prompt (cons 43 floor) 24 25 rows) place)))
   ;; Part of a row more is no reason to go over the header.
   (dolist (floor '(156 164))
-    (should (pcase (rmc--card-place '(514 54 934 99) nil (cons 42 floor) 30 25.0 6) (`(t ,most . 99) (<= 1 most 2))))))
+    (should (pcase (rmc--card-place '(514 54 934 99) nil (cons 42 floor) 30 25.0 6) (`(t ,most . 99) (<= 1 most 2)))))
+  ;; But it can be what a row higher than a line needs.
+  (should (pcase (rmc--card-place '(514 150 934 220) nil '(42 . 328) 30 25.0 4.64) (`(nil ,most . 150) (> most 3.5)))))
 
 (ert-deftest rmc-help-that-cannot-show-leaves-nothing ()
   "The question is still answered, and no buffer or hook stays."
