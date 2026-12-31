@@ -4,9 +4,9 @@
 
 ;;; Commentary:
 ;; The tests of the mail tools can run in a session that has its own drafts,
-;; and a hook of the user's can write one meanwhile.  So they end the drafts
-;; that they or the tools they call made, each named as it is made, and none
-;; that only became a draft as they ran.
+;; and a hook of the user's can write one meanwhile, by a tool too.  So a test
+;; ends only what it made itself, and the draft of a tool that it called: the
+;; one composed from the very arguments of its call.
 
 ;;; Code:
 
@@ -14,12 +14,23 @@
 (require 'romacs-agent-mail-compose)
 
 (defvar romacs-agent-mail-test--drafts nil
-  "The drafts and views that a test, or a tool it called, made, newest first.")
+  "What a test made, or a tool that it called, newest first.")
+
+(defvar romacs-agent-mail-test--calls nil
+  "The arguments of each call of a tool that a test made, by identity.")
 
 (defun romacs-agent-mail-test--own (buffer)
   "Have BUFFER, made by a test, end with it, and return BUFFER."
   (cl-pushnew buffer romacs-agent-mail-test--drafts)
   buffer)
+
+(defun romacs-agent-mail-test--arguments (&rest pairs)
+  "The arguments PAIRS for a call by a test, whose draft is the test's."
+  (car (push (apply #'romacs-mcp--object pairs) romacs-agent-mail-test--calls)))
+
+(defun romacs-agent-mail-test--encoding ()
+  "The buffers in which mails are being encoded."
+  (cl-remove-if-not (lambda (buffer) (string-prefix-p " *romacs-agent-mail-encode*" (buffer-name buffer))) (buffer-list)))
 
 (defun romacs-agent-mail-test--end-drafts ()
   "Kill what a test made."
@@ -29,17 +40,15 @@
       (let ((kill-buffer-query-functions nil)) (kill-buffer draft)))))
 
 (defun romacs-agent-mail-test--call-with-drafts (body)
-  "Call BODY, then kill the drafts that it, or a tool it called, made."
-  (let ((romacs-agent-mail-test--drafts nil)
-        (compose (symbol-function 'romacs-agent-mail--compose-in))
-        (encode (symbol-function 'romacs-agent-mail--encode-message)))
+  "Call BODY, then kill what it made, and the drafts of the tools it called."
+  (let ((romacs-agent-mail-test--drafts nil) (romacs-agent-mail-test--calls nil)
+        (compose (symbol-function 'romacs-agent-mail--compose-in)))
     (unwind-protect
-        ;; SMELL(test-stub): Both do as ever.  They are given the buffer of the call.
+        ;; SMELL(test-stub): It does as ever.  Its arguments say whose the draft is.
         (cl-letf (((symbol-function 'romacs-agent-mail--compose-in)
-                   (lambda (draft &rest arguments) (apply compose (romacs-agent-mail-test--own draft) arguments)))
-                  ;; SMELL(test-stub): As above.
-                  ((symbol-function 'romacs-agent-mail--encode-message)
-                   (lambda () (romacs-agent-mail-test--own (current-buffer)) (funcall encode))))
+                   (lambda (draft mode arguments &rest more)
+                     (when (memq arguments romacs-agent-mail-test--calls) (romacs-agent-mail-test--own draft))
+                     (apply compose draft mode arguments more))))
           (funcall body))
       (romacs-agent-mail-test--end-drafts))))
 
