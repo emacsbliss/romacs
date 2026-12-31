@@ -43,6 +43,9 @@ bitflags! {
     }
 }
 
+/// The character of a cell that shows part of an image, or nothing.
+pub const IMAGE_PLACEHOLDER: char = '\u{10EEEE}';
+
 /// Counter for hyperlinks without explicit ID.
 static HYPERLINK_ID_SUFFIX: AtomicU32 = AtomicU32::new(0);
 

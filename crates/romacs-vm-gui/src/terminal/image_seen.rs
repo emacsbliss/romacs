@@ -10,12 +10,17 @@ use romacs_vm::{TerminalImageKey, TerminalRaster};
 pub(super) const CELL: [usize; 2] = [10, 20];
 
 #[derive(Default)]
+struct Shown {
+    rows: HashMap<u64, Vec<Slice>>,
+    history: Vec<u64>,
+    screen: Vec<u64>,
+}
+
+#[derive(Default)]
 pub(super) struct Seen {
     projection: Projection,
     pub rasters: HashMap<TerminalImageKey, TerminalRaster>,
-    rows: HashMap<u64, Vec<Slice>>,
-    pub history: Vec<u64>,
-    screen: Vec<u64>,
+    grids: [Shown; 2],
     alternate: bool,
 }
 
@@ -35,25 +40,35 @@ impl Seen {
     pub(super) fn apply(&mut self, h: &Harness, damage: Damage) {
         let damage = roundtrip(damage);
         self.alternate = h.term.mode().contains(TermMode::ALT_SCREEN);
-        for grid in damage.grids.iter().filter(|grid| grid.alternate == self.alternate) {
+        for grid in &damage.grids {
+            let shown = &mut self.grids[usize::from(grid.alternate)];
             for (id, _) in &grid.rows {
-                self.rows.insert(*id, grid.images.get(id).cloned().unwrap_or_default());
+                shown.rows.insert(*id, grid.images.get(id).cloned().unwrap_or_default());
             }
-            self.history.drain(..grid.drop_history as usize);
-            self.history.truncate(grid.keep_history as usize);
-            self.history.extend(&grid.history);
-            self.screen.clone_from(&grid.screen);
+            shown.history.drain(..grid.drop_history as usize);
+            shown.history.truncate(grid.keep_history as usize);
+            shown.history.extend(&grid.history);
+            shown.screen.clone_from(&grid.screen);
         }
         let (_, pixels) = self.projection.apply(damage).expect("the session refuses this publication");
         self.rasters.extend(pixels.uploads.into_iter().map(|raster| (raster.key, raster)));
         self.rasters.retain(|key, _| !pixels.retired.contains(key));
     }
 
+    fn grid(&self) -> &Shown {
+        &self.grids[usize::from(self.alternate)]
+    }
+
+    pub(super) fn history(&self) -> &[u64] {
+        &self.grid().history
+    }
+
     /// The slices of LINE, negative in the history.
     pub(super) fn line(&self, line: isize) -> &[Slice] {
-        let at = self.history.len().checked_add_signed(line).unwrap();
-        let id = self.history.iter().chain(&self.screen).nth(at).unwrap();
-        self.rows.get(id).map_or(&[], Vec::as_slice)
+        let Shown { rows, history, screen } = self.grid();
+        let at = history.len().checked_add_signed(line).unwrap();
+        let id = history.get(at).unwrap_or_else(|| &screen[at - history.len()]);
+        rows.get(id).map_or(&[], Vec::as_slice)
     }
 
     /// The pixel at X, Y of the screen, or None where no image shows.
@@ -71,7 +86,7 @@ impl Seen {
     /// Left, top, columns and rows of the image cells on screen, which have to
     /// be a whole rectangle.
     pub(super) fn extent(&self) -> Option<[usize; 4]> {
-        let lines = 0..isize::try_from(self.screen.len()).unwrap();
+        let lines = 0..isize::try_from(self.grid().screen.len()).unwrap();
         let covered: Vec<_> = lines.filter(|&line| !self.line(line).is_empty()).collect();
         let columns: Vec<_> = self.line(*covered.first()?).iter().map(|slice| slice.column).collect();
         for (i, &line) in covered.iter().enumerate() {
@@ -85,7 +100,7 @@ impl Seen {
     /// The text of a screen line.
     pub(super) fn text(&self, line: usize) -> String {
         let text = self.projection.text(self.alternate);
-        text.lines().nth(self.history.len() + line).unwrap_or_default().trim_end().to_owned()
+        text.lines().nth(self.history().len() + line).unwrap_or_default().trim_end().to_owned()
     }
 }
 

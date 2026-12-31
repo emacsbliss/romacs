@@ -10,7 +10,7 @@ use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::vte::ansi::{Handler, Processor};
 
 use super::draft::Epoch;
-use super::geometry::Fit;
+use super::geometry::{Fit, Mode};
 use super::images::{Images, Showing, View};
 use super::osc::{Decoder, Osc, Scanner, Sequence};
 use super::sideband::{Shared, cursor, lock};
@@ -157,6 +157,9 @@ fn lay_out<U: EventListener>(term: &mut Term<U>, images: &mut Images, showing: &
         let line = term.grid().cursor.point.line + below as usize;
         term.grid()[line].row_stamp().0
     };
+    if showing.mode == Mode::Virtual {
+        return;
+    }
     let Fit { columns, rows, first_row, shown_rows, .. } = showing.fit;
     let recorded = first_row..first_row + shown_rows;
     if showing.still {
