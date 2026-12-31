@@ -12,6 +12,8 @@
 #![cfg(target_os = "linux")]
 #[path = "support/disk_tempdir.rs"]
 mod disk_tempdir;
+#[path = "support/fork_count.rs"]
+mod fork_count;
 #[path = "support/reaped_child.rs"]
 mod reaped_child;
 use disk_tempdir::disk_tempdir;
@@ -205,14 +207,6 @@ fn census(store: &Path) {
     }));
 }
 
-thread_local! {
-    /// The forks this thread made since `launch` registered the handler.
-    static FORKS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
-}
-extern "C" fn count_fork() {
-    FORKS.with(|forks| forks.set(forks.get() + 1));
-}
-
 /// A launch says whether it forked: it spawns its builder, never forks it,
 /// as fork runs every library's atfork handlers while the launch's GPU
 /// thread may be unloading a driver (`World::start_builder`).
@@ -222,10 +216,7 @@ fn launch(store: &Path) {
 
 /// `launch`, of the world of RECIPE.
 fn launch_world(store: &Path, recipe: &str) {
-    // UNSAFE(rustix lists pthread_atfork as not implemented; in Cargo.lock only libc binds it, unsafely)
-    // SAFETY: COUNT_FORK, the prepare handler, takes nothing and only bumps a
-    // thread-local counter; null parent and child handlers are allowed.
-    unsafe { libc::pthread_atfork(Some(count_fork), None, None) };
+    fork_count::register();
     let world = match World::new(store.to_owned(), vec![recipe.into()]) {
         Ok(world) => world,
         Err(error) => {
@@ -241,7 +232,7 @@ fn launch_world(store: &Path, recipe: &str) {
             let matched = eval_display(&mut vm, "(match-data)").unwrap();
             let value = eval_display(&mut vm, "(world-image-probe)").unwrap();
             println!("WORLD-IMAGE {}", json!({"mode": "restored", "carry": carry, "value": value, "match": matched,
-                                               "forked": FORKS.with(std::cell::Cell::get) > 0}));
+                                               "forked": fork_count::forks() > 0}));
         }
         Launch::Build => {
             // An input beside the store: the word "fail" in it fails the build.
