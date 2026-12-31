@@ -75,12 +75,13 @@
 
 (ert-deftest romacs-agent-browser-a-read-is-its-object ()
   (let ((read (romacs-agent-browser--read-object
-               3 '(:loading t) '(:url "u" :title "T" :mutations 4 :quiet 9 :elements "0 link a" :next_from nil))))
+               3 '(:loading t) '(:url "u" :title "T" :mutations 4 :inputs 2 :quiet 9 :elements "0 link a" :next_from nil))))
     (should (equal (gethash "title" read) "T"))
     (should (eq (gethash "loading" read) t))
     (should (equal (gethash "elements" read) "0 link a"))
     (should (eq (gethash "next_from" read) :null))
-    (should-not (gethash "quiet" read))))
+    (should-not (gethash "quiet" read))
+    (should-not (gethash "inputs" read))))
 
 (ert-deftest romacs-agent-browser-an-answer-says-what-changed ()
   (let ((before '(:url "u" :title "T" :mutations 4)))
@@ -90,6 +91,10 @@
                    "content"))
     (should (equal (gethash "changed" (romacs-agent-browser--answer-object 3 nil '(:url "u" :mutations 4) nil nil before nil))
                    "nothing"))
+    (should (equal (gethash "changed" (romacs-agent-browser--answer-object
+                                       3 nil '(:url "u" :mutations 4 :inputs 3) nil nil
+                                       (append '(:inputs 2) before) nil))
+                   "fields"))
     (should (equal (gethash "changed" (romacs-agent-browser--answer-object
                                        3 nil '(:url "u" :mutations 4 :token "b") nil nil (append '(:token "a") before) nil))
                    "content")))
