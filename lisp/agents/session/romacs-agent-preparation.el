@@ -19,6 +19,15 @@ Other exits fail the launch.  Stop or expiry of
 `romacs-agent-start-deadline' kills the subprocess.
 Other return values are ignored.  See the manual for an example.")
 
+(defvar romacs-agent--automatic-launch nil
+  "Non-nil when a launch is automatic and must not bypass a held check.")
+
+(defvar romacs-agent--explicit-launch nil
+  "Non-nil while an explicit retry may clear a persisted check hold.")
+
+(defvar romacs-agent--retrying-turn nil
+  "Per-turn session whose queue may dispatch while retrying a held check.")
+
 (defun romacs-agent--launch-checks ()
   "Collect the applicable before-launch functions in hook order."
   (let (checks)

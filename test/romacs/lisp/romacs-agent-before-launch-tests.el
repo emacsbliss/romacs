@@ -147,15 +147,19 @@
 
 (ert-deftest romacs-agent-before-launch-turn-reselects-before-retiring-input ()
   ;; Approval during dispatch must survive reentry, and only the edited
-  ;; prompt may reach the harness.  A dropped prompt leaves no deadline.
+  ;; prompt may reach the harness.  A dropped prompt leaves no deadline,
+  ;; while a configuration failure propagates to delegate and service polls.
+  (require 'romacs-agent-service-commands)
   (dolist (action '(edit drop hold config))
     (romacs-agent-before-launch-tests--with
       (let* ((romacs-agent-before-launch-functions
               (list (lambda (_s) (setq login (make-process :name "login" :command '("cat")
                                                            :connection-type 'pipe :noquery t)))))
-             (session (romacs-agent-before-launch-tests--turn root)))
+             (session (romacs-agent-before-launch-tests--turn root))
+             (poll (cadr (romacs-agent-tools--started session (lambda () 'accepted) t))))
         (romacs-agent-send session "first" nil nil nil nil t)
-        (should-not (funcall (cadr (romacs-agent-tools--started session (lambda () 'accepted) t))))
+        (should-not (funcall poll))
+        (should (eq (romacs-agent-service--launch-state session) 'waiting))
         (should-not started)
         (let ((item (car (romacs-agent-queue session))))
           (should (romacs-agent-item-kept item))
@@ -169,19 +173,26 @@
         (setf (romacs-agent-dispatch session) nil)
         (when (eq action 'config) (setf (romacs-agent-config-dir session) (expand-file-name "gone" root)))
         (romacs-agent--dispatch session)
-        (when (eq action 'config)
-          (should (romacs-agent-item-kept (car (romacs-agent-queue session)))))
         (should-not (gethash session romacs-agent--attempts))
         (should-not (romacs-agent--preparing-p session))
-        (if (eq action 'edit)
-            (progn
-              (should (equal started (list session)))
-              (should-not (romacs-agent-queue session))
-              (should (equal "edited" (with-temp-buffer
-                                        (insert-file-contents (expand-file-name "input" (romacs-agent-dir session)))
-                                        (buffer-string)))))
-          (should-not started)
-          (should (eq (romacs-agent-state session) 'idle)))))))
+        (pcase action
+          ('edit
+           (should (equal started (list session)))
+           (should-not (romacs-agent-queue session))
+           (should (equal "edited" (with-temp-buffer
+                                     (insert-file-contents (expand-file-name "input" (romacs-agent-dir session)))
+                                     (buffer-string)))))
+          ('config
+           (should-not started)
+           (should (romacs-agent-item-kept (car (romacs-agent-queue session))))
+           (should (eq (romacs-agent-state session) 'unstarted))
+           (should-error (funcall poll) :type 'user-error)
+           (let ((svc (romacs-agent-service--launch-state session)))
+             (should (eq (car-safe svc) 'error))
+             (should (equal (nth 2 svc) "not-live"))))
+          (_
+           (should-not started)
+           (should (eq (romacs-agent-state session) 'idle))))))))
 
 (ert-deftest romacs-agent-before-launch-turn-veto-needs-explicit-retry ()
   ;; Do not spin through another check on redispatch or lose the newer

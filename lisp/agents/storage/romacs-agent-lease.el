@@ -148,6 +148,7 @@ or a quit before anything was told, the lease before it stands again."
   (let* ((last (romacs-agent--lease session)) (done nil)
          (before (romacs-agent--lease-before session last))
          (lease (romacs-agent--lease-make :host-run (concat "run-" (romacs-agent--uuid)) :phase 'preparing
+                                          :check-error (romacs-agent-lease-check-error last)
                                           :predecessor before)))
     (romacs-agent--shadow session last)
     (puthash session lease romacs-agent--leases)
@@ -166,7 +167,8 @@ STARTED says the host was seen to start: a stop come meanwhile has it to end."
   (let ((lease (romacs-agent--lease session)))
     (when (or (eq (romacs-agent-lease-phase lease) 'preparing)
               (and started (eq (romacs-agent-lease-phase lease) 'failed)))
-      (setf (romacs-agent-lease-phase lease) 'awaited))))
+      (setf (romacs-agent-lease-phase lease) 'awaited
+            (romacs-agent-lease-check-error lease) nil))))
 
 (defun romacs-agent--void-run (session)
   "SESSION is stopped: a run still prepared is not started."

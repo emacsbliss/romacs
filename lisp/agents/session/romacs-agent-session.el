@@ -364,6 +364,7 @@ reads idle, and its next message resumes it."
   (cond
    ((romacs-agent--check-error session)
     (let ((lease (romacs-agent--lease session)))
+      (romacs-agent--void-run session)
       (romacs-agent--revoke session)
       (romacs-agent-watch-stop session)
       ;; Another editor may have resumed the held session.

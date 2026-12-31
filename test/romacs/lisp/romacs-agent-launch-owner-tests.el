@@ -135,5 +135,73 @@
             (should-not (romacs-agent--check-error s))
             (should (equal started (list b)))))))))
 
+(ert-deftest romacs-agent-before-launch-preloaded-peer-reconciles-hold ()
+  ;; Automatic background delivery on a preloaded peer without hooks must
+  ;; reconcile a durable veto or abandoned check instead of launching, while
+  ;; a later explicit resume still retries.
+  (dolist (kind '(persistent-held persistent-abandoned turn-held turn-abandoned))
+    (romacs-agent-before-launch-tests--with
+      (let* ((per-turn (memq kind '(turn-held turn-abandoned)))
+             (abandoned (memq kind '(persistent-abandoned turn-abandoned)))
+             (a (if per-turn (romacs-agent-before-launch-tests--turn root)
+                  (let ((s (romacs-agent--create :id (romacs-agent--uuid) :harness 'claude
+                                                 :provider "claude" :cwd root :title "Work" :state 'ended)))
+                    (romacs-agent--manifest s nil) s)))
+             (b (copy-romacs-agent a)))
+        (if abandoned
+            (romacs-agent--save-check a "checking:999999:0:run-dead")
+          (let ((romacs-agent-before-launch-functions (list (lambda (_) (user-error "Denied")))))
+            (if per-turn (should-error (romacs-agent-send a "from-a" nil nil nil nil t) :type 'user-error)
+              (should-error (romacs-agent-resume a) :type 'user-error))))
+        (should-not (romacs-agent--check-error b))
+        (let ((romacs-agent-before-launch-functions nil))
+          (romacs-agent-tools--deliver b "child result" #'ignore nil nil 'next)
+          (romacs-agent-tools--tell b "watch notice" 'next))
+        (should-not started)
+        (should (romacs-agent--check-error b))
+        (should (= (length (romacs-agent-queue b)) 2))
+        (let ((romacs-agent-before-launch-functions nil))
+          (romacs-agent-resume b))
+        (should (equal started (list b)))))))
+
+(ert-deftest romacs-agent-before-launch-stop-during-retry-survives-reload ()
+  ;; Stopping a retry during its ownership read must preserve the hold and
+  ;; prevent `romacs-agent--resume-promised' from relaunching on reload.
+  (dolist (per-turn '(nil t))
+    (romacs-agent-before-launch-tests--with
+      (let* ((romacs-agent-before-launch-functions (list (lambda (_) (user-error "Denied"))))
+             (s (if per-turn
+                    (let ((session (romacs-agent-before-launch-tests--turn root)))
+                      (romacs-agent--enqueue session (romacs-agent-item "keep" :user t))
+                      (romacs-agent--dispatch session)
+                      session)
+                  (let (child)
+                    (should-error (romacs-agent-start root "keep" nil "codex" nil (lambda (c) (setq child c)))
+                                  :type 'user-error)
+                    child)))
+             (dir (romacs-agent-dir s))
+             (read (symbol-function 'romacs-agent--manifest-of)) stopped)
+        (should (romacs-agent--check-error s))
+        ;; SMELL(test-stub): Stop while the retry reads ownership under its preparing lease.
+        (cl-letf (((symbol-function 'romacs-agent--manifest-of)
+                   (lambda (session)
+                     (when (and (not stopped) (romacs-agent--preparing-p session))
+                       (setq stopped t)
+                       (romacs-agent-stop session))
+                     (funcall read session))))
+          (let ((romacs-agent-before-launch-functions '(ignore)))
+            (if per-turn (romacs-agent-resume s)
+              (should-error (romacs-agent-resume s)))))
+        (should stopped)
+        (should-not started)
+        (let ((romacs-agent--sessions (make-hash-table :test #'equal))
+              (romacs-agent-before-launch-functions nil))
+          (let ((reloaded (romacs-agent--load dir)))
+            (romacs-agent--resume-restored reloaded)
+            (romacs-agent--dispatch reloaded)
+            (should (romacs-agent--check-error reloaded))
+            (should-not started)
+            (should (equal (mapcar #'romacs-agent-item-text (romacs-agent-queue reloaded)) '("keep")))))))))
+
 (provide 'romacs-agent-launch-owner-tests)
 ;;; romacs-agent-launch-owner-tests.el ends here

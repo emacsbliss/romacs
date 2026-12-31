@@ -203,27 +203,28 @@ journals the prompt and gives it to the harness itself, so the turn goes
 on whatever becomes of this server."
   (if (eq session (car romacs-agent--approved-turn))
       (romacs-agent--write-turn session (cdr romacs-agent--approved-turn) text images messages)
-    (romacs-agent--checked-turn session (lambda (s) (romacs-agent--turn s text images messages)))))
+    (romacs-agent--checked-turn session (lambda (s) (romacs-agent--turn s text images messages)) romacs-agent--explicit-launch)))
 
 (defun romacs-agent--write-turn (session lease text images messages)
   "Write TEXT, IMAGES and MESSAGES for SESSION under LEASE."
-  (romacs-agent--check-session-config session)
   (let* ((input (expand-file-name "input" (romacs-agent-dir session)))
-         (images (romacs-agent--sendable-images images))
-         (prepared (and messages (romacs-agent--prepare-prompt text messages (float-time) session)))
-         (prompt (or (car prepared) text)))
-    (romacs-agent--check-launch session lease)
-    (let ((coding-system-for-write 'utf-8-unix))
-      (write-region prompt nil input nil 'silent))
-    (set-file-modes input #o600)
-    (romacs-agent--check-launch session lease)
-    ;; Only record messages for a prompt ready to launch.  Its supervisor
-    ;; journals the prompt itself and only that prompt takes this note.
-    (when prepared
-      (romacs-agent--note session (romacs-mcp--object "type" "messages" "text" text
-                                                      "prompt" (secure-hash 'sha1 prompt)
-                                                      "messages" (vconcat (mapcar #'romacs-agent--message-json (cdr prepared)))))
-      (romacs-agent--check-launch session lease))
+         (images (romacs-agent--with-turn-write
+                  session lease
+                  (lambda ()
+                    (romacs-agent--check-session-config session)
+                    (let* ((images (romacs-agent--sendable-images images))
+                           (prepared (and messages (romacs-agent--prepare-prompt text messages (float-time) session)))
+                           (prompt (or (car prepared) text)))
+                      (romacs-agent--check-launch session lease)
+                      (let ((coding-system-for-write 'utf-8-unix)) (write-region prompt nil input nil 'silent))
+                      (set-file-modes input #o600)
+                      (romacs-agent--check-launch session lease)
+                      (when prepared
+                        (romacs-agent--note
+                         session (romacs-mcp--object "type" "messages" "text" text "prompt" (secure-hash 'sha1 prompt)
+                                                     "messages" (vconcat (mapcar #'romacs-agent--message-json (cdr prepared)))))
+                        (romacs-agent--check-launch session lease))
+                      images)))))
     (romacs-agent--launch-turn session input images)))
 
 (defun romacs-agent--launch-turn (session input images)
@@ -439,6 +440,7 @@ to it.  Signal once another launch, or a stop, came in one of its waits."
   "Launch SESSION's harness on ARGV and MORE, as `romacs-agent--launch' takes
 them, while LEASE is its own.  The run is awaited from then."
   (romacs-agent--check-launch session lease)
+  (romacs-agent--clear-held-before-launch session lease)
   (apply #'romacs-agent--launch session argv more)
   (when (romacs-agent--leased-p session lease) (romacs-agent--run-launched session)))
 
@@ -534,7 +536,7 @@ TOKEN holds the message flag for the resume."
     (when (and before (not (romacs-agent-cancelled session))) (funcall before))
     (when (eq token (gethash session romacs-agent--relaunching))
       (remhash session romacs-agent--relaunching)
-      (unless (romacs-agent-cancelled session) (romacs-agent-resume session (car-safe token))))))
+      (unless (romacs-agent-cancelled session) (let ((romacs-agent--automatic-launch t)) (romacs-agent-resume session (car-safe token)))))))
 
 (defun romacs-agent--not-stopped (session)
   "SESSION's old run did not stop for its relaunch: held still, so nothing
@@ -650,19 +652,20 @@ retries a failed check."
   (let ((retry (memq message '(explicit resume)))
         (message (and message (not (eq message 'resume)))))
     (when message (romacs-agent--check-message-worktree session))
-    (pcase (if (romacs-agent--check-error session)
-               (and retry 'resume)
-             (romacs-agent--continuation session))
-      ('attached (when (and message (romacs-agent--records-ended-p session t))
-                   (romacs-agent--check-resume session)
-                   (romacs-agent--relaunch session nil t)))
-      ;; A stopped supervisor leaves its socket behind.
-      ('attach (let ((lease (romacs-agent--lease session)))
-                 ;; Launched as its host was looked for, it goes on by that.
-                 (unless (or (processp (romacs-agent--attach session 0)) (romacs-agent--preparing-p session)
-                             (not (romacs-agent--leased-p session lease)))
-                   (romacs-agent-resume session message))))
-      ('resume (romacs-agent-resume session message))))
+    (let ((romacs-agent--automatic-launch (not retry)))
+      (pcase (if (romacs-agent--check-error session)
+                 (and retry 'resume)
+               (romacs-agent--continuation session))
+        ('attached (when (and message (romacs-agent--records-ended-p session t))
+                     (romacs-agent--check-resume session)
+                     (romacs-agent--relaunch session nil t)))
+        ;; A stopped supervisor leaves its socket behind.
+        ('attach (let ((lease (romacs-agent--lease session)))
+                   ;; Launched as its host was looked for, it goes on by that.
+                   (unless (or (processp (romacs-agent--attach session 0)) (romacs-agent--preparing-p session)
+                               (not (romacs-agent--leased-p session lease)))
+                     (romacs-agent-resume session message))))
+        ('resume (romacs-agent-resume session message)))))
   session)
 
 (defun romacs-agent--unsupervised-state (session)
@@ -690,11 +693,12 @@ first it reads.  Else it takes that turn up again, where it can."
   (unless (or (romacs-agent--checking-p session) (gethash (romacs-agent-id session) romacs-agent--resuming))
     (when (process-live-p (romacs-agent-connection session))
       (user-error "Session %s is still attached" (romacs-agent-title session)))
-    (let ((retry (romacs-agent--check-error session)))
+    (let ((retry (romacs-agent--check-error session))
+          (romacs-agent--explicit-launch (not romacs-agent--automatic-launch)))
       (cond ((and retry (not (romacs-agent--release-held-launch session))) nil)
             ((not (romacs-agent--per-turn-p session))
              (romacs-agent--resume-now session (or message (romacs-agent--message-resume-p session))))
-            (retry (funcall romacs-agent--dispatch-turn-function session))
+            (retry (let ((romacs-agent--retrying-turn session)) (funcall romacs-agent--dispatch-turn-function session)))
             (t (user-error "Session %s continues with its next message" (romacs-agent-title session)))))))
 
 (defun romacs-agent--message-resume-p (session)
@@ -732,9 +736,8 @@ that turn, or a /compact waits, which goes with no word before it."
             (append '(:state armed) (romacs-agent--without switch '(:state :stopped :restart :awaiting :waiting)))))))
 
 (defun romacs-agent--resume-now (session message)
-  "Resume SESSION for MESSAGE (`romacs-agent-resume'), its launch once it
-is moved."
-  (romacs-agent--begin-existing-run session (lambda () (romacs-agent--resume-run session message))))
+  "Resume SESSION for MESSAGE once it is moved."
+  (romacs-agent--begin-existing-run session (lambda () (romacs-agent--resume-run session message)) romacs-agent--explicit-launch))
 
 (defun romacs-agent--resume-run (session message)
   "Make SESSION ready to run again for MESSAGE, and launch it."

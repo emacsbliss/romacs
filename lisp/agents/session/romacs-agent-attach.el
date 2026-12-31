@@ -308,7 +308,7 @@ Report a REFUSED unit stop, keeping the messages queued.
 Wait TRIES more tenths for a tracked supervisor.  A selection or
 relaunch owns its own resume (romacs#313)."
   (when (and romacs-agent--resume-function
-             (not (romacs-agent-cancelled session))
+             (not (romacs-agent-cancelled session)) (not (romacs-agent--check-error session))
              (romacs-agent-stopped session) (romacs-agent-queue session)
              (not (romacs-agent-pending-selection session))
              (not (gethash session romacs-agent--relaunching))
@@ -320,7 +320,7 @@ relaunch owns its own resume (romacs#313)."
            (romacs-agent--systemctl-stop
             (romacs-agent-unit session)
             (lambda (ok) (romacs-agent--after-stop session #'romacs-agent--resume-promised nil (not ok)))))
-          ((romacs-agent--relaunch-gone-p session) (funcall romacs-agent--resume-function session t))
+          ((romacs-agent--relaunch-gone-p session) (let ((romacs-agent--automatic-launch t)) (funcall romacs-agent--resume-function session t)))
           ((eql tries 0) (message "Supervisor still running for session %s" (romacs-agent-id session)))
           (t (run-at-time 0.1 nil #'romacs-agent--after-stop session #'romacs-agent--resume-promised
                           (1- (or tries romacs-agent--exit-tries)))))))

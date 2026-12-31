@@ -74,7 +74,7 @@ or writing the stop marker failed."
        (not (plist-get (romacs-agent-limited session) :moving))
        (not (romacs-agent-pending-selection session))
        (not (romacs-agent-cancelled session))
-       (not (romacs-agent--check-error session))
+       (or (not (romacs-agent--check-error session)) (eq session romacs-agent--retrying-turn))
        (not (romacs-agent--checking-p session))
        (if (romacs-agent--per-turn-p session)
            ;; Its last run retired: its supervisor gone.
@@ -326,6 +326,9 @@ An unconfirmed write clears the old permission without granting another."
                   ((romacs-agent--uuid-p id))
                   ((not (equal id (romacs-agent-id session)))))
         (puthash session (cons (romacs-agent-item-id item) id) romacs-agent--contacts)))))
+
+(defvar romacs-agent--admitting-item nil
+  "The item its synchronous sender still owns on failure or quit.")
 
 (defvar romacs-agent--dispatch-connection nil
   "The attachment on which the dispatcher chose the message being prepared.")

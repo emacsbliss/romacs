@@ -418,7 +418,7 @@ wakes no one besides."
                child parent (format "Task %s (%s) did not start: %s" (romacs-agent-id child) (romacs-agent-title child)
                                     (romacs-agent-reply child))))
              ;; Its harness gone before it had its brief: it never will.
-             ((and prompted (not (romacs-agent--per-turn-p child)) (not (romacs-agent-input-seq child))
+             ((and prompted (not (romacs-agent-input-seq child)) (zerop (romacs-agent-turns child))
                    (eq (romacs-agent-state child) 'ended)
                    (not (process-live-p (romacs-agent-connection child))))
               (romacs-agent-tools--failed-launch

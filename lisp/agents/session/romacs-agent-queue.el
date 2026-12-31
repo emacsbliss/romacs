@@ -56,9 +56,6 @@ Start at HEAD so results passing a queued draft stay together."
                  do (if (romacs-agent--wanted-item-p session item) (push item parts) (push item stale)))))
     (cons (nreverse parts) stale)))
 
-(defvar romacs-agent--admitting-item nil
-  "The item its synchronous sender still owns on failure or quit.")
-
 (defun romacs-agent--write-queue-group (session parts)
   "Write PARTS as one turn, restoring any uncommitted items on failure.
 A journal records their IDs.  A memory-only ring cannot, so persist
@@ -312,7 +309,7 @@ meanwhile; unwritten, it is let go again."
     (if (and next (romacs-agent--per-turn-p session)
              (not (eq session (car romacs-agent--approved-turn))))
         (condition-case err
-            (romacs-agent--checked-turn session #'romacs-agent--dispatch-next)
+            (romacs-agent--checked-turn session #'romacs-agent--dispatch-next (romacs-agent--explicit-turn-p next))
           (error (cond ((eq next romacs-agent--admitting-item) (signal (car err) (cdr err)))
                        ((eq (car err) 'romacs-agent-busy-peer)
                         (romacs-agent--raise session (list :type 'error :text (error-message-string err))) nil))))
@@ -486,23 +483,23 @@ one's starts a turn."
   "Attach or resume SESSION for a newly submitted user message.
 A stopped harness resumes once gone.  Internal messages alone never
 restart an ended harness."
-  (cond ((romacs-agent--checking-p session))
-        ((romacs-agent--check-error session))
-        ((romacs-agent--per-turn-p session))
-        ((romacs-agent-stopped session)
-         (cond ((process-live-p (romacs-agent-connection session)) (romacs-agent--finish-reap session t))
-               ((or (gethash (romacs-agent-unit session) romacs-agent--unit-stops)
-                    (eq (romacs-agent--session-host-tracking session) 'supervisor))
-                (romacs-agent--resume-promised session))
-               (t (romacs-agent-resume session t))))
-        ((and romacs-agent--admitting-item (romacs-agent-item-user romacs-agent--admitting-item)
-              (not (romacs-agent-cancelled session)) (not (eq (romacs-agent-state session) 'starting)))
-         (romacs-agent--continue session t))
-        ((romacs-agent--ended-p session) (romacs-agent--message-ended session))
-        ;; Its socket there: attached, else nothing listens on it.
-        ((not (or (process-live-p (romacs-agent-connection session)) (eq (romacs-agent-state session) 'starting)
-                  (processp (romacs-agent--attach session 0))))
-         (romacs-agent--message-ended session))))
+  (let ((user (and romacs-agent--admitting-item (romacs-agent-item-user romacs-agent--admitting-item))))
+    (cond ((romacs-agent--checking-p session))
+          ((romacs-agent--check-error session))
+          ((romacs-agent--per-turn-p session))
+          ((romacs-agent-stopped session)
+           (cond ((process-live-p (romacs-agent-connection session)) (romacs-agent--finish-reap session t))
+                 ((or (gethash (romacs-agent-unit session) romacs-agent--unit-stops)
+                      (eq (romacs-agent--session-host-tracking session) 'supervisor))
+                  (romacs-agent--resume-promised session))
+                 (t (let ((romacs-agent--automatic-launch (not user))) (romacs-agent-resume session t)))))
+          ((and user (not (romacs-agent-cancelled session)) (not (eq (romacs-agent-state session) 'starting)))
+           (romacs-agent--continue session 'explicit))
+          ((romacs-agent--ended-p session) (romacs-agent--message-ended session))
+          ;; Its socket there: attached, else nothing listens on it.
+          ((not (or (process-live-p (romacs-agent-connection session)) (eq (romacs-agent-state session) 'starting)
+                    (processp (romacs-agent--attach session 0))))
+           (romacs-agent--message-ended session)))))
 
 (defun romacs-agent--keep-settlement (session undo)
   "Keep SESSION's settlement in its manifest and record."
