@@ -68,6 +68,7 @@ fn planted(p: &Path, dir: &Path, file: &File) {
     rustix::process::getuid(); // expect: rustix::query
     rustix::fs::openat(d, p, f, m); // expect: rustix::file
     rustix::process::kill_process(pid, s); // expect: rustix::process
+    romacs_keeper::process::kill(pid, 0); // expect: romacs_keeper::signal
     rustix::pipe::pipe(); // expect: rustix::descriptor
     rustix::fs::fcntl_getfl(fd); // a descriptor call: no host query
 }

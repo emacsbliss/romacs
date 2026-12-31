@@ -198,6 +198,9 @@ const APIS: &[Api] = &[
          "rustix::fs::lremovexattr", "rustix::fs::sync", "rustix::fs::inotify", "rustix::fs::ioctl_ficlone"),
     api!("rustix::process", "rustix::process::kill*", "rustix::process::test_kill*", "rustix::process::pidfd_*",
          "rustix::process::set*", "rustix::process::chdir", "rustix::process::fchdir"),
+    // The keeper's signals pass no gate of ours: host.rs's do.
+    api!("romacs_keeper::signal", "romacs_keeper::process::kill", "romacs_keeper::process::pidfd_send_signal",
+         "romacs_keeper::spawn::signal"),
     api!("rustix::descriptor", "rustix::pipe::*", "rustix::event::eventfd", "rustix::pty::*", "rustix::net::socket*",
          "rustix::net::connect*", "rustix::net::bind*", "rustix::net::listen", "rustix::net::accept*"),
     slot("slot:process-environment", &["\"process-environment\""], ENVIRONMENT_OWNERS),
