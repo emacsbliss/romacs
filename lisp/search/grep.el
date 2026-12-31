@@ -417,7 +417,7 @@ Notice that using \\[next-error] or \\[compile-goto-error] modifies
   ;; A second :NUMBER: can share the colon just before point.
   (when (or (match-beginning 3)
             (not (looking-at-p "\\(?:.*:\\)?[ \t]*[1-9][0-9]*[ \t]*:")))
-    '(face nil display #(": " 1 2 (face (:inherit default :underline nil))))))
+    '(face nil display #(": " 1 2 (face (:underline nil))))))
 
 (defvar grep-first-column 0		; bug#10594
   "Value to use for `compilation-first-column' in grep buffers.")

@@ -34,6 +34,7 @@
 
 (ert-deftest grep-separates-line-numbers-only-on-display ()
   (require 'grep)
+  (require 'hl-line)
   (dolist (separator '(":" "\0"))
     (with-temp-buffer
       (grep-mode)
@@ -43,7 +44,13 @@
         (should (equal text (buffer-string)))
         (goto-char (point-min))
         (search-forward "3:")
-        (should (equal ": " (get-char-property (1- (point)) 'display)))
+        (let ((display (get-char-property (1- (point)) 'display)))
+          (should (equal ": " display))
+          (dolist (face '(hl-line region isearch))
+            (let* ((space (get-text-property 1 'face display))
+                   (merged (face-attributes-as-vector (list space face 'underline))))
+              (should (equal (aref merged 10) (face-background face nil t)))
+              (should-not (aref merged 7)))))
         (should-not (get-char-property (point) 'display))))))
 
 (ert-deftest grep-context-agrees-with-the-matching-line ()
