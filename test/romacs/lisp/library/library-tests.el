@@ -444,10 +444,13 @@ KNOWN is as `library-query-parse' takes it, by default the database's."
       (let ((library-sources sources)) (library-tests--refresh))
       (should (equal (library-count-by 'source) '(("Steam" . 120) ("B" . 1)))))
     (should-error (library-forget-source "B") :type 'user-error)
+    ;; A refresh under way knows the sources of before, and would bring them back.
+    (library-refresh)
+    (should-error (library-forget-source "Steam") :type 'user-error)
+    (library-tests--await #'library-tests--settled-p)
     ;; A missing book is the next refresh's affair, not this command's.
     (delete-file (expand-file-name "B/book.pdf" library-tests--root))
     (library-forget-source "Steam")
-    (library-tests--await (lambda () (equal (length (library-tests--titles "")) 2)))
     (should (equal (sort (library-tests--titles "") #'string<) '("Game 1" "book"))))))
 
 ;;;; What comes late

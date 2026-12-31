@@ -255,17 +255,12 @@ No file is touched.  What you opened, linked, tagged or added stays."
                           (seq-remove (lambda (name) (or (equal name "") (assoc name library-sources)))
                                       (mapcar #'car (library--counts "source")))
                           nil t)))
-  (when (or (string-empty-p source) (assoc source library-sources))
-    (user-error "Not a source taken from `library-sources': %s" source))
-  (library--forget source))
-
-(defun library--forget (source)
-  "Delete the items of SOURCE nobody used, a few in a turn, unless it is back."
-  (unless (assoc source library-sources)
-    (library--do "DELETE FROM items WHERE path IN (SELECT path FROM items WHERE source = ? AND digest IS NULL LIMIT 50)" source)
-    (if (library--select "SELECT 1 FROM items WHERE source = ? AND digest IS NULL LIMIT 1" source)
-        (run-with-timer 0.005 nil #'library--forget source)
-      (run-hooks 'library-refresh-hook))))
+  (cond ((or (string-empty-p source) (assoc source library-sources))
+         (user-error "Not a source taken from `library-sources': %s" source))
+        ;; The scan has the sources as they were and would write the items again.
+        (library--scan (user-error "The Library is being looked at: try again when it is done")))
+  (library--do "DELETE FROM items WHERE source = ? AND digest IS NULL" source)
+  (run-hooks 'library-refresh-hook))
 
 (defun library-refreshing-p ()
   "Whether the sources are being looked at now."
