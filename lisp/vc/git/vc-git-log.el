@@ -121,7 +121,7 @@ DONE receives nil when complete or the error."
 (defun vc-git-commit-info (root id callback)
   "Start reading structured metadata, message and diffstat for commit ID in ROOT.
 Return a stopper.  CALLBACK receives (INFO ERROR)."
-  (vc-git--async root (list "show" "--no-color" "--no-show-signature" "--stat"
+  (vc-git--async root (list "show" "--no-color" "--no-show-signature" "--stat=1024,996" "--stat-graph-width=16"
                             "--diff-merges=first-parent" "--decorate=full"
                             (concat "--format=" vc-git--commit-info-format)
                             "--end-of-options" id "--")

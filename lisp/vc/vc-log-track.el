@@ -113,11 +113,10 @@
 
 (defun vc-log-track--trace (window start sparse)
   "Trace the chosen commit through WINDOW's visible rows from START."
-  (goto-char start)
   (let* ((chosen (save-excursion (goto-char (window-point window)) (pos-bol)))
          (offset (1+ (nth 2 (assoc "Commit" romacs-list-rows-columns))))
-         (previous (save-excursion (when (zerop (forward-line -1)) (vc-log-track--record))))
-         (record (vc-log-track--record))
+         (previous (save-excursion (goto-char start) (when (zerop (forward-line -1)) (vc-log-track--record))))
+         (record (progn (goto-char start) (vc-log-track--record)))
          lane)
     (dotimes (_ (1+ (window-body-height window)))
       (when record

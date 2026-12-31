@@ -19,6 +19,8 @@
 (require 'vc-request)
 (require 'romacs-ui)
 (require 'vc-icon)
+(require 'romacs-icons)
+(require 'romacs-truncate)
 (require 'romacs-key-hint)
 (require 'romacs-quantity)
 
@@ -184,38 +186,41 @@ When COLLAPSED is non-nil, show only the compact author/date metadata line."
               "")
             (romacs-ui-rule) "\n")))
 
-(defun vc-commit--format-stat (stat)
-  "Format diffstat text STAT with subtle diff colours on +/- bars."
-  (when (and stat (not (string-empty-p (string-trim stat))))
-    (mapconcat
-     (lambda (line)
-       (let ((out (propertize line 'face 'vc-commit-stat)))
-         (when (string-match " \\([+]*\\)\\([-]*\\)\\'" out)
-           (let ((p1 (match-beginning 1)) (p2 (match-end 1))
-                 (m1 (match-beginning 2)) (m2 (match-end 2)))
-             (when (< p1 p2) (put-text-property p1 p2 'face 'diff-added out))
-             (when (< m1 m2) (put-text-property m1 m2 'face 'diff-removed out))))
-         out))
-     (split-string (string-trim-right stat) "\n")
-     "\n")))
+(defun vc-commit--stat-line (line width)
+  "Fit one diffstat LINE with its file icon into WIDTH columns."
+  (if (not (string-match "\\` *\\(.+?\\) +| +\\(.+\\)\\'" line))
+      (propertize (string-trim line) 'face 'vc-commit-stat)
+    (let* ((file (match-string 1 line))
+           (counts (propertize (match-string 2 line) 'face 'vc-commit-stat))
+           (icon (and (memq 'vc romacs-icons-surfaces) (romacs-icons-for-file file)))
+           (prefix (if icon (concat icon " ") ""))
+           (space (max 1 (- width (string-width prefix) (string-width counts) 2)))
+           (name (romacs-truncate-middle file space)))
+      (when (string-match " \\([+]*\\)\\([-]*\\)\\'" counts)
+        (let ((split (match-end 1)))
+          (put-text-property (match-beginning 1) split 'face 'diff-added counts)
+          (put-text-property split (length counts) 'face 'diff-removed counts)))
+      (concat prefix name (make-string (+ 2 (- space (string-width name))) ?\s) counts))))
 
-(defun vc-commit-format-view (info now &optional highlight)
-  "Format INFO as the complete buffer text of `vc-commit-mode'."
-  (let* ((id (or (plist-get info :id) ""))
-         (subject (or (plist-get info :subject) ""))
-         (parents (plist-get info :parents))
+(defun vc-commit--format-stat (stat width)
+  "Put the summary first, followed by STAT's file rows of WIDTH columns."
+  (when (and stat (not (string-empty-p (string-trim stat))))
+    (let* ((lines (split-string (string-trim-right stat) "\n"))
+           (summary (car (last lines))))
+      (concat (propertize (string-trim summary) 'face 'vc-commit-stat)
+              "\n" (mapconcat (lambda (line) (vc-commit--stat-line line width))
+                               (butlast lines) "\n")))))
+
+(defun vc-commit-format-view (info now &optional highlight width)
+  "Show INFO in WIDTH columns with its message, author and diffstat.
+NOW is the listing time.  HIGHLIGHT marks matching message text."
+  (let* ((subject (or (plist-get info :subject) ""))
          (body (vc-commit-format-body (plist-get info :body) highlight))
-         (stat (vc-commit--format-stat (plist-get info :stat)))
-         (rows `(("Commit" . ,(propertize id 'face 'romacs-ui-muted))
-                 ("Author" . ,(vc-commit-format-meta info now))
-                 ,@(when parents
-                     `(("Parent" . ,(propertize (mapconcat #'vc-change-short parents "  ")
-                                                'face 'romacs-ui-muted)))))))
+         (stat (vc-commit--format-stat (plist-get info :stat) (or width 78))))
     (concat (vc-commit--highlight (propertize subject 'face 'vc-commit-subject) highlight) "\n"
-            (romacs-ui-kv-block rows :label-width 8) "\n"
-            (romacs-ui-rule) "\n"
+            (vc-commit-format-meta info now) "\n"
             (if (string-empty-p body) "" (concat "\n" body "\n"))
-            (if stat (concat "\n" (romacs-ui-rule :label "Changes") "\n\n" stat "\n") ""))))
+            (if stat (concat "\n" stat "\n") ""))))
 
 ;;;; Commit inspector mode
 
@@ -240,24 +245,21 @@ When COLLAPSED is non-nil, show only the compact author/date metadata line."
          (status (cond (vc-commit--error (propertize "  failed" 'face 'error))
                        (vc-commit--reading (propertize "  ..." 'face 'shadow))
                        (t "")))
-         (title (concat " " (vc-icon-space 'commit)
-                        (propertize (string-replace "%" "%%" short) 'face 'vc-commit-subject)
-                        (propertize (concat "  " (string-replace "%" "%%"
-                                                                 (abbreviate-file-name (or vc-commit--root ""))))
-                                    'face 'shadow)
-                        status "   ")))
+         (title (concat (vc-icon-space 'commit)
+                        (propertize short 'face 'vc-commit-subject) status "   ")))
     (romacs-key-hints-after title vc-commit--hints 'shadow)))
 
 (defun vc-commit--render ()
   "Render the current state into the commit inspector buffer."
   (let ((inhibit-read-only t)
-        (pos (point)))
+        (pos (point))
+        (width (max 18 (- (window-body-width (get-buffer-window (current-buffer))) 4))))
     (erase-buffer)
     (cond
      (vc-commit--error
       (insert (propertize (concat "  " vc-commit--error "\n") 'face 'error)))
      (vc-commit--info
-      (insert (vc-commit-format-view vc-commit--info (float-time) vc-commit--highlight)))
+      (insert (vc-commit-format-view vc-commit--info (float-time) vc-commit--highlight width)))
      (t
       (insert (propertize "  Reading commit...\n" 'face 'shadow))))
     (goto-char (min pos (point-max)))
@@ -310,7 +312,23 @@ When COLLAPSED is non-nil, show only the compact author/date metadata line."
 
 (defun vc-commit-buffer-name (root)
   "Return the commit inspector buffer name for worktree ROOT."
-  (format "*vc-commit %s*" (abbreviate-file-name (directory-file-name root))))
+  (let* ((name (concat "Commit · " (file-name-nondirectory (directory-file-name root))))
+         (buffer (get-buffer name)))
+    (if (or (not buffer) (equal (buffer-local-value 'vc-commit--root buffer) root)) name
+      (format "%s <%s>" name (abbreviate-file-name root)))))
+
+(defun vc-commit--display (buffer)
+  "Display BUFFER beside a wide log and below a narrower one."
+  (or (get-buffer-window buffer)
+      (let* ((window (selected-window))
+             (right (>= (window-total-width window) 150))
+             (size (if right (min 68 (/ (window-total-width window) 3))
+                     (min 14 (max 6 (/ (window-total-height window) 3))))))
+        (when-let* ((pane (ignore-errors (split-window window (- size) (if right 'right 'below)))))
+          (set-window-buffer pane buffer)
+          pane))
+      (display-buffer buffer '((display-buffer-reuse-window display-buffer-below-selected)
+                               (window-height . 0.35)))))
 
 (defun vc-commit-show (root backend id &optional highlight select)
   "Display commit ID in ROOT from BACKEND in a `vc-commit-mode' buffer.
@@ -331,13 +349,15 @@ in the caller's window.  Return the buffer."
               vc-commit--backend backend
               vc-commit--id id
               vc-commit--highlight highlight)
-        (cond ((not same) (setq vc-commit--info nil) (vc-commit-refresh))
+        (cond ((not same)
+               (goto-char (point-min))
+               (setq vc-commit--info nil)
+               (vc-commit-refresh))
               ;; Drawn as it is, it keeps where its window was scrolled to.
               ((not marked) (vc-commit--render)))))
     (if select
         (pop-to-buffer buffer)
-      (display-buffer buffer '((display-buffer-reuse-window display-buffer-below-selected)
-                               (window-height . 0.35))))
+      (vc-commit--display buffer))
     buffer))
 
 (provide 'vc-commit)

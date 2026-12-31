@@ -266,6 +266,7 @@ every ref's name besides."
 (defvar-local vc-log-graph--backend nil "The backend listing the log.")
 (defvar-local vc-log-graph--scope nil "What the log lists, as `vc-log-graph-show' takes it.")
 (defvar-local vc-log-graph--base-scope nil "The initial scope before interactive filters.")
+(defvar-local vc-log-graph--preview 'auto "Open automatically once, then respect a closed pane.")
 (defvar-local vc-log-graph--follow-timer nil "Idle timer updating a visible commit inspector.")
 (defvar-local vc-log-graph--title nil "What the header calls the log.")
 (defvar-local vc-log-graph--feed nil "The lines of the log's current listing.")
@@ -513,23 +514,35 @@ or nil with no commit marked."
               (buf (get-buffer (vc-commit-buffer-name root))))
     (get-buffer-window buf)))
 
-(defun vc-log-graph--follow-update (buffer)
-  "Update BUFFER's visible commit inspector to the commit at point."
-  (when (buffer-live-p buffer)
+(defun vc-log-graph--preview-room ()
+  "Whether this log has room to open the inspector automatically."
+  (or (>= (window-total-width) 150)
+      (and (>= (window-total-width) 75) (>= (window-total-height) 17))))
+
+(defun vc-log-graph--follow-update (buffer feed id)
+  "Follow ID only while BUFFER still shows that choice from FEED."
+  (when (and (buffer-live-p buffer) (eq buffer (window-buffer (selected-window))))
     (with-current-buffer buffer
-      (setq vc-log-graph--follow-timer nil)
-      (when-let* (((vc-log-graph--inspector-window))
-                  (id (vc-log-graph--commit-at-point))
-                  ((vc-find-backend-function vc-log-graph--backend 'commit-info)))
+      (when (and (eq feed vc-log-graph--feed)
+                 (equal id (vc-log-graph--commit-at-point))
+                 (or (vc-log-graph--inspector-window)
+                     (and (eq vc-log-graph--preview 'auto) (vc-log-graph--preview-room)))
+                 (vc-find-backend-function vc-log-graph--backend 'commit-info))
+        (setq vc-log-graph--follow-timer nil vc-log-graph--preview nil)
         (vc-commit-show vc-log-graph--root vc-log-graph--backend id
                         (vc-log-filter-highlight-regexp vc-log-graph--scope))))))
 
 (defun vc-log-graph--schedule-follow ()
-  "Schedule an idle update of the commit inspector if it is visible."
-  (when (and vc-log-graph--root (vc-log-graph--inspector-window))
-    (when vc-log-graph--follow-timer (cancel-timer vc-log-graph--follow-timer))
+  "Coalesce movement before fetching the message and files."
+  (when vc-log-graph--follow-timer
+    (cancel-timer vc-log-graph--follow-timer)
+    (setq vc-log-graph--follow-timer nil))
+  (when-let* ((vc-log-graph--root)
+              ((or vc-log-graph--preview (vc-log-graph--inspector-window)))
+              (id (vc-log-graph--commit-at-point)))
     (setq vc-log-graph--follow-timer
-          (run-with-idle-timer 0.08 nil #'vc-log-graph--follow-update (current-buffer)))))
+          (run-with-idle-timer 0.08 nil #'vc-log-graph--follow-update
+                               (current-buffer) vc-log-graph--feed id))))
 
 (defun vc-log-graph-describe ()
   "Inspect the commit at point's full message, trailers and diffstat.
@@ -539,6 +552,7 @@ as you navigate."
   (let* ((id (aref (vc-log-graph--commit) 0))
          (win (vc-log-graph--inspector-window))
          (buf (and win (window-buffer win))))
+    (setq vc-log-graph--preview nil)
     (if (and win buf (equal id (buffer-local-value 'vc-commit--id buf))
              (> (length (window-list)) 1))
         (delete-window win)
@@ -611,6 +625,7 @@ without the rows between; any command meanwhile stays where it is."
   (vc-log-track-setup)
   (add-hook 'romacs-list-highlight-hook #'vc-log-graph--show-mark nil t)
   (add-hook 'post-command-hook #'vc-log-graph--schedule-follow nil t)
+  (add-hook 'romacs-list-highlight-hook #'vc-log-graph--schedule-follow nil t)
   (vc-ops-refresh-when-shown (lambda () (unless (romacs-desktop-view-supersede) (vc-log-graph--list t))))
   (dolist (hook '(kill-buffer-hook change-major-mode-hook)) (add-hook hook #'vc-log-graph--stop nil t)))
 
