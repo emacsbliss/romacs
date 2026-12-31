@@ -49,7 +49,9 @@
 
 (defun romacs-media-inline-test--narrow ()
   (cl-letf (((symbol-function 'window-body-width) (lambda (&rest _) 139)))
-    (romacs-media-inline)
+    (let ((command (key-binding (kbd "C-c C-x V"))))
+      (should (eq command 'romacs-media-inline))
+      (call-interactively command))
     (let ((overlay romacs-media-inline--overlay))
       (should-not (overlay-get overlay 'before-string))
       (should (equal (plist-get (cdr (overlay-get overlay 'display)) :width) '(139))))

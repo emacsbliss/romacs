@@ -203,7 +203,8 @@ only after recall, put the clip in Parathema and leave the graded answer
 as text. For example, ask how many unit cubes fill a 3 × 2 × 2 prism,
 then link the rendered layers film in the explanation.
 
-In Org, run ~romacs-media-inline~ on the link. In Gnosis, press =C-c C-p=
+In Org, press =C-c C-x V= (~romacs-media-inline~) on the link to play,
+pause or resume. Use =C-u C-c C-x V= to stop. In Gnosis, press =C-c C-p=
 while typing an answer or =p= during self-grading or feedback. Playback
 starts only on request. The link refers to a local file. Keep the movie
 when moving or backing up the note or card.
