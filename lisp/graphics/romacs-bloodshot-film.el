@@ -61,7 +61,7 @@ DONE receives the completed job unless cancelled."
          (default-directory (romacs-bloodshot--checkout))
          (target (romacs-bloodshot--example file default-directory))
          (script (romacs-bloodshot--executable (expand-file-name "scripts/bloodshot")))
-         (job (romacs-bloodshot--job nil script done)))
+         (job (romacs-video--job nil script done)))
     (setf (plist-get job :source) file)
     (romacs-video--run
      job (list "build" (file-relative-name file default-directory))
@@ -111,7 +111,7 @@ DONE receives the completed job unless cancelled."
          (args (append (when (symbolp film) (list "demo" (symbol-name film)))
                        (mapcan #'romacs-bloodshot--setting settings))))
     ;; Upstream films resolve their assets from the parent of target/.
-    (append (romacs-bloodshot--job output program done)
+    (append (romacs-video--job output program done)
             (list :arguments args :directory
                   (if (string-suffix-p "/target/" directory)
                       (expand-file-name "../" directory)
@@ -175,13 +175,15 @@ FILM, SETTINGS and DONE are as in `romacs-bloodshot-params'."
 ;;;###autoload
 (defun romacs-bloodshot-film-still (film frame output &optional settings done)
   "Run trusted FILM to save zero-based FRAME as a new PNG OUTPUT.
-Return a job with the saved path as :result.
+The job returns the saved path as :result, with the film's frame
+rate in :rate and its length in :total-frames.
 FILM, SETTINGS and DONE are as in `romacs-bloodshot-params'."
   (interactive (list (romacs-bloodshot--read-film) (read-number "Frame: " 0)
                      (read-file-name "New PNG: ") (romacs-bloodshot--read-settings)))
   (unless (natnump frame) (user-error "Choose a nonnegative integer frame"))
   (let* ((path (romacs-video--output output ".png"))
-         (job (romacs-bloodshot--film-job film settings path done)))
+         (job (append (romacs-bloodshot--film-job film settings path done)
+                      (list :rate nil :total-frames nil))))
     ;; --at silently clamps.  Layout gives the extent even for a film
     ;; with verifier findings that the author needs to see.
     (romacs-bloodshot--run-film
@@ -191,6 +193,8 @@ FILM, SETTINGS and DONE are as in `romacs-bloodshot-params'."
               (frames (plist-get timeline :total_frames)))
          (unless (and (integerp frames) (< frame frames))
            (error "Cannot select frame %d in a film of %S frames" frame frames))
+         (setf (plist-get job :rate) (plist-get timeline :fps)
+               (plist-get job :total-frames) frames)
          (romacs-bloodshot--film-export
           job "--still" (list "--at" (format "f%d" frame) "--match-render")))))))
 

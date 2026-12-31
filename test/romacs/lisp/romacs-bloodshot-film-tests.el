@@ -29,7 +29,7 @@
 shift 6
 case $1 in
   --lint) echo '{\"clean\":false,\"frames\":2,\"findings\":{\"total\":1}}'; exit 1 ;;
-  --dump-layout) [ \"$2 $3\" = 'f0 --json' ] && echo '{\"timeline\":{\"total_frames\":2}}' ;;
+  --dump-layout) [ \"$2 $3\" = 'f0 --json' ] && echo '{\"timeline\":{\"total_frames\":2,\"fps\":24}}' ;;
   --still) [ \"$3\" = --at ] && [ \"$5\" = --match-render ] && echo \"$4\" > \"$2\" ;;
 esac")
           (should-error (romacs-bloodshot-film-still 'celadon -1 png edits) :type 'user-error)
@@ -38,6 +38,8 @@ esac")
             (should-not (file-exists-p png)))
           (let ((job (romacs-bloodshot-film-still 'celadon 1 png edits)))
             (should (equal png (plist-get (romacs-bloodshot-film-tests--wait job) :result)))
+            (should (equal 24 (plist-get job :rate)))
+            (should (equal 2 (plist-get job :total-frames)))
             (should (equal "f1\n" (with-temp-buffer (insert-file-contents png) (buffer-string))))))
       (delete-directory dir t))))
 

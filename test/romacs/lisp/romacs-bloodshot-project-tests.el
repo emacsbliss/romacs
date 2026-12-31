@@ -33,13 +33,14 @@
     (let ((romacs-bloodshot-program (expand-file-name "bloodshot" dir))
           (project (expand-file-name "cut.json" dir))
           (output (expand-file-name "still.png" dir)))
-      (with-temp-file project (insert "{}"))
-      ;; The renderer wrote a picture and exited successfully, one frame late.
+      (with-temp-file project (insert "f2\n"))
+      ;; Always return frame 3, even when asked for frame 2.
       (with-temp-file romacs-bloodshot-program
         (insert "#!" (executable-find "sh") "\n"
-                "test \"$1 $2 $4 $5 $6\" = 'project still --at f2 -o' || exit 1\n"
+                "test \"$1 $2 $4 $6\" = 'project still --at -o' || exit 1\n"
+                "read expected < \"$3\" && test \"$5\" = \"$expected\" || exit 1\n"
                 "echo picture > \"$7\" || exit 1\n"
-                "echo '{\"ok\":true,\"range\":[3,4],\"frames\":1}'\n"))
+                "echo '{\"ok\":true,\"range\":[3,4],\"frames\":1,\"rate\":\"30000/1001\"}'\n"))
       (set-file-modes romacs-bloodshot-program #o700)
       (let ((job (romacs-bloodshot-still project 2 output)))
         (with-timeout (10 (error "Still export timed out"))
@@ -47,7 +48,17 @@
             (accept-process-output nil 0.05)))
         (should-not (file-exists-p output))
         (should (eq (plist-get job :status) 'failed))
-        (should (string-match-p "range" (plist-get job :error)))))))
+        (should (string-match-p "range" (plist-get job :error))))
+      (with-temp-file project (insert "f3\n"))
+      (let* (rate
+             (job (romacs-bloodshot-still
+                   project 3 output (lambda (done) (setq rate (plist-get done :rate))))))
+        (with-timeout (10 (error "Still export timed out"))
+          (while (eq (plist-get job :status) 'running)
+            (accept-process-output nil 0.05)))
+        (should (equal output (plist-get job :result)))
+        (should (equal "30000/1001" rate))
+        (should (equal rate (plist-get job :rate)))))))
 
 (provide 'romacs-bloodshot-project-tests)
 ;;; romacs-bloodshot-project-tests.el ends here

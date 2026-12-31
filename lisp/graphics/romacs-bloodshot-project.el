@@ -49,7 +49,10 @@
      job (append '("project") args (list "-o" file))
      (lambda (data)
        (let ((reply (romacs-bloodshot--json data)))
-         (when from (romacs-bloodshot-project--check-range reply from to))
+         (when from
+           (romacs-bloodshot-project--check-range reply from to)
+           (when (plist-member job :rate)
+             (setf (plist-get job :rate) (plist-get reply :rate))))
          (romacs-video--publish job file)))
      input)))
 
@@ -68,8 +71,8 @@ success or failure.  Cancel with `romacs-video-cancel'."
   (unless (and (consp clips) (proper-list-p clips))
     (user-error "Supply a nonempty list of video clips"))
   (let* ((files (mapcar #'romacs-video--source clips))
-         (job (romacs-bloodshot--job (romacs-video--output project ".json")
-                                    (romacs-bloodshot--program) done)))
+         (job (romacs-video--job (romacs-video--output project ".json")
+                                 (romacs-bloodshot--program) done)))
     (romacs-video--run
      job (list "project" "probe" (car files))
      (lambda (data)
@@ -92,7 +95,7 @@ Return a job as in `romacs-bloodshot-create', calling DONE with it.
 The :result plist includes :frames, :rate, :size, :project and :sources."
   (interactive (list (romacs-bloodshot-project--read) #'romacs-bloodshot-project--show))
   (let ((source (romacs-video--source project))
-        (job (romacs-bloodshot--job nil (romacs-bloodshot--program) done)))
+        (job (romacs-video--job nil (romacs-bloodshot--program) done)))
     (romacs-video--run job (list "project" "inspect" source)
                        (lambda (data)
                          (romacs-video--finish job (romacs-bloodshot--json data))))))
@@ -113,8 +116,8 @@ Return a job and call DONE as in `romacs-bloodshot-create'."
          (read-from-minibuffer "Edit operations (list of plists): " nil nil t)))
   (let ((source (romacs-video--source project))
         (input (romacs-bloodshot-project--ops ops))
-        (job (romacs-bloodshot--job (romacs-video--output output ".json")
-                                    (romacs-bloodshot--program) done)))
+        (job (romacs-video--job (romacs-video--output output ".json")
+                                (romacs-bloodshot--program) done)))
     (romacs-bloodshot-project--write job (list "apply" source "--ops" "-") input)))
 
 (put 'romacs-bloodshot-edit 'romacs-lint-cost '(process . "starts Bloodshot asynchronously"))
@@ -122,14 +125,16 @@ Return a job and call DONE as in `romacs-bloodshot-create'."
 ;;;###autoload
 (defun romacs-bloodshot-still (project frame output &optional done)
   "Export zero-based FRAME of PROJECT to a new PNG at OUTPUT.
+The job includes the project frame rate string in :rate.
 Return a job and call DONE as in `romacs-bloodshot-create'."
   (interactive (list (romacs-bloodshot-project--read)
                      (read-number "Frame: " 0)
                      (read-file-name "New PNG: " nil nil nil "frame.png")))
   (unless (natnump frame) (user-error "Choose a nonnegative integer frame"))
   (let ((source (romacs-video--source project))
-        (job (romacs-bloodshot--job (romacs-video--output output ".png")
-                                    (romacs-bloodshot--program) done)))
+        (job (append (romacs-video--job (romacs-video--output output ".png")
+                                        (romacs-bloodshot--program) done)
+                     (list :rate nil))))
     (romacs-bloodshot-project--write
      job (list "still" source "--at" (format "f%d" frame)) nil frame (1+ frame))))
 
@@ -151,8 +156,8 @@ Return a job and call DONE as in `romacs-bloodshot-create'."
     (unless (and (natnump start) (or (null to) (and (integerp to) (> to start))))
       (user-error "Choose integer frames with 0 <= FROM < TO"))
     (let ((source (romacs-video--source project))
-          (job (romacs-bloodshot--job (romacs-video--output output ".mp4")
-                                      (romacs-bloodshot--program) done)))
+          (job (romacs-video--job (romacs-video--output output ".mp4")
+                                  (romacs-bloodshot--program) done)))
       (romacs-bloodshot-project--write
        job (append (list "render" source "--from" (format "f%d" start))
                    (when to (list "--to" (format "f%d" to))))

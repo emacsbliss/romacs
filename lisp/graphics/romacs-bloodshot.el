@@ -14,10 +14,6 @@
   (or (executable-find romacs-bloodshot-program)
       (user-error "Install Bloodshot or set romacs-bloodshot-program")))
 
-(defun romacs-bloodshot--job (output program &optional done)
-  "Start a job for OUTPUT with PROGRAM.  Call DONE with the finished job."
-  (romacs-video--job output program done))
-
 (defun romacs-bloodshot--stage (job)
   "Reserve cleanup for JOB and return a new path Bloodshot can create."
   (let* ((output (plist-get job :output))
