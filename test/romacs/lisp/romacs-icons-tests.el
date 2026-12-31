@@ -22,7 +22,7 @@
 
 (ert-deftest romacs-icons-every-glyph-a-table-names-is-in-the-font ()
   (let (missing)
-    (dolist (rows (cons romacs-icons-roles (romacs-icons--tables)))
+    (dolist (rows (seq-difference (romacs-icons--tables) (list romacs-icons-command-things romacs-icons-command-owners)))
       (dolist (row rows)
         (unless (romacs-icons--codepoint (nth 1 row))
           (push (nth 1 row) missing))))
@@ -58,7 +58,12 @@
   (romacs-icons-tests--shown
    (should (romacs-icons-tests--is (romacs-icons-for-mode 'emacs-lisp-mode) "nf-custom-emacs"))
    (should (romacs-icons-tests--is (romacs-icons-for-mode 'romacs-icons-tests-mode) "nf-custom-emacs"))
-   (should-not (romacs-icons-for-mode 'fundamental-mode))))
+   ;; A view's own name comes before the list it is made of.
+   (derived-mode-set-parent 'vc-odd-mode 'romacs-list-mode)
+   (should (romacs-icons-tests--is (romacs-icons-for-mode 'vc-odd-mode) "nf-dev-git"))
+   (let ((romacs-icons-command-owners nil))
+     (should (romacs-icons-tests--is (romacs-icons-for-mode 'vc-odd-mode) "nf-oct-list_unordered")))
+   (should-not (romacs-icons-for-mode 'special-mode))))
 
 (ert-deftest romacs-icons-a-buffer-shows-its-files-then-its-modes ()
   (romacs-icons-tests--shown
@@ -72,7 +77,14 @@
      (should (romacs-icons-tests--is (romacs-icons-for-buffer (current-buffer)) "nf-custom-emacs"))
      (setq buffer-file-name nil))
    (with-temp-buffer
-     (should (romacs-icons-tests--is (romacs-icons-for-buffer) "nf-md-file_outline")))))
+     ;; A file nothing names is a blank page, a buffer without one a note, and
+     ;; a view nothing names has Romacs's R.
+     (should (romacs-icons-tests--is (romacs-icons-for-buffer) "nf-md-note_outline"))
+     (special-mode)
+     (should (equal (substring-no-properties (romacs-icons-for-buffer)) (string #xFE038)))
+     (setq buffer-file-name "/tmp/romacs-icons-tests/plain")
+     (should (romacs-icons-tests--is (romacs-icons-for-buffer) "nf-md-file_outline"))
+     (setq buffer-file-name nil))))
 
 (ert-deftest romacs-icons-a-table-changed-is-read-again ()
   (romacs-icons-tests--shown
@@ -296,7 +308,49 @@
                                                (or (<= #xE000 (cadr entry) #xF8FF) (>= (cadr entry) #xF0000))))
                                         romacs-icons-alist))))
 
+(ert-deftest romacs-icons-a-list-of-several-categories-keeps-one-column ()
+  "A row whose category has no icon starts its text where the others do."
+  (dolist (source '((romacs nil) (text nil) (romacs t)))
+    (let ((romacs-icons-mode t) (romacs-icons--font t) (romacs-icons-source (car source)) (romacs-icons-ascii (cadr source))
+          (widths (lambda ()
+                    (delete-dups
+                     (mapcar (lambda (real)
+                               (string-width (or (romacs-icons-for-completion 'multi-category (propertize "x" 'multi-category real)) "")))
+                             '((file . "b.rs") (command . "find-file") (bookmark . "b") (buffer . "no such buffer")))))))
+      (should (equal (funcall widths) '(2)))
+      (let ((romacs-icons-surfaces '((not completion)))) (should (equal (funcall widths) '(0)))))))
+
 ;;;; Commands, and an icon's column
+
+(ert-deftest romacs-icons-a-mode-asked-for-too-early-is-asked-again ()
+  "A command list names modes before their files load and give them parents."
+  (romacs-icons-tests--shown
+   (let ((mode 'romacs-icons-tests-late-mode))
+     (unwind-protect
+         (progn
+           (should-not (romacs-icons-for-mode mode))
+           (fset mode '(autoload "romacs-icons-tests-nowhere"))
+           (should-not (romacs-icons-for-mode mode))
+           (fset mode #'ignore)
+           (derived-mode-set-parent mode 'emacs-lisp-mode)
+           (should (romacs-icons-tests--is (romacs-icons-for-mode mode) "nf-custom-emacs")))
+       (fmakunbound mode)
+       (derived-mode-set-parent mode nil)))))
+
+(ert-deftest romacs-icons-the-shipped-words-say-what-a-command-does ()
+  "Each row was once read wrong: whose it is hid what it does, or a word in
+its name stood for another act."
+  (let ((read (mapcar (lambda (row) (cons (car row) (romacs-icons-command-role (car row))))
+                      '((dired) (dired-other-window) (dired-do-delete) (dired-do-flagged-delete) (dired-do-copy) (dired-do-rename)
+                        (dired-kill-subdir) (dired-summary) (describe-mode) (flymake-goto-prev-error) (help-goto-previous-page)
+                        (ibuffer-filter-by-mode) (eshell-kill-process) (message-kill-buffer) (diff-kill-ring-save)
+                        (tab-bar-close-tab) (kmacro-start-macro) (org-edit-src-abort) (org-return)))))
+    (should (equal read
+                   '((dired . open) (dired-other-window . window) (dired-do-delete . delete) (dired-do-flagged-delete . delete)
+                     (dired-do-copy . copy) (dired-do-rename . rename)
+                     (dired-kill-subdir . hide) (dired-summary . dired) (describe-mode . help) (flymake-goto-prev-error . previous) (help-goto-previous-page . previous)
+                     (ibuffer-filter-by-mode . filter) (eshell-kill-process . stop) (message-kill-buffer . delete) (diff-kill-ring-save . copy)
+                     (tab-bar-close-tab . close) (kmacro-start-macro . record) (org-edit-src-abort . close) (org-return . newline))))))
 
 (defun romacs-icons-tests-command (name &optional role)
   "The command NAME, whose own icon is ROLE's."
@@ -306,8 +360,8 @@
 
 (ert-deftest romacs-icons-a-command-says-what-it-does-then-whose-it-is ()
   (let ((romacs-icons-command-actions '((refresh "refresh") (rebase "rebase") (delete "drop" "rebase-drop") (move odd-name)
-                                        (message "vc-status-describe") (help "describe") (nil plain-refresh)))
-        (romacs-icons-command-things '((vc-stash "vc-ops-stash")))
+                                        (message "vc-status-describe") (help "describe" describe-mode) (nil plain-refresh)))
+        (romacs-icons-command-things '((vc-stash "vc-ops-stash" "stashes")))
         (romacs-icons-command-owners '((vc "vc" "vc-status" "vc-ops") (mail "mail"))))
     (pcase-dolist (`(,command ,role ,without-owner)
                    '((vc-status-refresh refresh refresh) (refresh-all refresh refresh)
@@ -317,7 +371,9 @@
                      (vc-status vc nil) (mail mail nil)
                      (vc-ops-stash vc-stash vc-stash) (vc-ops-stash-map vc-stash vc-stash) (vc-ops-stash-drop delete delete)
                      ;; Turning a mode on does not do what the mode does.
-                     (refresh-all-mode toggle toggle)
+                     (refresh-all-mode toggle toggle) (describe-mode help help)
+                     ;; The last word says what it is about, where nothing else does.
+                     (odd-old-stashes vc-stash vc-stash) (vc-odd-stashes vc nil) (odd-vc vc nil)
                      ;; A name comes before its words, also for none.
                      (odd-name move move) (plain-refresh nil nil) (unknown nil nil)))
       (should (equal (list command (romacs-icons-command-role command) (romacs-icons-command-role command t))
@@ -337,6 +393,8 @@
      (let ((romacs-icons-source 'text)) (should (equal (romacs-icons-for-command command) "+")))
      (let ((romacs-icons-mode nil)) (should-not (romacs-icons-for-command command)))
      (should (romacs-icons-for-command 'vc-status))
+     ;; What a command does comes before whose it is, also where that names modes.
+     (should (equal (romacs-icons-for-command 'vc-status-refresh) (romacs-icons-for-role 'refresh)))
      (let ((romacs-icons-command-owners nil)) (should-not (romacs-icons-for-command 'vc-status)))
      (should-not (romacs-icons-for-command 'vc-status t))
      (should-not (romacs-icons-for-command (lambda () (interactive))))
