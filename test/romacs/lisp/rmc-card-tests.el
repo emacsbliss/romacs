@@ -586,7 +586,9 @@ SAY takes how it is said, of PROMPT and CHOICES."
     ;; A name gives way before the help does, but not where the user gave the minibuffer as much.
     (let ((named (concat (propertize (string-join (make-list 80 "seminar") " ") 'rmc-name t) " changed; edit it?")))
       (should (<= (funcall rows named) 6))
-      (let ((max-mini-window-height 0.5)) (should (> (funcall rows named) 6))))
+      (let ((max-mini-window-height 0.5)) (should (> (funcall rows named) 6)))
+      ;; Whose it is, as of a lock, is worth more than the help's rows.
+      (should (> (funcall rows (propertize named 'rmc-name "Locked by")) 6)))
     (let ((rmc-tests--asker #'read-string) (map (current-global-map)) most)
       (define-key map [f9] (lambda () (interactive) (setq most max-mini-window-height)))
       (unwind-protect (rmc-tests--ask [f9 ?\r] "Name?") (define-key map [f9] nil))

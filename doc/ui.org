@@ -100,7 +100,8 @@ A module says what it has.  The shared parts show it.
   start, its answer keys and the line that asks.  It says how many lines are
   left out and names the key that shows them.  A name with the property
   =rmc-name= gives way first.
-  Where that is a string, such as “Locked by”, the help says it before the name.
+  Where that is a string, such as “Locked by”, the help says it before the
+  name, which gives way after the others.
   A single-key prompt with display text of its own is shown as given.
 - The question stands alone over help of one page that describes the choices.
   Otherwise the choices stand named beside or below the question.

@@ -335,16 +335,18 @@ SHOWN has how much shows of each part by its number, from FIRST by STEP."
     (cond (whole line) (names (string-join (nreverse names) "\n")))))
 
 (defun rmc--cut-names (question fits)
-  "QUESTION with its names cut till it FITS, or nil: all the rest is said."
+  "QUESTION with its names cut till it FITS, or nil: all the rest is said.
+Before one that says whose it is the others give way, but for a few columns."
   (when-let* ((names (seq-filter #'cddr (rmc--parts question))))
-    (let* ((cut (lambda (width)
+    (let* ((widest (apply #'max (mapcar (lambda (name) (string-width (car name))) names))) (whose (seq-some (lambda (name) (stringp (cddr name))) names))
+           (cut (lambda (width)
                   (let ((said question))
-                    (pcase-dolist (`(,name ,from . ,_) (reverse names) said)
-                      (pcase (romacs-truncate-middle-part name width)
+                    (pcase-dolist (`(,name ,from . ,label) (reverse names) said)
+                      (pcase (romacs-truncate-middle-part name (if (or (not whose) (stringp label)) width (max (min width 9) (- width widest))))
                         (`(,start . ,end)
                          (setq said (concat (substring said 0 from) (substring name 0 start) (truncate-string-ellipsis)
                                             (substring name end) (substring said (+ from (length name)))))))))))
-           (most (rmc--most (lambda (width) (funcall fits (funcall cut (max 1 width)))) (apply #'max (mapcar (lambda (name) (string-width (car name))) names)))))
+           (most (rmc--most (lambda (width) (funcall fits (funcall cut (max 1 width)))) (if whose (* 2 widest) widest))))
       (when (> most 0) (funcall cut most)))))
 
 (defun rmc--saying (lines)

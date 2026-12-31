@@ -270,7 +270,13 @@ at the last key."
         (setq columns 100)
         (should (string-search (concat "notes.org is locked by " owner "; edit") (nth 3 (funcall say "/srv/notes.org" owner [f8 ?q]))))
         (setq columns 34 max-mini-window-height 3)
-        (should (string-search (if (< (length owner) 30) owner "editor-in-chief") (string-replace "\n" " " (nth 3 (funcall say "/srv/doc.md" owner [f8 ?q])))))))))
+        (should (string-search (if (< (length owner) 30) owner "editor-in-chief") (string-replace "\n" " " (nth 3 (funcall say "/srv/doc.md" owner [f8 ?q]))))))
+      ;; The file's name gives way first, and each answer has a row in the least of helps.
+      (setq columns 29)
+      (should (string-search "\nby editor@lab (pid 1234);" (nth 3 (funcall say "/srv/Seminar on series and limits.org" "editor@lab (pid 1234)" [f8 ?q]))))
+      (let ((rmc-tests--rows 2))
+        (should (equal (mapcar (lambda (state) (car (nth 2 state))) (nth 2 (rmc-tests--ask [?? f8 ?? f8 ?? f8 ?q] "/srv/doc.md" "editor@lab (pid 1234)")))
+                       '("s  steal    Take their lock\n1/3 · ? next" "p  proceed  Last save wins\n2/3 · ? next" "q  quit     Change nothing\n3/3 · ? first")))))))
 
 ;; Red when the question of a locked file names keys without what they do, or answers otherwise.
 (ert-deftest rmc-question-of-a-locked-file-names-its-answers ()

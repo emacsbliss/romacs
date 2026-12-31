@@ -456,9 +456,10 @@ the card's."
 COLUMNS and ROWS are of plain text in its font and HEIGHT is in pixels, as
 `rmc--fits-p' takes them.  A card open by it is as wide, and takes no height.
 A PROMPT of one line with names (`rmc--parts') has no more than another prompt:
-they give way before the card does."
+they give way before the card does, but not one that says whose it is."
   (let* ((root (romacs-chrome-root-frame))
-         (names (and prompt (not (string-search "\n" prompt)) (text-property-not-all 0 (length prompt) 'rmc-name nil prompt)))
+         (names (and prompt (not (string-search "\n" prompt)) (delq nil (mapcar #'cddr (rmc--parts prompt)))))
+         (names (and names (not (seq-some #'stringp names))))
          (most (or (if (and rmc--grown names) rmc--prompt-share max-mini-window-height) rmc--prompt-share))
          (host (romacs--minibuffer-host root))
          ;; The box goes by this buffer's text, which the question hides.
