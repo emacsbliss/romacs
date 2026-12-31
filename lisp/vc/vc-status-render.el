@@ -172,10 +172,11 @@ Return nil when DATA is nil."
        "  "))))
 
 (defconst vc-status-render--header-yields
-  '((menu files root worktrees lines branch) (menu files root worktrees lines)
-    (menu files root worktrees) (each files root) (all files name) (all name))
+  '((menu files root worktrees lines branch) (visit files root worktrees lines branch)
+    (visit files root worktrees lines) (visit files root worktrees)
+    (each files root) (all files name) (all name))
   "Header forms, narrowest first.  Each names the keys to show (menu
-alone, each longer set in turn, or all), then the parts to omit.")
+alone, through Visit, each set in turn, or all), then the parts to omit.")
 
 (defun vc-status-render--header-forms (parts keys)
   "PARTS, each (NAME . TEXT), as a header line that ends in KEYS.
@@ -189,15 +190,19 @@ Its first character names the line for a narrower window
                                "  ")))
         (dolist (suffix (pcase (car form)
                           ('menu (list (car suffixes)))
-                          ('each suffixes)
+                          ('visit (list (or (cadr suffixes) (car suffixes))))
+                          ('each (or (cdr suffixes) suffixes))
                           ('all (last suffixes))))
-          (setq line (concat (if line (propertize " " 'romacs-header-narrower line) " ") text suffix)))))))
+          (let ((next (concat " " text suffix)))
+            (unless (equal next line)
+              (when line (put-text-property 0 1 'romacs-header-narrower line next))
+              (setq line next))))))))
 
 (defun vc-status-render-header-line (root data worktrees busy-p &optional tree-summary keys)
   "Render the status buffer's persistent header line, KEYS its end.
 KEYS is a string or a list of suffixes, shortest first.  A narrowing pane
-drops the file count, shortens the path to its folder, then drops actions,
-worktrees, changed lines and the branch.  The folder and menu key stay.
+drops the file count, shortens the path to its folder, then drops Stage,
+worktrees, changed lines and the branch before Visit.  Keep folder and menu.
 ROOT is the repository root, DATA the status plist, WORKTREES the
 worktree summary plist, and BUSY-P non-nil while reading.
 When TREE-SUMMARY is non-nil, reuse that precomputed summary instead of

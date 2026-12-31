@@ -80,6 +80,35 @@ Escape percent signs in the hints.  PREFIX is already header text."
     (concat prefix (romacs-key-hint-escape-percent
                     (romacs-view-keys-hints (append keys (or romacs-view-keys-menu '(nil))) room)))))
 
+(defun romacs-view-keys-forms (prefixes keys)
+  "Keep the first of KEYS beside the menu before adding any of PREFIXES.
+PREFIXES are alternatives, shortest first.  Add the remaining keys
+after the longest prefix.  Each pane takes the widest form that fits."
+  (let* ((main (romacs-view-keys-after "" (take 1 keys) t))
+         (line (concat " " main))
+         (lead ""))
+    (dolist (prefix (delete-dups (delq nil (copy-sequence prefixes))))
+      (setq lead (concat prefix "  ")
+            line (concat (propertize " " 'romacs-header-narrower line) lead main)))
+    (cl-loop for n from 2 to (length keys) do
+             (setq line (concat (propertize " " 'romacs-header-narrower line)
+                                (romacs-view-keys-after lead (take n keys) t))))
+    line))
+
+(defun romacs-view-keys-live-header (make inputs)
+  "Set this buffer's header to MAKE's string of narrower forms.
+Refresh when INPUTS or the active bindings change.  The renderer
+chooses among forms before expanding :eval, so keep the string itself."
+  (let ((shown (funcall make)) state)
+    (setq-local header-line-format shown)
+    (add-hook 'pre-redisplay-functions
+              (lambda (&rest _)
+                (when (eq header-line-format shown)
+                  (let ((now (list (romacs-key-hint-generation) romacs-view-keys-menu (funcall inputs))))
+                    (unless (equal now state)
+                      (setq header-line-format (funcall make) shown header-line-format state now)))))
+              nil t)))
+
 (defvar compilation-locs)
 
 (defun romacs-view-keys--build (keys)

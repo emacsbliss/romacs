@@ -38,6 +38,7 @@
 (require 'romacs-rows)
 (require 'romacs-list-rows)
 (require 'romacs-view-keys)
+(require 'romacs-truncate)
 (require 'vc-icon)
 (require 'romacs-quantity)
 (require 'vc-change)
@@ -334,14 +335,17 @@ every ref's name besides."
           (t ""))))
 
 (defun vc-log-graph--header ()
-  "The header line: the icon, title, active filters, then hints.
-The pane's name tells the root."
+  "Keep the change key as the log title shortens, then disappears."
   (let* ((badges (vc-log-filter-badges vc-log-graph--scope))
-         (title (concat " " (vc-icon-space 'commit)
-                        (propertize (string-replace "%" "%%" (or vc-log-graph--title "")) 'face 'vc-change-title)
-                        (if badges (concat "  " badges) "")
-                        (vc-log-graph--status) "  ")))
-    (romacs-view-keys-after title vc-log-graph--hints)))
+         (title (or vc-log-graph--title ""))
+         (branch (if (string-match " [·•] " title) (substring title (match-end 0)) title))
+         (icon (vc-icon-space 'commit))
+         (parts (list (romacs-truncate-middle branch 10) (romacs-truncate-middle branch 24) title)))
+    (cl-flet ((label (text) (concat icon (propertize (string-replace "%" "%%" text) 'face 'vc-change-title))))
+      (romacs-view-keys-forms
+       (append (mapcar #'label parts)
+               (list (concat (label title) (when badges (concat "  " badges)) (vc-log-graph--status))))
+       vc-log-graph--hints))))
 
 (defun vc-log-graph--empty ()
   "What the log shows with no row: why, or that it is still listing."
@@ -639,12 +643,14 @@ without the rows between; any command meanwhile stays where it is."
               ;; Not on a line of graph alone, which has no commit to act on.
               romacs-list-stop-function #'vc-log-graph--commit-row-p
               truncate-string-ellipsis "…" ; One column's pixels: the columns after it count on that.
-              header-line-format '((:eval (vc-log-graph--header)))
               revert-buffer-function (lambda (&rest _) (vc-log-graph-refresh))
               vc-ops-revision-function #'vc-log-graph--commit-at-point
               vc-ops-range-function #'vc-log-graph--range-at-point
               vc-ops-name-function #'vc-log-graph--name-at-point
               vc-ops-shows-function #'vc-log-graph--shows-p)
+  (romacs-view-keys-live-header
+   #'vc-log-graph--header
+   (lambda () (list vc-log-graph--title vc-log-graph--scope (vc-log-graph--status) (vc-icon 'commit))))
   (romacs-set-page-default 160)         ; A subject stands after its graph and names.
   (romacs-list-inset 6)
   (add-hook 'romacs-list-highlight-hook #'vc-log-graph--show-mark nil t)
