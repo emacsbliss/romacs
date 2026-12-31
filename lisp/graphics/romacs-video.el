@@ -29,6 +29,7 @@
 (defun romacs-video--output (file suffix)
   (setq file (expand-file-name file))
   (unless (and (not (file-remote-p file)) (string-suffix-p suffix file t)
+               (> (length (file-name-nondirectory file)) (length suffix))
                (not (file-exists-p file)) (not (file-symlink-p file)))
     (user-error "Choose a new local %s file: %s" suffix file))
   file)
@@ -272,7 +273,8 @@ Return a job as in `romacs-video-create'."
                "--range" "entire" "--scale" (if full-size "1" "0.5"))
      (lambda (_)
        (romacs-video--publish job file)
-       (romacs-media-play (plist-get job :output))))))
+       (when (eq (plist-get job :status) 'done)
+         (romacs-media-play (plist-get job :result)))))))
 
 (provide 'romacs-video)
 ;;; romacs-video.el ends here
