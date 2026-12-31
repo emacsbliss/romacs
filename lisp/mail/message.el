@@ -3139,7 +3139,7 @@ Like `text-mode', but with these additional commands:
   (yank-media-handler "image/.*" #'message--yank-media-image-handler)
   (when message-fill-column
     (setq fill-column message-fill-column)
-    (save-current-buffer (turn-on-auto-fill)))
+    (message-call-here #'turn-on-auto-fill))
   ;; Allow using comment commands to add/remove quoting.
   (when message-yank-prefix
     (setq-local comment-start message-yank-prefix)
@@ -3150,7 +3150,7 @@ Like `text-mode', but with these additional commands:
   ;; Allow mail alias things.
   (cond
    ((message-mail-alias-type-p 'abbrev)
-    (save-current-buffer (mail-abbrevs-setup)))
+    (message-call-here #'mail-abbrevs-setup))
    ((message-mail-alias-type-p 'ecomplete)
     (ecomplete-setup)))
   (add-hook 'completion-at-point-functions #'message-completion-function nil t)
@@ -3159,7 +3159,7 @@ Like `text-mode', but with these additional commands:
     ;; Don't enable multibyte on an indirect buffer.
     (mm-enable-multibyte))
   (setq-local indent-tabs-mode nil) ; No tabs for indentation.
-  (save-current-buffer (mml-mode))
+  (message-call-here #'mml-mode)
   ;; Syntactic fontification. Helps `show-paren-mode',
   ;; `electric-pair-mode', and C-M-* navigation by syntactically
   ;; excluding citations and other artifacts.
@@ -3168,10 +3168,16 @@ Like `text-mode', but with these additional commands:
   (setq-local message-encoded-mail-cache nil)
   (setq-local image-crop-buffer-text-function #'message--update-image-crop))
 
+(defun message-call-here (function &rest arguments)
+  "Return what FUNCTION returns for ARGUMENTS, and stay in the current buffer.
+It is an error when that was killed: what is done next would be to another."
+  (let ((buffer (current-buffer)))
+    (prog1 (save-current-buffer (apply function arguments))
+      (set-buffer buffer))))
+
 (defun message-run-hook (hook)
-  "Run HOOK like `run-hooks', but each function of it from the current buffer."
-  (run-hook-wrapped hook (lambda (function)
-			   (save-current-buffer (funcall function) nil))))
+  "Run HOOK like `run-hooks', but each function by `message-call-here'."
+  (run-hook-wrapped hook (lambda (function) (message-call-here function) nil)))
 
 (defun message-setup-fill-variables ()
   "Setup message fill variables."
@@ -3686,8 +3692,8 @@ are null."
 	     ((and (null message-signature)
 		   force)
 	      t)
-	     ((functionp message-signature) (save-current-buffer (funcall message-signature)))
-	     ((listp message-signature) (save-current-buffer (eval message-signature t)))
+	     ((functionp message-signature) (message-call-here message-signature))
+	     ((listp message-signature) (message-call-here #'eval message-signature t))
 	     (t message-signature)))
 	   signature-file)
       (setq signature
@@ -3980,14 +3986,14 @@ To use this automatically, you may add this function to
 			       (point)))
 		  (unless arg
 		    (let ((message--yank-quoting t))
-		      (save-current-buffer (funcall message-cite-function)))
+		      (message-call-here message-cite-function))
 		    (unless (eq (char-before (mark t)) ?\n)
 		      (let ((pt (point)))
 			(goto-char (mark t))
 			(insert-before-markers ?\n)
 			(goto-char pt)))))
 	      ;; Quote the whole yanked/cited region including attributions.
-	      (mml-quote-region start end)
+	      (when (marker-buffer end) (mml-quote-region start end))
 	      (set-marker end nil)))
 	  (pcase message-cite-reply-position
 	    ('above
@@ -4081,11 +4087,11 @@ This function uses `mail-citation-hook' if that is non-nil."
 		  ;; Insert a blank line if it is peeled off.
 		  (insert "\n"))))
 	    (goto-char start)
-	    (dolist (function functions) (save-current-buffer (funcall function)))
+	    (mapc #'message-call-here functions)
 	    (when message-citation-line-function
 	      (unless (bolp)
 		(insert "\n"))
-	      (save-current-buffer (funcall message-citation-line-function)))
+	      (message-call-here message-citation-line-function))
 	    (when (and x-no-archive
 		       (not message-cite-articles-with-x-no-archive)
 		       (string-match "yes" x-no-archive))
@@ -4096,7 +4102,7 @@ This function uses `mail-citation-hook' if that is non-nil."
 	      (forward-line -1))))
       ;; Direct callers outside `message--yank-original-internal' still quote
       ;; the full cited text and attribution without double-quoting yank paths.
-      (unless message--yank-quoting
+      (unless (or message--yank-quoting (not (marker-buffer quote-end)))
 	(mml-quote-region quote-start quote-end))
       (set-marker quote-end nil))))
 
@@ -4354,7 +4360,7 @@ unchanged."
       (catch 'exit
         (dolist (server message-server-alist)
           (cond ((functionp (car server))
-                 (let ((res (funcall (car server))))
+                 (let ((res (message-call-here (car server))))
                    (when res
                      (setq method (or (cdr server) res))
                      (throw 'exit nil))))
@@ -4396,7 +4402,7 @@ It should typically alter the sending method in some way or other."
     (message-options-set-recipient)
     (while (and success
 		(setq elem (pop alist)))
-      (when (funcall (cadr elem))
+      (when (message-call-here (cadr elem))
 	;; `message-send-mail' asks once its own hook ran.  Another way does not.
 	(unless (eq (caddr elem) #'message-send-via-mail) (mml-secure-bcc-is-safe))
 	(when (and (or (not (memq (car elem)
@@ -4409,7 +4415,7 @@ It should typically alter the sending method in some way or other."
 			     "Already sent message via %s; resend? "
 			     (car elem)))
 			 (error "Denied posting -- multiple copies")))
-		   (setq success (funcall (caddr elem) arg)))
+		   (setq success (message-call-here (caddr elem) arg)))
 	  (setq sent t))))
     (unless (or sent
 		(not success)
@@ -4855,17 +4861,16 @@ NEWS when it is posted too."
 		   (boundp 'gnus-group-posting-charset-alist))
 	      (gnus-setup-posting-charset nil)
 	    message-posting-charset))
-	 options
-	 (tembuf (message-generate-new-buffer-clone-locals " message temp")))
+	 options tembuf)
+    (message--complete-mail-headers news)
+    ;; Its hook can change to whom the mail goes and that it is encrypted.
+    (mml-secure-bcc-is-safe)
+    (message-options-set-recipient)
+    (setq options message-options
+	  tembuf (message-generate-new-buffer-clone-locals " message temp"))
     (unwind-protect
 	(with-current-buffer tembuf
 	  (erase-buffer)
-	  (with-current-buffer mailbuf
-	    (message--complete-mail-headers news)
-	    ;; Its hook can change to whom the mail goes and that it is encrypted.
-	    (mml-secure-bcc-is-safe)
-	    (message-options-set-recipient)
-	    (setq options message-options))
 	  (setq message-options options)
 	  ;; Avoid copying text props (except hard newlines).
 	  (insert (with-current-buffer mailbuf
@@ -5344,7 +5349,7 @@ In posting styles use `(\"Expires\" (make-expires-date 30))'."
   (let* ((organization
 	  (when message-user-organization
 	    (if (functionp message-user-organization)
-		(save-current-buffer (funcall message-user-organization))
+		(message-call-here message-user-organization)
 	      message-user-organization))))
     (with-temp-buffer
       (mm-enable-multibyte)
@@ -5740,7 +5745,7 @@ Headers already prepared in the buffer are not modified."
 		  ;; this header.
 		  (setq header (cdr elem))
 		  (or (and (functionp (cdr elem))
-			   (save-current-buffer (funcall (cdr elem))))
+			   (message-call-here (cdr elem)))
 		      (and (symbolp (cdr elem))
 			   (plist-get header-values (cdr elem)))))
 		 ((consp elem)
@@ -5751,7 +5756,7 @@ Headers already prepared in the buffer are not modified."
 		  (or (and (stringp (cdr elem))
 			   (cdr elem))
 		      (and (functionp (cdr elem))
-			   (save-current-buffer (funcall (cdr elem))))))
+			   (message-call-here (cdr elem)))))
 		 ((and (symbolp header)
 		       (plist-member header-values header))
 		  ;; The element is a symbol.  We insert the value of
@@ -6156,7 +6161,7 @@ moved to the beginning."
 	       name)
       (set-buffer name))
     (erase-buffer)
-    (save-current-buffer (message-mode))))
+    (message-call-here #'message-mode)))
 
 (defun message-do-send-housekeeping ()
   "Kill old message buffers."
@@ -6295,7 +6300,7 @@ are not included."
   (when message-default-headers
     (insert
      (if (functionp message-default-headers)
-         (save-current-buffer (funcall message-default-headers))
+         (message-call-here message-default-headers)
        message-default-headers))
     (or (bolp) (insert ?\n)))
   (insert (concat mail-header-separator "\n"))
@@ -6367,7 +6372,7 @@ Two messages can start in the same second."
     ;; Save the draft in a regular file in `message-auto-save-directory',
     ;; with a time-based suffix so that several drafts can coexist.
     (setq buffer-file-name (message--free-draft-name))
-    (let ((auto-save-visited-file-name nil)) (save-current-buffer (auto-save-mode 1)))
+    (let ((auto-save-visited-file-name nil)) (message-call-here #'auto-save-mode 1))
     (clear-visited-file-modtime)
     (setq buffer-file-coding-system message-draft-coding-system)))
 
@@ -6688,7 +6693,7 @@ Do so by calling each one-argument function in the list of functions
 specified by FUNCTIONS, if non-nil, or by the variable
 `message-simplify-subject-functions' otherwise."
   (dolist (fun (or functions message-simplify-subject-functions) subject)
-    (setq subject (save-current-buffer (funcall fun subject)))))
+    (setq subject (message-call-here fun subject))))
 
 ;;;###autoload
 (defun message-reply (&optional to-address wide switch-function)
@@ -7409,8 +7414,9 @@ is for the internal use."
       (when gcc
 	(message-goto-eoh)
 	(insert "Gcc: " gcc "\n"))
-      (message-run-hook 'message-sent-hook)
-      (kill-buffer (current-buffer)))
+      (let ((resent (current-buffer)))
+	(unwind-protect (message-run-hook 'message-sent-hook)
+	  (when (buffer-live-p resent) (kill-buffer resent)))))
     (message "Resending message to %s...done" address)))
 
 ;;;###autoload
@@ -7856,7 +7862,7 @@ regexp VARSTR."
       (message-goto-body)
       (save-restriction
 	(narrow-to-region (point) (point-max))
-	(let ((new (mml-generate-mime nil
+	(let ((new (message-call-here #'mml-generate-mime nil
 				      (save-restriction
 					(message-narrow-to-headers)
 					(mail-fetch-field "content-type")))))
@@ -7919,7 +7925,7 @@ From headers in the original article."
 	     ","))))
 	 (email
           (cond ((functionp message-alternative-emails)
-                 (car (save-current-buffer (cl-remove-if-not message-alternative-emails emails))))
+                 (car (message-call-here #'cl-remove-if-not message-alternative-emails emails)))
                 (t (cl-loop for email in emails
                             if (string-match-p message-alternative-emails email)
                             return email)))))
@@ -8131,7 +8137,7 @@ Header and body are separated by `mail-header-separator'."
       (setq buff (generate-new-buffer "*mail - form letter*"))
       (with-current-buffer buff
 	(insert text)
-	(save-current-buffer (message-mode))
+	(message-call-here #'message-mode)
 	(setq to (message-fetch-field "To"))
 	(switch-to-buffer buff)
 	(when force
