@@ -1192,13 +1192,13 @@ BODY sees `sent', the callbacks of the sends asked for, newest first, and
 (ert-deftest romacs-agent-mail-send-frees-a-draft-it-could-not-encode ()
   (romacs-agent-mail-tests--with-draft
     (dolist (failure '(error quit))
-      (cl-letf (((symbol-function 'message-send) (lambda (&rest _) (signal failure '("no key")))))
+      (cl-letf (((symbol-function 'message-send-mail) (lambda (&rest _) (signal failure '("no key")))))
         (should (eq failure (condition-case err (funcall send) ((error quit) (car err))))))
       (should (romacs-agent-mail-tests--drafts)))
     (funcall send)
     (should (= (length sent) 1))
     ;; A failed dry run leaves another send's claim alone.
-    (cl-letf (((symbol-function 'message-send) (lambda (&rest _) (error "No key"))))
+    (cl-letf (((symbol-function 'message-send-mail) (lambda (&rest _) (error "No key"))))
       (should-error (funcall send "dry_run" t)))
     (should-not (romacs-agent-mail-tests--drafts))))
 
