@@ -14,9 +14,8 @@
 
 (declare-function romacs-browser--live-p "romacs-browser-mode" ())
 (declare-function romacs-browser-open-new-buffer "romacs-browser-mode" (&optional url))
-(declare-function romacs-popup-dismiss "romacs-popup" (&optional buffer))
-(defvar romacs-floater--keys-buffer)
-(defvar romacs-click-menu--origin)
+(declare-function romacs-floater-keys-buffer "romacs-floater" ())
+(declare-function romacs-click-menu-dismiss "romacs-click-menu" (&optional origin))
 
 (defvar romacs-browser--click nil
   "The one pointer press that can still open a browser menu.")
@@ -37,10 +36,22 @@
   "Any EVENT but the matching release cancels a pending menu."
   (unless (romacs-browser--release-p event) (romacs-browser--cancel-click)))
 
+(defun romacs-browser--menu-press-p (event)
+  "Whether pointer press EVENT can ask Chromium for a context menu."
+  (let ((button (event-basic-type event)))
+    (or (eq button 'mouse-3)
+        (and (eq button 'mouse-1) (memq 'control (event-modifiers event))))))
+
 (defun romacs-browser-menu-press (event xy)
-  "Remember a page press EVENT at CSS pixel XY until the next input."
-  (setq romacs-browser--click (list :event event :page romacs-browser-page :xy xy))
-  (add-hook 'romacs--key-read-functions #'romacs-browser--menu-input))
+  "Remember a menu-capable press EVENT at CSS pixel XY until the next input.
+Any other press cancels a menu still awaited and arms none."
+  ;; Replies carry no press ID, so a late reply from an earlier right press
+  ;; at the same spot cannot be told apart from a new right press there.
+  (if (romacs-browser--menu-press-p event)
+      (progn
+        (setq romacs-browser--click (list :event event :page romacs-browser-page :xy xy))
+        (add-hook 'romacs--key-read-functions #'romacs-browser--menu-input))
+    (romacs-browser--cancel-click)))
 
 (defun romacs-browser-menu-release (event)
   "After sending EVENT to Chromium, show a menu if it already replied."
@@ -83,7 +94,8 @@
   (and (eq (selected-window) (posn-window (event-start event)))
        (eq (window-buffer) (romacs-browser-page-buffer page))
        (eq page romacs-browser-page) (romacs-browser--live-p)
-       (not (active-minibuffer-window)) (not (bound-and-true-p romacs-floater--keys-buffer))))
+       (not (active-minibuffer-window))
+       (not (and (fboundp 'romacs-floater-keys-buffer) (romacs-floater-keys-buffer)))))
 
 (defun romacs-browser--show-menu (click)
   "Offer CLICK's commands while its window owns the page."
@@ -116,9 +128,8 @@
 (defun romacs-browser--close-menu ()
   "Withdraw the menu of this buffer and invalidate any pending choice."
   (setq romacs-browser-clicked nil)
-  (when-let* ((menu (bound-and-true-p romacs-floater--keys-buffer))
-              ((eq (current-buffer) (cdr (buffer-local-value 'romacs-click-menu--origin menu)))))
-    (romacs-popup-dismiss menu)))
+  (when (fboundp 'romacs-click-menu-dismiss)
+    (romacs-click-menu-dismiss (current-buffer))))
 
 (defun romacs-browser-menu-setup ()
   "Let the page have first refusal even with `context-menu-mode' on."
@@ -127,8 +138,9 @@
   (add-hook 'romacs-browser-page-functions #'romacs-browser--menu-end -90 t))
 
 (defun romacs-browser-context-menu (menu _click)
-  "Add this page's commands to MENU for the current click."
-  (when romacs-browser-clicked
+  "Add this page's commands to MENU for the current click, or page commands
+when opened from the keyboard without a click."
+  (when (or romacs-browser-clicked (romacs-browser--live-p))
     (let ((n 0))
       (dolist (group (romacs-browser--menu-items romacs-browser-clicked romacs-browser-state))
         (when (> n 0)

@@ -444,6 +444,19 @@ when ORIGIN, what they are about, is gone or shows another buffer."
 
 ;;;; Asking
 
+(defun romacs-click-menu-active-p (&optional origin)
+  "Non-nil when a click menu is taking keys, for buffer ORIGIN if given."
+  (when-let* ((menu (romacs-floater-keys-buffer))
+              ((eq (buffer-local-value 'major-mode menu) 'romacs-click-menu-mode)))
+    (or (null origin) (eq origin (cdr (buffer-local-value 'romacs-click-menu--origin menu))))))
+
+(defun romacs-click-menu-dismiss (&optional origin)
+  "Close the active click menu, only when it belongs to buffer ORIGIN if given.
+Return non-nil when a menu was closed."
+  (when (romacs-click-menu-active-p origin)
+    (romacs-popup-dismiss (romacs-floater-keys-buffer))
+    t))
+
 (defun romacs-click-menu--pixels (position)
   "The place POSITION names, as `x-popup-menu' takes it, as (X . Y) in the
 root frame's pixels: an event's, ((X Y) WINDOW) or t, the pointer's."

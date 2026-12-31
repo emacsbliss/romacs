@@ -191,5 +191,31 @@ the choice behind it, it is that item's prefix."
     (should (equal (romacs-click-menu--at '(50 . 300) 200 500) '(50 . 200)))
     (should (equal (romacs-click-menu--at '(50 . 300) 200 900) '(50 . 20)))))
 
+(ert-deftest romacs-click-menu-dismiss-respects-origin ()
+  "Query and dismissal match only a click menu belonging to the given buffer."
+  (let ((origin (generate-new-buffer " *origin*"))
+        (other (generate-new-buffer " *other*"))
+        (floater (generate-new-buffer " *floater*"))
+        (menu (generate-new-buffer " *menu*"))
+        dismissed)
+    (unwind-protect
+        (cl-letf (((symbol-function 'romacs-popup-dismiss) (lambda (&optional b) (push b dismissed))))
+          (let ((romacs-floater--keys-buffer floater))
+            (should-not (romacs-click-menu-active-p))
+            (should-not (romacs-click-menu-dismiss origin))
+            (should-not dismissed))
+          (with-current-buffer menu
+            (romacs-click-menu-mode)
+            (setq romacs-click-menu--origin (cons (selected-window) other)))
+          (let ((romacs-floater--keys-buffer menu))
+            (should (romacs-click-menu-active-p))
+            (should-not (romacs-click-menu-active-p origin))
+            (should-not (romacs-click-menu-dismiss origin))
+            (should-not dismissed)
+            (should (romacs-click-menu-active-p other))
+            (should (romacs-click-menu-dismiss other))
+            (should (equal dismissed (list menu)))))
+      (kill-buffer origin) (kill-buffer other) (kill-buffer floater) (kill-buffer menu))))
+
 (provide 'romacs-click-menu-tests)
 ;;; romacs-click-menu-tests.el ends here

@@ -141,6 +141,17 @@ fn refused(s: &mut Session, serial: u64) {
     assert_eq!(script(s, "field('read')"), "selected");
 }
 
+fn check_focus_guards(s: &mut Session) {
+    let guarded = select(s);
+    assert_eq!(script(s, "main.value='main';main.focus();main.select();true"), true);
+    act(s, &json!({"serial": guarded, "paste": "wrong"}), false);
+    act(s, &json!({"serial": guarded, "delete": true}), false);
+    assert_eq!(script(s, "main.value"), "main");
+    let moved = select(s);
+    assert_eq!(script(s, "ad.contentDocument.querySelector('a').focus();true"), true);
+    refused(s, moved);
+}
+
 #[test]
 fn edits_belong_to_one_click_in_one_focused_document() {
     let Some(runtime) = cef() else { return };
@@ -175,14 +186,7 @@ fn edits_belong_to_one_click_in_one_focused_document() {
         assert_eq!(ambiguous.selection, "selected");
         refused(&mut s, ambiguous.serial);
         assert_eq!(script(&mut s, "load(ad,'/field4')"), true);
-        let guarded = select(&mut s);
-        assert_eq!(script(&mut s, "main.value='main';main.focus();main.select();true"), true);
-        act(&mut s, &json!({"serial": guarded, "paste": "wrong"}), false);
-        act(&mut s, &json!({"serial": guarded, "delete": true}), false);
-        assert_eq!(script(&mut s, "main.value"), "main");
-        let moved = select(&mut s);
-        assert_eq!(script(&mut s, "ad.contentDocument.querySelector('a').focus();true"), true);
-        refused(&mut s, moved);
+        check_focus_guards(&mut s);
         let other = url.replace("127.0.0.1", "localhost");
         assert_eq!(script(&mut s, &format!("load(child,'{other}field')")), true);
         let cross = select(&mut s);

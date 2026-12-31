@@ -129,5 +129,91 @@
                              ('no-click nil)
                              (_ '(move down up)))))))))))
 
+(ert-deftest romacs-browser-menu-ignores-non-menu-press ()
+  "A plain left or middle press cancels a waiting menu; Control-click arms one."
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (romacs-browser-mode)
+      (let* ((romacs-browser-page 7) (romacs-browser--buffers (make-hash-table))
+             (romacs-browser--click nil) (romacs--key-read-functions nil)
+             (pos (list (selected-window) 1 '(3 . 2) 0 nil 1 '(0 . 0) nil '(0 . 0) '(8 . 16)))
+             (target '(:serial 1 :x 24 :y 32 :editable t :edit-flags 252 :selection "example"))
+             opened later)
+        (puthash 7 (current-buffer) romacs-browser--buffers)
+        (cl-flet ((click (down up)
+                    (let ((d (list down pos)) (u (list up pos)))
+                      (run-hook-with-args 'romacs--key-read-functions d)
+                      (romacs-browser-mouse-down d)
+                      (run-hook-with-args 'romacs--key-read-functions u)
+                      (romacs-browser-mouse-up u))))
+          (cl-letf (((symbol-function 'romacs-browser-page-state) (lambda (_) '(:dead nil)))
+                    ((symbol-function 'romacs-browser--mouse) (lambda (&rest _) nil))
+                    ((symbol-function 'run-at-time) (lambda (_ _ fun arg) (setq later (lambda () (funcall fun arg)))))
+                    ((symbol-function 'x-popup-menu) (lambda (ev _) (push (car ev) opened) nil)))
+            (dolist (pair '((down-mouse-1 mouse-1) (down-mouse-2 mouse-2)))
+              (setq opened nil later nil)
+              (click 'down-mouse-3 'mouse-3)
+              (click (car pair) (cadr pair))
+              (romacs-browser-menu-handle 7 target)
+              (when later (funcall later))
+              (should-not opened)
+              (should-not romacs-browser--click))
+            (setq opened nil later nil)
+            (click 'C-down-mouse-1 'C-mouse-1)
+            (romacs-browser-menu-handle 7 target)
+            (when later (funcall later))
+            (should (equal opened '(C-down-mouse-1)))))))))
+
+(ert-deftest romacs-browser-menu-end-leaves-unrelated-floater-alone ()
+  "Closing a page dismisses only its own click menu, never another floater."
+  (save-window-excursion
+    (with-temp-buffer
+      (let ((page-buf (current-buffer))
+            (other-buf (generate-new-buffer " *other-origin*"))
+            (floater (generate-new-buffer " *other-floater*"))
+            (menu-buf (generate-new-buffer " *page-click-menu*"))
+            (pos (list (selected-window) 1 '(3 . 2) 0 nil 1 '(0 . 0) nil '(0 . 0) '(8 . 16)))
+            dismissed)
+        (unwind-protect
+            (progn
+              (switch-to-buffer page-buf)
+              (romacs-browser-mode)
+              (let ((romacs-browser-page 7) (romacs-browser--buffers (make-hash-table))
+                    (romacs-browser-clicked '(:page 7 :serial 1)))
+                (puthash 7 page-buf romacs-browser--buffers)
+                (cl-letf (((symbol-function 'romacs-browser-page-state) (lambda (_) '(:dead nil)))
+                          ((symbol-function 'romacs-popup-dismiss) (lambda (&optional b) (push b dismissed))))
+                  ;; Unrelated non-click-menu floater taking keys stays open and blocks new menu.
+                  (let ((romacs-floater--keys-buffer floater))
+                    (should-not (romacs-browser--menu-here-p 7 (list 'down-mouse-3 pos)))
+                    (romacs-browser--menu-end 7 'closed nil)
+                    (should-not dismissed))
+                  ;; Click menu for another buffer stays open.
+                  (with-current-buffer menu-buf
+                    (romacs-click-menu-mode)
+                    (setq romacs-click-menu--origin (cons (selected-window) other-buf)))
+                  (let ((romacs-floater--keys-buffer menu-buf) (romacs-browser-clicked '(:page 7 :serial 1)))
+                    (romacs-browser--menu-end 7 'closed nil)
+                    (should-not dismissed))
+                  ;; Click menu for this page's buffer is dismissed.
+                  (with-current-buffer menu-buf
+                    (setq romacs-click-menu--origin (cons (selected-window) page-buf)))
+                  (let ((romacs-floater--keys-buffer menu-buf) (romacs-browser-clicked '(:page 7 :serial 1)))
+                    (romacs-browser--menu-end 7 'crashed nil)
+                    (should (equal dismissed (list menu-buf)))))))
+          (kill-buffer other-buf) (kill-buffer floater) (kill-buffer menu-buf))))))
+
+(ert-deftest romacs-browser-menu-keyboard-open ()
+  "Opening the context menu without a click offers the live page's commands."
+  (with-temp-buffer
+    (romacs-browser-mode)
+    (let ((romacs-browser-page 7) (romacs-browser-clicked nil)
+          (romacs-browser-state '(:can-go-back t :can-go-forward nil)))
+      (cl-letf (((symbol-function 'romacs-browser-page-state) (lambda (_) '(:dead nil))))
+        (let ((rows (romacs-click-menu--rows (romacs-browser-context-menu (make-sparse-keymap) nil))))
+          (should (equal (delq nil (mapcar (lambda (r) (car (romacs-click-menu-row-path r))) rows))
+                         '(romacs-browser-back romacs-browser-forward romacs-browser-reload romacs-browser-copy-url))))))))
+
 (provide 'romacs-browser-menu-tests)
 ;;; romacs-browser-menu-tests.el ends here
