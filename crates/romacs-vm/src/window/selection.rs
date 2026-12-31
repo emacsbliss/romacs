@@ -2,7 +2,7 @@
 //! minibuffer lookup, and window-list / cycling queries.
 use crate::quit::Steps;
 use super::{Out, SELECTED, Windows, internal};
-use crate::{Result, Value, Vm, data::Object, known::Known, prim::Fault};
+use crate::{Result, Value, Vm, data::Object, known::Known, prim::Fault, tails::TailWalk};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum MiniScope {
@@ -79,6 +79,8 @@ impl Vm {
     /// LIST without the elements that are BUFFER (or, with ALIST, whose car is).
     pub(crate) fn discard_buffer_from_list(&mut self, buffer: Value, list: Value, alist: bool) -> Result<Value> {
         let (mut head, mut previous, mut tail) = (list, None::<Value>, list);
+        let mut walk = TailWalk::new(list);
+        let mut steps = Steps::default();
         while let Ok((element, rest)) = self.cons_pair(tail) {
             let key = if alist { self.cons_pair(element).map_or(Value::NIL, |(k, _)| k) } else { element };
             if key == buffer {
@@ -92,6 +94,11 @@ impl Vm {
             } else {
                 previous = Some(tail);
             }
+            if walk.cycle(rest) {
+                if previous.is_none() { head = Value::NIL; }
+                break;
+            }
+            if steps.tick() { self.native_poll_text()?; }
             tail = rest;
         }
         Ok(head)
@@ -580,15 +587,16 @@ impl Windows<'_> {
             }
             _ => {
                 let mut tail = self.vm.frame_list_head();
-                for _ in 0..self.vm.list_limit() {
-                    let Some((frame, rest)) = self.vm.cons_pair_if(tail) else { break };
-                    tail = rest;
+                let mut walk = TailWalk::new(tail);
+                while let Some((frame, rest)) = self.vm.cons_pair_if(tail) {
                     if steps.tick() { self.vm.native_poll()?; }
                     if self.frame_admits(frame, query.frames)? {
                         self.visit_frame_candidates(frame, query, &mut steps, &mut visit)?;
                     } else if frame == query.own {
                         visit(VisitStep::ExcludedSource);
                     }
+                    if walk.cycle(rest) { break; }
+                    tail = rest;
                 }
             }
         }
