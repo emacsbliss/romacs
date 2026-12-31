@@ -170,5 +170,38 @@
       (romacs-browser-shutdown)
       (romacs--browser-dispatch))))
 
+(ert-deftest romacs-agent-browser-screenshot-waits-for-valid-bytes ()
+  "No file for a withdrawn call or a base64 string containing non-PNG bytes."
+  (let (files cancelled reply)
+    (cl-letf (((symbol-function 'romacs-browser-page-buffer) (lambda (_) (current-buffer)))
+              ((symbol-function 'romacs-browser-page-state) (lambda (_) '(:title "a")))
+              ((symbol-function 'romacs-browser-send) (lambda (&rest _) 7))
+              ((symbol-function 'romacs-browser-take-reply) (lambda (_) reply))
+              ((symbol-function 'romacs-browser-cancel) (lambda (id) (push id cancelled)))
+              ((symbol-function 'make-temp-file) (lambda (&rest _) (push t files) (error "Unexpected file"))))
+      (let ((job (romacs-agent-browser--screenshot (romacs-mcp--object "page" 4))))
+        (should-not (funcall (nth 1 job)))
+        (funcall (nth 3 job))
+        (should (equal cancelled '(7))))
+      (setq reply "{\"data\":\"YWJj\"}")
+      (should (string-match-p "PNG" (cadr (should-error (romacs-agent-browser-call-tests--run
+                                                          #'romacs-agent-browser--screenshot "page" 4)))))
+      (should-not files))))
+
+(ert-deftest romacs-agent-browser-screenshot-quit-removes-partial ()
+  "A quit during the write ends the poll and does not leave a partial PNG."
+  (let (partial)
+    (unwind-protect
+        (cl-letf (((symbol-function 'romacs-browser-page-buffer) (lambda (_) (current-buffer)))
+                  ((symbol-function 'romacs-browser-page-state) (lambda (_) '(:title "a")))
+                  ((symbol-function 'romacs-browser-send) (lambda (&rest _) 7))
+                  ((symbol-function 'romacs-browser-take-reply) (lambda (_) "{\"data\":\"iVBORw0KGgo=\"}"))
+                  ((symbol-function 'write-region)
+                   (lambda (_ _end file &rest _) (setq partial file) (signal 'quit nil))))
+          (should-error (romacs-agent-browser-call-tests--run #'romacs-agent-browser--screenshot "page" 4) :type 'user-error)
+          (should partial)
+          (should-not (file-exists-p partial)))
+      (when (and partial (file-exists-p partial)) (delete-file partial)))))
+
 (provide 'romacs-agent-browser-call-tests)
 ;;; romacs-agent-browser-call-tests.el ends here

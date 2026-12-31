@@ -588,15 +588,24 @@ did is in."
 
 (defun romacs-agent-browser--screenshot (arguments)
   "A PNG of what the page ARGUMENTS name shows: its file."
-  (let* ((page (romacs-agent-browser--page arguments))
-         (data (or (plist-get (romacs-browser-call page "Page.captureScreenshot" '(:format "png") 10) :data)
-                   (error "The page gave no picture")))
-         (file (make-temp-file "romacs-web-" nil ".png")))
-    (condition-case err
-        (let ((coding-system-for-write 'binary))
-          (write-region (base64-decode-string data) nil file nil 'silent))
-      (error (delete-file file) (signal (car err) (cdr err))))
-    (romacs-mcp--object "page" page "path" file)))
+  (let ((page (romacs-agent-browser--page arguments)))
+    (romacs-agent-browser--call page "Page.captureScreenshot" '(:format "png") 10
+                                (lambda (reply) (romacs-agent-browser--picture page reply)))))
+
+(defun romacs-agent-browser--picture (page reply)
+  "Write PAGE's decoded PNG from REPLY, removing a partial file on failure."
+  (let* ((data (gethash "data" reply))
+         (png (and (stringp data) (base64-decode-string data)))
+         (coding-system-for-write 'binary)
+         file done)
+    (unless (and png (string-prefix-p (unibyte-string 137 80 78 71 13 10 26 10) png))
+      (error "The page gave no PNG picture"))
+    (unwind-protect
+        (progn
+          (let ((inhibit-quit t)) (setq file (make-temp-file "romacs-web-" nil ".png")))
+          (write-region png nil file nil 'silent)
+          (setq done (romacs-mcp--object "page" page "path" file)))
+      (when (and file (not done)) (delete-file file)))))
 
 (defun romacs-agent-browser--exception (details)
   "Prefer a script error's stack, then its actual thrown value, in DETAILS."
