@@ -29,6 +29,9 @@
   (let* ((enabled custom-enabled-themes)
          (custom-theme-load-path (list (expand-file-name "themes" data-directory)))
          (title (get-text-property 0 'face (romacs-complete--format-group-title "Stored" "Map collection")))
+         (counter (with-temp-buffer
+                    (let ((romacs-complete--total 8) (romacs-complete--index 0))
+                      (get-text-property 2 'face (romacs-complete--count-suffix)))))
          (drawer (with-temp-buffer
                    (romacs-popup-style-bands (current-buffer))
                    (or (cadr (assq 'help-key-binding face-remapping-alist)) 'help-key-binding)))
@@ -38,6 +41,8 @@
         (dolist (row romacs-theme-bundled)
           (load-theme (car row) t)
           (ert-info ((symbol-name (car row)))
+            (should (>= (romacs-color-contrast (face-foreground counter nil t)
+                                               (face-background 'romacs-layer-glass nil t)) 4.5))
             (should (>= (romacs-color-contrast (face-foreground drawer nil t)
                                                (face-background 'romacs-popup-drawer-header nil t)) 4.5))
             (romacs-complete-buffer-tests--contrast 'romacs-layer-glass faces)
