@@ -13,6 +13,7 @@
 (require 'romacs-complete)
 
 (defvar-local library-ui-pick--items nil "Displayed names and their items.")
+(defvar-local library-ui-pick--by-name nil "Items by unique title for drawing and accepting.")
 (defvar-local library-ui-pick--words nil "Folded words to mark in the titles.")
 (defvar-local library-ui-pick--next nil "Source and anchor of the next page.")
 (defvar-local library-ui-pick--query nil "Search that supplied these rows.")
@@ -31,8 +32,11 @@
   (let (added)
     (dolist (item items)
       (let ((title (plist-get item :title)))
-        (when (or (assoc title added) (assoc title library-ui-pick--items))
+        (when (gethash title library-ui-pick--by-name)
           (setq title (concat title " — " (plist-get item :path))))
+        (when (gethash title library-ui-pick--by-name)
+          (setq title (format "%s (%s)" title (plist-get item :id))))
+        (puthash title item library-ui-pick--by-name)
         (push (cons title item) added)))
     (setq library-ui-pick--items (append library-ui-pick--items (nreverse added)))))
 
@@ -49,36 +53,59 @@
 (defun library-ui-pick--matches (text _table _pred _point)
   "Find TEXT across the catalog, starting with unfinished items on empty input."
   (unless (equal text library-ui-pick--query)
+    (library-ui-pick--cancel)
     (let* ((recent (and (string-blank-p text) (library-continue 50)))
            (query (unless recent (library-query text)))
            (words (seq-remove #'string-empty-p (plist-get query :words))))
       (setq library-ui-pick--query text library-ui-pick--items nil
+            library-ui-pick--by-name (make-hash-table :test #'equal)
             library-ui-pick--words (and words (regexp-opt words))
             library-ui-pick--next (unless recent (cons (library-rows query) 'first)))
       (library-ui-pick--append (or recent (library-ui-pick--page)))))
   (setq-local romacs-complete-loading (and library-ui-pick--next t))
+  (unless library-ui-pick--items (library-ui-pick--more))
   (mapcar #'car library-ui-pick--items))
 
-(defun library-ui-pick--affixes (names)
-  (when (and library-ui-pick--next (not library-ui-pick--timer)
-             (or (null names) (member (caar (last library-ui-pick--items)) names)))
+(defun library-ui-pick--cancel ()
+  (when library-ui-pick--timer (cancel-timer library-ui-pick--timer))
+  (setq library-ui-pick--timer nil library-ui-pick--next nil))
+
+(defun library-ui-pick--more ()
+  (when (and library-ui-pick--next (not library-ui-pick--timer))
     (setq library-ui-pick--timer
-          (run-at-time 0.02 nil #'library-ui-pick--resume (current-buffer) library-ui-pick--next)))
+          (run-at-time 0.02 nil #'library-ui-pick--resume (current-buffer) library-ui-pick--next))))
+
+(defun library-ui-pick--affixes (names)
+  (when (and library-ui-pick--next (member (caar (last library-ui-pick--items)) names))
+    (library-ui-pick--more))
   (mapcar
    (lambda (name)
-     (let* ((item (cdr (assoc name library-ui-pick--items)))
+     (let* ((item (gethash name library-ui-pick--by-name))
             (type (plist-get item :type))
             (icon (and (romacs-icons-p 'completion) (library-ui--icon type)))
             (note (delq nil (list (library-type-get type :label) (plist-get item :year)
                                   (library-place-text item)))))
        (list (library-ui-results--matches name library-ui-pick--words)
              (if (and icon (not (string-empty-p icon))) (concat icon " ") "")
-             (mapconcat (lambda (v) (format "%s" v)) note " · "))))
+             (propertize (mapconcat (lambda (v) (format "%s" v)) note " · ") 'face 'romacs-complete-note))))
    names))
 
-(defun library-ui-pick--preview (name width _lines deliver)
-  (when-let* ((item (cdr (assoc name library-ui-pick--items))))
-    (funcall deliver (string-join (library-ui-preview-lines item width nil) "\n"))))
+(defun library-ui-pick--snapshot (item width lines deliver)
+  "Use the same item information as the Library view."
+  (let* ((path (plist-get item :path))
+         (text (string-join (library-ui-preview-lines item width nil) "\n"))
+         (cover (and path (file-name-absolute-p path) (image-supported-file-p path)
+                     (romacs-complete-preview-image path (romacs-chrome-root-frame) width (max 1 (- lines 5))))))
+    (funcall deliver (if cover (concat (propertize " " 'display cover) "\n" text) text))))
+
+(defun library-ui-pick-preview-link (path width lines deliver)
+  "Provide a snapshot of the Library link PATH."
+  (when-let* ((id (library-link-id path)) (item (library-item id)))
+    (library-ui-pick--snapshot item width lines deliver)))
+
+(defun library-ui-pick--preview (name width lines deliver)
+  (when-let* ((item (gethash name library-ui-pick--by-name)))
+    (library-ui-pick--snapshot item width lines deliver)))
 
 (setf (alist-get 'library-item romacs-complete-preview-functions) #'library-ui-pick--preview)
 
@@ -114,12 +141,14 @@
 (defun library-ui-pick-accept (&optional place)
   "Choose the current item, with PLACE if requested."
   (interactive nil minibuffer-mode)
-  (romacs-complete--update)
-  (let* ((name (romacs-complete--candidate))
-         (item (cdr (assoc name library-ui-pick--items))))
+  (let* ((name (romacs-complete-choice))
+         (item (gethash name library-ui-pick--by-name)))
     (cond
      ((not item) (message (if library-ui-pick--next "Still searching…" "No item selected")))
-     ((not (library-item (plist-get item :id))) (message "Item is gone"))
+     ((not (library-item (plist-get item :id)))
+      (setq library-ui-pick--query nil)
+      (romacs-complete-choice t)
+      (message "%s is no longer in the Library" name))
      (t (throw 'library-ui-pick (cons (plist-get item :id) (not (and place (library-place-text item)))))))))
 
 (defun library-ui-pick--setup ()
@@ -134,7 +163,9 @@
                    "C-n" #'romacs-complete-next "<down>" #'romacs-complete-next
                    "C-p" #'romacs-complete-previous "<up>" #'romacs-complete-previous)
     (current-local-map)))
-  (add-hook 'pre-command-hook #'romacs-complete--prepare nil t))
+  (add-hook 'minibuffer-exit-hook #'library-ui-pick--cancel nil t)
+  (unless romacs-complete-mode
+    (add-hook 'pre-command-hook #'romacs-complete-choice nil t)))
 
 (defun library-ui-pick (&optional initial)
   "Search from INITIAL and return (LINK . TITLE), or quit."

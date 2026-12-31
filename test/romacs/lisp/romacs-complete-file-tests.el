@@ -111,4 +111,50 @@
       (set-file-modes dir #o700)
       (delete-directory dir t))))
 
+(ert-deftest romacs-complete-top-keeps-the-first-tall-line-whole ()
+  (with-temp-buffer
+    ;; SMELL(test-stub): the batch frame has no pixel layout to query.
+    (cl-letf (((symbol-function 'romacs-complete--row-cut)
+               (lambda (_edge &optional above) (if above 25 19))))
+      (should (= (romacs-complete--snap-top 68 68) 87)))
+    (should (= (romacs-complete--snap-top 68 68) 87))))
+
+(ert-deftest romacs-complete-question-keeps-counter-clear ()
+  (cl-letf (((symbol-function 'romacs--minibuffer-host) (lambda (_) 'panel))
+            ((symbol-function 'frame-visible-p) (lambda (_) t))
+            ((symbol-function 'frame-position) (lambda (_) '(10 . 48)))
+            ((symbol-function 'minibuffer-window) (lambda (_) 'input))
+            ((symbol-function 'window-pixel-height) (lambda (_) 34)))
+    (should (> (romacs-layer--question-start 'root 42 12) 82))))
+
+(ert-deftest romacs-complete-placement-old-preview-cannot-replace-new ()
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (let ((romacs-complete--preview-window (selected-window))
+            (romacs-complete--preview-state (list (current-buffer) "a" 80 20)))
+        (romacs-complete--preview-draw romacs-complete--preview-state "new")
+        ;; Back at the same name after going elsewhere.
+        (romacs-complete--preview-draw (copy-sequence romacs-complete--preview-state) "old")
+        (should (equal (buffer-string) "new"))))))
+
+(ert-deftest romacs-complete-file-image-fits-pane ()
+  "Constrain both axes and let the image keep its own aspect ratio."
+  (let ((file (make-temp-file "picker" nil ".svg"
+                              "<svg xmlns='http://www.w3.org/2000/svg' width='1600' height='800'/>")))
+    (unwind-protect
+        (dolist (size '((20 . 60) (60 . 8)))
+          (let* ((frame (selected-frame))
+                 (image (romacs-complete-preview-image file frame (car size) (cdr size)))
+                 (props (cdr image))
+                 (width (* (car size) (frame-char-width frame)))
+                 (height (* (cdr size) (frame-char-height frame))))
+            (should (<= 1 (plist-get props :max-width) width))
+            (should (<= 1 (plist-get props :max-height) height))
+            (should-not (or (plist-get props :width) (plist-get props :height)))
+            (when (display-graphic-p)
+              (pcase-let ((`(,w . ,h) (image-size image t)))
+                (should (and (<= w width) (<= h height) (<= (abs (- w (* 2 h))) 1)))))))
+      (delete-file file))))
+
 ;;; romacs-complete-file-tests.el ends here

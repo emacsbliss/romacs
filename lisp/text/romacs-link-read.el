@@ -134,12 +134,32 @@ A stored TARGET is a pair of link and title, a type is a string."
         (add-face-text-property (car span) (cdr span) 'completions-common-part nil text)))
     text))
 
+(declare-function romacs-complete-preview-file "romacs-complete-preview" (name width lines deliver))
+(autoload 'library-ui-pick-preview-link "library-ui-pick")
+
+(defun romacs-link-read--preview (reader name width lines deliver)
+  "Show the destination of NAME in READER without following the link."
+  (pcase-let* ((`(,_ ,group ,icon ,target ,origin . ,_) (assoc name (romacs-link-read--rows reader)))
+               (link (car-safe target))
+               (id (and (stringp link) (romacs-link-path "id" link)))
+               (item (and (stringp link) (romacs-link-path "library" link)))
+               (file (and (stringp link) (if id (romacs-link-note-file id) (romacs-link-path "file" link)))))
+    (cond
+     (item (library-ui-pick-preview-link item width lines deliver))
+     (file (romacs-complete-preview-file (substring file 0 (string-search "::" file)) width lines deliver))
+     (t (funcall deliver
+                 (concat (when (and icon (romacs-icons-p 'completion)) (concat (if (stringp icon) icon (romacs-icon icon)) " "))
+                         (propertize name 'face 'romacs-popup-title) "  "
+                         (propertize (or origin group "") 'face 'romacs-complete-note)
+                         (when (stringp link) (concat "\n\n" link))))))))
+
 (defun romacs-link-read--table (reader)
   "Complete the current page of READER with group headings and origins."
   (lambda (string predicate action)
     (if (eq action 'metadata)
         `(metadata
           (category . romacs-link)
+          (romacs-complete-preview . ,(apply-partially #'romacs-link-read--preview reader))
           (display-sort-function . identity)
           (group-function . ,(lambda (name transform)
                                (if transform
