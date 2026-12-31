@@ -4849,9 +4849,13 @@ NEWS when it is posted too."
     ;; Let the user do all of the above.
     (message-run-hook 'message-header-hook)))
 
-(defun message-send-mail (&optional _)
+(defun message-send-mail (&optional _ send-function)
+  "Encode the mail in the current buffer and send it.
+SEND-FUNCTION, if given, is all that sends it, from the buffer it is encoded in."
   (require 'mail-utils)
   (let* ((case-fold-search nil)
+	 ;; How it is sent is settled before a hook can reset them.
+	 (locals (buffer-local-variables))
 	 (news (message-news-p))
 	 (mailbuf (current-buffer))
 	 (message-this-is-mail t)
@@ -4867,10 +4871,10 @@ NEWS when it is posted too."
     (mml-secure-bcc-is-safe)
     (message-options-set-recipient)
     (setq options message-options
-	  tembuf (message-generate-new-buffer-clone-locals " message temp"))
+	  tembuf (generate-new-buffer " message temp"))
     (unwind-protect
 	(with-current-buffer tembuf
-	  (erase-buffer)
+	  (message-clone-locals locals)
 	  (setq message-options options)
 	  ;; Avoid copying text props (except hard newlines).
 	  (insert (with-current-buffer mailbuf
@@ -4929,7 +4933,7 @@ NEWS when it is posted too."
                          (goto-char (point-min))
                          (not (re-search-forward "[^\000-\377]" nil t)))))
           (mm-disable-multibyte)
-          (message--send-mail-maybe-partially)
+          (funcall (or send-function #'message--send-mail-maybe-partially))
 	  (setq options message-options))
       (kill-buffer tembuf))
     (set-buffer mailbuf)
@@ -7832,8 +7836,9 @@ regexp VARSTR."
       (current-buffer))))
 
 (defun message-clone-locals (buffer &optional varstr)
-  "Clone the local variables from BUFFER to the current buffer."
-  (let ((locals (with-current-buffer buffer (buffer-local-variables)))
+  "Clone the local variables from BUFFER to the current buffer.
+BUFFER can also be what `buffer-local-variables' said of one."
+  (let ((locals (if (listp buffer) buffer (buffer-local-variables buffer)))
 	(regexp "^gnus\\|^nn\\|^message\\|^sendmail\\|^smtp\\|^user-mail-address"))
     (mapcar
      (lambda (local)

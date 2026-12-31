@@ -27,7 +27,7 @@
 (declare-function message-call-here "message" (function &rest arguments))
 (declare-function message-run-hook "message" (hook))
 (declare-function message-buffer-name "message" (type &optional to group))
-(declare-function message-send-mail "message" (&optional _))
+(declare-function message-send-mail "message" (&optional _ send-function))
 (declare-function message-fix-before-sending "message" ())
 (declare-function mml-secure-is-encrypted-p "mml-sec" (&optional tag-present))
 (declare-function message-goto-body "message" (&optional interactive))
@@ -49,8 +49,6 @@
 (defvar message-mail-user-agent)
 (defvar message-sent-message-via)
 (defvar message-options)
-(defvar message-send-mail-partially-limit)
-(defvar message-send-mail-real-function)
 
 (defun romacs-agent-mail--default-account ()
   "Return the first account that can send, else the first account."
@@ -367,19 +365,18 @@ sends one or is done for one that went.  A question is refused as an error."
       (when (and (mml-secure-is-encrypted-p 'anywhere) (not (mml-secure-is-encrypted-p)))
         (user-error "This message has a <#secure tag, but is not going to be encrypted"))
       (romacs-agent-mail--check-recipients)
-      (setq-local message-send-mail-partially-limit nil
-                  message-send-mail-real-function
-                  (lambda ()
-                    (unless (buffer-live-p work) (error "The mail was killed as it was encoded"))
-                    ;; `message-header-hook' ran since.
-                    (save-restriction
-                      (message-narrow-to-headers)
-                      (message-remove-header "X-Message-SMTP-Method"))
-                    (setq sent (list :from (romacs-agent-mail--validate-before-send (current-buffer) t)
-                                     :headers (romacs-agent-mail--summary-headers t)
-                                     :policy (romacs-agent-mail--recipient-policy (current-buffer))
-                                     :spool (romacs-mail-send-spool-buffer (current-buffer))))))
-      (let ((message-options message-options)) (message-send-mail)))
+      (let ((message-options message-options))
+        (message-send-mail
+         nil (lambda ()
+               (unless (buffer-live-p work) (error "The mail was killed as it was encoded"))
+               ;; `message-header-hook' ran since.
+               (save-restriction
+                 (message-narrow-to-headers)
+                 (message-remove-header "X-Message-SMTP-Method"))
+               (setq sent (list :from (romacs-agent-mail--validate-before-send (current-buffer) t)
+                                :headers (romacs-agent-mail--summary-headers t)
+                                :policy (romacs-agent-mail--recipient-policy (current-buffer))
+                                :spool (romacs-mail-send-spool-buffer (current-buffer))))))))
     sent))
 
 (defun romacs-agent-mail--encode-to-spool (buf)
