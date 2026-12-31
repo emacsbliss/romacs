@@ -546,7 +546,7 @@ below a blank one, is `N/M · C-h next' (`first' on the last), a label
 cut at a word where one column is too narrow for it; each as painted
 within the room.  Nil when no layout fits: a key wider than the room,
 or no rows to spare."
-  (let ((romacs-menu-icon-column (romacs-popup-varied-icons-p entries))
+  (let ((romacs-menu-icon-column (romacs-popup-menu-icons entries))
         (key-width (seq-reduce (lambda (w e) (max w (string-width (car e)))) entries 0)))
     (when (and entries (>= rows 1) (< (+ key-width 2) width))
       (let* ((one (and (romacs-popup--card-may-fit entries rows width)

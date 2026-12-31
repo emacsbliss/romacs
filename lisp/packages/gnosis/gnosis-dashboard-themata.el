@@ -68,6 +68,7 @@ Retain marks if confirmation is declined or the operation fails."
       (gnosis-delete-themata ids)
       (gnosis-dashboard--clear-marks)
       (gnosis-dashboard--remove-entries ids))))
+(put 'gnosis-dashboard-delete 'romacs-danger t)
 
 (defun gnosis-dashboard-search-thema (&optional str)
   "Search for themata with STR."

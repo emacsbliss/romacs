@@ -711,19 +711,16 @@ MAP-NAME and COMMANDS are passed down to the entry forms."
                    rows)))
 
 (defun keymap-popup--build-switch-forms (map-name entries)
-  "Build `defvar-local' + toggle `defun' forms for switch ENTRIES in MAP-NAME."
-  (mapcan (lambda (e)
-            (let* ((var (plist-get e :variable))
-                   (toggle (keymap-popup--toggle-name map-name var)))
-              `((defvar-local ,var nil
-                  ,(format "Buffer-local switch state.\nToggled by `%s'."
-                           toggle))
-                (defun ,toggle ()
-                  ,(format "Toggle the buffer-local switch.\nSets `%s' in the current buffer." var)
-                  (interactive)
-                  (setq ,var (not ,var))
-                  (message "%s: %s" ',var (if ,var "on" "off"))))))
-          entries))
+  "Build the local variables and toggle commands for switch ENTRIES in MAP-NAME."
+  (cl-loop for entry in entries
+           for var = (plist-get entry :variable)
+           for toggle = (keymap-popup--toggle-name map-name var)
+           append `((defvar-local ,var nil ,(format "Buffer-local switch toggled by `%s'." toggle))
+                    (defun ,toggle ()
+                      ,(format "Toggle `%s' in the current buffer." var)
+                      (interactive)
+                      (setq ,var (not ,var))
+                      (message "%s: %s" (keymap-popup-command-description ,map-name #',toggle) (if ,var "on" "off"))))))
 
 (defun keymap-popup--build-enter-forms (map-name entries)
   "Build sub-menu enter defun forms for keymap ENTRIES in MAP-NAME."
@@ -1251,7 +1248,7 @@ the label's text properties are kept."
   (let* ((shown (mapcar (lambda (row) (seq-keep #'keymap-popup--visible-group row)) rows))
          (romacs-menu-icon-column
           (if shared romacs-menu-icon-column
-            (romacs-menu-varied-icons-p (keymap-popup--flatten-with-groups shown)
+            (romacs-menu-icons (keymap-popup--flatten-with-groups shown)
               (pcase-lambda (`(,entry . ,_)) (romacs-menu-icon (keymap-popup--row-command entry) entry))))))
     (keymap-popup--map-groups shown (lambda (group) (keymap-popup--render-group-lines group prefix-mode)))))
 
@@ -1263,8 +1260,8 @@ that repeats the card's TITLE."
     (when (and title (not (cdr groups)) (equal title (caar groups))
                (get-text-property 0 'romacs-grid-heading (caar groups)))
       (setq groups (list (cdar groups))))
-    (romacs-grid-pages groups rows (or columns most-positive-fixnum)
-                       (unless (and keymap (keymap-popup--meta keymap 'flow)) (mapcar #'length rendered-rows)))))
+    (romacs-grid-menu-pages groups rows (or columns most-positive-fixnum)
+                            (unless (and keymap (keymap-popup--meta keymap 'flow)) (mapcar #'length rendered-rows)))))
 
 (defun keymap-popup--render-columns (rendered-rows &optional max-width)
   "RENDERED-ROWS within MAX-WIDTH columns as one popup string."

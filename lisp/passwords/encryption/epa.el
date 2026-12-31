@@ -1188,7 +1188,7 @@ If no one is selected, symmetric encryption will be performed.  ")
        (signal error)))
     (message "Deleting...done")
     (apply #'epa--list-keys epa-list-keys-arguments)))
-
+(put 'epa-delete-keys 'romacs-danger t)
 ;;;###autoload
 (defun epa-import-keys (file)
   "Import keys from FILE."

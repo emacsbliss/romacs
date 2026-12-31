@@ -168,11 +168,10 @@ nobody can choose, or a rule, \"--\" or nil."
   "Role of an anonymous submenu or action, by event, independent of its label."
   (when (memq (romacs-click-menu-row-kind row) '(item submenu))
     (unless (symbolp (romacs-click-menu-row-command row))
-      (when-let* ((role (alist-get (car (last (romacs-click-menu-row-path row)))
-                                  '((paste-from-menu . paste) (select-paste . paste) (select-region . region)
-                                    (send . send) (org . org) (table . table) (headings . heading)
-                                    (show . view) (hide . hide) (text . text)))))
-        (list :icon role)))))
+      (alist-get (car (last (romacs-click-menu-row-path row)))
+                 '((paste-from-menu :icon paste) (select-paste :icon paste) (select-region :icon region)
+                   (send :icon send) (org :icon org) (table :icon table) (headings :icon heading)
+                   (show :icon view) (hide :icon hide) (text :icon text))))))
 
 (defun romacs-click-menu--head (row)
   "ROW's margin, icon and label."
@@ -219,7 +218,7 @@ of CELL pixels."
   "ROWS as the menu's text, at most MOST columns wide, and its width.
 Each line is that wide and ends in a blank, `romacs-click-menu--edge''s."
   (let* ((romacs-menu-icon-column
-          (romacs-menu-varied-icons-p
+          (romacs-menu-icons
            (seq-filter (lambda (r) (memq (romacs-click-menu-row-kind r) '(item submenu))) rows)
            (lambda (r) (romacs-menu-icon (romacs-click-menu-row-command r) (romacs-click-menu--icon-entry r)))))
          (cell (frame-char-width (romacs-chrome-root-frame)))

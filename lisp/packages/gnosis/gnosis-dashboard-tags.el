@@ -141,6 +141,7 @@ Keep marks on cancellation or mutation failure."
            db "DELETE FROM thema_tag WHERE tag IN (%s)" tags)))
       (gnosis-dashboard--clear-marks)
       (gnosis-dashboard-return))))
+(put 'gnosis-dashboard-delete-tag 'romacs-danger t)
 
 (defun gnosis-dashboard-suspend-tag (&optional tag)
   "Suspend themata of TAG or marked tags matching the view.

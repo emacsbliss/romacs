@@ -2580,7 +2580,7 @@ then the most recently pushed stash is the default selection."
   (interactive (list (vc-git-stash-read "Delete stash")))
   (vc-git-command "*vc-git-stash*" 0 nil "stash" "drop" "-q" name)
   (vc-resynch-buffer (vc-git-root default-directory) t t))
-
+(put 'vc-git-stash-delete 'romacs-danger t)
 (defun vc-git-stash-snapshot ()
   "Create a stash with the current uncommitted changes.
 In `vc-dir-mode', if there are files marked, stash the changes to those.
@@ -2619,7 +2619,7 @@ In other modes, call `vc-deduce-fileset' to determine files to stash."
     (when (y-or-n-p (format "Remove stash %s ? " stash))
       (vc-git--run-command-string nil "stash" "drop" (format "stash@%s" stash))
       (vc-dir-refresh))))
-
+(put 'vc-git-stash-delete-at-point 'romacs-danger t)
 (defun vc-git-stash-show-at-point ()
   "Show the stash at point."
   (interactive)

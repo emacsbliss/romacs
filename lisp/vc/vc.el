@@ -4855,7 +4855,7 @@ to the working revision (except for keyword expansion)."
       (when diff-buffer
 	(quit-windows-on diff-buffer (eq vc-revert-show-diff 'kill))))
     (vc-revert-files backend files)))
-
+(put 'vc-revert 'romacs-danger t)
 ;;;###autoload
 (defalias 'vc-restore #'vc-revert)
 

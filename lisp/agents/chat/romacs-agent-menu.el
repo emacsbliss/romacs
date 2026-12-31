@@ -552,6 +552,7 @@ you say so."
                                       (`(:error ,why) (message "Not rolled back: %s" why))))))
                    :files (and files t) :force force)))
       (go nil))))
+(put 'romacs-agent-chat-rollback 'romacs-danger t)
 
 (defun romacs-agent-chat-diff (&optional all)
   "Show what the turn at point changed in the project (the last turn

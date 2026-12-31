@@ -4312,7 +4312,7 @@ Instead, just auto-save the buffer and then bury it."
 	(let ((message-draft-article draft-article))
 	  (message-disassociate-draft)))
       (message-do-actions actions))))
-
+(put 'message-kill-buffer 'romacs-danger t)
 (defun message-bury (buffer)
   "Bury this mail BUFFER."
   ;; Note that this is not quite the same as (bury-buffer buffer),

@@ -370,22 +370,22 @@ selecting a style, it stays enabled.
 
 ** Extending the leader
 
-The root is =romacs-evil-leader-map=. Each group above is a native prefix
-map. Use =keymap-popup-add-entry= to bind a command or a new submenu and
-label it in the popup. Use =keymap-popup-remove-entry= to remove both.
-This example adds a file command and a notes menu when the leader loads.
+Each group under =romacs-evil-leader-map= is a prefix map.
+=keymap-popup-add-entry= binds and labels an action or submenu.
+=keymap-popup-remove-entry= removes both the binding and the label.
 
 #+begin_src emacs-lisp
 (with-eval-after-load 'romacs-evil-leader
   (keymap-popup-add-entry romacs-evil-file-map "d" "Directory" #'dired)
-  (keymap-popup-add-entry
-   romacs-evil-leader-map "n" "Notes"
-   (romacs-evil-leader-prefix
-    '(:group "Notes"
-      "a" ("Agenda" org-agenda)
-      "c" ("Capture" org-capture)))
-   "Work"))
+  (keymap-popup-add-entry romacs-evil-leader-map "n" "Notes"
+    (romacs-evil-leader-prefix '(:group "Notes" "a" ("Agenda" org-agenda)
+                                 "c" ("Capture" org-capture))) "Work"))
 #+end_src
+
+Mark destructive commands once with =(put 'my-delete 'romacs-danger t)=.
+For a conditional warning use the variable's symbol in place of =t=.
+A =keymap-popup-define= row can set its own role and warning, as in
+=("Force with lease" :switch my-force :icon danger :danger t)=.
 
 To move the entire leader, change =romacs-evil-prefix-map=. This map
 also drives the preview and navigation in Dired and VC status.

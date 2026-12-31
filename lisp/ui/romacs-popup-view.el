@@ -48,9 +48,9 @@ theme's dim text, made legible on the menu's glass (`romacs-popup-legible').")
 (defface romacs-popup-drawer-footer '((t :inherit romacs-popup :box nil))
   "A drawer's or viewer's pinned bottom band, separated by a hairline overline.")
 
-(defun romacs-popup-varied-icons-p (entries)
-  "Whether the prefix card's ENTRIES need an icon column."
-  (romacs-menu-varied-icons-p entries (lambda (e) (romacs-menu-icon (nth 5 e)))))
+(defun romacs-popup-menu-icons (entries)
+  "The prefix card's icons for ENTRIES, or nil when the column is hidden."
+  (romacs-menu-icons entries (lambda (e) (romacs-menu-icon (nth 5 e)))))
 
 ;;;; A menu whose keys something else has
 

@@ -33,7 +33,7 @@
 (require 'subr-x)
 (require 'romacs-truncate)
 
-(defconst romacs-grid-gap 3
+(defvar romacs-grid-gap 3
   "Columns between two columns of blocks.")
 
 (defun romacs-grid--width (lines)
@@ -408,6 +408,15 @@ No blocks is one empty page."
           (if (and (cdr pages) (not (romacs-grid--fits-p shared columns)))
               (romacs-grid--slotted chunks rows columns (length shared))
             (mapcar (lambda (page) (romacs-grid--page-lines page shared)) pages))))))))
+
+(defun romacs-grid-menu-pages (groups rows columns bands)
+  "Lay out menu GROUPS as in `romacs-grid-pages' with ROWS, COLUMNS and BANDS.
+Use a smaller gap only when it saves a page."
+  (let ((pages (romacs-grid-pages groups rows columns bands)))
+    (if (and (cdr pages) (> romacs-grid-gap 2))
+        (let* ((romacs-grid-gap 2) (tight (romacs-grid-pages groups rows columns bands)))
+          (if (< (length tight) (length pages)) tight pages))
+      pages)))
 
 (defun romacs-grid-width (pages)
   "The widest line of PAGES, in columns."

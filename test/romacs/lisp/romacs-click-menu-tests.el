@@ -7,6 +7,7 @@
 (require 'ert)
 (require 'cl-lib)
 (require 'romacs-click-menu)
+(require 'romacs-mode-menu)
 
 (ert-deftest romacs-menus-icon-coverage ()
   "Only visible actions count, and a submenu has its target's icon."
@@ -16,7 +17,7 @@
          (branch (romacs-icons-for-role 'branch))
          (rows '(((:entries ((:key "b" :description "Branch" :type keymap :target vc-ops-branch-map)
                              (:key "d" :description "Other" :command ignore)
-                             (:key "c" :description "Copy" :command kill-ring-save :if ignore))))))
+                             (:key "c" :description "Hidden" :command ignore :if ignore))))))
          (text (keymap-popup--render rows)))
     (should (string-search (concat (romacs-icons-cell branch 'menu) "Branch") text))
     (should (= (string-search "Other" (cadr (split-string text "\n")))
@@ -26,21 +27,71 @@
            (sparse (car (romacs-click-menu--text (romacs-click-menu--rows map) 60))))
       (should (string-prefix-p " Copy" sparse)))))
 
+(defun romacs-menus-test--commands ()
+  "Commands in registered menus, including generated views and attached submenus."
+  (with-temp-buffer
+    (use-local-map (make-sparse-keymap))
+    (let (menus commands)
+      (dolist (registry (list romacs-mode-menu--modes romacs-mode-menu--prefixes))
+        (dolist (target (append (hash-table-values (car registry)) (hash-table-values (cdr registry))))
+          (when-let* ((map (romacs-mode-menu--target-keymap target)))
+            (push (keymap-popup--collect-descriptions map) menus))))
+      (dolist (rows (append menus (hash-table-keys romacs-mode-menu--own-rows)))
+        (dolist (entry (keymap-popup--flatten-with-groups rows))
+          (when-let* ((command (keymap-popup--row-command entry)) ((symbolp command)))
+            (push command commands))))
+      (delete-dups commands))))
+
 (ert-deftest romacs-menus-dangerous-commands ()
+  "Audit the shipped menus, including actions hidden behind another role or a click."
+  (dolist (lib '(romacs-icons vc-status vc-review vc-ops-remote vc-ops-history
+                 vc-ops-branch vc-ops-stash vc-git bookmark gnosis-dashboard-themata gnosis-dashboard-tags
+                 gnosis-review romacs-agent-menu message image-dired epa romacs-mail-commands
+                 romacs-mail-home romacs-mail-search romacs-mail-tree romacs-mail-show))
+    (require lib))
+  (let ((exceptions '(bookmark-bmenu-delete bookmark-bmenu-delete-backwards bookmark-bmenu-delete-all ; Flags only.
+                      recentf-list-remove ; Leaves the file alone.
+                      eshell-delete-output)) ; Clears displayed output.
+        (other '(vc-revert vc-ops-abort vc-git-stash-delete vc-git-stash-delete-at-point
+                 bookmark-delete bookmark-delete-all gnosis-dashboard-delete gnosis-dashboard-delete-tag
+                 gnosis-review-feedback-delete gnosis-review-discard romacs-agent-chat-rollback
+                 message-kill-buffer image-dired-do-flagged-delete epa-delete-keys
+                 dired-do-delete dired-do-flagged-delete bookmark-bmenu-execute-deletions
+                 delete-file delete-directory)))
+    (dolist (command (romacs-menus-test--commands))
+      (when (and (memq (romacs-icons-command-role command t) '(delete danger))
+                 (not (memq command exceptions)))
+        (push command other)))
+    (dolist (command other)
+      (ert-info ((symbol-name command)) (should (get command 'romacs-danger))))))
+
+(ert-deftest romacs-menus-status-on-a-short-frame ()
+  "Keep the icon column without adding a fifth page at 650 by 400."
   (require 'vc-status)
-  (require 'vc-review)
-  (require 'romacs-mail-commands)
-  (dolist (command '(vc-ops-reset-hard vc-ops-branch-delete vc-ops-worktree-remove
-                     vc-ops-tag-delete vc-ops-stash-drop vc-status-discard
-                     vc-review-drop vc-review-delete-branch vc-review-change-drop
-                     vc-status-worktrees-drop vc-status-worktrees-remove vc-review-remove-worktree
-                     romacs-mail-delete dired-do-delete dired-do-flagged-delete
-                     bookmark-bmenu-execute-deletions delete-file delete-directory))
-    (should (get command 'romacs-danger))))
+  (with-temp-buffer
+    (vc-status-mode)
+    (let* ((romacs-icons-mode t) (romacs-icons-source 'text) (romacs-icons-surfaces '(menu))
+           (map vc-status-mode-map) (state (keymap-popup--state-for-keymap map))
+           (rows (keymap-popup--rows-to-columns (plist-get state :descriptions)))
+           (pages (keymap-popup--pages rows 8 53 map)))
+      (should (<= (length pages) 4))
+      (should (<= (romacs-grid-width pages) 53)))))
+
+(ert-deftest romacs-menus-switch-label ()
+  "The force switch reports its visible label in both states."
+  (require 'vc-ops-remote)
+  (with-temp-buffer
+    (should (equal (call-interactively (keymap-lookup vc-ops-push-map "f")) "Force with lease: on"))
+    (should (equal (call-interactively (keymap-lookup vc-ops-push-map "f")) "Force with lease: off"))))
 
 (ert-deftest romacs-menus-push-warns-when-forced ()
   (require 'vc-ops-remote)
   (with-temp-buffer
+    (let ((romacs-icons-mode t) (romacs-icons-source 'text) (romacs-icons-surfaces '(menu)))
+      (setq-local vc-ops-push-force t)
+      (let ((text (keymap-popup--render (keymap-popup--collect-descriptions vc-ops-push-map))))
+        (should (string-search (concat (romacs-icons-cell (romacs-icons-for-role 'danger) 'menu)
+                                       "Force push to upstream") text))))
     (dolist (force '(nil t))
       (setq-local vc-ops-push-force force)
       (let ((text (keymap-popup--render (keymap-popup--collect-descriptions vc-ops-push-map))))

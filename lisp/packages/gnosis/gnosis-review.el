@@ -3103,7 +3103,7 @@ From a summary, require its original database and unchanged checkpoint."
                 (gnosis-review-state-launch-token state) nil)
           (gnosis-review--save-history state))
         (gnosis--delete 'study-session)))))
-
+(put 'gnosis-review-discard 'romacs-danger t)
 ;;;###autoload
 (defun gnosis-review-continue ()
   "Select another batch, ending unfinished progress only after selection.
@@ -3586,7 +3586,7 @@ Discard the unaccepted pending RESULT for ID.  Void the prior event through
   "Request confirmation to delete the pending thema."
   (interactive nil gnosis-review-feedback-mode)
   (gnosis-review--feedback-select ?d))
-
+(put 'gnosis-review-feedback-delete 'romacs-danger t)
 (defun gnosis-review-feedback-cancel ()
   "Abort feedback input without accepting the pending answer."
   (interactive nil gnosis-review-feedback-mode)

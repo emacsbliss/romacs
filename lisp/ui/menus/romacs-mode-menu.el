@@ -525,7 +525,7 @@ live replacements for any curated entry shadowed by a different command."
   (let* ((raw (keymap-popup--resolve-descriptions
                (keymap-popup--collect-descriptions map) map))
          (winners (romacs-mode-menu--prefix-winners prefix))
-         (romacs-menu-icon-column (romacs-popup-varied-icons-p winners))
+         (romacs-menu-icon-column (romacs-popup-menu-icons winners))
          (stripped (if strip-prefix
                        (romacs-mode-menu--strip-prefix-rows raw strip-prefix)
                      raw))
@@ -559,7 +559,7 @@ live replacements for any curated entry shadowed by a different command."
 (defun romacs-mode-menu--auto-prefix-layout (prefix)
   "Build (TITLE PRIMARY-BLOCKS nil nil) by auto-grouping PREFIX bindings."
   (let* ((entries (romacs-mode-menu--prefix-winners prefix))
-         (romacs-menu-icon-column (romacs-popup-varied-icons-p entries))
+         (romacs-menu-icon-column (romacs-popup-menu-icons entries))
          (mode-items (seq-filter (lambda (e) (and (eq (nth 3 e) 'mode) (not (nth 2 e)))) entries))
          (submenus (seq-filter (lambda (e) (nth 2 e)) entries))
          (globals (seq-filter (lambda (e) (and (not (eq (nth 3 e) 'mode)) (not (nth 2 e)))) entries))
