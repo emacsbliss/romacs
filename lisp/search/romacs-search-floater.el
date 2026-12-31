@@ -17,6 +17,7 @@
 (require 'isearch)
 (require 'romacs-search-session)
 (require 'romacs-popup)
+(require 'romacs-faces)
 (require 'romacs-truncate)
 
 (declare-function treesit-defun-at-point "treesit" ())
@@ -147,12 +148,13 @@ match ends within them, else what leaves the match its columns."
 (defun romacs-search-floater--plain (text)
   "TEXT with no property but its faces, and each control character a space."
   (let ((plain (replace-regexp-in-string "[[:cntrl:]]" " " (substring-no-properties text) t t))
+        (occur (and (derived-mode-p 'occur-mode) list-matching-lines-face))
         (at 0))
     (while (< at (length text))
       (let ((next (next-single-property-change at 'face text (length text))))
         (when-let* ((face (get-text-property at 'face text)))
           ;; A result list's own hit may be longer than the new search.
-          (unless (memq 'match (ensure-list face))
+          (unless (romacs-faces-some (lambda (name) (or (eq name 'match) (eq name occur))) face)
             (put-text-property at next 'face face plain)))
         (setq at next)))
     plain))
