@@ -207,6 +207,7 @@ NOW is the listing time.  HIGHLIGHT marks matching message text."
   "Inspect a single commit's full message, trailers and diffstat.
 \\{vc-commit-mode-map}"
   :interactive nil
+  (romacs-set-page-default 160) ; Match the log above this pane.
   (add-hook 'window-size-change-functions #'vc-commit--fit nil t)
   (setq-local header-line-format '((:eval (vc-commit--header-line)))
               revert-buffer-function (lambda (&rest _) (vc-commit-refresh))
@@ -249,6 +250,9 @@ in the caller's window.  LOG supplies parent links.  Return the buffer."
                        (equal vc-commit--id id)
                        vc-commit--info))
             (marked (and (eq log vc-commit--log) (equal vc-commit--highlight highlight))))
+        (unless (eq log vc-commit--log)
+          (setq-local line-prefix (and (buffer-live-p log) (buffer-local-value 'line-prefix log))
+                      wrap-prefix line-prefix))
         (setq vc-commit--log log default-directory root
               vc-commit--root root
               vc-commit--backend backend

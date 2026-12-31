@@ -33,3 +33,30 @@ pub(super) fn draw(cp: u32, canvas: &mut Canvas) {
         }
     }
 }
+
+/// The horizontal edge passes over a live lane without joining it.
+pub(super) fn bridge(canvas: &mut Canvas) {
+    let (w, h) = (canvas.width(), canvas.height());
+    let metrics = StrokeMetrics::for_cell(w, h);
+    let (rail, edge) = (metrics.vx_light, metrics.hy_light);
+    canvas.fill_rect(0, edge.start, w, edge.end, 255);
+    canvas.fill_rect(rail.start, 0, rail.end, edge.start.saturating_sub(2), 255);
+    canvas.fill_rect(rail.start, edge.end + 2, rail.end, h, 255);
+}
+
+/// Disk/ring with a missing parent, with or without a visible child.
+/// Two short dots run down the same axis as a solid parent edge.
+pub(super) fn gap(cp: u32, canvas: &mut Canvas) {
+    let kind = cp - 0xF60F;
+    let base = if kind < 2 { 0xF5EE } else { 0xF5F8 };
+    draw(base + (kind & 1), canvas);
+    let (w, h) = (canvas.width(), canvas.height());
+    let metrics = StrokeMetrics::for_cell(w, h);
+    let rail = metrics.vx_light;
+    let size = metrics.light;
+    let pitch = (h.saturating_sub(w) / 4).max(size + 1);
+    for step in [1, 2] {
+        let y = h.saturating_sub(pitch * step);
+        canvas.fill_rect(rail.start, y, rail.end, y + size, 255);
+    }
+}

@@ -22,17 +22,39 @@
   [vc-log-graph-lane-1 vc-log-graph-lane-2 vc-log-graph-lane-3
    vc-log-graph-lane-4 vc-log-graph-lane-5 vc-log-graph-lane-6])
 
-(defconst vc-log-track--bright
+(defconst vc-log-track--palette
   [romacs-icons-cyan romacs-icons-magenta romacs-icons-green
    romacs-icons-yellow romacs-icons-blue romacs-icons-orange])
+
+(defvar vc-log-track--bright vc-log-track--palette)
+
+(defun vc-log-track--order (tones)
+  "Indices into TONES, skipping neighbours that look alike, including at the wrap."
+  (let* ((n (length tones)) (order (make-vector n 0)))
+    (cl-loop for i from 1 below n
+             for last = (aref order (1- i))
+             do (aset order i
+                      (or (cl-loop for step from 1 to n
+                                   for j = (% (+ last step) n)
+                                   for tone = (aref tones j)
+                                   unless (or (romacs-color-alike-p tone (aref tones last))
+                                              (and (= i (1- n)) (romacs-color-alike-p tone (aref tones 0))))
+                                   return j)
+                          i)))
+    order))
 
 (defun vc-log-track--colours (&rest _)
   "Keep inactive lines quieter than the selected path across theme changes."
   (when-let* ((bg (romacs-color-hex (face-background 'default nil t))))
-    (dotimes (i (length vc-log-graph--lanes))
-      (when-let* ((fg (romacs-color-hex (face-foreground (aref vc-log-track--bright i) nil t))))
-        (set-face-foreground (aref vc-log-graph--lanes i)
-                             (romacs-color-floor (romacs-color-mix fg bg 0.3) bg 3.0))))))
+    (let* ((tones (cl-map 'vector
+                          (lambda (face)
+                            (let ((fg (or (romacs-color-hex (face-foreground face nil t)) bg)))
+                              (romacs-color-floor (romacs-color-mix fg bg 0.3) bg 3.0)))
+                          vc-log-track--palette))
+           (order (vc-log-track--order tones)))
+      (setq vc-log-track--bright (cl-map 'vector (lambda (i) (aref vc-log-track--palette i)) order))
+      (dotimes (i (length order))
+        (set-face-foreground (aref vc-log-graph--lanes i) (aref tones (aref order i)))))))
 
 (add-hook 'enable-theme-functions #'vc-log-track--colours)
 (add-hook 'disable-theme-functions #'vc-log-track--colours)
@@ -63,6 +85,9 @@
     (cond (romacs-icons-ascii
            (cond (merge "o") (node "*") ((= edges 0) " ") ((<= edges 3) "|")
                  ((zerop (logand edges 3)) "-") (t "+")))
+          ((= mask 140) "\uF60E")
+          ((memq mask '(80 81 96 97))
+           (string (+ #xf60f (if merge 1 0) (* 2 edges))))
           (node (string (+ #xf5ee (* 2 (aref vc-log-track--pairs edges)) (if merge 1 0))))
           (t (aref vc-log-graph--strokes edges)))))
 
@@ -76,7 +101,10 @@
    "[\uE000-\uF8FF\U000F0000-\U0010FFFD]"
    (lambda (glyph)
      (let ((ch (aref glyph 0)))
-       (if (<= #xf5ee ch #xf60d) (if (zerop (% ch 2)) "*" "o") " ")))
+       (cond ((<= #xf5ee ch #xf60d) (if (zerop (% ch 2)) "*" "o"))
+             ((= ch #xf60e) "─")
+             ((<= #xf60f ch #xf612) (if (zerop (% ch 2)) "o" "*"))
+             (t " "))))
    (substring-no-properties text) t t))
 
 (defun vc-log-graph--graph (graph width)
@@ -87,7 +115,7 @@
          (pieces nil))
     (dotimes (i end)
       (let* ((mask (aref graph i))
-             (lane (vc-log-graph--lane (if (= mask 12) node i))))
+             (lane (vc-log-graph--lane (if (memq mask '(12 140)) node i))))
         (push (propertize (vc-log-graph--glyph mask) 'face
                           (if (= i node) (list lane 'vc-log-graph-commit) lane)) pieces)))
     (when fold
@@ -112,6 +140,10 @@
        (if (member (plist-get record :id) (plist-get previous :parents)) 1 0)
        (cond ((null parents) 0) ((member (plist-get next :id) parents) 2) (t 64)))))
 
+(defun vc-log-track--sparse-cell (mask)
+  "One node with its parent edge in two columns, including the gutter."
+  (concat (vc-log-graph--glyph mask) (if (and romacs-icons-ascii (>= mask 64)) "." " ")))
+
 (defun vc-log-track--record ()
   "The log record on the present line."
   (when-let* ((row (get-text-property (pos-bol) 'romacs-list-row)))
@@ -131,17 +163,18 @@
          (to (or first lane)))
     (cl-loop for i from (min lane to) to (min (1- end) (max lane to))
              for mask = (aref graph i)
-             unless (and (= mask 12) (= lane to))
-             do (let ((glyph (pcase (unless romacs-icons-ascii mask) (3 "┃") (12 "━") (_ (vc-log-graph--glyph mask)))))
-                  (vc-log-track--strip (+ at i) (propertize glyph 'face (list face 'bold)) window)))))
+             unless (and (memq mask '(12 140)) (= lane to))
+             do (vc-log-track--strip (+ at i) (propertize (vc-log-graph--glyph mask) 'face face) window))))
 
 (defun vc-log-track--cap (row at width window)
   "Cover rails past the last child of an excluded parent in ROW."
   (let* ((graph (plist-get (aref row 6) :graph))
          (end (if (> (length graph) width) (1- width) (length graph))))
     (pcase-dolist (`(,i . ,last) vc-log-track-caps)
-      (when (and (> (aref row 5) last) (< i end) (= 3 (aref graph i)))
-        (vc-log-track--strip (+ at i) " " window)))))
+      (when (and (> (aref row 5) last) (< i end))
+        (pcase (aref graph i)
+          (3 (vc-log-track--strip (+ at i) " " window))
+          (140 (vc-log-track--strip (+ at i) (vc-log-graph--glyph 12) window)))))))
 
 (defun vc-log-track--trace (window start sparse)
   "Trace the chosen commit through WINDOW's visible rows from START."
@@ -166,11 +199,8 @@
           (cond
            (sparse
             (let* ((mask (vc-log-track--sparse previous record next))
-                   (glyph (vc-log-graph--glyph mask)))
-              (vc-log-track--strip (+ at offset)
-                                   (propertize (concat glyph (if (>= mask 64) (vc-log-track--gap) " ")
-                                                       (make-string (- width 2) ?\s))
-                                               'face 'vc-log-graph-lane-1) window)))
+                   (glyph (vc-log-track--sparse-cell mask)))
+              (vc-log-track--strip (+ at offset) (propertize glyph 'face 'vc-log-graph-lane-1) window)))
            (lane
             (vc-log-track--light (+ at offset) graph lane
                                  (and (= lane node) (plist-get record :first-lane)) width window)))
@@ -183,7 +213,7 @@
     (let* ((start (or start (window-start window)))
            (sparse (or vc-log-track-sparse (romacs-list-rows-filter-text)))
            (key (list window start (window-point window) (window-body-height window)
-                      (buffer-chars-modified-tick) sparse vc-log-track-caps)))
+                      (buffer-chars-modified-tick) sparse vc-log-track-caps vc-log-track--bright)))
       (unless (equal key vc-log-track--last)
         (setq vc-log-track--last key)
         (mapc #'delete-overlay vc-log-track--shown)

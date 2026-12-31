@@ -20,7 +20,7 @@
                  '([42 6] [3 19] [25 7] [0 19] [0 17] [16])))
   ;; Two merges with the same parents in opposite order.
   (should (equal (vc-log-lanes-tests--walk '((m x y) (x a b) (y b a) (a) (b)))
-                 '([42 6] [43 12 6] [11 45 7] [17 0 3] [0 0 17]))))
+                 '([42 6] [43 140 6] [11 45 7] [17 0 3] [0 0 17]))))
 
 (ert-deftest vc-log-lanes-octopus-and-overflow ()
   (should (equal (vc-log-lanes-tests--walk '((m a b c) (c r) (b r) (a r) (r)))
@@ -85,6 +85,34 @@
   (let ((middle '(:id "b" :parents ("c" "d"))))
     (should (= (vc-log-track--sparse '(:parents ("b")) middle '(:id "d")) 35))
     (should (= (vc-log-track--sparse '(:parents ("a")) middle '(:id "e")) 96))))
+
+(ert-deftest vc-log-lanes-bridges-only-live-rails ()
+  (require 'vc-log-graph)
+  (let* ((romacs-icons-ascii nil)
+         (row (cdr (vc-log-lanes-step [tip rail nil parent] 'tip '(parent))))
+         (text (vc-log-graph--graph row 4)))
+    (should (equal (substring text 1 3) "\uF60E─"))
+    (should (equal (vc-log-track--copy text) "*──┤"))
+    (let ((romacs-icons-ascii t))
+      (should (equal (vc-log-graph--graph row 4) "*--+")))))
+
+(ert-deftest vc-log-local-filter-reclaims-graph-columns-and-restores-them ()
+  (require 'vc-log-graph)
+  (with-temp-buffer
+    (vc-log-graph-mode)
+    (let ((romacs-icons-ascii nil)
+          (feed (vc-log-graph--feed-make
+                 :parse (lambda (line) (list :id (car line) :short (car line) :time 0
+                                             :parents (cadr line) :subject "match")))))
+      (vc-log-graph--feed-add feed '(("a" ("b" "c")) ("b" ("c")) ("c" ())))
+      (vc-log-graph--feed-end feed nil)
+      (romacs-list-rows-show (vc-log-graph-source feed))
+      (let ((initial (buffer-string)))
+        (romacs-list-rows--filter "match" nil)
+        (should (string-search "\uF610 match" (buffer-string)))
+        (should (equal (vc-log-track--copy (vc-log-track--sparse-cell 81)) "* "))
+        (romacs-list-rows--filter "" nil)
+        (should (equal initial (buffer-string)))))))
 
 (ert-deftest vc-log-joined-nodes-copy-as-plain-text ()
   (require 'vc-log-graph)

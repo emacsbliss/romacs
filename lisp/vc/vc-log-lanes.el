@@ -38,8 +38,9 @@ expected ids, nil for a free lane.  LEFT and RIGHT bound the fan."
 (defun vc-log-lanes-step (state id parents &optional filtered)
   "Consume ID and PARENTS in topological order, returning (NEXT . ROW).
 Start with STATE [].  ROW holds a mask per lane, up 1, down 2, left 4,
-right 8, commit 16, merge 32, omitted ancestry 64.  In a FILTERED log
-the next visible commit need not be a parent, so leave a gap."
+right 8, commit 16, merge 32, omitted ancestry 64, crossing 128.
+In a FILTERED log the next visible commit need not be a parent,
+so leave a gap."
   (let ((mark (if (cdr parents) 32 16)))
     (cond
      (filtered (cons [] (vector (+ mark (if parents 64 0)))))
@@ -49,15 +50,15 @@ the next visible commit need not be a parent, so leave a gap."
       (pcase-let* ((`(,next ,node ,left ,right ,gap) (vc-log-lanes--route state id parents))
                    (row (make-vector (max (1+ node) (length next)) 0)))
         (dotimes (i (length row))
-          (aset row i (+ (if (and (< i (length state)) (aref state i)
-                                  (or (= i node) (not (< left i right))
-                                      (member (aref state i) parents))) 1 0)
-                         (if (and (< i (length next)) (aref next i)
-                                  (or (= i node) (not (< left i right))
-                                      (member (aref next i) parents))) 2 0)
-                         (if (< left i (1+ right)) 4 0)
-                         (if (< (1- left) i right) 8 0)
-                         (if (= i node) (+ mark (if gap 64 0)) 0))))
+          (let ((above (and (< i (length state)) (aref state i)))
+                (below (and (< i (length next)) (aref next i))))
+            (aset row i
+                  (if (and (< left i right) (/= i node) above (not (member above parents)))
+                      (+ 128 4 8)
+                    (+ (if above 1 0) (if below 2 0)
+                       (if (< left i (1+ right)) 4 0)
+                       (if (< (1- left) i right) 8 0)
+                       (if (= i node) (+ mark (if gap 64 0)) 0))))))
         (cons next row))))))
 
 (provide 'vc-log-lanes)

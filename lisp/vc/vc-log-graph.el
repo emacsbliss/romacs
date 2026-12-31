@@ -85,13 +85,14 @@ would leave a subject no room.")
 
 (defvar vc-log-graph--icon-version 0 "Icon settings used by cached rows.")
 
-(defun vc-log-graph--text (graph refs subject width)
+(defun vc-log-graph--text (graph refs subject width &optional sparse)
   "Align SUBJECT after GRAPH, with REFS grouped at the far edge of WIDTH."
   (let* ((body (vc-log-graph--subject subject))
-         (gap (if (romacs-icons-show-p 'vc)
-                  (romacs-icons-cell (when-let* ((role (vc-commit-type subject)))
-                                       (romacs-icons-for-role role)) 'vc)
-                " "))
+         (gap (cond (sparse "")
+                    ((romacs-icons-show-p 'vc)
+                     (romacs-icons-cell (when-let* ((role (vc-commit-type subject)))
+                                          (romacs-icons-for-role role)) 'vc))
+                    (t " ")))
          (room (and width (- width (length graph) (string-width gap))))
          (tags (if (null refs) ""
                  (vc-ref-tag-fit refs (and room (- room (min (string-width body) vc-log-graph--subject-room)))
@@ -101,19 +102,21 @@ would leave a subject no room.")
               (concat (if room (romacs-truncate body (max 1 (- room (string-width tags))) ?\s) body)
                       " " (string-remove-suffix " " tags))))))
 
-(defun vc-log-graph-row (index record now &optional width previous)
+(defun vc-log-graph-row (index record now &optional width previous sparse)
   "Make a row for RECORD at INDEX, with WIDTH columns for graph and subject.
-NOW is the listing time, PREVIOUS the preceding commit's record."
-  (let* ((span (vc-log-track-width width))
-         (graph (vc-log-graph--graph (plist-get record :graph) span))
+NOW is the listing time, PREVIOUS the preceding commit's record.
+SPARSE reserves two columns for links between visible commits."
+  (let* ((graph (if sparse
+                    (vc-log-track--sparse-cell (vc-log-track--sparse nil record nil))
+                  (vc-log-graph--graph (plist-get record :graph) (vc-log-track-width width))))
          (refs (plist-get record :refs))
          (author (or (plist-get record :author) "")))
     (vector (plist-get record :id) (plist-get record :short)
-            (vc-log-graph--text graph refs (plist-get record :subject) width)
+            (vc-log-graph--text graph refs (plist-get record :subject) width sparse)
             (propertize author 'face (if (equal author (plist-get previous :author))
                                          'vc-log-graph-hint 'vc-change-author))
             (romacs-age (plist-get record :time) now)
-            index record width (mapconcat #'cdr refs " ") vc-log-graph--icon-version)))
+            index record width (mapconcat #'cdr refs " ") vc-log-graph--icon-version sparse)))
 
 (defun vc-log-graph--columns (id-width &optional width)
   "The columns of a log WIDTH columns wide (nil: any), its ids ID-WIDTH
@@ -166,17 +169,18 @@ WIDTH function gives now: those not made yet, or for another width."
   (let ((lines (vc-log-graph--feed-lines feed))
         (parse (vc-log-graph--feed-parse feed))
         (now (vc-log-graph--feed-now feed))
+        (sparse (or (vc-log-graph--feed-filtered feed) (and (romacs-list-rows-filter-text) t)))
         (width (funcall (vc-log-graph--feed-width feed))))
     (cl-loop for i from start below end
              for line = (aref lines i)
              unless (and (vectorp line) (eql (aref line 7) width)
-                         (eql (aref line 9) vc-log-graph--icon-version))
+                         (eql (aref line 9) vc-log-graph--icon-version) (eq (aref line 10) sparse))
              do (let* ((record (if (consp line) (append (list :graph (car line) :first-lane (cadr line))
                                                     (funcall parse (cddr line)))
                                 (aref line 6)))
                        (prior (and (> i 0) (aref lines (1- i))))
                        (previous (and prior (if (vectorp prior) (aref prior 6) (funcall parse (cddr prior)))))
-                       (row (vc-log-graph-row i record now width previous)))
+                       (row (vc-log-graph-row i record now width previous sparse)))
                   (when (consp line)
                     (puthash (aref row 0) i (vc-log-graph--feed-positions feed)))
                   (aset lines i row)))))

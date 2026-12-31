@@ -2,7 +2,7 @@
 //!
 //! Rasterizes Box Drawing (`U+2500..=U+257F`), Block Elements (`U+2580..=U+259F`),
 //! Braille Patterns (`U+2800..=U+28FF`), Powerline Separators (`U+E0B0..=U+E0B3`),
-//! and branch nodes (`U+F5EE..=U+F60D`)
+//! and branch nodes, crossings and gaps (`U+F5EE..=U+F612`)
 //! into pixel-exact 8-bit grayscale coverage bitmaps aligned to exact cell edges.
 
 use romacs_display_protocol::types::Rect;
@@ -75,7 +75,7 @@ impl GeometricCellBox {
 pub(crate) const fn is_geometric_char(c: char) -> bool {
     matches!(
         c as u32,
-        0x2500..=0x257F | 0x2580..=0x259F | 0x2800..=0x28FF | 0xE0B0..=0xE0B3 | 0xF5EE..=0xF60D
+        0x2500..=0x257F | 0x2580..=0x259F | 0x2800..=0x28FF | 0xE0B0..=0xE0B3 | 0xF5EE..=0xF612
     )
 }
 
@@ -286,6 +286,8 @@ pub(crate) fn rasterize_geometric_sprite(
         0x2800..=0x28FF => braille::draw(cp, &mut canvas),
         0xE0B0..=0xE0B3 => powerline::draw(cp, &mut canvas),
         0xF5EE..=0xF60D => branch::draw(cp, &mut canvas),
+        0xF60E => branch::bridge(&mut canvas),
+        0xF60F..=0xF612 => branch::gap(cp, &mut canvas),
         _ => return None,
     }
     Some(canvas.into_bitmap())

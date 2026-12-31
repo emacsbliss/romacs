@@ -54,7 +54,7 @@ fn degenerate_dimensions_return_none() {
 
 #[test]
 fn every_geometric_codepoint_rasterizes_cleanly_within_bounds() {
-    let ranges = [0x2500..=0x257F, 0x2580..=0x259F, 0x2800..=0x28FF, 0xE0B0..=0xE0B3, 0xF5EE..=0xF60D];
+    let ranges = [0x2500..=0x257F, 0x2580..=0x259F, 0x2800..=0x28FF, 0xE0B0..=0xE0B3, 0xF5EE..=0xF612];
     for &(w, h) in &TEST_SIZES {
         for range in &ranges {
             for cp in range.clone() {
@@ -422,6 +422,40 @@ fn adjacent_rails_cover_each_device_row_exactly_once() {
                 rows.extend(col_lit_rows(&bitmap, x).into_iter().map(|dy| top + i32::try_from(dy).unwrap()));
             }
             assert_eq!(rows, (snap(start)..snap(start + 50.0)).collect::<Vec<_>>(), "{scale}x at {start}");
+        }
+    }
+}
+
+#[test]
+fn a_crossing_leaves_two_pixels_clear_on_either_side_of_the_edge() {
+    for (w, h) in TEST_SIZES {
+        let draw = |ch| rasterize_geometric_sprite(ch, w, h).unwrap();
+        let bridge = draw('\u{F60E}');
+        let rail = draw('│');
+        let line = col_lit_rows(&draw('─'), 0);
+        assert_eq!(col_lit_rows(&bridge, 0), line);
+        for y in 0..h {
+            if line.contains(&y) {
+                assert_eq!(row_lit_cols(&bridge, y).len(), w as usize);
+            } else if line.iter().any(|r| r.abs_diff(y) <= 2) {
+                assert!(row_lit_cols(&bridge, y).is_empty());
+            } else {
+                assert_eq!(row_lit_cols(&bridge, y), row_lit_cols(&rail, y));
+            }
+        }
+    }
+}
+
+#[test]
+fn omitted_parents_have_dots_below_the_node_and_keep_the_child_edge() {
+    for (w, h) in TEST_SIZES {
+        let rail = rasterize_geometric_sprite('│', w, h).unwrap();
+        let x = row_lit_cols(&rail, 0)[0];
+        for ch in ['\u{F60F}', '\u{F610}', '\u{F611}', '\u{F612}'] {
+            let bm = rasterize_geometric_sprite(ch, w, h).unwrap();
+            assert_eq!(pixel(&bm, x, 0) > 0, ch >= '\u{F611}');
+            let starts = (h / 2 + 1..h).filter(|&y| pixel(&bm, x, y - 1) == 0 && pixel(&bm, x, y) > 0);
+            assert_eq!(starts.count(), if matches!(ch, '\u{F610}' | '\u{F612}') { 3 } else { 2 });
         }
     }
 }
