@@ -31,9 +31,8 @@ then `begun', or `failed'; nil when the run was found, not launched here.
 ENDED says how the run ended (`exit' or `unstarted'), END-SEQ where a failed
 launch's end was noted.  SHADOW is the session as this lease left it, and
 PREDECESSOR as the last run that began before this one did.  A shadow has no
-lease, so none keeps another.  CHECK-ERROR holds automatic retries after
-a failed check until the user asks for another run."
-  host-run phase ended end-seq shadow predecessor check-error)
+lease, so none keeps another."
+  host-run phase ended end-seq shadow predecessor)
 
 (defvar romacs-agent--leases (make-hash-table :test #'eq :weakness 'key)
   "Each session to the lease it has now.  Kept beside the session record, so
@@ -74,10 +73,6 @@ Its value is then the attachment SESSION has got meanwhile, or nil."
 (defun romacs-agent--checking-p (session)
   "Whether SESSION has yet to finish its before-launch checks."
   (when-let* ((lease (romacs-agent--lease session))) (eq (romacs-agent-lease-phase lease) 'checking)))
-
-(defun romacs-agent--check-error (session)
-  "The failed check holding SESSION's queue, if any."
-  (when-let* ((lease (romacs-agent--lease session))) (romacs-agent-lease-check-error lease)))
 
 (defun romacs-agent--awaited-run (session)
   "The id of the run SESSION launched and has read nothing of, or nil."
@@ -148,7 +143,6 @@ or a quit before anything was told, the lease before it stands again."
   (let* ((last (romacs-agent--lease session)) (done nil)
          (before (romacs-agent--lease-before session last))
          (lease (romacs-agent--lease-make :host-run (concat "run-" (romacs-agent--uuid)) :phase 'preparing
-                                          :check-error (romacs-agent-lease-check-error last)
                                           :predecessor before)))
     (romacs-agent--shadow session last)
     (puthash session lease romacs-agent--leases)
@@ -167,8 +161,7 @@ STARTED says the host was seen to start: a stop come meanwhile has it to end."
   (let ((lease (romacs-agent--lease session)))
     (when (or (eq (romacs-agent-lease-phase lease) 'preparing)
               (and started (eq (romacs-agent-lease-phase lease) 'failed)))
-      (setf (romacs-agent-lease-phase lease) 'awaited
-            (romacs-agent-lease-check-error lease) nil))))
+      (setf (romacs-agent-lease-phase lease) 'awaited))))
 
 (defun romacs-agent--void-run (session)
   "SESSION is stopped: a run still prepared is not started."
@@ -192,7 +185,6 @@ STARTED says the host was seen to start: a stop come meanwhile has it to end."
     (romacs-agent--shadow session last)
     (puthash session (romacs-agent--lease-make :host-run (romacs-agent-lease-host-run last)
                                                :phase (romacs-agent-lease-phase last)
-                                               :check-error (romacs-agent-lease-check-error last)
                                                :predecessor (romacs-agent-lease-predecessor last))
              romacs-agent--leases)))
 
@@ -203,8 +195,6 @@ A run found here, not launched, is known by that name from now."
               ((romacs-agent--host-awaited-p session host-run)))
     (unless (romacs-agent--awaited-run session)
       (setf (romacs-agent-lease-host-run lease) (romacs-agent--minted-run host-run)))
-    ;; A new supervisor can have been launched by another editor.
-    (when host-run (setf (romacs-agent-lease-check-error lease) nil))
     (setf (romacs-agent-lease-phase lease) 'begun (romacs-agent-lease-ended lease) nil
           (romacs-agent-lease-end-seq lease) nil
           (romacs-agent-lease-shadow lease) nil (romacs-agent-lease-predecessor lease) nil)))

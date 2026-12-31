@@ -232,7 +232,7 @@ nothing if the caller delegated it and refused otherwise."
                                            (plist-get instance :name) config-dir
                                            (romacs-agent--instance-options instance options))))
           (let ((order (romacs-agent-tools--order (gethash "task" arguments) parent)))
-            (if (not (romacs-agent--check-error child)) (romacs-agent-tools--tell child order)
+            (if (not (eq (romacs-agent-state child) 'unstarted)) (romacs-agent-tools--tell child order)
               (unless (string-empty-p (string-trim order))
                 (romacs-agent--admit child (romacs-agent-item order) nil 'pending))))
           child)))))

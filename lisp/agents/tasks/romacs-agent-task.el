@@ -318,9 +318,7 @@ dispatch.  DELIVERY is the expected route, ADMIT, VALID and MESSAGES as in
   (let (item)
     (let ((romacs-agent-tools--replacing (if replaced child romacs-agent-tools--replacing)))
       ;; Attaching a starting child again would take its supervisor.
-      (unless (eq (romacs-agent-state child) 'starting)
-        ;; An explicit sender can retry a veto.  A watch only queues its notice.
-        (romacs-agent--continue child (if messages 'explicit t)))
+      (unless (eq (romacs-agent-state child) 'starting) (romacs-agent--continue child t))
       (when (eq delivery 'queued) (romacs-agent-issues-told child))
       (when (and admit (not (funcall admit))) (user-error "Message cancelled during resume"))
       (setq item (romacs-agent-send-later child text nil nil valid messages))

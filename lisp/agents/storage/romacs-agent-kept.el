@@ -209,7 +209,6 @@ ended session replays no event that would."
   (let ((manifest (romacs-agent--read-json (expand-file-name "manifest.json" dir))))
     (when (and manifest (or (not expected) (equal (gethash "id" manifest) expected))
                (not (gethash (gethash "id" manifest) romacs-agent--sessions)))
-      (romacs-agent--check-available (gethash "beforeLaunch" manifest))
       (let* ((session (romacs-agent--of-manifest dir manifest))
              ;; Looked for before the load, which removes a dead one.
              (untold (or (file-exists-p (romacs-agent-host-socket session)) (romacs-agent--owed-p session))))
@@ -220,14 +219,14 @@ ended session replays no event that would."
         (puthash (romacs-agent-id session) session romacs-agent--sessions)
         (romacs-agent--index session)
         (condition-case err
-            (unless (and (not (gethash "beforeLaunch" manifest)) (romacs-agent--load-ring session manifest))
+            (unless (romacs-agent--load-ring session manifest)
               (romacs-agent--load-rest session manifest))
           ((error quit)
            (romacs-agent--unpublish session)
            (signal (car err) (cdr err))))
         ;; Its supervisor died with no editor there to see it.  One dead
         ;; since long, its socket gone, is told to nobody.
-        (when (and untold (not (gethash "beforeLaunch" manifest))) (romacs-agent--end-dead-run session))
+        (when untold (romacs-agent--end-dead-run session))
         session))))
 
 (defun romacs-agent--unpublish (session)
@@ -349,7 +348,7 @@ query finds it.  Non-nil when handled."
 (defun romacs-agent--load-rest (session manifest)
   "SESSION, made from MANIFEST and its kept state back: attached when its
 supervisor runs, else its journal read on here."
-  (if (and (not (gethash "beforeLaunch" manifest)) (romacs-agent--supervisor-listens-p session))
+  (if (romacs-agent--supervisor-listens-p session)
       (progn
         ;; A refusal can precede even the end of load.  Defer recovery
         ;; until catch-up, the end of the run or the last retry.
@@ -379,12 +378,9 @@ supervisor runs, else its journal read on here."
               (romacs-agent--read-journal session (lambda (record) (romacs-agent--record-from-disk session record))
                                           (romacs-agent-journal-start session))))))
       (romacs-agent--unsupervised session))
-    (when-let* ((status (gethash "beforeLaunch" manifest)))
-      (romacs-agent--restore-check session status (gethash "beforeLaunchSeq" manifest)))
     ;; A cancelled or settled one's goes nowhere.
     ;; Nor one a journaled renewal, a switch to another harness say, replaces.
-    (when (and (not (romacs-agent--check-error session))
-               (romacs-agent-pending-selection session) (not (romacs-agent-renewing session))
+    (when (and (romacs-agent-pending-selection session) (not (romacs-agent-renewing session))
                (romacs-agent--goes-on-p session))
       (romacs-agent--settle session)))
   ;; Replayed already, unless attached (its replay ends `attached').

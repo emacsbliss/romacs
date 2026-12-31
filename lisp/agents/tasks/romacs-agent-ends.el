@@ -221,28 +221,22 @@ For BACKGROUND, count only tasks that can continue after turn end."
   "Keep SESSION's turn end for its parent, when it has one.
 Exclude Romacs's maintenance turns, but report work after a handoff or a
 usage limit.
-Each end is (SEQ RESULT FAILED ANSWERS [SUBAGENT CHECK]).  CHECK marks
-a replaceable before-launch failure.  ANSWERS identifies
+Each end is (SEQ RESULT FAILED ANSWERS [SUBAGENT]).  ANSWERS identifies
 the opening message.  An end already TOLD wakes nobody.  It is at seq AT,
 or the last: a status can name an end past the records read."
   (when (and (plist-get (romacs-agent-options session) :parent)
              (romacs-agent--work-turn-p (romacs-agent-own-turn session)))
     (let* ((at (or at (romacs-agent-done-seq session)))
            (ends (romacs-agent-ends session))
-           (newer (or (cl-position-if (lambda (end) (<= (car end) at)) ends) (length ends)))
-           (older (nthcdr newer ends)))
-      ;; A veto can reuse the previous check's unjournaled sequence.
-      (when (and (romacs-agent--check-error session) (eql (caar older) at))
-        (setq older (cdr older)))
+           (newer (or (cl-position-if (lambda (end) (<= (car end) at)) ends) (length ends))))
       (setf (romacs-agent-ends session)
             (append (take newer ends)
                     (list (cl-list* at (unless told (romacs-agent-reply session))
                                     (and (not told) (romacs-agent-failed session)) (romacs-agent-answering session)
-                                    (cond ((romacs-agent--check-error session) '(nil check))
-                                          ((and (not (romacs-agent-failed session))
-                                                (romacs-agent-live-subagent-p session t (romacs-agent-last-time session)))
-                                           '(subagent)))))
-                    older)))))
+                                    (and (not (romacs-agent-failed session))
+                                         (romacs-agent-live-subagent-p session t (romacs-agent-last-time session))
+                                         '(subagent))))
+                    (nthcdr newer ends))))))
 
 (defun romacs-agent--superseded-p (session end)
   "Whether SESSION finished a turn after its interim worker result END."
@@ -386,29 +380,6 @@ hands them on again.")
   "A child to the delivered seq its ends were last pruned at: they are
 pruned again only once more of them are delivered.  An end answered goes
 as it is (`romacs-agent-tools--answer').")
-
-(defun romacs-agent--current-end-p (child end)
-  "Whether END can still pay CHILD's receipt.
-Two failed checks may have the same sequence.  Only the actual end
-kept by the child may be delivered or answered in that case."
-  (or (not (eq (nth 5 end) 'check)) (memq end (romacs-agent-ends child))))
-
-(defun romacs-agent-tools--reuse-launch-seq (child seq)
-  "Forget only CHILD's previous failed check at SEQ.
-A check never writes a journal record, so consecutive failures can
-share a number.  Keep every receipt for actual turns."
-  (when (eql seq (romacs-agent-tools--woken child))
-    (puthash child (1- seq) romacs-agent-tools--woken-seqs)
-    (romacs-agent-tools--write-woken child))
-  (let ((answered (romacs-agent-tools--answered-table child)))
-    (when (gethash seq answered)
-      (remhash seq answered)
-      (romacs-mcp-write-private
-       (expand-file-name "answered" (romacs-agent-dir child))
-       (lambda ()
-         (maphash (lambda (n _) (when (integerp n) (insert (number-to-string n) "\n"))) answered)))))
-  (when (eql seq (gethash child romacs-agent-tools--handed))
-    (puthash child (1- seq) romacs-agent-tools--handed)))
 
 (defvar romacs-agent-tools--wake-seqs (make-hash-table :test #'eq :weakness 'key)
   "Wake message to carried end sequence, private to the queue item.")

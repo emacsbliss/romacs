@@ -172,8 +172,7 @@ With LATER, wait for the record's observers before doing either."
   "Whether SESSION's persistent harness may run with no attachment here:
 its supervisor still listens.  A selection only recorded would leave it
 on the old one, and only a new harness is sure to take it."
-  (and (not (romacs-agent--per-turn-p session)) (not (eq (romacs-agent-state session) 'ended))
-       (not (romacs-agent--check-error session))
+  (and (not (romacs-agent--per-turn-p session)) (not (memq (romacs-agent-state session) '(ended unstarted)))
        (not (romacs-agent-stopped session))
        (not (process-live-p (romacs-agent-connection session)))
        (when-let* ((socket (romacs-agent-host-socket session))) (file-exists-p socket))))
@@ -315,7 +314,8 @@ Asked to another account while at its limit, it goes on there first
 (defun romacs-agent--restart (session)
   "Stop SESSION's harness to go on with its selection in a new one."
   (romacs-agent--cancel-select session)
-  (let ((restart (romacs-agent--claim-restart session)))
+  (let ((restart (list 'restart)))
+    (puthash session restart romacs-agent--relaunching)
     (setf (romacs-agent-pending-selection session)
           (append (list :state 'restarting :restart restart)
                   (romacs-agent--without (romacs-agent-pending-selection session) '(:state :waiting :restart :stopped))))
@@ -431,8 +431,7 @@ Sleeping is reversible.  A user's explicit Stop is final for this retry."
                 (romacs-agent--resume-function
                  ;; Its turn is over: what waits is next, not that turn again.
                  (romacs-agent--release-restart session restart)
-                 (let ((romacs-agent--automatic-launch session))
-                   (funcall romacs-agent--resume-function session (and (romacs-agent-queue session) t)))
+                 (funcall romacs-agent--resume-function session (and (romacs-agent-queue session) t))
                  (setq launched t))))
       (romacs-agent--release-restart session restart)
       (when (and (not launched) (romacs-agent--finish-selection-resume session))

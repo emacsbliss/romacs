@@ -13,7 +13,6 @@
 
 (require 'cl-lib)
 (require 'romacs-agent-core)
-(require 'romacs-agent-preparation)
 (require 'romacs-agent-delivery-state)
 (require 'romacs-agent-drivers)
 (require 'romacs-agent-journal)
@@ -74,7 +73,6 @@ or writing the stop marker failed."
        (not (plist-get (romacs-agent-limited session) :moving))
        (not (romacs-agent-pending-selection session))
        (not (romacs-agent-cancelled session))
-       (or (not (romacs-agent--check-error session)) (eq session romacs-agent--retrying-turn))
        (not (romacs-agent--checking-p session))
        (if (romacs-agent--per-turn-p session)
            ;; Its last run retired: its supervisor gone.
@@ -87,15 +85,6 @@ or writing the stop marker failed."
               (not (romacs-agent-startup-pending session))
               ;; Its mark is a file: asked last.
               (not (romacs-agent-stopped session))))))
-
-(defun romacs-agent--admission-intent (session user)
-  "Claim a revocable launch before enqueue can let Stop run.
-Only USER input begun after a failed check may retry it."
-  (cond ((romacs-agent--check-error session)
-         (when user (romacs-agent--claim-restart session 'retry)))
-        ((and romacs-agent-before-launch-functions (romacs-agent--per-turn-p session)
-              (not (gethash session romacs-agent--relaunching)) (romacs-agent--open-p session nil))
-         (romacs-agent--claim-restart session 'turn))))
 
 (defun romacs-agent--goes-p (session item)
   "Whether ITEM goes to SESSION's open harness now: a new turn when none

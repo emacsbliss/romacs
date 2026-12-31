@@ -408,16 +408,6 @@ when writing it failed.  Sessions without a directory are local."
   "How SESSION's supervisor is run and tracked (`romacs-agent--host-tracking')."
   (romacs-agent--host-tracking system-type (plist-get (romacs-agent-options session) :tracked)))
 
-(defun romacs-agent--claim-restart (session &optional kind)
-  "Claim SESSION's next restart of KIND until Stop or a replacement."
-  (puthash session (list (or kind 'restart)) romacs-agent--relaunching))
-
-(defun romacs-agent--release-restart (session restart)
-  "Release RESTART and return t only if it still owns SESSION."
-  (when (and restart (eq restart (gethash session romacs-agent--relaunching)))
-    (remhash session romacs-agent--relaunching)
-    t))
-
 (defun romacs-agent--relaunch-over (session)
   "SESSION is relaunched no more, or is launched otherwise."
   (remhash session romacs-agent--relaunching))

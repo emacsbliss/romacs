@@ -12,7 +12,6 @@
 
 (require 'cl-lib)
 (require 'subr-x)
-(require 'romacs-agent-lease)
 (require 'romacs-agent-log-ahead)
 (require 'romacs-agent-log-core)
 (require 'romacs-agent-log-foot)
@@ -593,8 +592,8 @@ With SKIP-IMPORT, omit the import already reported as a gap."
               (when (and note (= (point-min) romacs-agent-log--end)
                          (not (romacs-agent--live-host-p session)))
                 (romacs-agent-log--note '(:journal t) note))
-              (when-let* ((why (romacs-agent--check-error session)))
-                (romacs-agent-log-draw session (list :type 'unstarted :text why))))
+              (when (and (eq (romacs-agent-state session) 'unstarted) (romacs-agent-reply session))
+                (romacs-agent-log-draw session (list :type 'unstarted :text (romacs-agent-reply session)))))
             (romacs-agent-log--sync-asks session))
           (cdr page))))
 
