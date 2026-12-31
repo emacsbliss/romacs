@@ -130,7 +130,12 @@ Leave DESCRIPTION blank to show the file path."
                        (apply #'romacs-media-inline--surface window (or video '(nil 16 9)))))
          (width (plist-get (cdr surface) :width))
          (display (cond (video surface)
-                        (surface `(space :width (,width) :height (,(plist-get (cdr surface) :height))))
+                        ;; Stretch height counts rows and truncates to pixels.
+                        ;; Aim inside the target pixel and match the surface baseline.
+                        (surface
+                         `(space :width (,width) :ascent 100
+                                 :height ,(/ (+ 0.5 (plist-get (cdr surface) :height))
+                                             (frame-char-height (window-frame window)))))
                         (t label))))
     (when caption
       (let ((padding (/ (- (window-body-width window t) width) 2)))
