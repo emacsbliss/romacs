@@ -158,18 +158,21 @@ A `--batch' session uses a temporary profile."
         :helper (and romacs-browser-helper-program (expand-file-name romacs-browser-helper-program))))
 
 ;;;###autoload
-(defun romacs-browser-open-page (url &optional buffer width height scale)
+(defun romacs-browser-open-page (url &optional buffer width height scale on-open)
   "Open URL in a new page owned by BUFFER, and return the page's id.
 The page is WIDTH x HEIGHT device pixels (1280 x 800 by default) at
 SCALE device pixels per CSS pixel (1 by default).  BUFFER, when non-nil,
 gets the page's state as it changes and selects private storage when
-its `romacs-browser-private-p' is set.  Returns at once: the first page
-starts the browser in the background.  When no browser can start, the
-page is dead and its `start-failed' event says what to do."
+its `romacs-browser-private-p' is set.  ON-OPEN, when non-nil, is called
+with the new page id before `romacs-browser-opened-functions'.  Returns
+at once: the first page starts the browser in the background.  When no
+browser can start, the page is dead and its `start-failed' event says
+what to do."
   (let* ((private (and buffer (buffer-local-value 'romacs-browser-private-p buffer)))
          (page (apply #'romacs-browser--open url (or width 1280) (or height 800) (or scale 1.0) nil
                       (romacs-browser--open-plist) (and private '(t)))))
     (when buffer (romacs-browser-own-page page buffer))
+    (when on-open (funcall on-open page))
     (run-hook-wrapped 'romacs-browser-opened-functions
                       (lambda (function)
                         ;; One function's failure is said, and the rest still run.

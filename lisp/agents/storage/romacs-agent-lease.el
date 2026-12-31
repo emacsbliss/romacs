@@ -25,7 +25,8 @@
 (cl-defstruct (romacs-agent-lease (:constructor romacs-agent--lease-make) (:copier nil))
   "What one launch or attachment of a session holds.
 HOST-RUN is the id its host was given, or nil when none is known.  PHASE is
-`preparing' until its host is started, `awaited' until its first record,
+`checking' during before-launch checks, `preparing' until its host is started,
+`awaited' until its first record,
 then `begun', or `failed'; nil when the run was found, not launched here.
 ENDED says how the run ended (`exit' or `unstarted'), END-SEQ where a failed
 launch's end was noted.  SHADOW is the session as this lease left it, and
@@ -67,7 +68,11 @@ Its value is then the attachment SESSION has got meanwhile, or nil."
 
 (defun romacs-agent--preparing-p (session)
   "Whether SESSION's next run is still to be started: there is no host yet."
-  (when-let* ((lease (romacs-agent--lease session))) (eq (romacs-agent-lease-phase lease) 'preparing)))
+  (when-let* ((lease (romacs-agent--lease session))) (memq (romacs-agent-lease-phase lease) '(checking preparing))))
+
+(defun romacs-agent--checking-p (session)
+  "Whether SESSION has yet to finish its before-launch checks."
+  (when-let* ((lease (romacs-agent--lease session))) (eq (romacs-agent-lease-phase lease) 'checking)))
 
 (defun romacs-agent--awaited-run (session)
   "The id of the run SESSION launched and has read nothing of, or nil."
@@ -154,7 +159,8 @@ or a quit before anything was told, the lease before it stands again."
   "SESSION's next run has its host: its records are awaited.
 STARTED says the host was seen to start: a stop come meanwhile has it to end."
   (let ((lease (romacs-agent--lease session)))
-    (when (or (romacs-agent--preparing-p session) (and started (eq (romacs-agent-lease-phase lease) 'failed)))
+    (when (or (eq (romacs-agent-lease-phase lease) 'preparing)
+              (and started (eq (romacs-agent-lease-phase lease) 'failed)))
       (setf (romacs-agent-lease-phase lease) 'awaited))))
 
 (defun romacs-agent--void-run (session)
@@ -166,6 +172,8 @@ STARTED says the host was seen to start: a stop come meanwhile has it to end."
   "Signal unless SESSION's launch under LEASE may go on."
   (unless (romacs-agent--leased-p session lease)
     (error "Session %s was launched again meanwhile" (romacs-agent-title session)))
+  (when (eq (romacs-agent-lease-phase lease) 'checking)
+    (error "Session %s is still checking before launch" (romacs-agent-title session)))
   (when (eq (romacs-agent-lease-phase lease) 'failed)
     (error "Session %s was stopped before it started" (romacs-agent-title session))))
 
@@ -224,6 +232,7 @@ run launched is its own even before that launch has returned."
       ('awaited (if (romacs-agent--minted-run run) (romacs-agent--host-awaited-p session run)
                   (or (not (integerp floor)) (> (or (gethash "seq" record) 0) floor))))
       ('failed (or own (not (eq session romacs-agent--journal-replay))))
+      ('checking nil)
       ('preparing own)
       (_ (> (or (gethash "seq" record) 0) (if (integerp floor) floor 0))))))
 
@@ -238,7 +247,7 @@ note: a shadow is taken for it then.  FLOOR as `romacs-agent--begins-p'."
                  ((romacs-agent--note-p record "stopped") t)
                  (t (not (hash-table-p (gethash "note" record)))))
            (or (romacs-agent-lease-predecessor lease)
-               (and run (memq (romacs-agent-lease-phase lease) '(preparing awaited))
+               (and run (memq (romacs-agent-lease-phase lease) '(checking preparing awaited))
                     (setf (romacs-agent-lease-predecessor lease) (romacs-agent--snapshot session))))))))
 
 (provide 'romacs-agent-lease)

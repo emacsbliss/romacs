@@ -201,23 +201,33 @@ The harness gets envelopes, SKILLS and any renewal brief under the same id."
 attached IMAGES; MESSAGES as `romacs-agent--input' says.  The supervisor
 journals the prompt and gives it to the harness itself, so the turn goes
 on whatever becomes of this server."
-  (when messages
-    ;; Its prompt's record is the supervisor's: the messages' go before
-    ;; it, read with it (`romacs-agent--record').
-    ;; Named by its prompt: only that prompt takes them (a launch that
-    ;; failed leaves them to no later one).
-    (pcase-let ((`(,prompt . ,messages) (romacs-agent--prepare-prompt text messages (float-time) session)))
-      (romacs-agent--note session (romacs-mcp--object "type" "messages" "text" text
-                                                      "prompt" (secure-hash 'sha1 prompt)
-                                                      "messages" (vconcat (mapcar #'romacs-agent--message-json messages))))
-      (setq text prompt)))
-  (romacs-agent--check-session-config session)
-  (let ((input (expand-file-name "input" (romacs-agent-dir session)))
-        (images (romacs-agent--sendable-images images)))
-    (let ((coding-system-for-write 'utf-8-unix))
-      (write-region text nil input nil 'silent))
-    (set-file-modes input #o600)
-    (romacs-agent--begin-run session (lambda () (romacs-agent--launch-turn session input images)))))
+  (cond ((eq session (car romacs-agent--approved-turn))
+         (romacs-agent--write-turn session (cdr romacs-agent--approved-turn) text images messages))
+        (romacs-agent-before-launch-functions
+         (romacs-agent--checked-turn session (lambda (s) (romacs-agent--turn s text images messages))))
+        (t (romacs-agent--begin-run session (lambda () (romacs-agent--write-turn session (romacs-agent--lease session) text images messages))))))
+
+(defun romacs-agent--write-turn (session lease text images messages)
+  "Write TEXT, IMAGES and MESSAGES for SESSION under LEASE."
+  (let* ((input (expand-file-name "input" (romacs-agent-dir session)))
+         (images (romacs-agent--with-turn-write
+                  session lease
+                  (lambda ()
+                    (romacs-agent--check-session-config session)
+                    (let* ((images (romacs-agent--sendable-images images))
+                           (prepared (and messages (romacs-agent--prepare-prompt text messages (float-time) session)))
+                           (prompt (or (car prepared) text)))
+                      (romacs-agent--check-launch session lease)
+                      (let ((coding-system-for-write 'utf-8-unix)) (write-region prompt nil input nil 'silent))
+                      (set-file-modes input #o600)
+                      (romacs-agent--check-launch session lease)
+                      (when prepared
+                        (romacs-agent--note
+                         session (romacs-mcp--object "type" "messages" "text" text "prompt" (secure-hash 'sha1 prompt)
+                                                     "messages" (vconcat (mapcar #'romacs-agent--message-json (cdr prepared)))))
+                        (romacs-agent--check-launch session lease))
+                      images)))))
+    (romacs-agent--launch-turn session input images)))
 
 (defun romacs-agent--launch-turn (session input images)
   "Launch SESSION's per-turn harness on the file INPUT and its IMAGES.
@@ -584,22 +594,30 @@ it is the newest, and keeps its own AFTER; else the one journaled
     (when-let* ((forked (plist-get (romacs-agent-options session) :forked)))
       (list (car forked) (cadr forked) (cadr forked)))))
 
-(defun romacs-agent--refork (session)
+(defun romacs-agent--refork (session &optional validate)
   "SESSION's next run forks its source again: when the source went on since
 SESSION's newest fork note (`romacs-agent--fork-reach'), a new one says
 how far the fork now goes.  What its last supervisor journaled is folded
 first (`romacs-agent--fold-unseen'): a fork note it wrote is SESSION's
 last, never one to write again, and a first message it wrote ends the
-forking; one still held was never written and the new one takes its place."
+forking; one still held was never written and the new one takes its place.
+Call VALIDATE on the source after launch checks, as it may have started work."
   (when-let* ((forking (romacs-agent--harness-get session :forks))
               ((plist-get (romacs-agent-options session) :fork))
               ((progn (romacs-agent--fold-unseen session) t))
               ((funcall forking session))
               (reach (romacs-agent--fork-reach session))
-              (source (romacs-agent-get (car reach)))
-              ((> (romacs-agent-seq source) (cadr reach))))
-    (romacs-agent--drop-held-forks session)
-    (romacs-agent--note session (romacs-agent--fork-note source (nth 2 reach)))))
+              (source (or (romacs-agent-get (car reach))
+                          (and validate (user-error "The fork source is no longer available")))))
+    (when validate
+      (funcall validate source)
+      (unless (and (eq (romacs-agent-harness source) (romacs-agent-harness session))
+                   (equal (romacs-agent-config-dir source) (romacs-agent-config-dir session))
+                   (equal (romacs-agent--native-id source) (plist-get (romacs-agent-options session) :fork)))
+        (user-error "The fork source changed conversations during login")))
+    (when (> (romacs-agent-seq source) (cadr reach))
+      (romacs-agent--drop-held-forks session)
+      (romacs-agent--note session (romacs-agent--fork-note source (nth 2 reach))))))
 
 (defun romacs-agent--continuation (session)
   "Choose how SESSION can continue, without starting or attaching it."
@@ -666,19 +684,15 @@ configuration directory its instance had when it started: the harness
 keeps the conversation there.  MESSAGE, non-nil, says it is resumed for a
 message about to go: a turn its end cut is over, and the message is the
 first it reads.  Else it takes that turn up again, where it can."
-  (when (process-live-p (romacs-agent-connection session))
-    (user-error "Session %s is still attached" (romacs-agent-title session)))
-  (when (romacs-agent--per-turn-p session)
-    (user-error "Session %s continues with its next message" (romacs-agent-title session)))
-  ;; Resumed already, waiting for its move: that launch drains the queue.
-  (unless (gethash (romacs-agent-id session) romacs-agent--resuming)
-    (romacs-agent--resume-now session (or message (romacs-agent--message-resume-p session)))))
-
-(defun romacs-agent--check-resume (session)
-  "Check SESSION's worktree, configuration directory and launch companions."
-  (romacs-agent--check-worktree-cwd session)
-  (romacs-agent--check-session-config session)
-  (romacs-agent--check-companions))
+  (unless (or (romacs-agent--checking-p session) (gethash (romacs-agent-id session) romacs-agent--resuming))
+    (when (process-live-p (romacs-agent-connection session))
+      (user-error "Session %s is still attached" (romacs-agent-title session)))
+    (cond ((not (romacs-agent--per-turn-p session))
+           (romacs-agent--resume-now session (or message (romacs-agent--message-resume-p session))))
+          ((and (eq (romacs-agent-state session) 'unstarted) (romacs-agent-queue session))
+           (when romacs-agent--apply-armed-function (funcall romacs-agent--apply-armed-function session))
+           (funcall romacs-agent--dispatch-turn-function session))
+          (t (user-error "Session %s continues with its next message" (romacs-agent-title session))))))
 
 (defun romacs-agent--message-resume-p (session)
   "Whether SESSION's last resume was for a message, which waits still: its
@@ -722,6 +736,7 @@ is moved."
 (defun romacs-agent--resume-run (session message)
   "Make SESSION ready to run again for MESSAGE, and launch it."
   (let ((lease (romacs-agent--lease session)))
+    (when romacs-agent--apply-armed-function (funcall romacs-agent--apply-armed-function session))
     (when (and (romacs-agent-renewing session) romacs-agent--resume-target-function)
       (funcall romacs-agent--resume-target-function session))
     (romacs-agent--check-resume session)
@@ -729,7 +744,12 @@ is moved."
     (romacs-agent--relaunch-over session)
     (romacs-agent--rearm-switch session)
     (romacs-agent--rehome session)
-    (romacs-agent--refork session)
+    ;; Fold the old journal before deriving the brief.  With login checks
+    ;; only the validated source may advance the fork after they pass.
+    (if (and (plist-get (romacs-agent-options session) :fork)
+             romacs-agent-before-launch-functions (romacs-agent--launch-checks))
+        (romacs-agent--fold-unseen session)
+      (romacs-agent--refork session))
     (let ((brief (romacs-agent--resume-brief session message)))
       (romacs-agent--check-launch session lease)
       ;; A lost host may have left no exit record before this reset.
@@ -749,25 +769,24 @@ is moved."
 
 (defun romacs-agent--resume-launch (session lease message)
   "Launch SESSION, resumed under LEASE for MESSAGE, once it is moved."
-  ;; A turn the harness's end cut short goes on (Claude Code's own switch).
-  (let ((environment (append (unless message (romacs-agent--harness-get session :resume-environment))
-                             process-environment)))
-    ;; A launch that fails, is quit or never runs ends it failed
-    ;; (`romacs-agent--launch-attempt').
-    (romacs-agent--set-resuming session t)
-    (romacs-agent--launch-attempt
-     session
-     (lambda ()
-       (romacs-agent--set-resuming session nil)
-       (romacs-agent--read-on-from-seen session)
-       (let ((process-environment environment))
-         ;; A conversation that never began (its first run never started) is
-         ;; begun, under its own id: there is none to resume.
-         (romacs-agent--launch-under
-          session lease (romacs-agent--argv session (romacs-agent--conversation-p session))))
-       ;; What waited goes once it is ready: after a turn its harness's end
-       ;; cut, when it takes that up (`romacs-agent--may-write-p').
-       (when (romacs-agent--leased-p session lease) (romacs-agent--attach session romacs-agent--launch-tries))))))
+  ;; A launch that fails, is quit or never runs ends it failed
+  ;; (`romacs-agent--launch-attempt').
+  (romacs-agent--set-resuming session t)
+  (romacs-agent--launch-attempt
+   session
+   (lambda ()
+     (romacs-agent--set-resuming session nil)
+     (romacs-agent--read-on-from-seen session)
+     ;; The checks may have set credentials in the environment.
+     (let ((process-environment (append (unless message (romacs-agent--harness-get session :resume-environment))
+                                        process-environment)))
+       ;; A conversation that never began (its first run never started) is
+       ;; begun, under its own id: there is none to resume.
+       (romacs-agent--launch-under
+        session lease (romacs-agent--argv session (romacs-agent--conversation-p session))))
+     ;; What waited goes once it is ready: after a turn its harness's end
+     ;; cut, when it takes that up (`romacs-agent--may-write-p').
+     (when (romacs-agent--leased-p session lease) (romacs-agent--attach session romacs-agent--launch-tries)))))
 
 (setq romacs-agent--resume-function #'romacs-agent-resume)
 
