@@ -1,12 +1,13 @@
-//! A table whose test is two functions of the user's. The engine enters the
-//! call's Lisp half (`lisp/vm/hash.el`), which asks `probe.rs` through the
+//! A table whose test is two functions of the user's. The engine tries them
+//! in place (`in_place.rs`); where that cannot be, the call goes on in its
+//! Lisp half (`lisp/vm/hash.el`), which asks `probe.rs` through the
 //! primitives below. No other caller gets in (`HashFault::UserTest`).
-use super::{HashTable, Rule, probe::{Answer, Cursor, Probe}};
+use super::{HashTable, Rule, in_place::Plan, probe::{Answer, Cursor, Probe}};
 use crate::{Primitive, Value, Vm, known::Known, prim::{Fault, Leaf}};
 
 type Faulty<T> = std::result::Result<T, Fault>;
 
-#[derive(Clone, romacs_snapshot::Snapshot)]
+#[derive(romacs_snapshot::Snapshot)]
 /// A table with one is never frozen (`frozen.rs`), so always writable.
 pub(crate) struct UserTest {
     pub(crate) name: Value,
@@ -16,10 +17,18 @@ pub(crate) struct UserTest {
     /// Counts what adds to the chains or reorders them, for a probe Lisp runs
     /// in the middle of. A removal does neither.
     pub(super) changes: u64,
+    /// How to run the functions in place. A copy finds that out for itself.
+    #[snapshot(fresh)]
+    pub(super) plan: Plan,
 }
 impl UserTest {
     pub(super) fn new(name: Value, functions: Value) -> Self {
-        Self { name, functions, changes: 0 }
+        Self { name, functions, changes: 0, plan: Plan::default() }
+    }
+}
+impl Clone for UserTest {
+    fn clone(&self) -> Self {
+        Self::new(self.name, self.functions)
     }
 }
 
@@ -32,6 +41,11 @@ pub(crate) fn half(p: Primitive) -> Option<Known> {
         Primitive::Remhash => Some(Known::HashRemove),
         _ => None,
     }
+}
+
+/// Which argument of P, one of `half`'s, is the table.
+fn table_argument(p: Primitive) -> usize {
+    if p == Primitive::Puthash { 2 } else { 1 }
 }
 
 /// What a table keeps of CODE, a user's hash. A fixnum is its own; anything
@@ -61,6 +75,30 @@ impl Vm {
     }
     fn user_remove(&mut self, table: Value, found: Option<usize>) {
         if let Some(slot) = found { self.table_mut(table.payload() - 1).0.remove(slot); }
+    }
+
+    /// A call of P that `table_lookup` refused, its table fresh, tried without
+    /// Lisp: None, and nothing changed, where it needs its Lisp half.
+    pub(super) fn user_call(&mut self, p: Primitive, start: usize, n: usize) -> Option<Value> {
+        let arg = |vm: &Self, at: usize| vm.mutator.stack[start + at];
+        let (key, table) = (arg(self, 0), arg(self, table_argument(p)));
+        let (found, hash) = self.find_in_place(table, key)?;
+        Some(match p {
+            Primitive::Puthash => {
+                let value = arg(self, 1);
+                self.user_put(table, found, key, value, hash);
+                value
+            }
+            Primitive::Remhash => {
+                self.user_remove(table, found);
+                Value::NIL
+            }
+            _ => match found {
+                Some(slot) => self.table(table).ok()?.values[slot],
+                None if n == 3 => arg(self, 2),
+                None => Value::NIL,
+            },
+        })
     }
 
     /// The next step of Lisp's lookup of KEY in a user's TABLE: CODE is what

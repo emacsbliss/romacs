@@ -1,6 +1,6 @@
 //! Hash tables whose test is two functions of the user's
-//! (`define-hash-table-test`), called from the table's Lisp half
-//! (lisp/vm/hash.el).
+//! (`define-hash-table-test`): run in place where they are plain reads, else
+//! called from the table's Lisp half (lisp/vm/hash.el).
 use romacs_vm::Vm;
 include!("support/eval.rs");
 
@@ -8,6 +8,7 @@ fn eval(vm: &mut Vm, source: &str) -> String {
     eval_display(vm, source).unwrap_or_else(|error| format!("<error: {error}>"))
 }
 
+/// `by-cdr` runs in place; `folded` calls a function that never does.
 fn session() -> Vm {
     let mut vm = Vm::new();
     vm.install_lisp_prelude().unwrap();
@@ -73,7 +74,7 @@ fn a_table_finds_replaces_and_removes_by_the_users_test() {
 }
 
 /// Enough entries to grow the table several times, their hashes few: chains
-/// are long, and the test decides nearly every step.
+/// are long, and the test decides nearly every step, in place and in Lisp.
 #[test]
 fn long_chains_keep_every_key() {
     let mut vm = session();
@@ -86,6 +87,47 @@ fn long_chains_keep_every_key() {
             (setq i 0) (while (< i 60) (or (eq (gethash (cons i (% i 3)) h) (if (= (% i 4) 0) nil i)) (setq bad (1+ bad))) (setq i (1+ i)))
             (list bad (hash-table-count h)))")), "(0 45)");
     }
+}
+
+/// The functions `=`, `string=` and `sxhash` by name, an alias of an alias,
+/// branches, and an argument the native read refuses.
+#[test]
+fn reads_in_place_answer_as_the_functions_do() {
+    let mut vm = session();
+    check(&mut vm, &[
+        ("(progn (define-hash-table-test 'text 'string= 'sxhash)
+           (let ((h (table 'text \"a\" 1))) (list (gethash (copy-sequence \"a\") h) (gethash \"b\" h 'none))))", "(1 none)"),
+        // `string=' takes a symbol for its name, though `sxhash' tells them apart.
+        ("(progn (define-hash-table-test 'text0 'string= (lambda (_) 0))
+           (let ((h (table 'text0 \"a\" 1))) (list (gethash 'a h) (gethash (string-to-unibyte \"a\") h) (gethash 'b h 'none)
+              (condition-case e (gethash 7 h) (error e)))))", "(1 1 none (wrong-type-argument stringp 7))"),
+        ("(progn (define-hash-table-test 'number '= (lambda (_) 0))
+           (let ((h (table 'number 2 'two))) (list (gethash 2.0 h) (gethash 0.0e+NaN h 'none)
+              (with-temp-buffer (insert \"abc\") (goto-char 2) (gethash (point-marker) h))
+              (condition-case e (gethash 'x h) (error e)))))", "(two none two (wrong-type-argument number-or-marker-p x))"),
+        ("(progn (define-hash-table-test 'mixed
+             (lambda (a b) (if (consp a) (if (consp b) (equal (cdr a) (cdr b)) nil) (equal a b)))
+             (lambda (k) (if (consp k) (sxhash-equal (cdr k)) 0)))
+           (let ((h (table 'mixed '(a . 0) 'pair 5 'five))) (list (gethash '(b . 0) h) (gethash 5 h) (gethash '(b . 5) h 'none) (gethash nil h 'none))))",
+         "(pair five none none)"),
+        ("(progn (define-hash-table-test 'slot (lambda (a b) (eq (aref a 1) (aref b 1))) (lambda (k) (sxhash-equal (aref k 1))))
+           (let ((h (table 'slot [a x] 1))) (list (gethash [b x] h) (gethash (record 'r 'x) h) (condition-case e (gethash [b] h) (error e)))))",
+         "(1 1 (args-out-of-range [b] 1))"),
+    ]);
+}
+
+/// Every type predicate on every pair of kinds, the test itself the control.
+#[test]
+fn predicates_in_place_answer_as_the_functions_do() {
+    let mut vm = session();
+    assert_eq!(eval(&mut vm, "(let ((kinds (list \"s\" 'a 1 (vector 1) (list 1) nil 1.5 (make-bool-vector 1 t) (1+ most-positive-fixnum) (record 'r))) wrong)
+        (mapc (lambda (p)
+            (let ((same (eval (list 'lambda '(a b) (list 'eq (list p 'a) (list p 'b))) t)))
+              (define-hash-table-test 'kind same (lambda (_) 1))
+              (mapc (lambda (a) (mapc (lambda (b)
+                  (or (eq (funcall same a b) (gethash a (table 'kind b t))) (setq wrong (cons (list p a b) wrong)))) kinds)) kinds)))
+          '(null not consp listp stringp symbolp integerp numberp vectorp))
+        wrong)"), "nil");
 }
 
 /// An `eq` table keeps a symbol without the position it came with. A user's
@@ -273,9 +315,20 @@ fn a_watched_lookup_shows_its_call_and_its_functions() {
         (let ((h (table 'looks '(1) 1)))
           (gethash (list 1) h)
           (list (and (memq 'gethash frames) t) (progn (setq frames nil) (apply #'gethash (list 1) (list h)) (and (memq 'gethash frames) t)))))"), "(t t)");
+    // Functions that run in place unwatched run in Lisp under a profiler:
+    // its log, which holds the stacks that allocate, has the lookup's steps.
+    let steps = "(let ((h (table 'by-cdr '(a . 1) 1)) (i 0) found)
+        (gethash '(b . 1) h) (gethash '(b . 1) h)
+        (profiler-memory-start)
+        (while (< i 100) (gethash (cons i 1) h) (setq i (1+ i)))
+        (maphash (lambda (stack _) (if (memq 'gethash (memq 'romacs--hash-find (append stack nil))) (setq found t))) (profiler-memory-log))
+        (profiler-memory-stop)
+        found)";
+    assert_eq!(eval(&mut vm, steps), "t");
 }
 
-/// Rust callers run no Lisp, so they refuse the table by its test's name.
+/// Rust callers run no Lisp, so they refuse the table by its test's name,
+/// whether or not its functions have run in place before.
 #[test]
 fn what_runs_no_lisp_refuses_the_table() {
     let mut vm = session();

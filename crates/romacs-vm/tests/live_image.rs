@@ -45,7 +45,9 @@ fn counts(vm: &Vm) -> Vec<(String, u64)> {
     // the entry left until a collection by the handle that carried a literal
     // from the reader to its evaluation. No live handle may be missed here.
     let backing = |name: &str| name.ends_with("frozen::regions::Backing");
-    let own = |name: &str| backing(name) || name.starts_with("alloc::sync::Weak<core::sync::atomic::Atomic");
+    // How a table runs its user's test is found out again by each process.
+    let plan = |name: &str| name.contains("hash::in_place::");
+    let own = |name: &str| backing(name) || plan(name) || name.starts_with("alloc::sync::Weak<core::sync::atomic::Atomic");
     assert!(!census["kinds"].as_array().unwrap().iter().any(|kind| kind["type"].as_str().unwrap().ends_with("handle::Rooted")), "no handle is live");
     let mut counts: Vec<_> = census["kinds"].as_array().unwrap().iter()
         .map(|kind| (kind["type"].as_str().unwrap().to_owned(), kind["count"].as_u64().unwrap())).collect();

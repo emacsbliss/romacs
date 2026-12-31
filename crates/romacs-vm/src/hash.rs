@@ -17,6 +17,7 @@ use super::{Primitive, Result, Value, Vm, data, prim};
 use crate::table::Stores;
 
 mod equal;
+mod in_place;
 mod keys;
 mod primitives;
 mod probe;
@@ -24,6 +25,8 @@ mod user;
 
 #[cfg(test)]
 mod fixnum_tag_tests;
+#[cfg(test)]
+mod in_place_tests;
 #[cfg(test)]
 mod probe_tests;
 #[cfg(test)]
@@ -565,7 +568,9 @@ impl Vm {
         }
         t.rebuild();
     }
-    /// Make TABLE `Ready`, or refuse a user's.
+    /// Make TABLE `Ready`, or refuse a user's: whether or not its functions
+    /// could run in place, for they are read only once compiled, so the
+    /// answer would hang on what was called before.
     #[cold]
     #[inline(never)]
     fn ready_table(&mut self, table: Value) -> Hashed<()> {
@@ -647,19 +652,23 @@ impl Vm {
     ) -> Option<Value> {
         match self.hash_primitive(p, start, n) {
             Ok(v) => Some(v),
-            Err(fault) => { self.hash_call_faulted(fault, error, signal); None }
+            Err(fault) => self.hash_call_faulted(p, start, n, fault, error, signal),
         }
     }
-    /// The signal of a `hash_call` that met FAULT, none for a user's table.
+    /// The rest of a `hash_call` that met FAULT: the call without Lisp on a
+    /// user's table, or the fault's signal.
     #[cold]
     #[inline(never)]
     fn hash_call_faulted(
         &mut self,
+        p: Primitive,
+        start: usize,
+        n: usize,
         fault: HashFault,
         error: &mut Option<String>,
         signal: &mut Option<(Value, Value)>,
-    ) {
-        if matches!(fault, HashFault::UserTest(_)) { return; }
+    ) -> Option<Value> {
+        if matches!(fault, HashFault::UserTest(_)) { return self.user_call(p, start, n); }
         match self.hash_fault_signal(fault) {
             Ok((name, condition, data)) => {
                 *error = Some(name.into());
@@ -667,6 +676,7 @@ impl Vm {
             }
             Err(message) => *error = Some(message),
         }
+        None
     }
     /// Ordinary `Result` adapter for callers without a signal channel. They
     /// have no Lisp half to go on in either, so a user's table is refused.
