@@ -63,6 +63,12 @@
   (when (buffer-live-p out) (kill-buffer out))
   (when (buffer-live-p err) (kill-buffer err)))
 
+(defun romacs-video--success-p (job proc data)
+  (when (eq (process-status proc) 'exit)
+    (let ((code (process-exit-status proc))
+          (accept (plist-get job :accept-exit)))
+      (or (zerop code) (and accept (funcall accept code data))))))
+
 (defun romacs-video--completed (job proc event out err success)
   (unwind-protect
       (when (and (eq (plist-get job :status) 'running)
@@ -70,7 +76,7 @@
         (setf (plist-get job :process) nil)
         (condition-case failure
             (let ((data (with-current-buffer out (buffer-string))))
-              (if (and (eq (process-status proc) 'exit) (zerop (process-exit-status proc)))
+              (if (romacs-video--success-p job proc data)
                   (funcall success data)
                 (let ((errors (when (buffer-live-p err) (with-current-buffer err (buffer-string)))))
                   (romacs-video--finish job nil (concat event data errors)))))
@@ -81,7 +87,9 @@
     (romacs-video--discard-buffers out err)))
 
 (defun romacs-video--run (job args success &optional input)
-  "Run JOB's program with ARGS and INPUT, then call SUCCESS with stdout."
+  "Run JOB's program with ARGS and INPUT, then call SUCCESS with stdout.
+For normal nonzero exits, JOB's optional :accept-exit predicate
+receives the exit code and stdout.  A non-nil result accepts the exit."
   (if (eq (plist-get job :status) 'running)
       (romacs-video--start job args success input)
     (romacs-video--cleanup job))
