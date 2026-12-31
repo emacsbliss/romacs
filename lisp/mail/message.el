@@ -4381,6 +4381,9 @@ It should typically alter the sending method in some way or other."
   (message-update-smtp-method-header)
   (message-fix-before-sending)
   (message-run-hook 'message-send-hook)
+  ;; `message-send-mail' asks once its own hook ran.  Another way does not.
+  (unless (cl-every (lambda (way) (eq (nth 2 way) #'message-send-via-mail)) message-send-method-alist)
+    (mml-secure-bcc-is-safe))
   (when message-confirm-send
     (or (y-or-n-p "Send message? ")
 	(keyboard-quit)))

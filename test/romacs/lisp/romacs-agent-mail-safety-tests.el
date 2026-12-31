@@ -301,6 +301,20 @@ the mail encrypted that had it, and by hand as by a tool."
               (should (length= sent 1))
               (should (equal `(("home@example.org" ,(if bcc "c@example.org, d@example.org" "c@example.org"))) keyed)))))))))
 
+(ert-deftest romacs-agent-mail-safety-a-bcc-is-asked-about-before-another-way-sends ()
+  "A way to send of the user's gets no encrypted mail whose Bcc would show, unless told to."
+  (dolist (yes '(nil t))
+    (ert-info ((format "%s" yes) :prefix "Send it: ")
+      (romacs-agent-mail-safety-tests--with
+        (let* ((asked nil) (sent nil) (message-send-method-alist `((other always ,(lambda (_) (push (buffer-string) sent) t)))))
+          (romacs-mail-compose "a@example.org" "Plans" '(("Bcc" . "d@example.org")))
+          (mml-secure-message-encrypt-pgpmime 'dontsign)
+          (cl-letf (((symbol-function 'yes-or-no-p) (lambda (prompt) (push prompt asked) yes)))
+            (if yes (should (message-send)) (should-error (message-send))))
+          (should (length= asked 1))
+          (should (string-search "Bcc" (car asked)))
+          (should (length= sent (if yes 1 0))))))))
+
 (ert-deftest romacs-agent-mail-safety-a-citation-stays-in-its-draft ()
   "What cites an original writes in the draft alone, wherever the user's
 functions for it go."
