@@ -268,13 +268,14 @@
 
 (defun romacs-agent-browser-line--loading-open ()
   "Start a browser_open on the test page, without launching a helper."
-  (let ((romacs-agent-browser--timer nil) buffer)
-    (cl-letf (((symbol-function 'romacs-browser-open-page) (lambda (_url b) (setq buffer b) 1))
+  (let ((romacs-agent-browser--timer nil) (romacs-browser-opened-functions nil)
+        (romacs-browser--buffers (make-hash-table)))
+    (cl-letf (((symbol-function 'romacs-browser--open) (lambda (&rest _) 1))
               ((symbol-function 'romacs-browser-close-page) #'ignore))
       (unwind-protect
           (romacs-agent-browser--open (romacs-mcp--object "url" "http://127.0.0.1/" "include" "none"))
         (when (timerp romacs-agent-browser--timer) (cancel-timer romacs-agent-browser--timer))
-        (when (buffer-live-p buffer) (kill-buffer buffer))))))
+        (when-let* ((buffer (gethash 1 romacs-browser--buffers))) (kill-buffer buffer))))))
 
 (ert-deftest romacs-agent-browser-line-waits-for-the-initial-open ()
   "Opening owns the page until its answer or cancellation, and names itself on expiry."
