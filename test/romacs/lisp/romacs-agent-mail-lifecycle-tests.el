@@ -47,23 +47,24 @@ Its files go to `dir', a directory of its own."
   (declare (indent 1) (debug t))
   `(ert-with-temp-directory dir
      :suffix "-rmail"
-     (let* ((process-environment (cons (concat "XDG_RUNTIME_DIR=" dir) process-environment))
-            (romacs-mail-accounts ,accounts) (romacs-mail-saved-searches nil)
-            (romacs-mail--conn nil) (romacs-agent-mail--free-slots nil)
-            (romacs-mcp--active nil) (romacs-mcp--deferred nil)
-            (timer-list nil) (timer-idle-list nil) (undo-auto-current-boundary-timer nil)
-            (undo-auto--undoably-changed-buffers nil)
-            (romacs-agent-mail-lifecycle-tests--asked nil) (romacs-agent-mail-lifecycle-tests--drafts nil)
-            (message-buffer-list nil) (message-auto-save-directory nil) (inhibit-message t)
-            (message-generate-new-buffers 'unsent)
-            (message-mode-hook (cons (lambda () (push (current-buffer) romacs-agent-mail-lifecycle-tests--drafts))
-                                     message-mode-hook)))
-       (unwind-protect
-           (save-window-excursion
-             (save-current-buffer
-               (cl-letf (((symbol-function 'romacs-mail-request) #'romacs-agent-mail-lifecycle-tests--ask))
-                 ,@body)))
-         (romacs-agent-mail-lifecycle-tests--end-drafts)))))
+     (save-current-buffer
+       (with-temp-buffer ; Neutral: a draft has hooks of its own, and a test would bind those.
+         (let* ((process-environment (cons (concat "XDG_RUNTIME_DIR=" dir) process-environment))
+                (romacs-mail-accounts ,accounts) (romacs-mail-saved-searches nil)
+                (romacs-mail--conn nil) (romacs-agent-mail--free-slots nil)
+                (romacs-mcp--active nil) (romacs-mcp--deferred nil)
+                (timer-list nil) (timer-idle-list nil) (undo-auto-current-boundary-timer nil)
+                (undo-auto--undoably-changed-buffers nil)
+                (romacs-agent-mail-lifecycle-tests--asked nil) (romacs-agent-mail-lifecycle-tests--drafts nil)
+                (message-buffer-list nil) (message-auto-save-directory nil) (inhibit-message t)
+                (message-generate-new-buffers 'unsent)
+                (message-mode-hook (cons (lambda () (push (current-buffer) romacs-agent-mail-lifecycle-tests--drafts))
+                                         message-mode-hook)))
+           (unwind-protect
+               (save-window-excursion
+                 (cl-letf (((symbol-function 'romacs-mail-request) #'romacs-agent-mail-lifecycle-tests--ask))
+                   ,@body))
+             (romacs-agent-mail-lifecycle-tests--end-drafts)))))))
 
 (defconst romacs-agent-mail-lifecycle-tests--work
   '(("Work" :address "me@example.org" :name "Me" :smtp "smtp.example.org:587"))
