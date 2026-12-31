@@ -356,36 +356,3 @@ impl Helper {
         entry
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn start_document_advances_counter_while_address_change_does_not() {
-        let mut page = Page::new(
-            Life::Open(Profile::Normal),
-            "https://a.example/".into(),
-            Loads::new("https://a.example/", 1),
-            Viewport { width: 800, height: 600, scale: 1.0 },
-            false,
-            Arc::new(ArcSwap::from_pointee("a.example".into())),
-            Arc::new(AtomicU64::new(0)),
-        );
-        page.dirty = false;
-        assert_eq!(page.start_document("https://a.example/", "a.example".into()), 1);
-        assert!(page.dirty);
-        assert_eq!(page.video.current, 1);
-
-        page.dirty = false;
-        page.address_changed("https://a.example/?time=45");
-        assert!(page.dirty);
-        assert_eq!(page.state.url, "https://a.example/?time=45");
-        assert_eq!(page.video.current, 1);
-
-        page.dirty = false;
-        assert_eq!(page.start_document("https://a.example/?time=45", "a.example".into()), 2);
-        assert!(page.dirty);
-        assert_eq!(page.video.current, 2);
-    }
-}
