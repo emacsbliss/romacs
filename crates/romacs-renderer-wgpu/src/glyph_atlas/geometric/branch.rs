@@ -1,5 +1,5 @@
 //! Kitty branch nodes. Each pair is a disk then a ring with the same arms.
-//! See https://github.com/kovidgoyal/kitty/pull/7681.
+//! See <https://github.com/kovidgoyal/kitty/pull/7681>.
 
 use super::{Canvas, StrokeMetrics, box_drawing};
 use romacs_display_protocol::{Color, px};
