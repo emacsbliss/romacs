@@ -140,7 +140,7 @@ fn an_equal_key_is_found_after_only_its_contents_move() {
         vm.collect(&mut roots);
         assert_eq!((roots[0], roots[2], roots[3]), (still, key, content), "the keys stay put");
         assert_ne!(roots[1], inner, "what the first contains moves");
-        let stale = [4, 5, 6].map(|i| matches!(vm.object_if(roots[i]), Some(Object::HashTable(t)) if t.stale));
+        let stale = [4, 5, 6].map(|i| matches!(vm.object_if(roots[i]), Some(Object::HashTable(t)) if t.state.is_stale()));
         let equal = vm.alloc_cons(roots[1], Value::NIL);
         assert_ne!(equal, key);
         assert_eq!(vm.hash_get(roots[4], equal, Value::NIL).ok(), Some(Value::TRUE), "{test:?} finds its key");
