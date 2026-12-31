@@ -147,13 +147,8 @@ include is \"none\"."
 ;;;; Shaping (pure)
 
 (defun romacs-agent-browser--read-object (page state read)
-  "PAGE's READ (`romacs-browser-read''s) as an object, whether it loads
-as its STATE says; JSON null for what READ has as nil."
-  (romacs-agent-browser--with-read
-   (romacs-mcp--object "page" page "url" (or (romacs-agent-browser--clip-url (or (plist-get read :url) (plist-get state :url))) :null)
-                       "title" (or (romacs-agent-browser--title (plist-get read :title) state) :null)
-                       "loading" (if (plist-get state :loading) t :false))
-   read))
+  "PAGE's READ and latest STATE as a snapshot."
+  (romacs-agent-browser--with-read (romacs-agent-browser--page-object page state read) read))
 
 (defun romacs-agent-browser--idle (opened now limit)
   "The pages of OPENED, an alist (PAGE . LAST-USED), unused for LIMIT

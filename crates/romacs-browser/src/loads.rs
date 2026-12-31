@@ -132,7 +132,7 @@ pub struct Loads {
     waiting: Waiting,
     /// Main-frame navigations begun, including documents restored from history.
     pub navigations: u64,
-    /// The last main-frame refusal, until another document or navigation.
+    /// The last main-frame refusal, until a real document starts.
     pub error: Option<(String, i64)>,
     /// The serial of the session's latest request.
     latest: u32,
@@ -225,10 +225,9 @@ impl Loads {
     /// Return whether a new navigation began.
     pub fn going(&mut self, url: &str, redirect: bool, accepted: bool) -> bool {
         let began = accepted && !redirect && !self.is_blank(url) && !is_error_page(url);
-        if began {
-            self.navigations += 1;
-            self.error = None;
-        }
+        // Chromium retries a refused address and aborts without replacing
+        // the error page. Only started() knows that a document replaced it.
+        if began { self.navigations += 1; }
         if let Waiting::Session(request) = &mut self.waiting {
             if redirect || !matches!(request.target, Target::Going(_)) {
                 request.target = Target::Going(url.to_owned());
@@ -473,8 +472,11 @@ mod tests {
         assert_eq!(loads.error, None);
         loads.going(B, false, true);
         loads.failed(B, -102);
+        loads.going(B, false, true);
+        loads.failed(B, ABORTED);
+        assert_eq!(loads.error, Some((B.into(), -102)), "an aborted retry still shows the refusal");
         loads.going(A, false, true);
-        loads.failed(A, ABORTED);
+        loads.started(A);
         assert_eq!(loads.error, None);
     }
 

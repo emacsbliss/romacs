@@ -156,6 +156,18 @@ focused."
     (when (and reason answer) (puthash "headless" reason answer))
     (if (and visible state (not reason) (not (plist-get state :dead))) t :false)))
 
+(defun romacs-agent-browser--page-object (page state head &optional note)
+  "Describe PAGE from STATE and HEAD with NOTE and any settled refusal."
+  (let* ((failure (unless (or (plist-get state :loading) (plist-get state :dead)) (plist-get state :error)))
+         (url (or (plist-get failure :url) (plist-get head :url) (plist-get state :url)))
+         (answer (romacs-mcp--object "page" page "url" (or (romacs-agent-browser--clip-url url) :null)
+                                     "title" (or (romacs-agent-browser--title (plist-get head :title) state) :null)
+                                     "loading" (if (plist-get state :loading) t :false))))
+    (when failure
+      (setq note (string-join (delq nil (list (format "The load failed (net error %d)" (plist-get failure :code)) note)) ". ")))
+    (when note (puthash "note" note answer))
+    answer))
+
 (defun romacs-agent-browser--answer-object (page state head note told before fields)
   "PAGE's answer: its URL and title as its document's HEAD (as
 `romacs-browser-read-head' gives it) says them, else as its STATE does,
@@ -165,12 +177,8 @@ links it followed, which compose for the user alone, and the
 element that has the :focus, lines; what changed since
 the head BEFORE an act (a new document with the same URL is new
 content, and a fill alone changes fields), and the act's FIELDS, lines."
-  (let* ((url (or (plist-get (plist-get state :error) :url) (plist-get head :url) (plist-get state :url)))
-         (answer (romacs-mcp--object "page" page
-                                     "url" (or (romacs-agent-browser--clip-url url) :null)
-                                     "title" (or (romacs-agent-browser--title (plist-get head :title) state) :null)
-                                     "loading" (if (plist-get state :loading) t :false)))
-         (note (or note (and (plist-get state :dead) (romacs-agent-browser--note '(:gone dead) 'done)))))
+  (let* ((note (or note (and (plist-get state :dead) (romacs-agent-browser--note '(:gone dead) 'done))))
+         (answer (romacs-agent-browser--page-object page state head note)))
     (let* ((buffer (romacs-browser-page-buffer page))
            (window (and buffer (get-buffer-window buffer 'visible))))
       (puthash "shown" (romacs-agent-browser--shown window state answer) answer))
@@ -186,7 +194,6 @@ content, and a fill alone changes fields), and the act's FIELDS, lines."
     (when (plist-get head :dialog) (puthash "dialog" (plist-get head :dialog) answer))
     (when fields (puthash "fields" (string-join fields "\n") answer))
     (when told (romacs-agent-browser--add-events answer told))
-    (when note (puthash "note" note answer))
     answer))
 
 (defun romacs-agent-browser--inline (watch changed dialog)
@@ -566,13 +573,13 @@ Reconsider both after each HEAD and inline READ, begun at BEGAN, which can park.
   "Publish the final STATE, HEAD, READ and NOTE of WATCH with its events."
   (let* ((page (car watch))
          (w (cdr watch))
-         (state (unless (eq (plist-get w :gone) 'closed) state))
-         (failure (and (not (plist-get w :downloaded)) (not (romacs-agent-browser--terminal w state))
-                       (plist-get state :error)))
+         (state (cond ((eq (plist-get w :gone) 'closed) nil)
+                      ((and (plist-get state :error) (or (plist-get w :downloaded) (plist-get w :gone)))
+                       (plist-put (copy-sequence state) :error nil))
+                      (t state)))
          (interrupted (and (plist-get w :interrupted) (not (or (plist-get w :questions) (plist-get w :asked)))
                            (romacs-agent-browser--stopped-note nil (plist-get w :interrupted) nil 'interrupted)))
-         (notes (delq nil (append (list (and failure (format "The load failed (net error %d)" (plist-get failure :code)))
-                                        (unless (and interrupted (equal note romacs-agent-browser--unreadable)) note)
+         (notes (delq nil (append (list (unless (and interrupted (equal note romacs-agent-browser--unreadable)) note)
                                         interrupted (plist-get w :note))
                                   (plist-get w :download-notes))))
          (answer (romacs-agent-browser--answer-object

@@ -297,6 +297,15 @@
   (romacs-agent-browser-call-tests--refusal
    (lambda (page good bad open)
      (should (string-match-p "net error" (gethash "note" (funcall open bad))))
+     ;; Chromium tries the failed URL again after about one second.
+     (let* ((n (plist-get (romacs-browser-page-state page) :navigations))
+            (end (+ (float-time) 8)))
+       (while (and (< (float-time) end)
+                   (let ((state (romacs-browser-page-state page)))
+                     (or (= n (plist-get state :navigations)) (plist-get state :loading))))
+         (romacs--browser-dispatch)
+         (sleep-for 0.05))
+       (should (> (plist-get (romacs-browser-page-state page) :navigations) n)))
      (let ((back (funcall open good)))
        (should (equal (gethash "page" back) page))
        (should (equal (gethash "title" back) "Good"))
@@ -309,6 +318,9 @@
                     #'romacs-agent-browser--act "page" page "action" "click" "ref" 0)))
        (should (equal (gethash "url" answer) bad))
        (should (string-match-p "net error" (gethash "note" answer)))
+       (let ((snapshot (romacs-agent-browser-call-tests--run #'romacs-agent-browser--snapshot "page" page)))
+         (should (equal (gethash "url" snapshot) bad))
+         (should (string-match-p "net error" (gethash "note" snapshot))))
        (should (equal (plist-get (romacs-browser-page-state page) :url) good))
        (should (equal (gethash "url" (romacs-agent-browser-call-tests--run
                                       #'romacs-agent-browser--navigate "page" page "go" "reload")) bad))))))
