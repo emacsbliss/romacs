@@ -266,20 +266,25 @@ heading, where another marked all of that directory."
         (funcall mode)
         (let ((inhibit-read-only t))
           (pcase mode
-            ('grep-mode (insert "main.c:3:hit\n") (compilation--ensure-parse (point-max)))
+            ('grep-mode
+             (insert "main.c:3:hit\nmain.c-4-context\nmain.c=5=function\n")
+             (compilation--ensure-parse (point-max))
+             (font-lock-ensure))
             ('xref--xref-buffer-mode
              (xref--insert-xrefs (list (list "main.c" (xref-make "hit" (xref-make-file-location "main.c" 3 0))))))
             ('occur-mode
              (let ((out (current-buffer)))
                (with-temp-buffer (insert "\n\nhit\n") (occur-engine "hit" (list (current-buffer)) out 0 nil nil nil 'match t))))))
         (goto-char (point-min))
-        (search-forward "3:")
-        (should (equal ": " (get-char-property (1- (point)) 'display)))
-        (kill-ring-save (- (point) 2) (pos-eol))
-        (with-temp-buffer
-          (yank)
-          (should (equal (buffer-string) "3:hit"))
-          (should-not (get-char-property 2 'display)))))))
+        (dolist (text (if (eq mode 'grep-mode) '("3:hit" "4-context" "5=function") '("3:hit")))
+          (search-forward text)
+          (let ((start (- (point) (length text))))
+            (should (equal (concat (substring text 1 2) " ") (get-char-property (1+ start) 'display)))
+            (kill-ring-save start (pos-eol)))
+          (with-temp-buffer
+            (yank)
+            (should (equal (buffer-string) text))
+            (should-not (get-char-property 2 'display))))))))
 
 (ert-deftest romacs-list-select-whole-frame-without-header ()
   (require 'debug)

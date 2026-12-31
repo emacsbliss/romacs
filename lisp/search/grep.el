@@ -615,15 +615,15 @@ Set up `compilation-exit-message-function' and run `grep-setup-hook'."
   (run-hooks 'grep-setup-hook))
 
 (defun grep-exit-message (status code msg)
-  "Return a status message for grep results."
-  (cond
-   ((not (eq status 'exit)) (cons msg code))
-   ((or (> code 1) (and (= code 1) (buffer-modified-p)))
-    (cons msg (concat (when-let* ((hits (grep--match-count))) (concat hits " · "))
-                      (propertize "failed" 'face 'compilation-mode-line-fail 'romacs-pane-reserve t))))
-   ((not (buffer-modified-p)) '("finished with no matches found\n" . "no matches"))
-   (t (let ((hits (or (grep--match-count) "matches")))
-        (cons (format "finished with %s found\n" hits) hits)))))
+  "Report grep results, allowing for a batch without hits (grep 1, xargs 123)."
+  (let ((hits (and (eq status 'exit) (grep--match-count))))
+    (cond
+     ((not (eq status 'exit)) (cons msg code))
+     ((and (memq code '(0 1 123)) (not (buffer-modified-p))) '("finished with no matches found\n" . "no matches"))
+     ((zerop code) (cons (format "finished with %s found\n" (or hits "matches")) (or hits "matches")))
+     ((and hits (memq code '(1 123))) (cons msg hits))
+     (t (cons msg (concat (and hits (concat hits " · "))
+                          (propertize "failed" 'face 'compilation-mode-line-fail 'romacs-pane-reserve t)))))))
 
 (defun grep-filter ()
   "Handle match highlighting escape sequences inserted by the grep process.

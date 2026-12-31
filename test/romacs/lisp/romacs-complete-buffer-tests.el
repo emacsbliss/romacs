@@ -29,6 +29,9 @@
   (let* ((enabled custom-enabled-themes)
          (custom-theme-load-path (list (expand-file-name "themes" data-directory)))
          (title (get-text-property 0 'face (romacs-complete--format-group-title "Stored" "Map collection")))
+         (counter (with-temp-buffer
+                    (let ((romacs-complete--total 8) (romacs-complete--index 0))
+                      (get-text-property 2 'face (romacs-complete--count-suffix)))))
          (drawer (with-temp-buffer
                    (romacs-popup-style-bands (current-buffer))
                    (or (cadr (assq 'help-key-binding face-remapping-alist)) 'help-key-binding)))
@@ -38,6 +41,8 @@
         (dolist (row romacs-theme-bundled)
           (load-theme (car row) t)
           (ert-info ((symbol-name (car row)))
+            (should (>= (romacs-color-contrast (face-foreground counter nil t)
+                                               (face-background 'romacs-layer-glass nil t)) 4.5))
             (should (>= (romacs-color-contrast (face-foreground drawer nil t)
                                                (face-background 'romacs-popup-drawer-header nil t)) 4.5))
             (romacs-complete-buffer-tests--contrast 'romacs-layer-glass faces)
@@ -68,6 +73,8 @@
                      (row (nth 2 (romacs-complete--arrange-candidates rows 1 nil width nil nil))))
                 (should (eq (get-text-property (string-search "…" row) 'face row) 'romacs-ui-muted))
                 row)))
+    (should (equal (line "Call completion-at-point" nil 17) "Air  Call …\n"))
+    (should (equal (line "Call completion-at-point" nil 18) "Air  Call complet…\n"))
     (should (equal (line "which definition to visit" nil 16) "Air  which …\n"))
     (should (equal (line "abcdefghijk" nil 13) "Air  abcdefg…\n"))
     (should (equal (line "  12345" 'file 8) "Air  …\n"))))
@@ -431,6 +438,9 @@
 (ert-deftest romacs-complete-rank-ties ()
   (with-temp-buffer
     (let ((completion-styles '(fzf)) (buffer-name-history '("abc" "aax")))
+      (should (equal (alist-get 'romacs-complete--candidates
+                                (romacs-complete--compute '("ab" . 2) '("a_b" "abcd" "able") nil nil t nil 'buffer-name-history))
+                     ["abcd" "able" "a_b"]))
       (should (equal (alist-get 'romacs-complete--candidates
                                 (romacs-complete--compute '("a" . 1) '("aaz" "aay" "aax" "abc" "a") nil nil t
                                                           nil 'buffer-name-history))
