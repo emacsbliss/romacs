@@ -604,8 +604,7 @@ before the part comes it writes no file."
   "Mail that made a new folder since the folders were read is found by its account."
   (romacs-agent-mail-lifecycle-tests--with romacs-agent-mail-lifecycle-tests--work
     (dolist (arguments '(("mail_search") ("mail_tag" "action" "flag" "dry_run" t)))
-      (let ((romacs-mail--folders '("Work/Inbox")) (romacs-mail--tags-stale nil)
-            (romacs-mail--tags-asked 1) (romacs-mail--tags-read 1) (romacs-mail--tags-old 0)
+      (let ((romacs-mail--folders '("Work/Inbox")) (romacs-mail--tags-asked 1) (romacs-mail--tags-read 1) (romacs-mail--tags-old 0)
             (romacs-mail-changed-functions '(romacs-mail--tags-changed)))
         (cl-flet ((ask () (apply #'romacs-agent-mail-lifecycle-tests--call (car arguments) "account" "Work" (cdr arguments)))
                   (asked () (pcase-let ((`(,method ,params) (pop romacs-agent-mail-lifecycle-tests--asked)))
@@ -625,8 +624,7 @@ before the part comes it writes no file."
 not when mail changed meanwhile, nor when an earlier reading ends first."
   (romacs-agent-mail-lifecycle-tests--with romacs-agent-mail-lifecycle-tests--work
     (dolist (arguments '(("mail_search") ("mail_tag" "action" "flag" "dry_run" t)))
-      (let ((romacs-mail--folders '("Work/Inbox")) (romacs-mail--tag-counts nil) (romacs-mail--tags-stale nil)
-            (romacs-mail--tags-asked 1) (romacs-mail--tags-read 1) (romacs-mail--tags-old 0)
+      (let ((romacs-mail--folders '("Work/Inbox")) (romacs-mail--tag-counts nil) (romacs-mail--tags-asked 1) (romacs-mail--tags-read 1) (romacs-mail--tags-old 0)
             (romacs-mail-tags-functions nil) (romacs-mail-changed-functions '(romacs-mail--tags-changed)))
         (cl-flet ((asks () (apply #'romacs-agent-mail-lifecycle-tests--call (car arguments) "account" "Work" (cdr arguments))
                     (car (pop romacs-agent-mail-lifecycle-tests--asked)))
@@ -660,8 +658,7 @@ not when mail changed meanwhile, nor when an earlier reading ends first."
 that mail changed under is still shown, but not taken to be all."
   (romacs-agent-mail-lifecycle-tests--with romacs-agent-mail-lifecycle-tests--work
     (dolist (changed '(nil t))
-      (let* ((romacs-mail--folders '("Work/Inbox")) (romacs-mail--tag-counts nil) (romacs-mail--tags-stale t)
-             (romacs-mail--tags-asked 0) (romacs-mail--tags-read 0) (romacs-mail--tags-old 0)
+      (let* ((romacs-mail--folders '("Work/Inbox")) (romacs-mail--tag-counts nil) (romacs-mail--tags-asked 0) (romacs-mail--tags-read 0) (romacs-mail--tags-old 0)
              (told 0) (romacs-mail-tags-functions (list (lambda () (cl-incf told))))
              (reading (lambda () (romacs-mail-tags-refresh) (nth 2 (pop romacs-agent-mail-lifecycle-tests--asked))))
              (answer (lambda (tag &rest folders)
