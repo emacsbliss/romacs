@@ -100,20 +100,28 @@ A module says what it has.  The shared parts show it.
   start, its answer keys and the line that asks.  It says how many lines are
   left out and names the key that shows them.  A name with the property
   =rmc-name= gives way first.
-  Where that is a string, such as “Locked by”, the help says it before the name.
+  Where that is a string, such as “Locked by”, the help says it before the
+  name, which gives way after the others.
   A single-key prompt with display text of its own is shown as given.
-- The question stands alone when the help table on this page shows every
-  choice.  Otherwise the choices stand named beside or below the question.
+- The question stands alone over help of one page that describes the choices.
+  Otherwise the choices stand named beside or below the question.
   Only when no named form fits do the keys stand alone.
-- A wrong key shows “✗ not a choice” or just “✗” in place at the prompt.
+- A wrong key shows “✗ not a choice” in place at the prompt, and just “✗” only
+  where the words do not fit.  The help key is never a wrong one.
 - Help hangs beside the innermost prompt.  Press =?= to open it and page ahead.
-  It shares one outline with its question, starts with what each key does and
-  repeats nothing that the question says, but for a line cut in its middle.
-  It has all that the question leaves out, on a later page if need be.
+  It shares one outline with its question and starts with what that had no room
+  for: hidden lines, a cut name.  Then it says what each key does.  It repeats
+  nothing that the question says, but for a line cut in its middle: a choice
+  without a description is there only where the question lacks its name.
+  With nothing to add there is no help, and no key for it.
 - Help of more than one page ends in its count and the key that turns it,
-  “1/4 · ? next”.  While help shows, the question does not name that key.
+  “1/4 · ? next”.  Where it has one row they are beside its text, “1/4 · ?”.
+  While help shows, the question does not name that key.
 - Say what an answer does to the user's work, in a few words.
 - A menu under a question is dim until the question ends, however it does.
+- The completion card by the text closes when a question by key starts, and
+  none opens while one has the next key.  One that opens as you type is back
+  with the next character, one opened by a key with that key.
 - Prose wraps to the card's width.  A page never ends inside a choice.
 
 ** Lists

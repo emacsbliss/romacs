@@ -8,6 +8,8 @@
 ;;; Code:
 
 (require 'romacs-complete-at-point)
+(declare-function rmc--asking-toast "rmc-card" (root))
+(declare-function romacs-layer--question-reads-p "romacs-layer-text" ())
 
 ;; Ordinary text always falls through to the source.  C-g and Escape
 ;; cancel in every phase.  A typed trigger can also choose the first row.
@@ -111,7 +113,10 @@ for a retry, or whether the user caused a failure or opened a search."
         ('dismiss (if free romacs-capf--lost-map romacs-capf--dismiss-map))
         ('pass (if free romacs-capf--cancel-map romacs-capf--offer-map))))))
 
-(defvar romacs-capf--map nil)
+(defvar romacs-capf--map (make-sparse-keymap)
+  "The keys of the card: its parent is the map in use, none with no card.
+A search or a read saves the maps in force and puts them back after, though
+the card closed meanwhile.  So this one stays, and then binds nothing.")
 
 (defun romacs-capf--chosen-p ()
   (>= (buffer-local-value 'romacs-complete--index romacs-capf--card) 0))
@@ -129,10 +134,11 @@ for a retry, or whether the user caused a failure or opened a search."
   (let* ((base (completion-region--keymap state (completion-region--trigger)))
          (extra (plist-get romacs-capf--properties :romacs-map))
          (map (if (and base (cdr extra)) (make-composed-keymap extra base) base)))
-    (unless (equal map romacs-capf--map)
-      (when romacs-capf--map (internal-pop-keymap romacs-capf--map 'overriding-terminal-local-map))
-      (setq romacs-capf--map map)
-      (when map (internal-push-keymap map 'overriding-terminal-local-map)))))
+    (unless (equal map (keymap-parent romacs-capf--map))
+      (let ((on (keymap-parent romacs-capf--map)))
+        (set-keymap-parent romacs-capf--map map)
+        (cond ((not map) (internal-pop-keymap romacs-capf--map 'overriding-terminal-local-map))
+              ((not on) (internal-push-keymap romacs-capf--map 'overriding-terminal-local-map)))))))
 
 (defun romacs-capf--selected-p ()
   (and (eq (selected-window) romacs-capf--window) (eq (window-buffer) romacs-capf--source)))
@@ -292,7 +298,7 @@ for a retry, or whether the user caused a failure or opened a search."
         ('schedule (setq romacs-capf--position nil) (completion-region--defer 0))
         ('retry (completion-region--defer)))
       (when-let* ((hint (plist-get romacs-capf--properties :romacs-hint)))
-        (funcall hint (if name romacs-capf--map 'held))))))
+        (funcall hint (if name (keymap-parent romacs-capf--map) 'held))))))
 
 (defun completion-region--post-event ()
   (setq completion-region--command nil)
@@ -466,6 +472,15 @@ Only roll back our own change, even if a later change hook signals."
     (with-current-buffer (if (buffer-live-p romacs-capf--source) romacs-capf--source (current-buffer))
       (completion-in-region-mode -1))))
 
+(defun romacs-capf--asked-p (window)
+  "Whether a question on the root frame of WINDOW has the next key."
+  (and (romacs-layer--question-reads-p) (fboundp 'rmc--asking-toast)
+       (rmc--asking-toast (romacs-chrome-root-frame window))))
+
+(defun romacs-capf-make-way ()
+  "Close the card if a question on its root frame has the next key."
+  (when (and romacs-capf--source (romacs-capf--asked-p romacs-capf--window)) (romacs-capf-cancel)))
+
 (defun romacs-capf--close ()
   (with-current-buffer (if (buffer-live-p romacs-capf--source) romacs-capf--source (current-buffer))
     (romacs-capf--hooks nil)
@@ -601,6 +616,11 @@ Only roll back our own change, even if a later change hook signals."
                               #'romacs-capf-mouse-wheel))
 
 (defun romacs-capf--begin (start end table pred)
+  "Open a card for START to END, unless a question has the next key."
+  (unless (romacs-capf--asked-p (selected-window))
+    (romacs-capf--open start end table pred)))
+
+(defun romacs-capf--open (start end table pred)
   (if romacs-capf--source (romacs-capf-cancel)
     (when completion-in-region-mode (completion-in-region-mode -1)))
   (when (minibuffer--completions-visible)

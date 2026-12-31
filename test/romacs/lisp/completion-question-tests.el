@@ -1,0 +1,161 @@
+;;; completion-question-tests.el --- The card by the text and a question by key  -*- lexical-binding: t; -*-
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;;; Commentary:
+;; A question by key takes the next key, so no card may show then: one that
+;; does takes Return for its own and covers what Return answers.
+
+;;; Code:
+
+(require 'ert)
+(require 'rmc-test-ask)
+(require 'completion-region-test-support)
+(require 'romacs-agent-complete-ui)
+(require 'romacs-agent-complete-skills)
+(require 'romacs-agent-codex)
+(require 'romacs-agent-log-source)
+
+(defvar completion-question-tests--waiting #'ignore "Called when the question waits for its key.")
+
+;; SMELL(phantom-stub): the window host defines `romacs--echo-sync', a batch one has none.
+(defmacro completion-question-tests--with-source (&rest body)
+  "Run BODY as `romacs-capf-tests--with-source', with toasts in real frames.
+<f9> asks a question that Return answers, and ANSWER is what it got."
+  (declare (indent 0))
+  `(let ((noninteractive nil) (read-char-choice-use-read-key t) (read (symbol-function 'read-key)) answer)
+     (romacs-capf-tests--with-source
+       (use-local-map (make-sparse-keymap))
+       (local-set-key [f9] (lambda () (interactive)
+                             (setq answer (cadr (read-multiple-choice "Go on?" '((?\r "go") (?n "no")))))))
+       (cl-letf (((symbol-function 'display-graphic-p) #'always)
+                 ((symbol-function 'frame-creation-function) #'romacs--create-frame)
+                 ((symbol-function 'romacs--echo-sync) (lambda () (romacs-layer-toast romacs-layer--question)))
+                 ((symbol-function 'read-key)
+                  (lambda (&rest args) (funcall completion-question-tests--waiting) (apply read args))))
+         ,@body))))
+
+;; Red when skills found late open a card over the question that Return answers.
+(ert-deftest completion-question-late-discovery-opens-no-card ()
+  (let* ((root (make-temp-file "completion-question-" t))
+         (program (expand-file-name "codex" root))
+         (romacs-agent-providers `(("codex" :program ,program)))
+         (session (romacs-agent--make :harness 'codex :provider "codex" :config-dir root :cwd root))
+         during)
+    (unwind-protect
+        (completion-question-tests--with-source
+          ;; It answers once the question waits, which makes the file `asked'.
+          (with-temp-file program
+            (insert "#!/bin/sh\nread a; read b; read c\n"
+                    "while [ ! -e \"$CODEX_HOME/asked\" ]; do sleep 0.02; done\n"
+                    "echo '{\"id\":\"skills/list:2\",\"result\":{\"data\":[{\"cwd\":\"" root "\",\"skills\":["
+                    "{\"name\":\"review\",\"enabled\":true},{\"name\":\"rewrite\",\"enabled\":true}]}]}}'\n"
+                    "exec sleep 30\n"))
+          (set-file-modes program #o755)
+          (setq-local romacs-agent-log--session session romacs-agent-composer--chat (current-buffer))
+          (romacs-agent-complete-ui-setup)
+          (execute-kbd-macro "$")
+          (should-not shown)
+          (let ((completion-question-tests--waiting
+                 (lambda ()
+                   (write-region "" nil (expand-file-name "asked" root) nil 'silent)
+                   (with-timeout (10 (error "No skills came"))
+                     (while (not (romacs-agent-session-skills session)) (accept-process-output nil 0.05)))
+                   (setq during (list shown)))))
+            (execute-kbd-macro [f9 ?\r]))
+          (should (equal during '(nil)))
+          (should (equal answer "go"))
+          (should (equal (buffer-string) "$"))
+          (should-not shown)
+          (execute-kbd-macro "r")
+          (should shown)
+          (should (equal (car (romacs-capf--candidate)) "$review")))
+      (delete-directory root t))))
+
+;; Red when an open card stays under the question and has its answer.
+(ert-deftest completion-question-closes-an-open-card ()
+  (completion-question-tests--with-source
+    (insert "a")
+    (completion-at-point)
+    (should shown)
+    ;; A message asks nothing: the card stays by one, and opens by one.
+    (romacs-layer-toast "Saved")
+    (should shown)
+    (romacs-capf-cancel)
+    (should romacs-layer--toasts)
+    (completion-at-point)
+    (should shown)
+    ;; With a row chosen, Return would take it.
+    (execute-kbd-macro (kbd "C-n"))
+    (should (romacs-capf--chosen-p))
+    (let* (during (completion-question-tests--waiting (lambda () (push (list shown romacs-capf--source) during))))
+      (execute-kbd-macro [f9 ?\r])
+      (should (equal during '((nil nil)))))
+    (should (equal answer "go"))
+    (should (equal (buffer-string) "a"))
+    (should-not shown)
+    (completion-at-point)
+    (should shown)))
+
+;; Red when a search puts back the keys of a card that closed meanwhile: they do nothing.
+(ert-deftest completion-question-in-a-search-leaves-no-keys ()
+  (completion-question-tests--with-source
+    (let ((overriding-terminal-local-map nil) (indented 0))
+      (local-set-key "\r" #'newline)
+      (local-set-key "\C-n" #'next-line)
+      (local-set-key "\t" (lambda () (interactive) (setq indented (1+ indented))))
+      (insert "a\nb")
+      (goto-char 2)
+      (completion-at-point)
+      (execute-kbd-macro (kbd "C-n"))
+      (should (romacs-capf--chosen-p))
+      (isearch-forward nil t)
+      (should isearch-mode)
+      ;; As a timer asks.
+      (let ((unread-command-events (list ?\r)))
+        (should (equal (cadr (read-multiple-choice "Go on?" '((?\r "go") (?n "no")))) "go")))
+      (should-not romacs-capf--source)
+      (should isearch-mode)
+      (condition-case nil (execute-kbd-macro (kbd "C-g")) (quit nil))
+      (should-not isearch-mode)
+      (execute-kbd-macro (kbd "RET"))
+      (should (equal (buffer-string) "a\n\nb"))
+      (execute-kbd-macro (kbd "C-n TAB"))
+      (should (eq (char-after) ?b))
+      (should (= indented 1))
+      ;; The next card has its keys, and takes them along.
+      (goto-char 2)
+      (completion-at-point)
+      (execute-kbd-macro (kbd "C-n RET"))
+      (should-not romacs-capf--source)
+      (should (string-prefix-p "a" (buffer-string)))
+      (should-not (string-prefix-p "a\n" (buffer-string)))
+      (should-not overriding-terminal-local-map))))
+
+;; Red when a prompt over a question that waits has no completion of its own.
+(ert-deftest completion-question-gives-a-later-prompt-its-card ()
+  (completion-question-tests--with-source
+    (let* ((width (frame-width)) during name
+           (completion-question-tests--waiting
+            (lambda ()
+              (unless during
+                (let ((map (make-sparse-keymap)))
+                  (set-keymap-parent map minibuffer-local-map)
+                  (define-key map "\t" #'completion-at-point)
+                  (define-key map [f8] (lambda () (interactive)
+                                         ;; The question is laid out for less room, and still does not read.
+                                         (set-frame-width nil 35)
+                                         (run-hooks 'text-scale-mode-hook)
+                                         (push (and romacs-capf--source t) during)
+                                         (push (and (rmc--asking-toast (romacs-chrome-root-frame)) t) during)))
+                  (minibuffer-with-setup-hook
+                      (lambda () (setq-local completion-at-point-functions
+                                             (list (lambda () (list (minibuffer-prompt-end) (point) '("alpha" "atom"))))))
+                    (setq name (read-from-minibuffer "Name? " nil map))))))))
+      (unwind-protect (execute-kbd-macro [f9 ?a ?\t f8 ?\C-g ?\r ?\r])
+        (set-frame-width nil width))
+      (should (equal during '(t t)))
+      (should (equal name "a"))
+      (should (equal answer "go")))))
+
+(provide 'completion-question-tests)
+;;; completion-question-tests.el ends here
