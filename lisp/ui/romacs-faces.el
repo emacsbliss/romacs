@@ -107,8 +107,11 @@ FACE can also be a list of faces or an anonymous face."
 (defun romacs-faces-remap-matches (faces &optional filled)
   "Use the shared match face for FACES in this list, keeping user overrides.
 FILLED gives hits a background so they stand out in long lines."
-  (let ((role (if filled 'romacs-list-match 'romacs-complete-match))
-        (remaps face-remapping-alist))
+  (romacs-faces-remap faces (if filled 'romacs-list-match 'romacs-complete-match)))
+
+(defun romacs-faces-remap (faces role)
+  "Show FACES as the face ROLE in this buffer, keeping user overrides."
+  (let ((remaps face-remapping-alist))
     (dolist (face faces)
       (unless (romacs-faces-some #'romacs-faces--customized-p face)
         (push (list face role) remaps)))
