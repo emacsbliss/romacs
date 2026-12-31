@@ -19,7 +19,8 @@ record and leave unrelated replies alone."
    ((consp input)
     ;; Chromium can round a point in any frame a pixel away.
     (let ((xy (plist-get click :xy)) (old (plist-get click :targets)))
-      (if (and (<= (abs (- (car xy) (plist-get input :x))) 1)
+      (if (and (equal (plist-get click :document) (plist-get input :document))
+               (<= (abs (- (car xy) (plist-get input :x))) 1)
                (<= (abs (- (cdr xy) (plist-get input :y))) 1)
                (or (not old) (> (plist-get input :serial) (plist-get old :serial))))
           (plist-put (copy-sequence click) :targets input)

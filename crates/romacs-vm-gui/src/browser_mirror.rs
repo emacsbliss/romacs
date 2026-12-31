@@ -100,10 +100,11 @@ fn page_state(state: &PageState) -> BrowserPageState {
                        document: 0, dead: false }
 }
 
-fn menu_fields(menu: romacs_browser_proto::ContextMenu) -> Fields {
+fn menu_fields(menu: romacs_browser_proto::ContextMenu, document: u64) -> Fields {
     use BrowserField::{Flag, Int, Text, Texts};
     vec![
         (":serial", Int(i64::try_from(menu.serial).unwrap_or_default())),
+        (":document", Int(i64::try_from(document).unwrap_or_default())),
         (":x", Int(menu.x.into())), (":y", Int(menu.y.into())),
         (":link", Text(menu.link)), (":raw-link", Text(menu.raw_link)),
         (":image", Text(menu.image)), (":selection", Text(menu.selection)),
@@ -162,7 +163,10 @@ impl Mirror {
             Push::PrivatePopupOpened { opener, page, url, disposition } => self.popup(opener, page, &url, disposition, true),
             Push::Mailto { page, url } => self.push_fields(page, BrowserEventKind::Mailto, vec![(":url", BrowserField::Text(url))]),
             Push::ContextMenu { page, menu } => {
-                if self.pages.contains_key(&page) { self.push_fields(page, BrowserEventKind::ContextMenu, menu_fields(menu)); }
+                if let Some(entry) = self.pages.get(&page) {
+                    let document = entry.state.document;
+                    self.push_fields(page, BrowserEventKind::ContextMenu, menu_fields(menu, document));
+                }
             }
             Push::Document { page, document } => self.set_document(page, document),
         }
@@ -692,14 +696,19 @@ mod tests {
     }
 
     #[test]
-    fn document_counter_advances_and_survives_state_updates() {
+    fn document_counter_advances_and_stamps_queued_menus() {
         let mut mirror = Mirror::default();
         mirror.open(1, "https://a.example/", false);
+        mirror.apply(Push::Document { page: 1, document: 1 });
+        let _ = mirror.take_events();
+        mirror.apply(Push::ContextMenu { page: 1, menu: romacs_browser_proto::ContextMenu { serial: 4, x: 10, y: 20, ..Default::default() } });
         mirror.apply(Push::Document { page: 1, document: 2 });
         mirror.apply(Push::State { page: 1, state: PageState { url: "https://a.example/?time=45".into(), ..PageState::default() } });
         assert_eq!(mirror.state(1).map(|s| s.document), Ok(2));
         let events = mirror.take_events();
-        assert_eq!(events.len(), 1);
+        assert_eq!(events.len(), 2);
         assert_eq!(events[0].state.as_ref().map(|s| (s.url.as_str(), s.document)), Some(("https://a.example/?time=45", 2)));
+        assert_eq!(events[1].kind, BrowserEventKind::ContextMenu);
+        assert!(events[1].fields.contains(&(":document", BrowserField::Int(1))));
     }
 }

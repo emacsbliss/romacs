@@ -53,14 +53,15 @@
             (switch-to-buffer (current-buffer))
             (let* ((romacs-browser--buffers (make-hash-table))
                    (pos (list (selected-window) 1 '(3 . 2) 0 nil 1 '(0 . 0) nil '(0 . 0) '(8 . 16)))
-                   (click (list :event (list 'down-mouse-3 pos) :page 7 :released t
-                                :targets '(:serial 3 :editable t :edit-flags 16)))
+                   (click (list :event (list 'down-mouse-3 pos) :page 7 :document 1
+                                :buffer (current-buffer) :window (selected-window) :released t
+                                :targets '(:serial 3 :document 1 :editable t :edit-flags 16)))
                    (romacs-browser--click click) (romacs-browser-clicked nil)
                    (kill-ring nil) (kill-ring-yank-pointer nil)
                    (interprogram-paste-function (lambda () nil))
                    shown called)
               (puthash 7 (current-buffer) romacs-browser--buffers)
-              (cl-letf (((symbol-function 'romacs-browser-page-state) (lambda (_) '(:dead nil)))
+              (cl-letf (((symbol-function 'romacs-browser-page-state) (lambda (_) '(:document 1 :dead nil)))
                         ((symbol-function 'x-popup-menu) (lambda (_ _) '(romacs-browser-yank)))
                         ((symbol-function 'romacs-browser-call) (lambda (&rest _) (setq called t)))
                         ((symbol-function 'message) (lambda (fmt &rest args) (setq shown (apply #'format fmt args)))))
@@ -70,23 +71,25 @@
                 (should-not romacs-browser-clicked)))))))))
 
 (ert-deftest romacs-browser-menu-busy-page ()
-  "A late record for the previous press cannot steal this click."
-  (let* ((click '(:page 7 :xy (24 . 32) :released t))
-         (first '(:serial 1 :x 24 :y 32 :selection "old"))
-         (new '(:serial 2 :x 24 :y 32 :selection "new"))
+  "A late or stale-document record cannot steal this click."
+  (let* ((click '(:page 7 :document 2 :xy (24 . 32) :released t))
+         (first '(:serial 1 :document 2 :x 24 :y 32 :selection "old"))
+         (new '(:serial 2 :document 2 :x 24 :y 32 :selection "new"))
          (waiting (romacs-browser--menu-step click 7 first)))
+    (should-not (plist-get (romacs-browser--menu-step click 7 '(:serial 1 :document 1 :x 24 :y 32)) :targets))
     (should (equal (plist-get (romacs-browser--menu-step waiting 7 new) :targets) new))
-    (let ((other (romacs-browser--menu-step click 7 '(:serial 1 :x 160 :y 160))))
+    (let ((other (romacs-browser--menu-step click 7 '(:serial 1 :document 2 :x 160 :y 160))))
       (should (equal (plist-get (romacs-browser--menu-step other 7 new) :targets) new)))
     ;; A second record during the popup can renew the token, but the
     ;; command must never act on text the menu did not describe.
     (with-temp-buffer
-      (let ((romacs-browser-page 7) (romacs-browser--buffers (make-hash-table)) (romacs-browser--click nil)
+      (let ((romacs-browser-page 7) (romacs-browser--buffers (make-hash-table))
+            (romacs-browser--click (list :page 7 :document 2 :buffer (current-buffer) :open t))
             (romacs-browser-clicked (append '(:page 7) first)))
         (puthash 7 (current-buffer) romacs-browser--buffers)
-        (romacs-browser-menu-handle 7 '(:serial 2 :x 25 :y 31 :selection "old"))
+        (romacs-browser-menu-handle 7 '(:serial 2 :document 2 :x 25 :y 31 :selection "old"))
         (should (equal (plist-get romacs-browser-clicked :serial) 2))
-        (romacs-browser-menu-handle 7 '(:serial 3 :x 25 :y 31 :selection "changed"))
+        (romacs-browser-menu-handle 7 '(:serial 3 :document 2 :x 25 :y 31 :selection "changed"))
         (should-not romacs-browser-clicked)))))
 
 (ert-deftest romacs-browser-menu-waits-for-up ()
@@ -186,57 +189,34 @@
                 (cl-letf (((symbol-function 'romacs-browser-page-state) (lambda (_) '(:dead nil)))
                           ((symbol-function 'romacs-popup-dismiss) (lambda (&optional b) (push b dismissed))))
                   ;; Unrelated non-click-menu floater taking keys stays open and blocks new menu.
-                  (let ((romacs-floater--keys-buffer floater))
-                    (should-not (romacs-browser--menu-here-p 7 (selected-window)))
+                  (let* ((click (list :page 7 :document nil :buffer page-buf :window (selected-window) :open t))
+                         (romacs-browser--click click)
+                         (romacs-floater--keys-buffer floater))
+                    (should-not (romacs-browser--click-valid-p click))
                     (romacs-browser--menu-end 7 'closed nil)
                     (should-not dismissed))
                   ;; Click menu for another buffer stays open.
                   (with-current-buffer menu-buf
                     (romacs-click-menu-mode)
                     (setq romacs-click-menu--origin (cons (selected-window) other-buf)))
-                  (let ((romacs-floater--keys-buffer menu-buf) (romacs-browser-clicked '(:page 7 :serial 1)))
+                  (let ((romacs-floater--keys-buffer menu-buf)
+                        (romacs-browser--click (list :page 7 :buffer page-buf :open t)))
                     (romacs-browser--menu-end 7 'closed nil)
                     (should-not dismissed))
                   ;; Click menu for this page's buffer is dismissed.
                   (with-current-buffer menu-buf
                     (setq romacs-click-menu--origin (cons (selected-window) page-buf)))
-                  (let ((romacs-floater--keys-buffer menu-buf) (romacs-browser-clicked '(:page 7 :serial 1)))
+                  (let ((romacs-floater--keys-buffer menu-buf)
+                        (romacs-browser--click (list :page 7 :buffer page-buf :open t)))
                     (romacs-browser--menu-end 7 'crashed nil)
                     (should (equal dismissed (list menu-buf)))))))
           (kill-buffer other-buf) (kill-buffer floater) (kill-buffer menu-buf))))))
 
-(defun romacs-browser-menu-tests--run-guard (popup opener menu-buf case cmd open-fn)
-  "Run OPEN-FN for POPUP, apply guard CASE while the menu shows, and pick CMD."
-  (let ((url "https://a.example/") (doc 1) (kill-ring nil) (interprogram-cut-function nil) dismissed ran)
-    (switch-to-buffer popup)
-    (with-current-buffer menu-buf
-      (romacs-click-menu-mode)
-      (setq romacs-click-menu--origin (cons (selected-window) popup)))
-    (cl-letf (((symbol-function 'romacs-browser-page-state) (lambda (_) (list :url url :document doc :dead nil)))
-              ((symbol-function 'romacs-popup-dismiss) (lambda (&optional b) (push b dismissed)))
-              ((symbol-function 'romacs-browser--go) (lambda (p a) (push (list p a) ran)))
-              ((symbol-function 'x-popup-menu)
-               (lambda (_ map)
-                 (should (eq (lookup-key map (vector cmd)) cmd))
-                 (let ((romacs-floater--keys-buffer menu-buf))
-                   (pcase case
-                     ('popup-closed (romacs-browser--menu-end 9 'closed nil) (switch-to-buffer opener))
-                     ('other-buffer (switch-to-buffer opener))
-                     ('navigated (setq url "https://b.example/" doc 2)
-                                 (romacs-browser--menu-end 9 'state (list :url url :document doc)))
-                     ('same-url-reload (setq doc 2)
-                                       (romacs-browser--menu-end 9 'state (list :url url :document doc)))
-                     ('replace-state (setq url "https://a.example/?time=45")
-                                     (romacs-browser--menu-end 9 'state (list :url url :document doc)))))
-                 (list cmd))))
-      (funcall open-fn))
-    (cons (or ran kill-ring) dismissed)))
-
-(ert-deftest romacs-browser-menu-keyboard-guards ()
-  "Page menus follow document identity: close on reload/close, survive replaceState."
+(ert-deftest romacs-browser-menu-click-lifecycle-guards ()
+  "Click menus dismiss on popup close or new document, refuse another buffer, and survive replaceState."
   (save-window-excursion
     (let ((opener (generate-new-buffer " *opener*")) (popup (generate-new-buffer " *popup*"))
-          (menu-buf (generate-new-buffer " *kbd-menu*")) (romacs-browser--buffers (make-hash-table)))
+          (menu-buf (generate-new-buffer " *menu*")) (romacs-browser--buffers (make-hash-table)))
       (unwind-protect
           (progn
             (with-current-buffer opener
@@ -244,28 +224,37 @@
             (with-current-buffer popup
               (romacs-browser-mode) (setq romacs-browser-page 9) (puthash 9 popup romacs-browser--buffers)
               (setq romacs-browser-state '(:url "https://a.example/" :document 1 :can-go-back t :can-go-forward t)))
-            (switch-to-buffer popup)
-            (should (eq (key-binding [S-f10]) 'romacs-browser-context-menu-open))
-            ;; Normal keyboard choice and same-document replaceState both run on their own page.
-            (dolist (case '(same replace-state))
-              (let ((res (romacs-browser-menu-tests--run-guard
-                          popup opener menu-buf case 'romacs-browser-reload #'romacs-browser-context-menu-open)))
-                (should (equal (car res) '((9 reload))))
-                (should-not (cdr res))))
-            ;; Closed popup, switched buffer, new URL, and same-URL reload all refuse execution.
-            (dolist (case '(popup-closed other-buffer navigated same-url-reload))
-              (dolist (cmd '(romacs-browser-back romacs-browser-forward romacs-browser-reload romacs-browser-copy-url))
-                (let ((res (romacs-browser-menu-tests--run-guard
-                            popup opener menu-buf case cmd #'romacs-browser-context-menu-open)))
-                  (should-not (car res))
-                  (when (memq case '(popup-closed navigated same-url-reload))
-                    (should (equal (cdr res) (list menu-buf)))))))
-            ;; Click menu whose window shows another buffer before choice runs nothing.
-            (let* ((pos (list (selected-window) 1 '(3 . 2) 0 nil 1 '(0 . 0) nil '(0 . 0) '(8 . 16)))
-                   (click (list :event (list 'down-mouse-3 pos) :page 9 :document 1 :released t :targets '(:serial 1))))
-              (should-not (car (romacs-browser-menu-tests--run-guard
-                                popup opener menu-buf 'other-buffer 'romacs-browser-reload
-                                (lambda () (let ((romacs-browser--click click)) (romacs-browser--show-menu click))))))))
+            (dolist (case '(replace-state popup-closed other-buffer new-document))
+              (let* ((url "https://a.example/") (doc 1) dismissed ran
+                     (pos (list (selected-window) 1 '(3 . 2) 0 nil 1 '(0 . 0) nil '(0 . 0) '(8 . 16)))
+                     (click (list :event (list 'down-mouse-3 pos) :page 9 :document 1
+                                  :buffer popup :window (selected-window) :released t
+                                  :targets '(:serial 1 :document 1)))
+                     (romacs-browser--click click))
+                (switch-to-buffer popup)
+                (with-current-buffer menu-buf
+                  (romacs-click-menu-mode)
+                  (setq romacs-click-menu--origin (cons (selected-window) popup)))
+                (cl-letf (((symbol-function 'romacs-browser-page-state) (lambda (_) (list :url url :document doc :dead nil)))
+                          ((symbol-function 'romacs-popup-dismiss) (lambda (&optional b) (push b dismissed)))
+                          ((symbol-function 'romacs-browser--go) (lambda (p a) (push (list p a) ran)))
+                          ((symbol-function 'x-popup-menu)
+                           (lambda (_ _)
+                             (let ((romacs-floater--keys-buffer menu-buf))
+                               (pcase case
+                                 ('replace-state (setq url "https://a.example/?time=45")
+                                                 (romacs-browser--menu-end 9 'state (list :url url :document 1)))
+                                 ('popup-closed (romacs-browser--menu-end 9 'closed nil) (switch-to-buffer opener))
+                                 ('other-buffer (switch-to-buffer opener))
+                                 ('new-document (setq doc 2)
+                                                (romacs-browser--menu-end 9 'state (list :url url :document 2)))))
+                             '(romacs-browser-reload))))
+                  (romacs-browser--show-menu click))
+                (if (eq case 'replace-state)
+                    (progn (should (equal ran '((9 reload)))) (should-not dismissed))
+                  (should-not ran)
+                  (when (memq case '(popup-closed new-document))
+                    (should (equal dismissed (list menu-buf))))))))
         (kill-buffer opener) (kill-buffer popup) (kill-buffer menu-buf)))))
 
 (ert-deftest romacs-browser-menu-held-press-across-document ()
@@ -283,7 +272,8 @@
                   ((symbol-function 'romacs-browser--mouse) (lambda (&rest _) nil))
                   ((symbol-function 'x-popup-menu) (lambda (_ _) (push 'opened opened) nil)))
           (romacs-browser-mouse-down (list 'down-mouse-3 pos))
-          (romacs-browser-menu-handle 7 '(:serial 1 :x 24 :y 32 :link "https://a.example/old" :raw-link "https://a.example/old"))
+          (romacs-browser-menu-handle 7 '(:serial 1 :document 1 :x 24 :y 32 :link "https://a.example/old" :raw-link "https://a.example/old"))
+          (should (plist-get romacs-browser--click :targets))
           ;; Page moves to a new document while button 3 is still held.
           (setq doc 2 url "https://a.example/arrival")
           (romacs-browser--menu-end 7 'state (list :url url :document doc))
@@ -292,8 +282,37 @@
           (should-not opened)
           (should-not romacs-browser--click))))))
 
-(ert-deftest romacs-browser-menu-keyboard-kill-commands ()
-  "User Copy, Paste and Cut items work from the S-F10 keyboard menu."
+(ert-deftest romacs-browser-menu-yank-revoked-during-clipboard-read ()
+  "Revoking the menu while reading the clipboard must not fall through to ordinary paste."
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (romacs-browser-mode)
+      (let* ((romacs-browser-page 7) (romacs-browser--buffers (make-hash-table))
+             (pos (list (selected-window) 1 '(3 . 2) 0 nil 1 '(0 . 0) nil '(0 . 0) '(8 . 16)))
+             (doc 1) (kill-ring nil) (kill-ring-yank-pointer nil)
+             (click (list :event (list 'down-mouse-3 pos) :page 7 :document 1
+                          :buffer (current-buffer) :window (selected-window) :released t
+                          :targets '(:serial 3 :document 1 :editable t :edit-flags 16)))
+             (romacs-browser--click click)
+             (interprogram-paste-function
+              (lambda ()
+                (setq doc 2)
+                (romacs-browser--menu-end 7 'state '(:document 2))
+                "late clipboard"))
+             ordinary menu-call)
+        (puthash 7 (current-buffer) romacs-browser--buffers)
+        (cl-letf (((symbol-function 'romacs-browser-page-state) (lambda (_) (list :document doc :dead nil)))
+                  ((symbol-function 'x-popup-menu) (lambda (_ _) '(romacs-browser-yank)))
+                  ((symbol-function 'romacs-browser--focus) (lambda (&rest _) (push 'focus ordinary)))
+                  ((symbol-function 'romacs-browser--text) (lambda (&rest _) (push 'text ordinary)))
+                  ((symbol-function 'romacs-browser-call) (lambda (&rest args) (push args menu-call))))
+          (romacs-browser--show-menu click)
+          (should-not ordinary)
+          (should-not menu-call))))))
+
+(ert-deftest romacs-browser-menu-user-kill-items-in-click-menu ()
+  "User Copy, Paste and Cut items work in a click menu; empty or omitted Cut sends no delete."
   (save-window-excursion
     (with-temp-buffer
       (switch-to-buffer (current-buffer))
@@ -306,29 +325,26 @@
                   m)
                 nil t)
       (let ((romacs-browser-page 7) (romacs-browser--buffers (make-hash-table))
-            (romacs-browser-state '(:url "https://a.example/"))
+            (pos (list (selected-window) 1 '(3 . 2) 0 nil 1 '(0 . 0) nil '(0 . 0) '(8 . 16)))
             (interprogram-paste-function nil) (interprogram-cut-function nil)
-            (kill-ring '("USERPASTE")) (kill-ring-yank-pointer nil)
-            calls pasted)
+            (kill-ring '("USERPASTE")) (kill-ring-yank-pointer nil) calls)
         (puthash 7 (current-buffer) romacs-browser--buffers)
-        (cl-letf (((symbol-function 'romacs-browser-page-state) (lambda (_) '(:url "https://a.example/" :dead nil)))
-                  ((symbol-function 'romacs-browser--focus) (lambda (p flag) (push (list 'focus p flag) pasted)))
-                  ((symbol-function 'romacs-browser--text) (lambda (p s) (push (list 'text p s) pasted)))
-                  ((symbol-function 'romacs-browser-call)
-                   (lambda (_p method args &optional _t)
-                     (push method calls)
-                     (should (equal method "Runtime.evaluate"))
-                     (if (string-search "setRangeText" (plist-get args :expression))
-                         '(:result (:value (:status "killed" :text "main text")))
-                       '(:result (:value "main text"))))))
-          (dolist (pair '((my-copy . "main text") (my-paste . paste) (my-cut . "main text")))
-            (setq kill-ring '("USERPASTE") kill-ring-yank-pointer nil calls nil pasted nil)
-            (cl-letf (((symbol-function 'x-popup-menu) (lambda (_ _) (list (car pair)))))
-              (romacs-browser-context-menu-open))
-            (if (eq (cdr pair) 'paste)
-                (should (equal (reverse pasted) '((focus 7 t) (text 7 "USERPASTE"))))
-              (should (equal (car kill-ring) (cdr pair)))
-              (should (equal calls '("Runtime.evaluate"))))))))))
+        (cl-letf (((symbol-function 'romacs-browser-page-state) (lambda (_) '(:document 1 :dead nil)))
+                  ((symbol-function 'romacs-browser-call) (lambda (_p _m args) (push args calls))))
+          (dolist (case '((my-copy (:serial 1 :document 1 :selection "main text") nil "main text")
+                          (my-paste (:serial 2 :document 1 :editable t :edit-flags 16) ((:serial 2 :paste "USERPASTE")) "USERPASTE")
+                          (my-cut (:serial 3 :document 1 :editable t :selection "main text") ((:serial 3 :delete t)) "main text")
+                          (my-cut (:serial 4 :document 1 :editable t :selection "") nil "USERPASTE")
+                          (my-cut (:serial 5 :document 1 :editable t :selection "huge" :omitted ("selection")) nil "USERPASTE")))
+            (setq kill-ring '("USERPASTE") kill-ring-yank-pointer nil calls nil)
+            (let* ((click (list :event (list 'down-mouse-3 pos) :page 7 :document 1
+                                :buffer (current-buffer) :window (selected-window)
+                                :released t :targets (nth 1 case)))
+                   (romacs-browser--click click))
+              (cl-letf (((symbol-function 'x-popup-menu) (lambda (_ _) (list (car case)))))
+                (romacs-browser--show-menu click))
+              (should (equal calls (nth 2 case)))
+              (should (equal (car kill-ring) (nth 3 case))))))))))
 
 (provide 'romacs-browser-menu-tests)
 ;;; romacs-browser-menu-tests.el ends here

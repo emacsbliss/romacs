@@ -119,18 +119,10 @@ wants to be shown as WHERE says (romacs-browser-popup.el); a `mailto'
   "The buffer that owns each page by id, or nil while its view closes.")
 
 (defvar-local romacs-browser-clicked nil
-  "Context of the current browser menu, nil outside that menu.
-A pointer click's plist includes :page, :document, :serial, :link,
-:raw-link, :image, :selection, :editable, :edit-flags, :misspelling and
-:suggestions (a target over 1 MiB is empty and its name is in :omitted).
-A keyboard menu's plist names :page and :document with :kind `page' and
-has no click record (:serial).")
-
-(defun romacs-browser-clicked-p ()
-  "Non-nil when the current browser menu came from a pointer click.
-A keyboard menu's `romacs-browser-clicked' names the page and document
-but has no click record (:serial)."
-  (and (plist-get romacs-browser-clicked :serial) t))
+  "Targets of the current browser context menu, nil outside that menu.
+The plist includes :page, :document, :serial, :link, :raw-link, :image,
+:selection, :editable, :edit-flags, :misspelling and :suggestions.
+A target over 1 MiB is empty and its name is in :omitted.")
 
 (defvar-local romacs-browser-private-p nil
   "Non-nil in a browser buffer whose pages use private storage.")
