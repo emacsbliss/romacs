@@ -54,7 +54,7 @@
 (declare-function org-export-data "ox" (data info))
 
 (defvar romacs-link-types
-  '(("id" :find gnosis-nodes-find-links :prepare gnosis-nodes-index :group "Notes" :limit 3 :create gnosis-nodes-create-link
+  '(("id" :find gnosis-nodes-find-links :group "Notes" :limit 3 :create gnosis-nodes-create-link
      :pick gnosis-nodes-pick-link :here romacs-link--note :open romacs-link-open-id :title gnosis-link-title :check gnosis-link-check)
     ("agent" :find romacs-agent-index-find-links :group "Sessions" :limit 2
      :here romacs-agent-link-here :open romacs-agent-link-open :title romacs-agent-link-title :check romacs-agent-link-check)
@@ -72,7 +72,6 @@
 A :pick function reads and returns (LINK . TITLE) or signals quit.
 In group order :find takes words, :limit and a cache private to one read.
 At idle each finder gets nil words and zero limit to warm its cache.
-:prepare names a feature to load afterwards for accepting a result.
 A finder returns :rows of (LINK TITLE NOTE ICON [ALIAS]) up to the limit.
 :accept takes LINK and returns its current pair or nil.  Optional :next returns
 a longer page with the same prefix when idle.  :more opens the full picker.

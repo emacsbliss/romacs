@@ -8,10 +8,9 @@
 ;;; Code:
 
 (require 'gnosis-card)
+(require 'gnosis-nodes-files)
 (autoload 'gnosis-nodes-pick-link "gnosis-nodes")
-(declare-function gnosis-nodes--file-changed-p "gnosis-nodes-index" (file table))
 (declare-function gnosis-nodes-update-file "gnosis-nodes-index" (&optional file index-only))
-(defvar gnosis-nodes-dir)
 
 (defun gnosis-nodes--ancestor-rows (ids)
   "Collect titles and their ancestor boundaries without splitting literal colons.
@@ -42,12 +41,12 @@ The index links a heading to its nearest parent with an ID in the same file."
 
 (defun gnosis-nodes--link-current (link)
   "Check LINK against the file, including edits outside Romacs."
-  (require 'gnosis-nodes-index)
   (let* ((id (substring link 3))
          (file (gnosis-get 'file 'nodes `(= id ,id)))
          (path (and file (expand-file-name file gnosis-nodes-dir))))
     (when (and path (file-regular-p path))
       (when (gnosis-nodes--file-changed-p path 'nodes)
+        (require 'gnosis-nodes-index)
         (gnosis-nodes-update-file path))
       (when-let* ((title (gnosis-get 'title 'nodes `(= id ,id))))
         (cons link (gnosis-nodes--link-title id title))))))

@@ -111,8 +111,7 @@ A stored TARGET is a pair of link and title, a type is a string."
 
 (cl-defstruct (romacs-link-read--reader (:conc-name romacs-link-read--))
   types directory base page timer unseen accepted
-  (warmers (append (delq nil (mapcar (lambda (entry) (plist-get (cdr entry) :find)) romacs-link-types))
-                   (delq nil (mapcar (lambda (entry) (plist-get (cdr entry) :prepare)) romacs-link-types))))
+  (warmers (delq nil (mapcar (lambda (entry) (plist-get (cdr entry) :find)) romacs-link-types)))
   (cache (make-hash-table)) (labels (make-hash-table :test #'equal)) errors)
 
 (defun romacs-link-read--input (reader)
@@ -284,10 +283,8 @@ A LATE label must not equal the field, which completion promotes."
 
 (defun romacs-link-read--warm (reader)
   "Prepare one source after paint.  Retry errors at first use."
-  (let ((task (pop (romacs-link-read--warmers reader))))
-    (ignore-errors
-      (if (functionp task) (funcall task nil 0 (romacs-link-read--cache reader))
-        (require task)))))
+  (ignore-errors
+    (funcall (pop (romacs-link-read--warmers reader)) nil 0 (romacs-link-read--cache reader))))
 
 (defun romacs-link-read--refresh (buffer)
   "Request a fresh layout in BUFFER when the panel is installed."
