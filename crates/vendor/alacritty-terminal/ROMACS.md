@@ -29,11 +29,18 @@ empty event list. The channel now drains directly with `try_recv`.
 The tap can track row IDs cleared by ED 2 and ED 3 before scrolling or
 recycling, and whole-grid invalidations on alternate entry and reset.
 Only grids with placements track clears, up to the newest placed row ID.
+It also counts resets, so an upload that was open at one is dropped.
+To lay an image out the tap starts a pending line as the next character
+would, feeds lines one by one and sets the cursor's column directly,
+since `goto` follows origin mode and `newline` the linefeed mode.
 Placements live outside grid cells. A row with pending column moves has
 ambiguous resize provenance, so the helper drops its placements.
 The helper uses one comparable `WindowSize` for grid dimensions and the
 PTY, with saturating pixel products for the 16-bit kernel fields.
 The 14t report computes both products in 32 bits.
+
+Primary device attributes are `62;22`, a VT220 with ANSI colour, and never
+4, which claims sixel. kitten icat takes a shorter answer for none.
 
 The event loop keeps the last output of a child that exits. When reading fails
 after bytes that wait for the terminal's lock, as the `EIO` of a hangup does,

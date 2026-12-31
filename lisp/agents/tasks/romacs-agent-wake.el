@@ -14,6 +14,7 @@
 (require 'romacs-agent-fold)
 (require 'romacs-agent-summary)
 (require 'romacs-agent-incoming)
+(require 'romacs-agent-wake-state)
 (autoload 'romacs-agent-settle-delivered "romacs-agent-settle")
 
 (defun romacs-agent-tools--receive-ends (ends)
@@ -114,14 +115,6 @@ held (`romacs-agent-tools--hand-on')."
         (and (not (equal rule "none")) (nth 2 end))
       (and (romacs-agent-tools--reply-wakes-p rule)
            (not (romacs-agent-tools--quiet-p (nth 1 end)))))))
-
-(defun romacs-agent-tools--wake-held-p (limited replaying)
-  "Whether a child's ends wait to go to its parent, the one rule: at its
-usage limit (LIMITED, `romacs-agent-limited'), it waits to move on
-\=(`:moving', for a bounded time: `romacs-agent-tools--hand-over'), or its
-records are still REPLAYING, so whether it moves is not yet known (till
-it catches up or its attachment goes: `romacs-agent-tools--on-event')."
-  (and limited (or (plist-get limited :moving) replaying) t))
 
 (defun romacs-agent-tools--wake (child)
   "Hand CHILD's new turn ends to its parent's next wake, as CHILD's wake

@@ -11,6 +11,7 @@
 (require 'subr-x)
 (require 'keymap-popup)
 (require 'romacs-key-hint)
+(require 'romacs-mail-buffer)
 (require 'romacs-mail-commands)
 (require 'romacs-mail-desktop)
 (require 'romacs-mail-find)
@@ -385,9 +386,8 @@ stay where they were in their own message while it is there."
      ((romacs-mail-show--render nil (romacs-mail-show--state msgs how))
       (when how (romacs-mail-desktop-goto how))
       (romacs-desktop-view-settle)
-      (apply #'romacs-mail-rename-for-subject
-             `(,@(if romacs-mail-show--message-id '("*romacs-mail-message:" "Message") '("*romacs-mail-thread:" "Thread"))
-               ,(gethash "subject" (car msgs))))
+      (if romacs-mail-show--message-id (romacs-mail-buffer-rename "*romacs-mail-message:" "Message" (car msgs) t)
+        (romacs-mail-buffer-rename "*romacs-mail-thread:" "Thread" (car msgs)))
       (romacs-mail-tag-on-display
        visit (or romacs-mail-show--tree (not romacs-mail-show--message-id) (get-buffer-window (current-buffer) t))
        (lambda ()
@@ -788,7 +788,8 @@ TERMS marked (`romacs-mail-show-terms').  OPS is the plist of tree callbacks
     (romacs-mail-desktop-enter 'romacs-mail-show-mode)
     (setq romacs-mail-show--tree tree romacs-mail-show-terms terms)
     (when ops (setq romacs-mail-show--tree-ops ops))
-    (unless (equal romacs-mail-show--message-id message)
+    (if (equal romacs-mail-show--message-id message)
+        (when romacs-mail-show--expanded (puthash message t romacs-mail-show--expanded))
       (romacs-mail-show--open message message))
     ;; This window chose MESSAGE even when another window already opened it.
     (romacs-mail-point-chosen)

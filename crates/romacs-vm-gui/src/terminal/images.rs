@@ -1,154 +1,129 @@
-//! Pixel generations and named, single-cell placements. The grid owns text.
+//! What the graphics commands of one terminal do to its images. Images only
+//! record; the tap moves the terminal under them.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::{Arc, Weak};
-use std::time::{Duration, Instant};
+use std::collections::{BTreeSet, HashSet};
+use std::sync::Arc;
+use std::time::Instant;
 
 use alacritty_terminal::grid::{Dimensions, Grid, ReflowedRow};
 use alacritty_terminal::index::Line;
 use alacritty_terminal::term::cell::Cell;
 use romacs_vm::{TerminalImageKey, TerminalRaster};
 
-use super::kitty::{
-    self, Action, Address, Format, INVALID, LIMIT, MAX_CELLS, MAX_IMAGES, MAX_TERMINAL_IMAGE_BYTES, Result,
-};
+use super::decode::Image;
+use super::draft::{self, Draft, Epoch};
+use super::geometry::{self, Fit, Mode, Raster, Request};
+use super::kitty::{self, Action, Address, Command, INVALID, LIMIT, MAX_CELLS, Placement, Result, UNSUPPORTED};
+use super::placements::{Name, Placed, Screen};
+use super::scale;
+use super::store::{Origin, Rasters};
 use super::wire_images::Slice;
 
-const LIFETIME: Duration = Duration::from_secs(30);
-const MAX_CHUNKS: usize = 131_072;
-
-#[derive(Debug)]
-struct Draft {
-    address: Address,
-    format: Format,
-    expires: Instant,
-    chunks: usize,
-    raw: Vec<u8>,
+/// Where a command finds the terminal.
+#[derive(Clone, Copy)]
+pub(super) struct View<'a> {
+    pub grid: &'a Grid<Cell>,
+    /// The screen not in use, which comes back as it was.
+    pub other: &'a Grid<Cell>,
+    pub alternate: bool,
+    pub epoch: Epoch,
+    /// Pixels of a cell.
+    pub cell: [u32; 2],
+    /// The next character would start a new line.
+    pub wraps: bool,
 }
 
-impl Draft {
-    fn finish(mut self, key: TerminalImageKey) -> TerminalRaster {
-        let Format { width, height, rgb } = self.format;
-        if rgb {
-            let pixels = self.raw.len() / 3;
-            self.raw.resize(4 * pixels, 255);
-            for i in (0..pixels).rev() {
-                self.raw.copy_within(3 * i..3 * i + 3, 4 * i);
-                self.raw[4 * i + 3] = 255;
-            }
-        }
-        TerminalRaster { key, width, height, rgba: self.raw }
+impl View<'_> {
+    /// The primary and the alternate screen.
+    fn grids(&self) -> [&Grid<Cell>; 2] {
+        if self.alternate { [self.other, self.grid] } else { [self.grid, self.other] }
+    }
+
+    fn column(&self, still: bool) -> usize {
+        if self.wraps && !still { 0 } else { self.grid.cursor.point.column.0 }
+    }
+
+    /// The part of RASTER that PLACING asks for, and how it lands here.
+    fn fit(&self, place: &Placement, raster: &Raster) -> Result<(Request, Fit)> {
+        let request = Request {
+            source: crop(place.source, raster.size)?,
+            columns: place.columns,
+            rows: place.rows,
+            offset: place.offset,
+            mode: Mode::Normal,
+        };
+        let columns_left = self.grid.columns() - self.column(place.still);
+        let line = usize::try_from(self.grid.cursor.point.line.0).unwrap_or(0);
+        let rows_left = place.still.then(|| count(self.grid.screen_lines() - line));
+        let fit = geometry::fit(&request, raster, self.cell.map(|side| side.max(1)), count(columns_left), rows_left)?;
+        Ok((request, fit))
     }
 }
 
-type Location = (u64, usize);
+fn count(n: usize) -> u32 {
+    u32::try_from(n).unwrap_or(u32::MAX)
+}
 
-#[derive(Clone, Copy, Debug)]
-struct Tile {
+fn crop([x, y, width, height]: [u32; 4], [across, down]: [u32; 2]) -> Result<[u32; 4]> {
+    let rest = |given: u32, all: u32, from: u32| if given == 0 { all.saturating_sub(from) } else { given };
+    let source = [x, y, rest(width, across, x), rest(height, down, y)];
+    kitty::inside(source, across, down).then_some(source).ok_or(INVALID)
+}
+
+/// A placement for the tap to lay out, row by row, and then to settle.
+#[derive(Debug)]
+pub(super) struct Showing {
+    pub fit: Fit,
+    pub still: bool,
+    pub column: usize,
+    alternate: bool,
+    serial: u64,
+    /// The image it was placed from, held until then.
+    source: Option<TerminalImageKey>,
+    original: Option<Original>,
+}
+
+/// An image sent with its placement, to keep if there is room for it then.
+#[derive(Debug)]
+struct Original {
+    image: Image,
     id: u32,
-    placement: u32,
+    canvas: TerminalImageKey,
     source: [u32; 4],
 }
 
-#[derive(Default, Debug)]
-struct Screen {
-    cells: BTreeMap<Location, Tile>,
-    names: BTreeMap<(u32, u32), Location>,
-    dirty: HashSet<u64>,
+#[derive(Default)]
+pub(super) struct Outcome {
+    pub reply: Option<String>,
+    pub showing: Option<Showing>,
 }
 
-impl Screen {
-    fn mark(&mut self, row: u64) {
-        if self.dirty.len() < MAX_CELLS {
-            self.dirty.insert(row);
-        }
-    }
+enum Step {
+    /// More chunks have to come.
+    Open,
+    Done(Option<Showing>),
+}
 
-    fn remove(&mut self, at: Location) {
-        if let Some(old) = self.cells.remove(&at) {
-            self.names.remove(&(old.id, old.placement));
-            self.mark(at.0);
-        }
-    }
+/// Which limits what is kept goes over.
+#[derive(Clone, Copy)]
+struct Over {
+    /// Cells of one screen.
+    cells: bool,
+    /// Bytes or rasters, which both screens share.
+    shared: bool,
+}
 
-    fn place(&mut self, at: Location, cell: Tile) -> Result<()> {
-        let name = (cell.id, cell.placement);
-        if let Some(&old) = self.names.get(&name) {
-            self.remove(old);
-        }
-        self.remove(at);
-        if self.cells.len() >= MAX_CELLS {
-            return Err(LIMIT);
-        }
-        self.mark(at.0);
-        self.cells.insert(at, cell);
-        self.names.insert(name, at);
-        Ok(())
-    }
-
-    fn image(&self, id: u32) -> impl Iterator<Item = Location> + '_ {
-        self.names.range((id, 0)..=(id, u32::MAX)).map(|(_, &at)| at)
-    }
-
-    fn placed_ids(&self) -> impl Iterator<Item = u32> + '_ {
-        let mut next = Some(0u32);
-        std::iter::from_fn(move || {
-            let (&(id, _), _) = self.names.range((next?, 0)..).next()?;
-            next = id.checked_add(1);
-            Some(id)
-        })
-    }
-
-    fn remove_image(&mut self, id: u32, placement: u32) -> bool {
-        if placement == 0 {
-            for at in self.image(id).collect::<Vec<_>>() {
-                self.remove(at);
-            }
-        } else if let Some(&at) = self.names.get(&(id, placement)) {
-            self.remove(at);
-        } else {
-            return false;
-        }
-        true
-    }
-
-    fn remove_rows(&mut self, rows: impl Iterator<Item = u64>, mut removed: impl FnMut(u32)) {
-        for row in rows {
-            while let Some((&at, placement)) = self.cells.range((row, 0)..=(row, usize::MAX)).next() {
-                removed(placement.id);
-                self.remove(at);
-            }
-        }
-    }
-
-    fn reflow(&mut self, rows: &[ReflowedRow]) {
-        if self.cells.is_empty() || rows.is_empty() {
-            return;
-        }
-        let old = std::mem::take(&mut self.cells);
-        self.names.clear();
-        // Width changes already invalidate every projected row.
-        for row in rows {
-            for span in &row.sources {
-                let left = span.old_column;
-                let range = (span.old_row, left)..(span.old_row, left + span.columns);
-                for (&(_, col), &cell) in old.range(range) {
-                    let at = (row.id, span.new_column + col - left);
-                    self.names.insert((cell.id, cell.placement), at);
-                    self.cells.insert(at, cell);
-                }
-            }
-        }
+impl Over {
+    fn any(self) -> bool {
+        self.cells || self.shared
     }
 }
 
 #[derive(Debug, Default)]
 pub(super) struct Images {
     screens: [Screen; 2],
-    rasters: HashMap<u32, Arc<TerminalRaster>>,
-    bytes: usize,
-    writing: Vec<(Weak<TerminalRaster>, usize)>,
-    serial: u64,
+    rasters: Rasters,
+    last: u64,
     draft: Option<Draft>,
     #[cfg(test)]
     place_prunes: usize,
@@ -159,8 +134,19 @@ impl Images {
     pub(super) fn place_prunes(&self) -> usize {
         self.place_prunes
     }
+
+    #[cfg(test)]
+    pub(super) fn used(&mut self) -> (usize, usize) {
+        self.rasters.used()
+    }
+
+    #[cfg(all(test, target_os = "linux"))]
+    pub(super) fn placed(&self) -> usize {
+        self.screens.iter().map(Screen::placed).sum()
+    }
+
     pub(super) fn newest_rows(&self) -> [u64; 2] {
-        self.screens.each_ref().map(|screen| screen.cells.last_key_value().map_or(0, |(&(id, _), _)| id))
+        self.screens.each_ref().map(Screen::newest_row)
     }
 
     pub(super) fn deadline(&self) -> Option<Instant> {
@@ -173,261 +159,331 @@ impl Images {
         }
     }
 
-    pub(super) fn execute(
-        &mut self,
-        bytes: &[u8],
-        grid: &Grid<Cell>,
-        alternate: bool,
-        now: Instant,
-        allow_prune: &mut bool,
-    ) -> Option<String> {
+    /// Forget an upload begun on another screen or before a reset.
+    pub(super) fn interrupt(&mut self, epoch: Epoch) {
+        self.draft.take_if(|draft| draft.epoch != epoch);
+    }
+
+    /// Obey one command. PRUNE says whether this pass may still compare the
+    /// images with the grids. The first time clears it.
+    pub(super) fn execute(&mut self, bytes: &[u8], view: View<'_>, now: Instant, prune: &mut bool) -> Outcome {
         self.expire(now, false);
         let command = kitty::parse(bytes);
         let mut address = command.address;
         let result = match command.action {
-            Ok(Action::Query) => Ok(()),
-            Ok(Action::Upload(format)) => {
-                let draft = Draft { address, format, expires: now + LIFETIME, chunks: 0, raw: Vec::new() };
+            Ok(Action::Query(encoding)) => draft::probe(&encoding, command.payload).map(|()| Step::Done(None)),
+            Ok(Action::Transmit { encoding, place }) => {
                 self.draft = None;
-                return self.upload(draft, command.payload, command.more);
+                Draft::open(address, encoding, place, view.epoch, now)
+                    .and_then(|draft| self.receive(draft, &command, &view, now, prune))
             }
             Ok(Action::Continue) => {
-                let mut draft = self.draft.take()?;
-                draft.expires = now + LIFETIME;
-                return self.upload(draft, command.payload, command.more);
+                let Some(draft) = self.draft.take() else { return Outcome::default() };
+                address = address.of_upload(draft.address);
+                self.receive(draft, &command, &view, now, prune)
             }
-            Ok(Action::Place(source)) => self.place(address, source, grid, alternate, allow_prune),
+            Ok(Action::Animate) => Err(UNSUPPORTED),
+            Ok(Action::Place(place)) => self.place(address, &place, &view).map(|showing| Step::Done(Some(showing))),
             Ok(Action::Delete { visible, free }) => {
                 self.draft = None;
-                self.delete(address, visible, free, grid, alternate);
-                return None;
+                self.delete(address, visible, free, &view, prune);
+                return Outcome::default();
             }
             Err(error) => {
                 if let Some(draft) = self.draft.take()
                     && address.id == 0
                 {
-                    address = draft.address;
+                    address = address.of_upload(draft.address);
                 }
                 Err(error)
             }
         };
-        address.reply(result)
+        match result {
+            Ok(Step::Open) => Outcome::default(),
+            Ok(Step::Done(showing)) => Outcome { reply: address.reply(Ok(())), showing },
+            Err(error) => Outcome { reply: address.reply(Err(error)), showing: None },
+        }
     }
 
-    fn append(&mut self, draft: &mut Draft, payload: &[u8], more: bool) -> Result<()> {
-        draft.chunks += 1;
-        if draft.chunks > MAX_CHUNKS || (more && (payload.is_empty() || payload.ends_with(b"="))) {
-            return Err(INVALID);
-        }
-        let limit = draft.format.raw_bytes()?;
-        let bytes = kitty::decode(payload)?;
-        let len = draft.raw.len().checked_add(bytes.len()).ok_or(LIMIT)?;
-        if len > limit || (!more && len != limit) {
-            return Err(INVALID);
-        }
-        if draft.chunks == 1 {
-            // One allocation, including space for expanding RGB in place.
-            let size = kitty::raster_bytes(draft.format.width, draft.format.height)?;
-            self.reserve(draft.address.id, size)?;
-            draft.raw.try_reserve_exact(size).map_err(|_| LIMIT)?;
-        }
-        draft.raw.extend(bytes);
-        Ok(())
-    }
-
-    fn upload(&mut self, mut draft: Draft, payload: &[u8], more: bool) -> Option<String> {
-        let address = draft.address;
-        if let Err(error) = self.append(&mut draft, payload, more) {
-            return address.reply(Err(error));
-        }
-        if more {
+    fn receive(&mut self, mut draft: Draft, command: &Command<'_>, view: &View<'_>, now: Instant, prune: &mut bool) -> Result<Step> {
+        if !draft.append(command.payload, command.more, now)? {
             self.draft = Some(draft);
-            return None;
+            return Ok(Step::Open);
         }
-        address.reply(self.store(draft))
+        let (id, name, place) = (draft.address.id, draft.address.placement, draft.place);
+        let image = draft.decode()?;
+        let showing = match place {
+            None => self.store(id, image, view, prune).map(|()| None),
+            Some(place) => self.show(Name { image: id, name }, image, &place, view).map(Some),
+        };
+        showing.map(Step::Done)
     }
 
-    fn placed(&self, id: u32) -> bool {
-        self.screens.iter().any(|screen| screen.image(id).next().is_some())
-    }
-
-    fn forget(&mut self, id: u32) {
-        if let Some(old) = self.rasters.remove(&id) {
-            self.bytes -= old.rgba.len();
-            if Arc::strong_count(&old) > 1 {
-                self.writing.push((Arc::downgrade(&old), old.rgba.len()));
-            }
-            for screen in &mut self.screens {
-                screen.remove_image(id, 0);
-            }
-        }
-    }
-
-    pub(super) fn accounted(&mut self) -> usize {
-        self.writing.retain(|(weak, _)| weak.strong_count() > 0);
-        let writing: usize = self.writing.iter().map(|(_, bytes)| bytes).sum();
-        self.bytes + writing + self.draft.as_ref().map_or(0, |draft| draft.raw.capacity())
-    }
-
-    fn reserve(&mut self, id: u32, need: usize) -> Result<()> {
-        let mut used = self.accounted();
-        let limit = MAX_TERMINAL_IMAGE_BYTES - need;
-        let replacing = self.rasters.contains_key(&id);
-        if used <= limit && (replacing || self.rasters.len() < MAX_IMAGES) {
-            return Ok(());
-        }
-        let mut victims: Vec<_> = self.rasters.iter().map(|(&id, r)| (self.placed(id), r.key.0, id)).collect();
-        victims.sort_unstable();
-        // A writer may still hold too much to fit this draft even after eviction.
-        let last = victims
-            .iter()
-            .position(|&(_, _, victim)| {
-                let raster = &self.rasters[&victim];
-                if Arc::strong_count(raster) == 1 {
-                    used -= raster.rgba.len();
-                }
-                used <= limit
-            })
-            .ok_or(LIMIT)?;
-        for &(_, _, victim) in &victims[..=last] {
-            self.forget(victim);
-        }
-        Ok(())
-    }
-
-    fn store(&mut self, draft: Draft) -> Result<()> {
-        let id = draft.address.id;
-        self.serial = self.serial.checked_add(1).ok_or(LIMIT)?;
-        let raster = draft.finish(TerminalImageKey(self.serial));
+    fn store(&mut self, id: u32, image: Image, view: &View<'_>, prune: &mut bool) -> Result<()> {
+        let bytes = geometry::stored_bytes(image.width, image.height)?;
+        self.can_fit(bytes, 1, &[])?;
         self.forget(id);
-        self.bytes += raster.rgba.len();
-        self.rasters.insert(id, Arc::new(raster));
+        let key = self.rasters.add(image, id);
+        self.rasters.hold(key);
+        self.make_room(usize::from(view.alternate), view, prune);
+        self.rasters.release(key);
         Ok(())
     }
 
-    fn place(
-        &mut self,
-        address: Address,
-        source: [u32; 4],
-        grid: &Grid<Cell>,
-        alternate: bool,
-        allow_prune: &mut bool,
-    ) -> Result<()> {
-        let Address { id, placement, .. } = address;
-        let raster = self.rasters.get(&id).ok_or("ENOENT:unknown image")?;
-        let [x, y, width, height] = source;
-        let source = [
-            x,
-            y,
-            if width == 0 { raster.width.saturating_sub(x) } else { width },
-            if height == 0 { raster.height.saturating_sub(y) } else { height },
-        ];
-        if !kitty::inside(source, raster.width, raster.height) {
-            return Err(INVALID);
+    /// Show an image just sent.
+    fn show(&mut self, name: Name, image: Image, place: &Placement, view: &View<'_>) -> Result<Showing> {
+        let (request, fit) = view.fit(place, &Raster { size: [image.width, image.height], opaque: image.opaque })?;
+        let (pixels, original) = if fit.direct { (image, None) } else { (draw(&image.rgba, image.width, &request, &fit), Some(image)) };
+        self.can_fit(pixels.rgba.len(), 1, &[])?;
+        self.forget(name.image);
+        let key = self.rasters.add(pixels, if fit.direct { name.image } else { 0 });
+        let showing = self.begin(key, name, fit, place.still, view);
+        let original = original.filter(|_| name.image != 0);
+        let original = original.map(|image| Original { image, id: name.image, canvas: key, source: request.source });
+        Ok(Showing { original, ..showing })
+    }
+
+    fn place(&mut self, address: Address, place: &Placement, view: &View<'_>) -> Result<Showing> {
+        let name = Name { image: address.id, name: address.placement };
+        let source = self.rasters.named(name.image).ok_or("ENOENT:unknown image")?;
+        let (raster, opaque) = self.rasters.get(source).ok_or("ENOENT:unknown image")?;
+        let (request, fit) = view.fit(place, &Raster { size: [raster.width, raster.height], opaque })?;
+        let origin = Origin { original: source.0, source: request.source, fit };
+        let key = if fit.direct {
+            source
+        } else if let Some(live) = self.rasters.canvas(&origin) {
+            live
+        } else {
+            let canvas = draw(&raster.rgba, raster.width, &request, &fit);
+            self.can_fit(canvas.rgba.len(), 1, &[source])?;
+            let key = self.rasters.add(canvas, 0);
+            self.rasters.drawn_from(key, origin);
+            key
+        };
+        // The placement of this name may be all that holds them.
+        self.rasters.hold(source);
+        self.rasters.hold(key);
+        if name.name != 0 {
+            self.end_image(usize::from(view.alternate), name);
         }
-        let point = grid.cursor.point;
-        let at = (grid[point.line].row_stamp().0, point.column.0);
-        let tile = Tile { id, placement, source };
-        let screen = &mut self.screens[usize::from(alternate)];
-        if screen.place(at, tile).is_ok() {
-            return Ok(());
+        let showing = self.begin(key, name, fit, place.still, view);
+        self.rasters.release(key);
+        Ok(Showing { source: Some(source), ..showing })
+    }
+
+    fn begin(&mut self, key: TerminalImageKey, name: Name, fit: Fit, still: bool, view: &View<'_>) -> Showing {
+        self.last += 1;
+        self.screens[usize::from(view.alternate)].begin(self.last, Placed { key, name }, &mut self.rasters);
+        Showing { fit, still, column: view.column(still), alternate: view.alternate, serial: self.last, source: None, original: None }
+    }
+
+    /// Give SHOWING the cells of its logical row ROW, on the grid's row ID.
+    pub(super) fn cover(&mut self, showing: &Showing, row: u32, id: u64) {
+        let Showing { fit, column, alternate, serial, .. } = showing;
+        for across in 0..fit.shown {
+            let at = (id, column + across as usize);
+            self.screens[usize::from(*alternate)].cover(at, *serial, fit.tile(across, row), &mut self.rasters);
         }
-        if !std::mem::replace(allow_prune, false) {
-            return Err(LIMIT);
+    }
+
+    /// Make room for SHOWING, now that it covers its cells. What it covered
+    /// has ended by itself, so a frame drawn over the last one takes nothing.
+    pub(super) fn settle(&mut self, showing: Showing, view: &View<'_>, prune: &mut bool) {
+        let target = usize::from(showing.alternate);
+        self.screens[target].end_if_empty(showing.serial, &mut self.rasters);
+        self.make_room(target, view, prune);
+        if let Some(source) = showing.source {
+            self.rasters.release(source);
         }
-        // Detached helpers have no publication pass to prune evicted rows.
+        if let Some(original) = showing.original {
+            self.keep(original, showing.fit);
+        }
+    }
+
+    /// Nothing shows an original, so it only takes the place of older ones.
+    fn keep(&mut self, original: Original, fit: Fit) {
+        let Original { image, id, canvas, source } = original;
+        if geometry::stored_bytes(image.width, image.height).is_ok_and(|bytes| self.rasters.spare_room(bytes)) {
+            let key = self.rasters.add(image, id);
+            self.rasters.drawn_from(canvas, Origin { original: key.0, source, fit });
+        }
+    }
+
+    /// Whether more pixels fit once everything but PINNED is gone. Nothing is
+    /// changed for a request that cannot.
+    fn can_fit(&mut self, bytes: usize, rasters: usize, pinned: &[TerminalImageKey]) -> Result<()> {
+        self.rasters.could_fit(bytes, rasters, pinned).then_some(()).ok_or(LIMIT)
+    }
+
+    /// Bring everything back under its limit. The newest is the last to go and
+    /// fits alone, so it stays. The session gets every line after a picture
+    /// that goes once more, so once one has to, others nobody sees go too,
+    /// down to three quarters. Both walks are for the first time in a pass,
+    /// which is sent as a whole.
+    fn make_room(&mut self, target: usize, view: &View<'_>, prune: &mut bool) {
+        if !self.over(target, 4).any() {
+            return;
+        }
+        let first = std::mem::replace(prune, false);
+        if first {
+            self.prune_lost_rows(view);
+        }
+        if self.evict(target, 4, |_, _| false) && first {
+            let grids = view.grids();
+            let seen = [0, 1].map(|screen| self.screens[screen].in_rows(visible_rows(grids[screen])));
+            // On a screen of one line the newest may have scrolled off.
+            let newest = self.last;
+            self.evict(target, 3, |screen, serial| serial == newest || seen[screen].contains(&serial));
+        }
+    }
+
+    /// Whether anything is over QUARTERS of its limit.
+    fn over(&mut self, target: usize, quarters: usize) -> Over {
+        let cells = self.screens[target].len() > MAX_CELLS / 4 * quarters;
+        Over { cells, shared: self.rasters.over(quarters) }
+    }
+
+    /// End placements by age until nothing is over QUARTERS of its limit,
+    /// except those SPARED by screen and serial. Return whether any ended.
+    /// Bytes are shared, cells are counted for each screen.
+    fn evict(&mut self, target: usize, quarters: usize, spared: impl Fn(usize, u64) -> bool) -> bool {
+        let (mut last, mut ended) = (0, false);
+        loop {
+            let over = self.over(target, quarters);
+            if over.shared && self.rasters.drop_spare() {
+                continue;
+            }
+            if !over.any() {
+                return ended;
+            }
+            let next = |screen: usize| self.screens[screen].after(last).map(|serial| (serial, screen));
+            let other = if over.shared { next(1 - target) } else { None };
+            let Some((serial, screen)) = next(target).into_iter().chain(other).min() else { return ended };
+            last = serial;
+            if !spared(screen, serial) {
+                self.screens[screen].end(serial, &mut self.rasters);
+                ended = true;
+            }
+        }
+    }
+
+    /// End what an upload under the id IMAGE takes the place of.
+    fn forget(&mut self, image: u32) {
+        if image != 0 {
+            for screen in 0..2 {
+                self.end_image(screen, Name { image, name: 0 });
+            }
+            self.rasters.unname(image);
+        }
+    }
+
+    /// End the placements of an image, or the one of that name.
+    fn end_image(&mut self, screen: usize, name: Name) -> bool {
+        let placed: Vec<_> = self.screens[screen].of_image(name).collect();
+        for &serial in &placed {
+            self.screens[screen].end(serial, &mut self.rasters);
+        }
+        !placed.is_empty()
+    }
+
+    /// Detached helpers have no publication pass to prune evicted rows.
+    fn prune_lost_rows(&mut self, view: &View<'_>) {
         #[cfg(test)]
         {
             self.place_prunes += 1;
         }
-        let rows = grid.topmost_line().0..=grid.bottommost_line().0;
-        let live: HashSet<_> = rows.map(|line| grid[Line(line)].row_stamp().0).collect();
-        self.prune(alternate, |id| live.contains(&id));
-        self.screens[usize::from(alternate)].place(at, tile)
-    }
-
-    fn delete(&mut self, address: Address, visible: bool, free: bool, grid: &Grid<Cell>, alternate: bool) {
-        let screen = &mut self.screens[usize::from(alternate)];
-        let mut selected = HashSet::new();
-        if visible {
-            let rows = (0..grid.screen_lines()).map(|i| grid[Line::from(i)].row_stamp().0);
-            screen.remove_rows(rows, |id| {
-                if free {
-                    selected.insert(id);
-                }
-            });
-        } else if screen.remove_image(address.id, address.placement) && free {
-            selected.insert(address.id);
-        }
-        for id in selected {
-            if !self.placed(id) {
-                self.forget(id);
+        for (alternate, grid) in [false, true].into_iter().zip(view.grids()) {
+            if !self.screens[usize::from(alternate)].is_empty() {
+                let rows = grid.topmost_line().0..=grid.bottommost_line().0;
+                let live: HashSet<_> = rows.map(|line| grid[Line(line)].row_stamp().0).collect();
+                self.prune(alternate, |id| live.contains(&id));
             }
         }
+    }
+
+    fn delete(&mut self, address: Address, visible: bool, free: bool, view: &View<'_>, prune: &mut bool) {
+        let target = usize::from(view.alternate);
+        let mut images = BTreeSet::new();
+        if visible {
+            for serial in self.screens[target].in_rows(visible_rows(view.grid)) {
+                images.insert(self.screens[target].image_of(serial));
+                self.screens[target].end(serial, &mut self.rasters);
+            }
+        } else {
+            let name = Name { image: address.id, name: address.placement };
+            if self.end_image(target, name) || name.name == 0 {
+                images.insert(name.image);
+            }
+        }
+        for image in images.into_iter().filter(|_| free) {
+            if self.is_placed(image) && std::mem::replace(prune, false) {
+                self.prune_lost_rows(view);
+            }
+            if !self.is_placed(image) {
+                self.rasters.unname(image);
+            }
+        }
+    }
+
+    fn is_placed(&self, image: u32) -> bool {
+        self.screens.iter().any(|screen| screen.of_image(Name { image, name: 0 }).next().is_some())
     }
 
     pub(super) fn clear(&mut self, alternate: bool, rows: Option<HashSet<u64>>) {
-        let screen = &mut self.screens[usize::from(alternate)];
-        if let Some(rows) = rows {
-            screen.remove_rows(rows.into_iter(), |_| ());
-        } else {
-            for (id, _) in std::mem::take(&mut screen.cells).into_keys() {
-                screen.mark(id);
-            }
-            screen.names.clear();
-        }
+        self.screens[usize::from(alternate)].clear(rows, &mut self.rasters);
     }
 
     pub(super) fn before_resize(&mut self, alternate: bool, grid: &Grid<Cell>) {
         let screen = &mut self.screens[usize::from(alternate)];
-        if !screen.cells.is_empty() {
+        if !screen.is_empty() {
             // Pending ICH/DCH provenance may be older than a placement.
             let rows = (grid.topmost_line().0..=grid.bottommost_line().0).map(|i| &grid[Line(i)]);
-            screen.remove_rows(rows.filter(|r| r.has_column_moves()).map(|r| r.row_stamp().0), |_| ());
+            for row in rows.filter(|row| row.has_column_moves()) {
+                screen.clear_row(row.row_stamp().0, &mut self.rasters);
+            }
         }
     }
 
-    pub(super) fn reflow(&mut self, alternate: bool, rows: &[ReflowedRow]) {
-        self.screens[usize::from(alternate)].reflow(rows);
+    pub(super) fn reflow(&mut self, alternate: bool, rows: &[ReflowedRow], kept: usize) {
+        self.screens[usize::from(alternate)].reflow(rows, kept, &mut self.rasters);
     }
 
     pub(super) fn take_dirty(&mut self, alternate: bool) -> Option<HashSet<u64>> {
-        let dirty = std::mem::take(&mut self.screens[usize::from(alternate)].dirty);
-        (dirty.len() < MAX_CELLS).then_some(dirty)
+        self.screens[usize::from(alternate)].take_dirty()
     }
 
-    pub(super) fn row(&self, alternate: bool, id: u64) -> Vec<Slice> {
-        self.screens[usize::from(alternate)]
-            .cells
-            .range((id, 0)..=(id, usize::MAX))
-            .map(|(&(_, column), cell)| Slice { column, key: self.rasters[&cell.id].key, source: cell.source })
-            .collect()
+    pub(super) fn row(&self, alternate: bool, id: u64, columns: usize) -> Vec<Slice> {
+        self.screens[usize::from(alternate)].row(id, columns)
     }
 
     pub(super) fn prune(&mut self, alternate: bool, keep: impl Fn(u64) -> bool) {
-        let screen = &mut self.screens[usize::from(alternate)];
-        screen.cells.retain(|&(id, _), p| {
-            if keep(id) {
-                return true;
-            }
-            screen.names.remove(&(p.id, p.placement));
-            false
-        });
+        self.screens[usize::from(alternate)].prune(keep, &mut self.rasters);
     }
 
     pub(super) fn has_placements(&self) -> bool {
-        self.screens.iter().any(|screen| !screen.names.is_empty())
+        self.screens.iter().any(|screen| !screen.is_empty())
     }
 
+    /// The rasters with a visible cell on a screen COLUMNS wide.
     pub(super) fn placed_rasters(
         &self,
+        columns: usize,
         visible: impl Copy + Fn(bool, u64) -> bool,
     ) -> impl Iterator<Item = &Arc<TerminalRaster>> {
-        self.screens.iter().enumerate().flat_map(move |(i, screen)| {
-            screen
-                .placed_ids()
-                .filter(move |&id| screen.image(id).any(|at| visible(i == 1, at.0)))
-                .filter_map(|id| self.rasters.get(&id))
-        })
+        self.screens
+            .iter()
+            .enumerate()
+            .flat_map(move |(i, screen)| screen.rasters(columns, move |row| visible(i == 1, row)))
+            .filter_map(|key| self.rasters.get(key).map(|(raster, _)| raster))
     }
+}
+
+/// The canvas of a placement. FIT says where the source rectangle lands on it.
+fn draw(rgba: &[u8], width: u32, request: &Request, fit: &Fit) -> Image {
+    let (width, height, rgba) = scale::canvas(rgba, width, request, fit);
+    Image { width, height, rgba, opaque: false }
+}
+
+fn visible_rows(grid: &Grid<Cell>) -> impl Iterator<Item = u64> + '_ {
+    (0..grid.screen_lines()).map(|line| grid[Line::from(line)].row_stamp().0)
 }

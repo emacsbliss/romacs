@@ -68,9 +68,10 @@
               (other (romacs-mail-name (aref romacs-mail-tree--visible 1))))
           (cl-letf (((symbol-function 'romacs-mail-request)
                      (lambda (method params callback &optional admit)
-                       (when (equal method "show") (puthash "message" other params))
+                       (when (equal method "show") (puthash "message" first params))
                        (funcall request method params callback admit))))
-            (mapc #'funcall (romacs-mail-show-tests--hold (lambda () (funcall open path)))))
+            (mapc #'funcall (romacs-mail-show-tests--hold
+                             (lambda () (funcall open (substring (romacs-mail-link other) 5))))))
           (should-not romacs-mail-show--messages)
           (kill-buffer))
         (romacs--run-window-change-functions)

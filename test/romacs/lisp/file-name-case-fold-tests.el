@@ -82,9 +82,11 @@
     (let ((before (funcall calls)))
       (dotimes (i 700)
         (abbreviate-file-name (format "/srv/gone/agent-%d/deep" i)))
-      (should (= (funcall calls) before)))
-    (should-not (file-name-case-insensitive-p "/srv/gone/agent-1/deep"))
-    (should (> (funcall calls) 0))))
+      (should (= (funcall calls) before))
+      (let ((got (file-name-case-insensitive-p "/srv/gone/agent-1/deep")))
+        (should (> (funcall calls) before))
+        (should (eq got (file-name-case-insensitive-p
+                         (if (file-directory-p "/srv") "/srv" "/"))))))))
 
 (defvar file-name-case-fold-tests--matched nil "Group 1 of the name, as the mode saw it.")
 (defun file-name-case-fold-tests-mode ()

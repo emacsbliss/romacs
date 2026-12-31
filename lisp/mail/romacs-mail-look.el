@@ -54,20 +54,6 @@ face of what it follows."
              (cut (string-trim-right prefix "[,;: \t-]+")))
         (romacs-truncate-mark s (length (if (string-empty-p cut) prefix cut)) "…")))))
 
-(defun romacs-mail-rename-for-subject (placeholder label subject)
-  "Rename the current buffer from PLACEHOLDER or `*LABEL: ...*' to
-`*LABEL: SUBJECT*' (or `(no subject)' when SUBJECT is blank),
-truncated to 40 columns."
-  (let ((name (buffer-name))
-        (prefix (format "*%s: " label)))
-    (when (or (string-prefix-p placeholder name) (string-prefix-p prefix name))
-      (let* ((trimmed (if (stringp subject) (string-trim subject) ""))
-             (title (if (string-empty-p trimmed) "(no subject)"
-                      (truncate-string-to-width trimmed 40 nil nil "…")))
-             (target (format "%s%s*" prefix title)))
-        (unless (equal name target)
-          (rename-buffer target t))))))
-
 ;;; Notices
 
 (defun romacs-mail-error-text (err)

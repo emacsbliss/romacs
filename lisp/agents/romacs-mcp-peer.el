@@ -35,6 +35,9 @@
 without a scan.")
 (defvar romacs-mcp--active nil)
 
+(defvar romacs-mcp--subscriptions nil
+  "The held subscriptions/listen requests that asked for toolsListChanged.")
+
 (defvar romacs-mcp--deferred nil
   "Admitted (REQUEST ID POLL MODERN DEADLINE CLEANUP) entries.
 DEADLINE is nil for clocked polls.  A turn takes POLL while running it and
@@ -97,17 +100,32 @@ refuses a call meant for a Romacs that has since restarted."
   (and (= generation romacs-mcp--generation)
        (memq peer romacs-mcp--peers) (process-live-p peer)))
 
+(defun romacs-mcp--subscribe (listen)
+  "Keep LISTEN, a held request, to be told when the tools change."
+  (push listen romacs-mcp--subscriptions))
+
+(defun romacs-mcp--live-subscriptions ()
+  "The subscriptions still listened to; forget those that ended."
+  (setq romacs-mcp--subscriptions
+        (cl-remove-if-not (lambda (listen) (and (not (plist-get listen :cancelled))
+                                                (romacs-mcp--live-p (plist-get listen :peer)
+                                                                    (plist-get listen :generation))))
+                          romacs-mcp--subscriptions)))
+
 (defvar romacs-mcp--closing nil
   "Peers whose close functions are running: a function that closes its
 peer again does not run them twice.")
 
 (defun romacs-mcp--close (peer)
-  "Retire only PEER, its queue entries and owned send timer."
+  "Retire only PEER, its queue entries, subscriptions and owned send timer."
   (dolist (request romacs-mcp--queue)
     (when (eq peer (plist-get request :peer)) (romacs-mcp--unqueue request)))
   (setq romacs-mcp--peers (delq peer romacs-mcp--peers)
         romacs-mcp--queue
-        (cl-remove peer romacs-mcp--queue :key (lambda (request) (plist-get request :peer))))
+        (cl-remove peer romacs-mcp--queue :key (lambda (request) (plist-get request :peer)))
+        ;; A new list: a send to each of them may be what closes PEER.
+        romacs-mcp--subscriptions
+        (cl-remove peer romacs-mcp--subscriptions :key (lambda (listen) (plist-get listen :peer))))
   (when-let* ((timer (process-get peer 'send-timer)))
     (cancel-timer timer) (process-put peer 'send-timer nil))
   (when (and romacs-mcp--active (eq peer (plist-get romacs-mcp--active :peer)))
@@ -358,16 +376,17 @@ FAILURE is what the poll signalled, or nil."
 (defun romacs-mcp--poll-deferred (&optional which)
   "Poll clocked requests for WHICH `clock', deadlines for `woken', all for nil."
   (unless (eq which 'clock) (setq romacs-mcp--deferred-woken nil))
-  (dolist (entry romacs-mcp--deferred)
-    (pcase-let ((`(,request ,_ ,slot ,_ ,deadline . ,_) entry))
-      (when (romacs-mcp-deferred--due-p which deadline)
-        (cond ((not (eq (romacs-mcp-deferred--phase slot) 'idle))
-               (when deadline (romacs-mcp--deferred-step entry 'wake)))
-              ((or (plist-get request :cancelled)
-                   (not (romacs-mcp--live-p (plist-get request :peer) (plist-get request :generation))))
-               (romacs-mcp--retire-deferred entry))
-              (t (romacs-mcp--poll-one entry))))))
-  (romacs-mcp--schedule-deferred))
+  (unwind-protect
+      (dolist (entry romacs-mcp--deferred)
+        (pcase-let ((`(,request ,_ ,slot ,_ ,deadline . ,_) entry))
+          (when (romacs-mcp-deferred--due-p which deadline)
+            (cond ((not (eq (romacs-mcp-deferred--phase slot) 'idle))
+                   (when deadline (romacs-mcp--deferred-step entry 'wake)))
+                  ((or (plist-get request :cancelled)
+                       (not (romacs-mcp--live-p (plist-get request :peer) (plist-get request :generation))))
+                   (romacs-mcp--retire-deferred entry))
+                  (t (romacs-mcp--poll-one entry))))))
+    (romacs-mcp--schedule-deferred)))
 
 (defun romacs-mcp--schedule-deferred ()
   "Sweep retired entries once per pass.  Time only polls without an owner."

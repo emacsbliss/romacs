@@ -26,7 +26,7 @@ a time, `allow' marks it allowed."
                                                            (make-directory dir t)
                                                            (cons name dir)))
                                           '("claude" "claude2" "claude3" "codex")))
-          (romacs-agent-pools nil)
+          (romacs-agent-pools nil) (romacs-agent-notify-limited nil)
           (romacs-agent--room (make-hash-table :test #'equal))
           (romacs-agent--room-loaded t)
           (romacs-agent--room-timer nil)
@@ -42,6 +42,7 @@ a time, `allow' marks it allowed."
                                             (list :type 'rate-limit :time (or time 2.0)
                                                   :windows (list (romacs-agent-usage-window "five_hour" 0.2 nil)))))
                  (names (instances) (mapcar (lambda (i) (plist-get i :name)) instances)))
+         (ignore #'spend #'allow #'names)
          (unwind-protect (progn ,@body) (delete-directory root t))))))
 
 (ert-deftest romacs-agent-pools-usage-before-launch ()
@@ -81,7 +82,6 @@ a time, `allow' marks it allowed."
   (romacs-agent-pools-tests--with
     (should (equal (names (romacs-agent-pool 'claude)) '("claude" "claude2" "claude3")))
     (should (equal (names (romacs-agent-pool 'codex)) '("codex")))
-    ;; Its own order, when given.
     (let ((romacs-agent-pools '((claude "claude3" "claude"))))
       (should (equal (names (romacs-agent-pool 'claude)) '("claude3" "claude"))))
     (should (equal (plist-get (romacs-agent-pool-pick 'claude) :name) "claude"))
@@ -105,7 +105,6 @@ a time, `allow' marks it allowed."
 (ert-deftest romacs-agent-pools-a-harness-names-its-pool-an-instance-pins ()
   (romacs-agent-pools-tests--with
     (spend "claude" (+ (float-time) 3600))
-    ;; The harness, a symbol: its pool.
     (should (equal (plist-get (romacs-agent--start-instance 'claude) :name) "claude2"))
     (should (equal (plist-get (romacs-agent--start-instance 'codex) :name) "codex"))
     ;; An instance's name pins it, even one named as its harness.
@@ -123,7 +122,6 @@ a time, `allow' marks it allowed."
       (let ((rows (romacs-agent--picker-rows)))
         (should (equal (delete-dups (mapcar (lambda (row) (plist-get (cdr row) :provider)) rows)) '(claude codex)))
         (should-not (cl-find-if (lambda (row) (string-match-p "claude2\\|Claude2" (car row))) rows)))
-      ;; Accounts only when asked for.
       (should (member "claude2" (mapcar (lambda (row) (plist-get (cdr row) :provider)) (romacs-agent--picker-rows t))))
       (let ((romacs-agent-pick-accounts t))
         (should (member "claude3" (mapcar (lambda (row) (plist-get (cdr row) :provider)) (romacs-agent--picker-rows))))))))
@@ -142,7 +140,6 @@ a time, `allow' marks it allowed."
         (romacs-agent--note-room (romacs-agent--make :provider "claude2")
                                  (list :type 'rate-limit :time 4.0 :windows (list (romacs-agent-usage-window "seven_day" 0.4 nil))))
         (should (= writes 3)))
-      ;; A new server reads what was kept.
       (let ((romacs-agent--room (make-hash-table :test #'equal)) (romacs-agent--room-loaded nil))
         (should (eq (plist-get (romacs-agent-room-of "claude") :status) 'rejected))
         (should (= (plist-get (romacs-agent-room-of "claude") :resets) later))))))
@@ -170,12 +167,10 @@ a time, `allow' marks it allowed."
           (should (equal (romacs-agent-item-own (car queued)) romacs-agent--limit-continue))
           (should (romacs-agent--keepable-p (car queued)))
           (should (equal moved '(("claude" "claude2" (:provider "claude")))))
-          ;; A move that did not take effect: nothing to go on with.
           (setq queued nil)
           (romacs-agent--moved session "claude" "claude" '(:provider "claude"))
           (should-not queued)
           (should (equal (car moved) '("claude" "claude" (:provider "claude"))))
-          ;; A move with no limit behind it: nothing to go on from.
           (romacs-agent--moved session "claude" "claude2" nil)
           (should-not queued)
           (should (= (length moved) 2)))
@@ -196,10 +191,7 @@ a time, `allow' marks it allowed."
                      '(("claude" :false) ("claude2" t) ("claude3" t)))))))
 
 (ert-deftest romacs-agent-pools-resume-at-the-reset ()
-  ;; Every account spent, the first back first: it resumes by itself then,
-  ;; journaled, kept across a restart, on the first with room.  The reset
-  ;; is an hour ahead: a resume is never scheduled before now, and a loaded
-  ;; run may take seconds to get there.
+  ;; The first account resets in an hour.  Allow for time spent scheduling.
   (romacs-agent-pools-tests--with
     (let* ((dir (make-temp-file "s" t))
            (session (romacs-agent--make :id "r" :harness 'claude :provider "claude" :state 'idle :caught-up t
@@ -219,18 +211,16 @@ a time, `allow' marks it allowed."
                  (lambda (_s item first) (push (list (romacs-agent-item-text item) (romacs-agent-item-own item) first) told)))
                 ((symbol-function 'romacs-agent-move-on) (lambda (_s why) (push why moved))))
         (romacs-agent-tools--switch-on-limit session '(:limit t))
-        ;; Scheduled at the earliest reset plus its margin, said and kept.
         (should (= (romacs-agent-resume-time session) (+ soon 1)))
-        (should (cl-find #'romacs-agent-tools--resume armed :key #'cadr))
+        (let ((delay (car (cl-find #'romacs-agent-tools--resume armed :key #'cadr))))
+          (should (<= (- (+ soon 1) (float-time)) delay 3601)))
         (let ((journal (mapconcat #'romacs-agent--json (romacs-agent--journal-records session) "\n")))
           (should (string-match-p "\"type\":\"resume\",\"state\":\"scheduled\"" journal)))
-        ;; Kept in its manifest: a restarted server, loading it, arms it again.
         (let ((manifest (romacs-agent--read-json (expand-file-name "manifest.json" dir))))
           (should (= (gethash "resumeAt" manifest) (+ soon 1)))
           (clrhash romacs-agent-tools--resumes)
           (run-hook-with-args 'romacs-agent-loaded-functions session manifest))
         (should (= (romacs-agent-resume-time session) (+ soon 1)))
-        ;; Due, its own account back: told to go on there, first of what waits.
         (spend "claude" (- (float-time) 1) 9.0)
         (romacs-agent-tools--resume session (+ soon 1))
         (should (equal told (list (list "Your usage limit has reset; go on from where you were."
@@ -245,7 +235,6 @@ a time, `allow' marks it allowed."
         (romacs-agent-tools--arm-resume session 42.0)
         (romacs-agent-tools--resume session 42.0)
         (should (equal moved '("limit reset")))
-        ;; A message cancels a waiting resume, journaled.
         (romacs-agent-tools--arm-resume session 43.0)
         (romacs-agent-tools--limit-on-event session '(:type input))
         (should-not (romacs-agent-resume-time session))
