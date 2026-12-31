@@ -38,7 +38,6 @@
 (require 'romacs-rows)
 (require 'romacs-list-rows)
 (require 'romacs-view-keys)
-(require 'romacs-truncate)
 (require 'vc-icon)
 (require 'romacs-quantity)
 (require 'vc-change)
@@ -326,26 +325,27 @@ every ref's name besides."
 (defun vc-log-graph--status ()
   "How the log's listing goes, for the header: running, failed, or done."
   (let ((feed vc-log-graph--feed))
-    (cond ((null feed) "")
-          ((vc-log-graph--feed-error feed) (propertize "  failed" 'face 'error))
-          ((and vc-log-graph--to-end (not (vc-log-graph--feed-done feed)))
-           (propertize (format "  going to the end, %d lines read..." (vc-log-graph--feed-count feed))
-                       'face 'vc-log-graph-hint))
-          ((not (vc-log-graph--feed-done feed)) (propertize "  ..." 'face 'vc-log-graph-hint))
-          (t ""))))
+    (cond ((null feed) nil)
+          ((vc-log-graph--feed-error feed) (propertize "failed" 'face 'error))
+          ((not (vc-log-graph--feed-done feed))
+           (propertize (if vc-log-graph--to-end
+                           (format "going to the end, %d lines read..." (vc-log-graph--feed-count feed))
+                         "...")
+                       'face 'vc-log-graph-hint)))))
 
 (defun vc-log-graph--header ()
-  "Keep the change key as the log title shortens, then disappears."
+  "Keep the listing state and active filters ahead of the log title."
   (let* ((badges (vc-log-filter-badges vc-log-graph--scope))
-         (title (or vc-log-graph--title ""))
-         (branch (if (string-match " [·•] " title) (substring title (match-end 0)) title))
          (icon (vc-icon-space 'commit))
-         (parts (list (romacs-truncate-middle branch 10) (romacs-truncate-middle branch 24) title)))
-    (cl-flet ((label (text) (concat icon (propertize (string-replace "%" "%%" text) 'face 'vc-change-title))))
-      (romacs-view-keys-forms
-       (append (mapcar #'label parts)
-               (list (concat (label title) (when badges (concat "  " badges)) (vc-log-graph--status))))
-       vc-log-graph--hints))))
+         (names (vc-ref-tag-header-names (or vc-log-graph--title "")))
+         (titles (cl-loop for name in names
+                          collect (concat icon (propertize (string-replace "%" "%%" name) 'face 'vc-change-title)
+                                          (when badges (concat "  " badges))))))
+    (romacs-view-keys-forms
+     (append (when (and badges (> (string-width badges) 8))
+               (list (propertize "filtered" 'face 'vc-log-graph-hint)))
+             (list badges) titles)
+     vc-log-graph--hints (vc-log-graph--status))))
 
 (defun vc-log-graph--empty ()
   "What the log shows with no row: why, or that it is still listing."

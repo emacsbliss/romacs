@@ -80,15 +80,18 @@ Escape percent signs in the hints.  PREFIX is already header text."
     (concat prefix (romacs-key-hint-escape-percent
                     (romacs-view-keys-hints (append keys (or romacs-view-keys-menu '(nil))) room)))))
 
-(defun romacs-view-keys-forms (prefixes keys)
+(defun romacs-view-keys-forms (prefixes keys &optional status)
   "Keep the first of KEYS beside the menu before adding any of PREFIXES.
 PREFIXES are alternatives, shortest first.  Add the remaining keys
-after the longest prefix.  Each pane takes the widest form that fits."
+after the longest prefix.  Keep STATUS, if given, even beside just
+the menu key.  Each pane takes the widest form that fits."
   (let* ((main (romacs-view-keys-after "" (take 1 keys) t))
-         (line (concat " " main))
-         (lead ""))
+         (lead (if status (concat status "  ") ""))
+         (line (concat " " lead main)))
+    (when status
+      (put-text-property 0 1 'romacs-header-narrower (romacs-view-keys-after (concat " " lead) nil t) line))
     (dolist (prefix (delete-dups (delq nil (copy-sequence prefixes))))
-      (setq lead (concat prefix "  ")
+      (setq lead (concat prefix "  " (when status (concat status "  ")))
             line (concat (propertize " " 'romacs-header-narrower line) lead main)))
     (cl-loop for n from 2 to (length keys) do
              (setq line (concat (propertize " " 'romacs-header-narrower line)
