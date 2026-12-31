@@ -4,6 +4,7 @@
 ;;; Code:
 
 (require 'gnosis)
+(require 'romacs-key-hint)
 (declare-function romacs-media-inline "romacs-media-inline" (&optional stop))
 (declare-function romacs-media-inline-local-links "romacs-media-inline" ())
 (declare-function romacs-media-inline-cycle "romacs-media-inline" (links &optional centered))
@@ -31,6 +32,19 @@
     (require 'romacs-media-inline)
     (romacs-media-inline-local-links)))
 
+(defvar-local gnosis-review-media--hint nil)
+
+(defun gnosis-review-media--feedback-hint ()
+  "Keep feedback actions visible when playback dismisses the menu."
+  (let ((line (romacs-key-hints '((gnosis-review-feedback-next . "Next")
+                                  (gnosis-review-play-media . "play/stop")
+                                  (gnosis-review-feedback-menu . "menu"))
+                                'romacs-ui-muted (1- (window-width)))))
+    (unless gnosis-review-media--hint
+      (setq gnosis-review-media--hint (make-overlay (point-max) (point-max))))
+    (overlay-put gnosis-review-media--hint 'after-string
+                 (concat "\n" (if gnosis-center-content (gnosis-center-string line) line)))))
+
 (defun gnosis-review-play-media ()
   "Play local media from the visible review, newest link first.
 Repeat to play earlier links, then stop.  Use C-c C-p in an answer
@@ -39,9 +53,14 @@ prompt and p during self grading or feedback."
   (with-current-buffer (or gnosis-review--display-buffer (current-buffer))
     (let ((links (or (gnosis-review-media--available-p)
                      (user-error "No visible media in this review"))))
-      (romacs-media-inline-cycle links gnosis-center-content))))
+      (romacs-media-inline-cycle links gnosis-center-content)
+      (when (bound-and-true-p gnosis-review-feedback-mode)
+        (gnosis-review-media--feedback-hint)))))
 
 (defun gnosis-review-media--stop ()
+  (when gnosis-review-media--hint
+    (delete-overlay gnosis-review-media--hint)
+    (setq gnosis-review-media--hint nil))
   (when (featurep 'romacs-media-inline) (romacs-media-inline t)))
 
 (defvar-keymap gnosis-review-media--map

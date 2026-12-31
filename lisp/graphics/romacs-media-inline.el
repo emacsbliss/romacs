@@ -21,6 +21,11 @@
 
 (defvar-local romacs-media-inline--overlay nil)
 
+(defface romacs-media-inline-loading
+  '((t :inherit highlight :underline nil :extend nil))
+  "Tint the space reserved for a local movie while it loads."
+  :group 'romacs-media)
+
 (defun romacs-media-inline--local-p (file)
   (not (or (string-match-p "\\`[[:alpha:]][[:alnum:]+.-]*:\\|[\r\n]" file)
            (file-remote-p file)
@@ -158,7 +163,8 @@ Leave DESCRIPTION blank to show the file path."
                  (or video
                      (and (> (or (alist-get 'time status) 0) 0)
                           (not (member (alist-get 'audio status) '(nil "no" "auto"))))))
-        (overlay-put overlay 'romacs-media-reserve nil))
+        (overlay-put overlay 'romacs-media-reserve nil)
+        (overlay-put overlay 'face nil))
       (unless (equal video (overlay-get overlay 'romacs-media-video))
         (overlay-put overlay 'follow-link (and video #'ignore))
         (overlay-put overlay 'keymap (and video romacs-media-bar-map))
@@ -181,7 +187,8 @@ Leave DESCRIPTION blank to show the file path."
     (overlay-put overlay 'modification-hooks '(romacs-media-inline--edited))
     (when (and (derived-mode-p 'org-mode) (file-name-absolute-p source)
                (string-suffix-p ".mp4" source t))
-      (overlay-put overlay 'romacs-media-reserve t))
+      (overlay-put overlay 'romacs-media-reserve t)
+      (overlay-put overlay 'face 'romacs-media-inline-loading))
     (when (and centered (string-suffix-p ".mp4" source t))
       (overlay-put overlay 'romacs-media-caption (buffer-substring beg end))
       (overlay-put overlay 'after-string "\n")
