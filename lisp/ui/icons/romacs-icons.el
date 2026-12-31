@@ -8,6 +8,7 @@
 ;; the names in romacs-icons-files.el.
 ;; `romacs-icons-for-mode' uses romacs-icons-tables.el.
 ;; `romacs-icons-for-buffer' and `romacs-icons-for-completion' use both.
+;; `romacs-icons-for-command' uses romacs-icons-commands.el.
 ;; romacs-icons-surfaces.el shows icons in Dired and Ibuffer,
 ;; romacs-complete.el in completion.  nerd-icons.el provides the nerd-icons API.
 
@@ -16,6 +17,7 @@
 (require 'cl-lib)
 (require 'romacs-icons-roles)
 (require 'romacs-icons-tables)
+(require 'romacs-icons-commands)
 
 (defcustom romacs-icons-kinds
   '((file "nf-md-file_outline" romacs-icons-dim)
@@ -168,26 +170,41 @@ mode's, else a file's; nil when Romacs Icons does not show (`romacs-icons-p')."
           (romacs-icons--mode (buffer-local-value 'major-mode (or buffer (current-buffer))) index)
           (gethash 'file (plist-get index :kinds))))))
 
+(defun romacs-icons-for-command (command &optional without-owner)
+  "The icon of COMMAND, a symbol, in its face, or nil for none: that of its
+major mode, else of its role (`romacs-icons-command-role'): what it does or
+is about, else whose it is.  WITHOUT-OWNER leaves out the last, where every
+row has the same owner, as in a view's own menu.  Nil too while icons are
+off; put it in a `romacs-icons-cell', which knows the surface.  A command
+with no icon, or a misleading one, declares its role:
+\(put \\='COMMAND \\='romacs-icon ROLE)."
+  (and command (symbolp command) romacs-icons-mode
+       (or (and (not (get command 'romacs-icon)) (romacs-icons-for-mode command))
+           (when-let* ((role (romacs-icons-command-role command without-owner))) (romacs-icons-for-role role)))))
+
+(defun romacs-icons--for-candidate (category candidate)
+  "CANDIDATE's icon, of completion CATEGORY, or nil."
+  (pcase category
+    ((or 'file 'project-file 'recentf)
+     (if (string-suffix-p "/" candidate)
+         (romacs-icons-for-directory candidate)
+       (romacs-icons-for-file candidate)))
+    ((or 'buffer 'project-buffer)
+     (when-let* ((buffer (get-buffer candidate))) (romacs-icons-for-buffer buffer)))
+    ('command (romacs-icons-for-command (intern-soft candidate)))))
+
 (defun romacs-icons-for-completion (category candidate)
-  "What goes before CANDIDATE, of completion CATEGORY: its icon and a space,
-two spaces for a candidate of a category with icons that has none, nil
-for a category without icons.  A file's, a directory's, a buffer's, a
-major mode command's."
+  "What goes before CANDIDATE, of completion CATEGORY: its icon's column
+\(`romacs-icons-cell'), blank for one that has none; nil for a category
+without icons here.  Files, buffers and modes have them as glyphs only,
+commands as symbols too."
   (when (eq category 'multi-category)
     (when-let* ((real (get-text-property 0 'multi-category candidate)))
       (setq category (car real) candidate (cdr real))))
-  (when-let* ((icon (and (romacs-icons-p)
-                         (pcase category
-                           ((or 'file 'project-file 'recentf)
-                            (if (string-suffix-p "/" candidate)
-                                (romacs-icons-for-directory candidate)
-                              (romacs-icons-for-file candidate)))
-                           ((or 'buffer 'project-buffer)
-                            (if-let* ((buffer (get-buffer candidate))) (romacs-icons-for-buffer buffer) ""))
-                           ('command
-                            (let ((symbol (intern-soft candidate)))
-                              (or (and symbol (romacs-icons-for-mode symbol)) "")))))))
-    (if (equal icon "") "  " (concat icon " "))))
+  (when (or (eq category 'command)
+            (and (memq category '(file project-file recentf buffer project-buffer)) (romacs-icons-p)))
+    (when (romacs-icons-show-p 'completion)
+      (romacs-icons-cell (romacs-icons--for-candidate category candidate) 'completion))))
 
 ;; nerd-icons' API is built in (lisp/ui/icons/nerd-icons.el): a package that
 ;; requires nerd-icons finds it, and package.el installs no copy.

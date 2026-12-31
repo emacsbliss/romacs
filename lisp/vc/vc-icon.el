@@ -14,11 +14,12 @@
 
 (defun vc-icon (role &optional face)
   "The icon of ROLE, or nil, in FACE; nil while the vc views show none."
-  (and role romacs-icons-mode (memq 'vc romacs-icons-surfaces) (romacs-icon role face)))
+  (and role (romacs-icons-show-p 'vc) (romacs-icon role face)))
 
 (defun vc-icon-space (role &optional face)
-  "The icon of ROLE in FACE (`vc-icon') and a space, or the empty string."
-  (if-let* ((icon (vc-icon role face))) (concat icon " ") ""))
+  "The icon of ROLE in FACE as a column of the vc views (`romacs-icons-cell'),
+or the empty string for no ROLE."
+  (if role (romacs-icons-cell (vc-icon role face) 'vc) ""))
 
 (provide 'vc-icon)
 ;;; vc-icon.el ends here

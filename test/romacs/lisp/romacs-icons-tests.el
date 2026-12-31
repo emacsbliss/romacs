@@ -121,7 +121,8 @@
      (should (equal (substring-no-properties (romacs-icons-for-completion 'recentf "~/x/Cargo.toml")) (funcall icon "nf-dev-rust")))
      ;; A mode command shows its mode's icon; other commands keep the column.
      (should (equal (substring-no-properties (romacs-icons-for-completion 'command "emacs-lisp-mode")) (funcall icon "nf-custom-emacs")))
-     (should (equal (romacs-icons-for-completion 'command "find-file") "  "))
+     (should (equal (substring-no-properties (romacs-icons-for-completion 'command "find-file")) (funcall icon "nf-md-folder_open_outline")))
+     (should (equal (romacs-icons-for-completion 'command "ignore") "  "))
      (should (equal (romacs-icons-for-completion 'buffer "no such buffer") "  "))
      (should (equal (substring-no-properties
                      (romacs-icons-for-completion 'multi-category (propertize "x" 'multi-category '(file . "b.rs"))))
@@ -294,5 +295,90 @@
                                           (and (integerp (cadr entry))
                                                (or (<= #xE000 (cadr entry) #xF8FF) (>= (cadr entry) #xF0000))))
                                         romacs-icons-alist))))
+
+;;;; Commands, and an icon's column
+
+(defun romacs-icons-tests-command (name &optional role)
+  "The command NAME, whose own icon is ROLE's."
+  (let ((command (intern (concat "romacs-icons-tests--" name))))
+    (put command 'romacs-icon role)
+    command))
+
+(ert-deftest romacs-icons-a-command-says-what-it-does-then-whose-it-is ()
+  (let ((romacs-icons-command-actions '((refresh "refresh") (rebase "rebase") (delete "drop" "rebase-drop") (move odd-name)
+                                        (message "vc-status-describe") (help "describe") (nil plain-refresh)))
+        (romacs-icons-command-things '((vc-stash "vc-ops-stash")))
+        (romacs-icons-command-owners '((vc "vc" "vc-status" "vc-ops") (mail "mail"))))
+    (pcase-dolist (`(,command ,role ,without-owner)
+                   '((vc-status-refresh refresh refresh) (refresh-all refresh refresh)
+                     ;; The reading of the most words wins, of whole words only.
+                     (vc-rebase-drop-line delete delete) (vc-rebase-now rebase rebase) (vc-refreshing vc nil) (mailbox nil nil)
+                     (vc-status-describe message message) (vc-describe help help)
+                     (vc-status vc nil) (mail mail nil)
+                     (vc-ops-stash vc-stash vc-stash) (vc-ops-stash-map vc-stash vc-stash) (vc-ops-stash-drop delete delete)
+                     ;; Turning a mode on does not do what the mode does.
+                     (refresh-all-mode toggle toggle)
+                     ;; A name comes before its words, also for none.
+                     (odd-name move move) (plain-refresh nil nil) (unknown nil nil)))
+      (should (equal (list command (romacs-icons-command-role command) (romacs-icons-command-role command t))
+                     (list command role without-owner)))))
+  ;; The command's own word, given after its name was read once.
+  (let ((command (romacs-icons-tests-command "delete-thing")))
+    (romacs-icons-command-role command)
+    (put command 'romacs-icon 'save)
+    (should (eq (romacs-icons-command-role command) 'save))))
+
+(ert-deftest romacs-icons-a-commands-icon-follows-the-options ()
+  "Each option is bound here with no hook run, as `let' and `setopt' may."
+  (romacs-icons-tests--shown
+   (let ((command (romacs-icons-tests-command "x" 'new)))
+     (should (romacs-icons-tests--is (romacs-icons-for-command command) "nf-md-plus"))
+     (should (equal (get-text-property 0 'face (romacs-icons-for-command command)) '(romacs-icons-green romacs-icon)))
+     (let ((romacs-icons-source 'text)) (should (equal (romacs-icons-for-command command) "+")))
+     (let ((romacs-icons-mode nil)) (should-not (romacs-icons-for-command command)))
+     (should (romacs-icons-for-command 'vc-status))
+     (let ((romacs-icons-command-owners nil)) (should-not (romacs-icons-for-command 'vc-status)))
+     (should-not (romacs-icons-for-command 'vc-status t))
+     (should-not (romacs-icons-for-command (lambda () (interactive))))
+     (should-not (romacs-icons-for-command nil)))))
+
+(ert-deftest romacs-icons-every-role-a-command-may-have-is-there ()
+  (dolist (row (append romacs-icons-command-actions romacs-icons-command-things romacs-icons-command-owners))
+    (when (car row) (should (assq (car row) romacs-icons-default-roles))))
+  ;; A package's state is looked up by its word, in its status column.
+  (require 'package)
+  (dolist (status package-menu-status-faces)
+    (should (assq (intern (concat "package-" (car status))) romacs-icons-default-roles))))
+
+(ert-deftest romacs-icons-a-column-is-two-wide-or-not-there ()
+  "Rows start at one place whatever the icon, and icons off leave no hole."
+  (dolist (source '((romacs nil) (text nil) (romacs t)))
+    (let ((romacs-icons-mode t) (romacs-icons--font t) (romacs-icons-source (car source)) (romacs-icons-ascii (cadr source))
+          (romacs-icons-surfaces '(menu)))
+      (dolist (icon (append '(nil "" "漢" "abc") (mapcar (lambda (role) (romacs-icons-for-role (car role))) romacs-icons-roles)))
+        (should (= (string-width (romacs-icons-cell icon 'menu)) 2))
+        (should (equal (romacs-icons-cell icon 'vc) "")))
+      (let ((romacs-icons-mode nil)) (should (equal (romacs-icons-cell "x" 'menu) ""))))))
+
+(ert-deftest romacs-icons-a-surface-a-saved-list-never-heard-of-is-on ()
+  (let ((romacs-icons-mode t) (romacs-icons-surfaces '(dired completion)))
+    (should (romacs-icons-show-p 'menu))
+    (should (romacs-icons-show-p 'dired))
+    (should-not (romacs-icons-show-p 'vc))
+    (let ((romacs-icons-surfaces '(dired (not menu))))
+      (should-not (romacs-icons-show-p 'menu))
+      (should (romacs-icons-show-p 'list)))
+    (let ((romacs-icons-surfaces nil)) (should-not (romacs-icons-show-p 'menu)))))
+
+(ert-deftest romacs-icons-saved-roles-keep-the-new-ones ()
+  "Roles saved before a role was new change theirs alone."
+  (let ((roles romacs-icons-roles))
+    (unwind-protect
+        (romacs-icons-tests--shown
+         (setopt romacs-icons-roles '((save "nf-oct-star" nil nil) (copy nil nil nil)))
+         (should (romacs-icons-tests--is (romacs-icons-for-role 'save) "nf-oct-star"))
+         (should-not (romacs-icons-for-role 'copy))
+         (should (romacs-icons-tests--is (romacs-icons-for-role 'delete) "nf-md-trash_can_outline")))
+      (setopt romacs-icons-roles roles))))
 
 ;;; romacs-icons-tests.el ends here

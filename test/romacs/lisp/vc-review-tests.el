@@ -628,7 +628,7 @@ dirty, an even one clean."
     (should (equal vc-review--tally '(60 1 nil)))
     (should (string-match-p "60 worktrees  1 branch" (vc-review--header)))
     (let ((line (vc-review--header)))
-      (should (string-search (concat "against " (vc-icon-space 'vc-branch) "beta  ") line))
+      (should (string-search (concat "against " (vc-icon-space 'branch) "beta  ") line))
       (should (eq (get-text-property (string-search "beta  " line) 'face line) 'vc-review-chip)))
     (should (romacs-list-row))
     (vc-review--probe-shown (current-buffer))
