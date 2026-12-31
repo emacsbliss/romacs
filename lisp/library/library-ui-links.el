@@ -6,7 +6,9 @@
 
 ;;; Code:
 
-(require 'library-ui-look)
+(require 'library-store)
+(require 'library-query)
+(autoload 'library-citation "library")
 (autoload 'library-ui-pick "library-ui-pick")
 
 (defun library-ui-pick--link-row (item)
@@ -14,7 +16,7 @@
   (let ((type (plist-get item :type)) (year (plist-get item :year)))
     (list (concat "library:" (plist-get item :id)) (plist-get item :title)
           (concat (library-type-get type :label) (and year (format " · %s" year)))
-          (library-ui--icon (or type 'document) 'romacs-ui-accent))))
+          (or (library-type-get type :icon) 'document))))
 
 (defun library-ui-pick--link-page (words limit source anchor items)
   "Add one stretch of SOURCE at ANCHOR to ITEMS for WORDS, up to LIMIT plus one."
@@ -49,21 +51,12 @@ promotion.  It remains searchable through ordinary pages."
                 key count library--stretch (cl-count ?\s key))))
     (seq-filter (lambda (item) (equal (library-query-fold (plist-get item :title)) key)) hits)))
 
-(defun library-ui-pick--link-query (words)
-  "Literal WORDS for the shared prompt.  Reject unknown Library fields."
-  (if (string-search ":" words)
-      (let ((query (library-query words)))
-        (and (plist-get query :terms) (not (plist-get query :unknown)) query))
-    (unless (equal words "-")
-      (list :terms (mapcar (lambda (word) (list :values (list (library-query-fold word))))
-                           (split-string words))))))
-
 (defun library-ui-pick-find-links (words limit _cache)
-  "Start a Library search for WORDS, returning at most LIMIT citations."
-  (when-let* (((library--available-p)) (query (library-ui-pick--link-query words))
-              ((plist-get query :terms)))
-    (library-ui-pick--link-page words limit (library-rows query) 'first
-                                (library-ui-pick--exact words (1+ limit)))))
+  "Seek literal WORDS in the mixed prompt.  Only the full picker parses fields."
+  (when-let* ((words) (terms (split-string (library-query-fold words))) ((library--available-p)))
+    (let ((exact (library-ui-pick--exact words (1+ limit)))
+          (query (list :terms (mapcar (lambda (word) (list :values (list word))) terms))))
+      (library-ui-pick--link-page words limit (library-rows query) 'first exact))))
 
 (provide 'library-ui-links)
 ;;; library-ui-links.el ends here
