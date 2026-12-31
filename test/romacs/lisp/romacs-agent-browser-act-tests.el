@@ -80,6 +80,16 @@
     (let ((err (should-error (act "action" "type" "ref" (ref "Code") "text" "x") :type 'user-error)))
       (should (string-match-p "shows no change.*Next" (error-message-string err))))))
 
+(ert-deftest romacs-agent-browser-earlier-input-cannot-hide-a-miss-on-cef ()
+  (romacs-agent-browser-tests--on-form
+      "<input id=code name=Code onbeforeinput='if(this.value){event.preventDefault();nextField.focus()}'>
+<input id=nextField name=Next>"
+    (let ((code (ref "Code")))
+      (act "action" "type" "ref" code "text" "one")
+      (should (equal (romacs-agent-browser-tests--value page "code.value") "one"))
+      (let ((err (should-error (act "action" "type" "ref" code "text" "two") :type 'user-error)))
+        (should (string-match-p "shows no change.*Next" (error-message-string err)))))))
+
 (ert-deftest romacs-agent-browser-late-focus-protects-frame-draft-on-cef ()
   (romacs-agent-browser-tests--on-form
       "<input name=Comment onfocus='queueMicrotask(()=>{draft.focus();draft.select()})'>
