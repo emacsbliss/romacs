@@ -22,7 +22,7 @@ use alacritty_terminal::{Term, tty};
 use romacs_record::{Decoder, Hello, Reader, channel, record};
 
 use super::proto::{self, Damage, State, kind};
-use super::publication::Publisher;
+use super::publication::{Publisher, Wanted};
 use super::sideband::{self, Directory};
 use super::tap::Tap;
 
@@ -70,6 +70,10 @@ fn read_size(reader: &mut Reader<'_>) -> Option<WindowSize> {
     let usable = romacs_vm::check_terminal_size(size.num_cols, size.num_lines).is_ok();
     (usable && size.cell_width != 0 && size.cell_height != 0 && reader.is_empty())
         .then_some(size)
+}
+
+fn cell_pixels(size: WindowSize) -> [u32; 2] {
+    [size.cell_width, size.cell_height].map(u32::from)
 }
 
 fn narrow<T: TryFrom<usize> + Default>(value: usize) -> T {
@@ -211,6 +215,7 @@ impl Terminal {
         let child = romacs_keeper::spawn::Pidfd::open(shell_pid).map_err(|e| e.to_string())?;
         let mut event_loop = EventLoop::new(term.clone(), listener.clone(), pty, true, false).map_err(|e| e.to_string())?;
         let sideband = sideband::Shared::default();
+        sideband::lock(&sideband).cell = cell_pixels(size);
         event_loop.set_tap(Box::new(Tap::new(token, sideband.clone(), listener)));
         let channel = event_loop.channel();
         let handle = event_loop.spawn();
@@ -296,7 +301,7 @@ impl Terminal {
             return;
         }
         self.size = size;
-        let lineage = sideband::lock(&self.sideband).resize(&mut term, size);
+        let lineage = sideband::lock(&self.sideband).resize(&mut term, size, cell_pixels(size));
         if let Some(publisher) = publisher {
             let (primary, alternate) = term.grids_mut();
             publisher.resized(lineage, primary, alternate);
@@ -348,7 +353,8 @@ impl Terminal {
             clipboard: self.clipboard.take(),
             side: side.publish(self.directory.host.clone()),
         };
-        let damage = publisher.capture(term.grids_mut(), active_alt, history, state, revision, &mut side.images);
+        let wanted = Wanted { history, placeholders: term.has_placeholders() };
+        let damage = publisher.capture(term.grids_mut(), active_alt, wanted, state, revision, &mut side.images);
         term.track_image_clears(side.images.newest_rows());
         damage
     }

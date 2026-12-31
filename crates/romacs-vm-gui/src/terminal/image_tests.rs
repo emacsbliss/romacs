@@ -1,10 +1,27 @@
 use super::*;
 use crate::terminal::projection::Projection;
 use crate::terminal::proto::{Damage, Incoming, State, VERSION, kind};
-use crate::terminal::publication::Publisher;
+use crate::terminal::publication::{Publisher, Wanted};
 use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::term::{Config, test::TermSize};
 use std::sync::mpsc;
+
+#[cfg(target_os = "linux")]
+#[path = "image_costs.rs"]
+mod costs;
+#[path = "image_random.rs"]
+mod random;
+#[cfg(target_os = "linux")]
+#[path = "image_scaling.rs"]
+mod scaling;
+#[path = "image_seen.rs"]
+mod seen;
+#[path = "image_states.rs"]
+mod states;
+#[path = "image_streams.rs"]
+mod streams;
+#[path = "image_text.rs"]
+mod text;
 
 const UPLOAD: &str = "\x1b_Gq=2,a=t,i=7,f=24,s=1,v=1,m=0;AQID\x1b\\";
 const PLACE: &str = "\x1b_Gq=2,a=p,i=7,p=1,x=0,y=0,w=1,h=1,c=1,r=1,C=1\x1b\\";
@@ -23,6 +40,8 @@ impl EventListener for Replies {
     }
 }
 
+const CELL: [u32; 2] = [10, 20];
+
 struct Harness {
     tap: Tap<Replies>,
     parser: Processor,
@@ -37,6 +56,7 @@ impl Harness {
         let listener = Replies(tx);
         let term = Term::new(Config::default(), &TermSize::new(8, 3), listener.clone());
         let tap = Tap::new(None, Shared::default(), listener);
+        lock(&tap.shared).cell = CELL;
         Self { tap, parser: Processor::new(), term, replies, publisher: Publisher::default() }
     }
 
@@ -45,6 +65,10 @@ impl Harness {
     }
 
     fn capture(&mut self) -> Option<Damage> {
+        self.capture_wanted(true)
+    }
+
+    fn capture_wanted(&mut self, history: bool) -> Option<Damage> {
         let state = State {
             columns: u16::try_from(self.term.columns()).unwrap(),
             rows: u16::try_from(self.term.screen_lines()).unwrap(),
@@ -54,7 +78,8 @@ impl Harness {
         };
         let alt = self.term.mode().contains(TermMode::ALT_SCREEN);
         let revision = self.publisher.sent() + 1;
-        self.publisher.capture(self.term.grids_mut(), alt, true, state, revision, &mut lock(&self.tap.shared).images)
+        let wanted = Wanted { history, placeholders: self.term.has_placeholders() };
+        self.publisher.capture(self.term.grids_mut(), alt, wanted, state, revision, &mut lock(&self.tap.shared).images)
     }
 
     fn resize(&mut self, columns: usize) {
@@ -62,7 +87,7 @@ impl Harness {
     }
 
     fn dimensions(&mut self, columns: usize, rows: usize) {
-        let lineage = lock(&self.tap.shared).resize(&mut self.term, TermSize::new(columns, rows));
+        let lineage = lock(&self.tap.shared).resize(&mut self.term, TermSize::new(columns, rows), CELL);
         let (primary, alternate) = self.term.grids_mut();
         self.publisher.resized(lineage, primary, alternate);
     }
@@ -103,9 +128,6 @@ fn feed_split(h: &mut Harness, stream: &str, split: usize) {
         }
     } else {
         h.send(&stream[..split]);
-        if split < stream.len() {
-            assert_eq!(h.term.grid().cursor.point.column.0, 0);
-        }
         h.send(&stream[split..]);
     }
 }
@@ -123,7 +145,7 @@ fn yazi_direct_and_shared_memory_probes_finish_before_da1() {
         assert_eq!(replies.len(), 3);
         assert_eq!(replies[0], "\x1b_Gi=278941603;OK\x1b\\");
         assert!(replies[1].starts_with("\x1b_Gi=916472805;ENOTSUP"));
-        assert_eq!(replies[2], "\x1b[?6c");
+        assert_eq!(replies[2], "\x1b[?62;22c");
         assert!(h.capture().unwrap().pixels.uploads.is_empty());
     }
 }
@@ -301,12 +323,13 @@ fn malformed_oversized_and_unfinished_uploads_never_replace_a_raster() {
         "a=t,i=7,f=32,s=10000,v=10000,m=1;AAAA",
         "a=t,i=7,f=32,s=4294967295,v=2;AAAA",
         "a=t,i=7,s=10000,v=4000;!!!!",
-        "a=T,i=7,s=1,v=1;AQIDBA==",
+        "a=T,i=7,s=2,v=1;AQIDBA==",
+        "a=T,i=7,s=1,v=1,c=5000;AQIDBA==",
         "a=t,i=7,f=100,s=1,v=1;AQID",
         "a=p,i=7,p=2,x=4294967295,y=0,w=2,h=1,c=1,r=1,C=1",
         "a=d,d=c,i=7",
         &format!("a=t,i=7,s=1,v=1,{};AAAA", "x".repeat(1025)),
-        &format!("a=t,i=7,s=10000,v=1,m=1;{}", "A".repeat(4100)),
+        &format!("a=t,i=7,s=10000,v=1,m=1;{}", "A".repeat(131_076)),
     ] {
         h.send(&format!("\x1b_G{command}\x1b\\"));
         let reply = h.replies.try_recv().unwrap();
@@ -391,16 +414,21 @@ fn replacement_charges_writer_and_reader_until_each_releases_its_pixels() {
     let mut projection = Projection::default();
     large_preview(&mut h, 1);
     let sending = h.capture().unwrap();
-    assert_eq!(lock(&h.tap.shared).images.accounted(), 8 << 20);
+    assert_eq!(lock(&h.tap.shared).images.used().0, 8 << 20);
     large_preview(&mut h, 2);
-    let peak = lock(&h.tap.shared).images.accounted();
+    let peak = lock(&h.tap.shared).images.used().0;
     assert_eq!(peak, 16 << 20);
-    h.send("\x1b_Ga=t,i=9,f=32,s=10000,v=4000,m=1;AAAA\x1b\\");
+    // All the bytes a terminal may keep, in one upload.
+    let everything = states::blank("a=t,i=9", 8000, 5000);
+    h.send(&everything);
     assert!(h.replies.try_recv().unwrap().contains("E2BIG"));
-    assert_eq!(lock(&h.tap.shared).images.accounted(), peak);
+    assert_eq!(lock(&h.tap.shared).images.used().0, peak);
     let (_, old) = projection.apply(roundtrip(sending)).unwrap();
-    assert_eq!(lock(&h.tap.shared).images.accounted(), 8 << 20);
+    assert_eq!(lock(&h.tap.shared).images.used().0, 8 << 20);
     let replacement = h.capture().unwrap();
+    // While that is on its way its image cannot make room, so it stays.
+    h.send(&everything);
+    assert!(h.replies.try_recv().unwrap().contains("E2BIG") && h.capture().is_none());
     let mut too_big = crate::terminal::wire_images::Pixels::default();
     let descriptor =
         romacs_vm::TerminalRaster { key: replacement.pixels.uploads[0].key, width: 10000, height: 4000, rgba: vec![] };
@@ -414,10 +442,10 @@ fn replacement_charges_writer_and_reader_until_each_releases_its_pixels() {
     assert_eq!((live, overlap), (8 << 20, 16 << 20));
     assert_eq!((old.uploads[0].rgba[0], new.uploads[0].rgba[0]), (1, 2));
     eprintln!("replacement bytes: helper {peak}, GUI overlap {overlap}, GUI live {live}");
-    h.send("\x1b_Ga=t,i=9,f=32,s=10000,v=4000,m=1;AAAA\x1b\\");
-    assert!(h.tap.deadline().is_some());
+    h.send(&everything);
+    assert!(h.replies.try_recv().unwrap().contains(";OK"));
     assert_eq!(h.capture().unwrap().pixels.retired, [new.uploads[0].key]);
-    assert_eq!(lock(&h.tap.shared).images.accounted(), 160_000_000);
+    assert_eq!(lock(&h.tap.shared).images.used().0, 160_000_000);
 }
 
 #[test]
@@ -458,15 +486,15 @@ fn chunk_deadline_follows_progress() {
     let mut side = lock(&h.tap.shared);
     let at = Instant::now();
     for (offset, piece) in [(0, &b"a=t,i=7,f=24,s=3,v=1,m=1;AQID"[..]), (20, b"m=1;BAUG"), (40, b"m=0;BwgJ")] {
-        let reply = side.images.execute(piece, h.term.grid(), false, at + Duration::from_secs(offset), &mut true);
+        let outcome = side.images.execute(piece, view_of(&h.term, CELL), at + Duration::from_secs(offset), &mut true);
         if offset == 40 {
-            assert_eq!(reply.as_deref(), Some("\x1b_Gi=7;OK\x1b\\"));
+            assert_eq!(outcome.reply.as_deref(), Some("\x1b_Gi=7;OK\x1b\\"));
         }
     }
 }
 
 #[test]
-fn resizing_the_alternate_screen_updates_surviving_and_lost_images() {
+fn resizing_the_alternate_screen_hides_images_past_its_edge_and_drops_those_above_it() {
     let mut h = Harness::new();
     h.dimensions(8, 4);
     let mut projection = Projection::default();
@@ -479,8 +507,7 @@ fn resizing_the_alternate_screen_updates_surviving_and_lost_images() {
     assert_eq!(deltas[0].images[0].byte, 1);
     h.dimensions(8, 4);
     let (deltas, _) = projection.apply(roundtrip(h.capture().unwrap())).unwrap();
-    assert_eq!(deltas[0].images.len(), 1);
-    assert_eq!(deltas[0].images[0].byte, 1);
+    assert_eq!(deltas[0].images.iter().map(|cell| cell.byte).collect::<Vec<_>>(), [1, 5]);
     h.dimensions(8, 3);
     let (deltas, pixels) = projection.apply(roundtrip(h.capture().unwrap())).unwrap();
     assert!(deltas[0].alternate_screen);
@@ -547,7 +574,8 @@ fn full_table_prunes_at_most_once_per_parse_or_release() {
     let mut h = Harness::new();
     h.term = Term::new(
         Config { scrolling_history: 1000, ..Config::default() },
-        &TermSize::new(128, 64),
+        // All of it is visible, so no more goes than has to.
+        &TermSize::new(128, 520),
         h.tap.listener.clone(),
     );
     h.send(UPLOAD);
@@ -561,19 +589,20 @@ fn full_table_prunes_at_most_once_per_parse_or_release() {
         h.send(&line);
     }
     let before = lock(&h.tap.shared).images.place_prunes();
-    let refused = |base: usize| -> String {
+    assert_eq!(before, 0, "a table that is not over its limit");
+    let more = |base: usize| -> String {
         let mut batch = String::new();
         for k in 0..10 {
-            let _ = write!(batch, "\x1b_Gq=1,a=p,i=7,p={},x=0,y=0,w=1,h=1,c=1,r=1,C=1\x1b\\", base + k);
+            let _ = write!(batch, "\x1b[{}G\x1b_Gq=1,a=p,i=7,p={},x=0,y=0,w=1,h=1,c=1,r=1,C=1\x1b\\", base % 100 + k, base + k);
         }
         batch
     };
-    h.send(&refused(900_000));
-    assert_eq!(h.replies.try_iter().count(), 10);
+    h.send(&more(900_001));
+    assert!(h.replies.try_recv().is_err());
     assert_eq!(lock(&h.tap.shared).images.place_prunes(), before + 1);
-    h.send(&format!("\x1b[?2026h{}", refused(910_000)));
+    h.send(&format!("\x1b[?2026h{}", more(910_011)));
     h.tap.release(&mut h.parser, &mut h.term, true);
-    assert_eq!(h.replies.try_iter().count(), 10);
+    assert!(h.replies.try_recv().is_err());
     assert_eq!(lock(&h.tap.shared).images.place_prunes(), before + 2);
 }
 

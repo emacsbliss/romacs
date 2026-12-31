@@ -2,8 +2,16 @@
 //! projection, and the GUI session's `TerminalHost` implementation.
 
 mod commands;
+mod decode;
+mod draft;
+mod geometry;
 mod images;
 mod kitty;
+mod layer;
+mod placeholders;
+mod placements;
+mod scale;
+mod store;
 mod tap;
 mod wire_images;
 pub mod helper;

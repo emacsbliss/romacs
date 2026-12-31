@@ -18,6 +18,8 @@ use super::wire_sideband::{CommandMarks, MAX_COMMANDS, MAX_NOTIFICATIONS, MarkAt
 #[derive(Debug, Default)]
 pub(crate) struct Sideband {
     pub(super) images: super::images::Images,
+    /// Width and height of a cell in pixels.
+    pub(super) cell: [u32; 2],
     /// The last OSC 7 report (path, host) the helper has not taken.
     pub(crate) reported_cwd: Option<(String, Option<String>)>,
     pub(crate) status: Option<TerminalProgramStatus>,
@@ -37,8 +39,10 @@ pub(crate) fn lock(shared: &Shared) -> std::sync::MutexGuard<'_, Sideband> {
 }
 
 impl Sideband {
-    pub(super) fn resize<U: EventListener>(&mut self, term: &mut Term<U>, size: impl Dimensions) -> ResizeLineage {
+    pub(super) fn resize<U: EventListener>(&mut self, term: &mut Term<U>, size: impl Dimensions, cell: [u32; 2]) -> ResizeLineage {
+        self.cell = cell;
         let width_changed = term.columns() != size.columns();
+        let kept = term.columns().min(size.columns());
         if width_changed {
             for alternate in [false, true] {
                 self.images.before_resize(alternate, term.grid_for(alternate));
@@ -47,8 +51,8 @@ impl Sideband {
         let lineage = term.resize_with_lineage(size);
         self.reflowed(&lineage.primary);
         if width_changed {
-            self.images.reflow(false, &lineage.primary);
-            self.images.reflow(true, &lineage.alternate);
+            self.images.reflow(false, &lineage.primary, kept);
+            self.images.reflow(true, &lineage.alternate, kept);
             term.track_image_clears(self.images.newest_rows());
         }
         lineage

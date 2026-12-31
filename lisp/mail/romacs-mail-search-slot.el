@@ -49,11 +49,12 @@
   (with-current-buffer list
     (prog1 romacs-mail-search--slot (setq romacs-mail-search--slot nil))))
 
-(defun romacs-mail-search-slot-untaken (list result)
-  "Release what RESULT, an answer that LIST does not take, has its rows in,
-unless that is LIST's own."
+(defun romacs-mail-search-slot-untaken (replaced result)
+  "Release a new slot in a discarded RESULT.
+The slot REPLACED by the request may already have moved to another list
+or been released when its owner ended."
   (let ((slot (romacs-mail-search-slot-of result)))
-    (unless (and (buffer-live-p list) (romacs-mail-search-slot--same-p slot (buffer-local-value 'romacs-mail-search--slot list)))
+    (unless (romacs-mail-search-slot--same-p slot replaced)
       (romacs-mail-search-slot--release slot))))
 
 (defun romacs-mail-search-slot-end ()

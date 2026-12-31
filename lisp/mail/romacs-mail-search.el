@@ -251,14 +251,14 @@ list was asked."
       ;; Stopped, or the index could not be read.
       (when (romacs-mail-search-state-asked romacs-mail-search--state)
         (romacs-mail-search--become (romacs-mail-search-state-interrupted romacs-mail-search--state))))
-    (when-let* ((next (romacs-mail-search-state-next romacs-mail-search--state)))
+    (when-let* (((romacs-mail-connected-p)) (next (romacs-mail-search-state-next romacs-mail-search--state)))
       (apply #'romacs-mail-search--run next))))
 
 (defun romacs-mail-search--run (query &optional filter live)
   "Run daemon `search' for QUERY in the current search buffer.
 FILTER is the part of it that narrows this list.  LIVE, for a query being
 typed, asks only the newest threads and keeps quiet about one not yet whole."
-  (let ((slot (romacs-mail-search-slot-number)))
+  (let* ((slot (romacs-mail-search-slot-number)) (replaced (and slot romacs-mail-search--slot)))
     (romacs-mail-search--become
      (romacs-mail-search-state-asking romacs-mail-search--state (list query filter live) romacs-mail--conn))
     (romacs-mail-view-request
@@ -266,7 +266,7 @@ typed, asks only the newest threads and keeps quiet about one not yet whole."
                      "query" query "utc_offset" (romacs-mail-utc-offset)
                      (append (and slot (list "replace" slot))
                              (and live (list "limit" romacs-mail-search-live-limit))))
-     #'romacs-mail-search--handle-reply nil (apply-partially #'romacs-mail-search-slot-untaken (current-buffer)))))
+     #'romacs-mail-search--handle-reply nil (apply-partially #'romacs-mail-search-slot-untaken replaced))))
 
 (defun romacs-mail-search--on-changed (params)
   "Notify every live search buffer that thread rows in PARAMS changed.
@@ -297,10 +297,11 @@ the list, for which mail it is; while a search is asked, once it is answered."
 as it was asked, but where that was just done."
   (dolist (buf (buffer-list))
     (with-current-buffer buf
-      (when (and (derived-mode-p 'romacs-mail-search-mode) (not (romacs-mail-view-asked-p "search")))
-        (pcase (romacs-mail-search-state-wanted romacs-mail-search--state)
-          ((and `(,_ ,_ ,(pred identity)) typed) (apply #'romacs-mail-search--run typed))
-          ((or (pred identity) (guard (romacs-desktop-view-recipe))) (romacs-mail-search-refresh)))))))
+      (when (derived-mode-p 'romacs-mail-search-mode)
+        (pcase (romacs-mail-search-core-replay romacs-mail-search--state
+                                                (romacs-mail-view-asked-p "search") (romacs-desktop-view-recipe))
+          ('refresh (romacs-mail-search-refresh))
+          ((and (pred consp) typed) (apply #'romacs-mail-search--run typed)))))))
 (add-hook 'romacs-mail-changed-functions #'romacs-mail-search--on-changed)
 (add-hook 'romacs-mail-status-functions #'romacs-mail-search--on-status)
 (add-hook 'romacs-mail-reconnect-functions #'romacs-mail-search--on-reconnect)
@@ -392,7 +393,7 @@ A single-message thread opens directly in `romacs-mail-show-mode'."
          (wanting (romacs-mail-search-state-wanting romacs-mail-search--state (list whole filter nil))))
     (when (and had-view romacs-mail-search--source)
       (romacs-list-rows-show romacs-mail-search--source))
-    (if (and (romacs-mail-search-state-settled-p wanting) (not (romacs-mail-search-state-partial wanting)))
+    (if (and (romacs-mail-search-core-reuse-p wanting) (funcall (romacs-mail-search--readable)))
         (progn (romacs-mail-search--become (romacs-mail-search-state-taken wanting))
                (romacs-mail-point-chosen))
       (romacs-mail-search--run whole filter)
@@ -698,8 +699,10 @@ nothing was changed."
 of BASE, narrowed to FILTER unless nil, and return whether it does."
   (when (buffer-live-p preview)
     (unwind-protect
-        (let ((state (romacs-mail-search-state-adopted (buffer-local-value 'romacs-mail-search--state preview)
-                                                       (romacs-mail-find-combine-query base filter) base filter)))
+        (let* ((typed (buffer-local-value 'romacs-mail-search--state preview))
+               (state (and (romacs-mail-search-state-readable-p typed (romacs-mail-search-state-kept typed)
+                                                                (and (romacs-mail-connected-p) romacs-mail--conn))
+                           (romacs-mail-search-state-adopted typed (romacs-mail-find-combine-query base filter) base filter))))
           (pcase (romacs-mail-search-core-accept state t)
             (`(transfer . ,whole) (romacs-mail-search--take preview state whole) t)))
       (kill-buffer preview))))
