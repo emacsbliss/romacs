@@ -73,6 +73,22 @@ left in it."
     (unwind-protect (funcall function)
       (delete-directory root t))))
 
+(defun romacs-agent-rollback-tests--only (session function stub)
+  "FUNCTION, but STUB for SESSION and what is in its directory or project."
+  (lambda (what &rest args)
+    (let ((roots (and (stringp what) (list (romacs-agent-dir session) (romacs-agent-cwd session)))))
+      (apply (if (or (eq what session) (cl-some (lambda (root) (and root (file-in-directory-p what root))) roots)) stub function)
+             what args))))
+
+(defmacro romacs-agent-rollback-tests--stub (session stubs &rest body)
+  "BODY with each (NAME STUB) of STUBS in place of the function NAME, for
+SESSION alone: another turn that runs meanwhile calls the function."
+  (declare (indent 2))
+  `(cl-letf ,(cl-loop for (name stub) in stubs
+                      collect `((symbol-function ',name)
+                                (romacs-agent-rollback-tests--only ,session (symbol-function ',name) ,stub)))
+     ,@body))
+
 (defmacro romacs-agent-rollback-tests--with (fields &rest body)
   "BODY with `session', an idle Claude session of FIELDS recorded in a
 private state root, its writes to its harness in `written'
@@ -86,12 +102,12 @@ private state root, its writes to its harness in `written'
         (romacs-agent--manifest session nil)
         ;; Its harness answers a rollback at once, as told: (refuse . WHY)
         ;; refuses it.
-        (cl-letf (((symbol-function 'romacs-agent--line)
-                   (lambda (s object &rest _)
-                     (push object written)
-                     (when (hash-table-p object)
-                       (romacs-agent--raise s (if (gethash "refuse" object) (list :type 'reverted :error (gethash "refuse" object))
-                                                '(:type reverted)))))))
+        (romacs-agent-rollback-tests--stub session ((romacs-agent--line
+                                                     (lambda (s object &rest _)
+                                                       (push object written)
+                                                       (when (hash-table-p object)
+                                                         (romacs-agent--raise s (if (gethash "refuse" object) (list :type 'reverted :error (gethash "refuse" object))
+                                                                                  '(:type reverted)))))))
           ,@body)))))
 
 (defun romacs-agent-rollback-tests--run (session request &rest options)
@@ -134,8 +150,7 @@ rolls back by the line (revert REQUEST)."
              (romacs-agent-rollback-tests--checkpoint session 20 'start)
              (put "a.txt" "three\n")
              (romacs-agent-rollback-tests--checkpoint session 20 'end)
-             (cl-letf (((symbol-function 'romacs-agent--claude-rollback)
-                        (lambda (_session _records request) (romacs-mcp--object "revert" request))))
+             (romacs-agent-rollback-tests--stub session ((romacs-agent--claude-rollback (lambda (_session _records request) (romacs-mcp--object "revert" request))))
                ,@body)))
        (delete-directory root t))))
 
@@ -212,9 +227,8 @@ rolls back by the line (revert REQUEST)."
       (romacs-agent-rollback-tests--journal session (romacs-agent-rollback-tests--prompt 5 "a"))
       (romacs-agent-test-attach session t)
       (romacs-agent--apply-driver-state session '(:initialized t))
-      (cl-letf (((symbol-function 'romacs-agent--note)
-                 (lambda (s note) (romacs-agent--record s (romacs-mcp--object "seq" 2 "note" note))))
-                ((symbol-function 'romacs-agent--stop-then) (lambda (_ next) (setq then next))))
+      (romacs-agent-rollback-tests--stub session ((romacs-agent--note (lambda (s note) (romacs-agent--record s (romacs-mcp--object "seq" 2 "note" note))))
+                                                  (romacs-agent--stop-then (lambda (_ next) (setq then next))))
         (romacs-agent-rollback session 5 (lambda (result) (setq outcome result)))
         (should (romacs-agent-harness-session session))
         (should (equal outcome '(:done 1)))
@@ -232,7 +246,7 @@ rolls back by the line (revert REQUEST)."
      (romacs-agent-rollback-tests--prompt 9 "b") (romacs-agent-rollback-tests--assistant "sub" "toolu_1")
      (romacs-agent-rollback-tests--assistant "u2")
      (romacs-mcp--object "note" (romacs-mcp--object "type" "rollback" "to" 9)))
-    (cl-letf (((symbol-function 'romacs-agent--write-json) #'ignore))
+    (romacs-agent-rollback-tests--stub session ((romacs-agent--write-json #'ignore))
       (let ((argv (romacs-agent--claude-argv session t)))
         (should (equal (cadr (member "--resume" argv)) (romacs-agent-id session)))
         (should (equal (cadr (member "--resume-session-at" argv)) "u1")))
@@ -248,10 +262,9 @@ rolls back by the line (revert REQUEST)."
   ;; them; after a rollback with nothing said since it reads them; a kept
   ;; state from before knows nothing, and is read once to know.
   (romacs-agent-rollback-tests--with ()
-    (let ((reads 0))
-      (cl-letf* ((records (symbol-function 'romacs-agent--journal-records))
-                 ((symbol-function 'romacs-agent--journal-records) (lambda (s) (cl-incf reads) (funcall records s)))
-                 ((symbol-function 'romacs-agent--write-json) #'ignore))
+    (let ((reads 0) (records (symbol-function 'romacs-agent--journal-records)))
+      (romacs-agent-rollback-tests--stub session ((romacs-agent--journal-records (lambda (s) (cl-incf reads) (funcall records s)))
+                                                  (romacs-agent--write-json #'ignore))
         (dolist (record (list (romacs-agent-rollback-tests--prompt 5 "a") (romacs-agent-rollback-tests--assistant "u1")))
           (puthash "seq" (1+ (romacs-agent-seq session)) record)
           (romacs-agent--record session record))
@@ -299,7 +312,7 @@ rolls back by the line (revert REQUEST)."
       (romacs-agent-rollback-tests--journal session (romacs-agent-rollback-tests--prompt 5 "a")
                                             (romacs-agent-rollback-tests--assistant "u1")
                                             (romacs-mcp--object "note" (romacs-mcp--object "type" "rollback" "to" 5)))
-      (cl-letf (((symbol-function 'romacs-agent--write-json) #'ignore))
+      (romacs-agent-rollback-tests--stub session ((romacs-agent--write-json #'ignore))
         (let ((argv (romacs-agent--claude-argv session t)))
           (should (equal (cadr (member "--session-id" argv)) native))
           (should-not (member "--resume" argv)))))))
@@ -335,7 +348,7 @@ its relay's config not written."
      (let ((session (romacs-agent--create :id (romacs-agent--uuid) :harness 'claude :provider "claude"
                                           :title "t" :state 'idle :turns 2)))
        (romacs-agent--manifest session nil)
-       (cl-letf (((symbol-function 'romacs-agent--write-json) #'ignore))
+       (romacs-agent-rollback-tests--stub session ((romacs-agent--write-json #'ignore))
          (funcall body session))))))
 
 (defun romacs-agent-rollback-tests--live (session spec)
@@ -382,9 +395,8 @@ since takes where its conversation goes on from the fold: none of its
 records is read, however long its journal."
   (romacs-agent-rollback-tests--claude
    (lambda (session)
-     (let ((reads 0))
-       (cl-letf* ((read (symbol-function 'romacs-agent--read-journal))
-                  ((symbol-function 'romacs-agent--read-journal) (lambda (&rest args) (cl-incf reads) (apply read args))))
+     (let ((reads 0) (read (symbol-function 'romacs-agent--read-journal)))
+       (romacs-agent-rollback-tests--stub session ((romacs-agent--read-journal (lambda (&rest args) (cl-incf reads) (apply read args))))
          (romacs-agent-rollback-tests--live session '((prompt 5) (assistant "u1") (prompt 9) (assistant "u2") (rollback 9)))
          (setq reads 0)
          (let ((argv (romacs-agent--claude-argv session t)))
@@ -456,14 +468,14 @@ the last record seen, not from where that run began."
                         (romacs-mcp--object "out" (romacs-mcp--object "id" "turn/start:4"
                                                                       "result" (romacs-mcp--object "turn" (romacs-mcp--object "id" "T7"))))
                         (romacs-mcp--object "in" (romacs-mcp--object "id" "turn/steer:5" "method" "turn/steer" "romacsRequest" 8)))))
-    (cl-letf (((symbol-function 'romacs-agent--harness-live-p) (lambda (_) t))
-              ((symbol-function 'romacs-agent--ready-p) (lambda (_) t)))
+    (romacs-agent-rollback-tests--stub session ((romacs-agent--harness-live-p (lambda (_) t))
+                                                (romacs-agent--ready-p (lambda (_) t)))
       (let ((line (romacs-agent--codex-rollback session records 7)))
         (should (equal (gethash "method" line) "thread/revert"))
         (should (equal (gethash "threadId" (gethash "params" line)) "th"))
         (should (equal (gethash "beforeTurnId" (gethash "params" line)) "T7")))
       (should (string-match-p "steered" (cadr (should-error (romacs-agent--codex-rollback session records 8) :type 'user-error)))))
-    (cl-letf (((symbol-function 'romacs-agent--harness-live-p) #'ignore))
+    (romacs-agent-rollback-tests--stub session ((romacs-agent--harness-live-p #'ignore))
       (should-error (romacs-agent--codex-rollback session records 7) :type 'user-error))))
 
 (ert-deftest romacs-agent-rollback-holds-messages-sent-meanwhile ()
@@ -478,7 +490,7 @@ the last record seen, not from where that run began."
       (should (equal (car (car (romacs-agent-queue session))) "meanwhile"))
       (should-not written)
       ;; Once released, what waited goes on as usual.
-      (cl-letf (((symbol-function 'romacs-agent--dispatch) (lambda (s &rest _) (push s released))))
+      (romacs-agent-rollback-tests--stub session ((romacs-agent--dispatch (lambda (s &rest _) (push s released))))
         (while (and (not outcome) (< (float-time) end)) (accept-process-output nil 0.05)))
       (should (equal outcome '(:done 1)))
       (should-not (plist-get (romacs-agent-driver-state session) :rolling-back))
@@ -498,10 +510,10 @@ the last record seen, not from where that run began."
 Return the rollback's outcome, or the error it was refused with."
   (let ((read (symbol-function 'romacs-agent--journal-records)) (outcome nil))
     ;; SMELL(test-stub): stands for a read slow enough that another turn runs in it.
-    (cl-letf (((symbol-function 'romacs-agent--journal-records)
-               (lambda (one)
-                 (when during (funcall (prog1 during (setq during nil))))
-                 (funcall read one))))
+    (romacs-agent-rollback-tests--stub session ((romacs-agent--journal-records
+                                                 (lambda (one)
+                                                   (when during (funcall (prog1 during (setq during nil))))
+                                                   (funcall read one))))
       (condition-case err (romacs-agent-rollback session 20 (lambda (result) (setq outcome result)))
         ((error quit) (setq outcome err))))
     outcome))
@@ -518,8 +530,7 @@ is refused: neither is accepted and then rolled back."
      (lambda ()
        (let ((second nil) (queued nil) (early nil))
          ;; SMELL(test-stub): a harness that refuses, told apart from one asked twice.
-         (cl-letf (((symbol-function 'romacs-agent--claude-rollback)
-                    (lambda (&rest _) (romacs-mcp--object "refuse" "no such turn"))))
+         (romacs-agent-rollback-tests--stub session ((romacs-agent--claude-rollback (lambda (&rest _) (romacs-mcp--object "refuse" "no such turn"))))
            (should (equal (romacs-agent-rollback-tests--reading
                            session (lambda ()
                                      (romacs-agent-send session "meanwhile")
@@ -543,10 +554,9 @@ the messages that waited go on."
        session (romacs-agent-rollback-tests--prompt 10 "one") (romacs-agent-rollback-tests--prompt 20 "two"))
       (let ((released 0) (held nil) (text (symbol-function 'romacs-agent--prompt-text)))
         ;; SMELL(test-stub): what waited is let go once.
-        (cl-letf (((symbol-function 'romacs-agent--dispatch) (lambda (_) (cl-incf released)))
-                  ;; SMELL(test-stub): a record its driver cannot read.
-                  ((symbol-function 'romacs-agent--prompt-text)
-                   (lambda (&rest args) (if (eq case 'prompt) (error "Unreadable") (apply text args)))))
+        (romacs-agent-rollback-tests--stub session ((romacs-agent--dispatch (lambda (_) (cl-incf released)))
+                                                    ;; SMELL(test-stub): a record its driver cannot read.
+                                                    (romacs-agent--prompt-text (lambda (&rest args) (if (eq case 'prompt) (error "Unreadable") (apply text args)))))
           (ert-info ((format "%s" case))
             (should (memq (car (romacs-agent-rollback-tests--reading
                                 session (lambda ()
@@ -581,19 +591,18 @@ the messages that waited go on."
 (ert-deftest romacs-agent-rollback-a-failure-leaves-it-to-try-again ()
   ;; Files that will not come back: nothing journaled, the harness untold.
   (romacs-agent-rollback-tests--project
-    (cl-letf (((symbol-function 'romacs-agent-rollback--restore) (lambda (&rest _) (error "checkout-index failed"))))
+    (romacs-agent-rollback-tests--stub session ((romacs-agent-rollback--restore (lambda (&rest _) (error "checkout-index failed"))))
       (should (equal (romacs-agent-rollback-tests--run session 20 :files t) '(:error "checkout-index failed"))))
     (should-not written)
     (should-not (cl-some #'romacs-agent--rollback-note-p (romacs-agent--journal-records session)))
     ;; The harness refusing: no note either.
-    (cl-letf (((symbol-function 'romacs-agent--claude-rollback)
-               (lambda (&rest _) (romacs-mcp--object "refuse" "no such turn"))))
+    (romacs-agent-rollback-tests--stub session ((romacs-agent--claude-rollback (lambda (&rest _) (romacs-mcp--object "refuse" "no such turn"))))
       (should (equal (romacs-agent-rollback-tests--run session 20) '(:error "no such turn"))))
     (should-not (cl-some #'romacs-agent--rollback-note-p (romacs-agent--journal-records session)))
     ;; A note that will not be written: no waiter left, and a second try
     ;; goes once.
     (let ((hooks romacs-agent-event-functions))
-      (cl-letf (((symbol-function 'romacs-agent--note) (lambda (&rest _) (error "journal full"))))
+      (romacs-agent-rollback-tests--stub session ((romacs-agent--note (lambda (&rest _) (error "journal full"))))
         (should (equal (romacs-agent-rollback-tests--run session 20) '(:error "journal full"))))
       (romacs-agent--raise session '(:type status :text "x"))
       (should (equal romacs-agent-event-functions hooks)))
@@ -634,18 +643,16 @@ the messages that waited go on."
                                                             "prompt" (vector (romacs-mcp--object "type" "text" "text" "review it"))))))
                    "review it"))))
 
-(defun romacs-agent-rollback-tests--at (where function body)
-  "Call BODY, and FUNCTION as its rollback first gets to WHERE.
+(defun romacs-agent-rollback-tests--at (session where function body)
+  "Call BODY, and FUNCTION as its rollback of SESSION first gets to WHERE.
 That is `read', when the journal is read for the second time, or the git
 command it names, once that has run."
   (let ((read (symbol-function 'romacs-agent--journal-records)) (git (symbol-function 'romacs-agent-rollback--git)) (reads 0))
     (cl-flet ((come-to (here) (when (eq where here) (funcall (prog1 function (setq where nil))))))
       ;; SMELL(test-stub): each stands for one slow enough that another turn runs in it.
-      (cl-letf (((symbol-function 'romacs-agent--journal-records)
-                 (lambda (session) (prog1 (funcall read session) (when (= (cl-incf reads) 2) (come-to 'read)))))
-                ;; SMELL(test-stub): the same.
-                ((symbol-function 'romacs-agent-rollback--git)
-                 (lambda (&rest args) (prog1 (apply git args) (come-to (intern (nth 2 args)))))))
+      (romacs-agent-rollback-tests--stub session ((romacs-agent--journal-records (lambda (_) (prog1 (funcall read session) (when (= (cl-incf reads) 2) (come-to 'read)))))
+                                                  ;; SMELL(test-stub): the same.
+                                                  (romacs-agent-rollback--git (lambda (&rest args) (prog1 (apply git args) (come-to (intern (nth 2 args)))))))
         (funcall body)))))
 
 (ert-deftest romacs-agent-rollback-restores-no-file-once-its-hold-is-lost ()
@@ -657,7 +664,7 @@ session from the rollback: its files stay, and no note says otherwise."
         (romacs-agent-rollback-tests--project
           (let ((other (list 20)))
             (should (equal (romacs-agent-rollback-tests--at
-                            where
+                            session where
                             (lambda ()
                               (pcase what
                                 ('exit (romacs-agent--raise session '(:type exit :seq 9 :status 1)))
@@ -677,7 +684,7 @@ made the next itself.  With none to delete, no note is written either."
   (pcase-dolist (`(,request ,text) '((10 "one\n") (20 "two\n")))
     (romacs-agent-rollback-tests--project
       (should (equal (romacs-agent-rollback-tests--at
-                      'checkout-index
+                      session 'checkout-index
                       (lambda ()
                         (romacs-agent--raise session '(:type exit :seq 9 :status 1))
                         (put "new.txt" "the next run's\n"))
@@ -693,10 +700,10 @@ made the next itself.  With none to delete, no note is written either."
     (let ((token (list 10)) (delete (symbol-function 'delete-file)))
       (romacs-agent-rollback--hold session token)
       ;; SMELL(test-stub): a delete slow enough that another turn runs in it.
-      (cl-letf (((symbol-function 'delete-file)
-                 (lambda (name &rest args)
-                   (apply delete name args)
-                   (when (equal (file-name-nondirectory name) "new.txt") (romacs-agent-rollback--hold session nil)))))
+      (romacs-agent-rollback-tests--stub session ((delete-file
+                                                   (lambda (name &rest args)
+                                                     (apply delete name args)
+                                                     (when (equal (file-name-nondirectory name) "new.txt") (romacs-agent-rollback--hold session nil)))))
         (should-error (romacs-agent-rollback--restore
                        session (list :root repo :start (nth 2 (car (romacs-agent-diff--checkpoints session)))
                                      :touched '("new.txt" "more.txt"))
@@ -713,11 +720,11 @@ made the next itself.  With none to delete, no note is written either."
                (quit (lambda (&rest _) (setq reached (or reached (romacs-agent-rollback--holder session))) (signal 'quit nil)))
                (snapshot (symbol-function 'romacs-agent-diff--snapshot)))
           ;; SMELL(test-stub): what waited is let go once.
-          (cl-letf (((symbol-function 'romacs-agent--dispatch) (lambda (_) (cl-incf released)))
-                    ;; SMELL(test-stub): quit as its process is made.
-                    ((symbol-function 'romacs-agent-diff--snapshot) (if (eq where 'snapshot) quit snapshot)))
+          (romacs-agent-rollback-tests--stub session ((romacs-agent--dispatch (lambda (_) (cl-incf released)))
+                                                      ;; SMELL(test-stub): quit as its process is made.
+                                                      (romacs-agent-diff--snapshot (if (eq where 'snapshot) quit snapshot)))
             (romacs-agent-rollback-tests--at
-             where quit
+             session where quit
              (lambda ()
                (condition-case nil (romacs-agent-rollback session 20 #'ignore :files t) (quit nil))
                ;; The next in line comes once the rollback's has been told.
@@ -741,11 +748,11 @@ after, the note is still to be journaled, and ends it as ever."
         (let ((outcome nil) (romacs-agent--held-notes (make-hash-table :test #'equal))
               (romacs-agent--notes-host (lambda (_) (signal 'quit nil))) (note (symbol-function 'romacs-agent--note)))
           ;; SMELL(test-stub): a harness that answers later.
-          (cl-letf (((symbol-function 'romacs-agent--line) (lambda (_ object &rest _) (push object written)))
-                    ;; SMELL(test-stub): what it is asked is nothing here.
-                    ((symbol-function 'romacs-agent--claude-rollback) (lambda (&rest _) (romacs-mcp--object)))
-                    ;; SMELL(test-stub): quit in it first or last.
-                    ((symbol-function 'romacs-agent--note) (if held note (lambda (&rest _) (signal 'quit nil)))))
+          (romacs-agent-rollback-tests--stub session ((romacs-agent--line (lambda (_ object &rest _) (push object written)))
+                                                      ;; SMELL(test-stub): what it is asked is nothing here.
+                                                      (romacs-agent--claude-rollback (lambda (&rest _) (romacs-mcp--object)))
+                                                      ;; SMELL(test-stub): quit in it first or last.
+                                                      (romacs-agent--note (if held note (lambda (&rest _) (signal 'quit nil)))))
             (romacs-agent-rollback session 20 (lambda (result) (setq outcome result)))
             (should (romacs-agent-rollback--holder session))
             (should (eq (condition-case nil (romacs-agent--raise session '(:type reverted)) (quit 'quit)) 'quit)))
@@ -765,7 +772,7 @@ one asked again ends as it is refused or quit, or by its own note, not the first
         (romacs-agent-rollback-tests--journal
          session (romacs-agent-rollback-tests--prompt 10 "one") (romacs-agent-rollback-tests--prompt 20 "two"))
         ;; SMELL(test-stub): the harness is asked by the line, which answers.
-        (cl-letf (((symbol-function 'romacs-agent--claude-rollback) (lambda (&rest _) (romacs-mcp--object))))
+        (romacs-agent-rollback-tests--stub session ((romacs-agent--claude-rollback (lambda (&rest _) (romacs-mcp--object))))
           (let ((romacs-agent--notes-host #'ignore) (outcome nil) (first nil))
             (romacs-agent-rollback session 20 #'ignore)
             (should (romacs-agent-rollback--holder session))
@@ -775,7 +782,7 @@ one asked again ends as it is refused or quit, or by its own note, not the first
                               ('refused (car (should-error (romacs-agent-rollback session 20 #'ignore :files t) :type 'user-error)))
                               ('read (car (romacs-agent-rollback-tests--reading session (lambda () (signal 'quit nil)))))
                               ;; SMELL(test-stub): quit before the second's note is held.
-                              ('noted (cl-letf (((symbol-function 'romacs-agent--note) (lambda (&rest _) (signal 'quit nil))))
+                              ('noted (romacs-agent-rollback-tests--stub session ((romacs-agent--note (lambda (&rest _) (signal 'quit nil))))
                                         (condition-case err (romacs-agent-rollback session 20 #'ignore) (quit (car err)))))
                               ('accepted (romacs-agent-rollback session 20 (lambda (result) (setq outcome result))) nil))))
             (should (eq (and (romacs-agent-rollback--holder session) t) (eq how 'accepted)))
