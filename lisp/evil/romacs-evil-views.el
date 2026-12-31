@@ -48,6 +48,7 @@
 (declare-function vc-dir-next-line "vc-dir" (arg))
 (declare-function vc-dir-previous-line "vc-dir" (arg))
 (declare-function vc-annotate-revision-at-line "vc-annotate" ())
+(declare-function romacs-mail-home-mode-map-popup "romacs-mail-home" ())
 (declare-function romacs-mail-sync "romacs-mail-commands" ())
 (declare-function romacs-mail-jump "romacs-mail-commands" ())
 (declare-function romacs-mail-tag-jump "romacs-mail-commands" ())
@@ -103,11 +104,10 @@ Preserves `g' (refresh) and `G' (sync)."
   "$" #'move-end-of-line)
 
 (defvar-keymap romacs-evil-views-mail-home-map
-  :doc "Mail's home, a page with saved search on `J'.
+  :doc "Mail's home, a page with the full menu on `H' and saved search on `J'.
 Preserves `g' (refresh) and `G' (sync)."
-  :parent romacs-evil-views-bottom-map
-  "l" #'forward-char
-  "$" #'move-end-of-line
+  :parent romacs-evil-views-page-map
+  "H" #'romacs-mail-home-mode-map-popup
   "<remap> <romacs-mail-home-mode-map-popup>" #'romacs-evil-views--full-menu
   "G" #'romacs-mail-sync
   "J" #'romacs-mail-jump)
