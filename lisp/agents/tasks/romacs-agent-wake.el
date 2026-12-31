@@ -560,7 +560,12 @@ MANIFEST is supplied on load.  A live attachment waits for replay."
               (progn
                 (romacs-agent--check-result session manifest)
                 (when (and manifest (gethash session romacs-agent--turns-partial))
-                  (setf (romacs-agent-ends session) nil))
+                  ;; A check failure has no journal record to recover.
+                  (setf (romacs-agent-ends session)
+                        (when-let* (((romacs-agent--check-error session))
+                                    (seq (romacs-agent-lease-end-seq (romacs-agent--lease session)))
+                                    (end (assq seq (romacs-agent-ends session))))
+                          (list end))))
                 (when (> (romacs-agent-seq session) 0)
                   (romacs-agent--read-owed-ends session (romacs-agent-tools--woken session) (1+ (romacs-agent-seq session)))))
             (error (romacs-agent--hold-ends session (error-message-string err)))))

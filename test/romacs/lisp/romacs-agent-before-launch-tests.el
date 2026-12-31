@@ -46,13 +46,18 @@
            (romacs-agent--children (make-hash-table :test #'equal))
            (romacs-agent-providers '(("claude") ("codex") ("agy")))
            (romacs-agent-before-launch-functions nil)
+           (process-environment (cons (concat "XDG_STATE_HOME=" root) process-environment))
+           (romacs-agent-store--db nil)
            started login)
+       ;; SMELL(test-stub): The launch probe needs no installed supervisor or relay.
        (cl-letf (((symbol-function 'romacs-agent--check-companions) #'ignore)
-                 ((symbol-function 'romacs-agent--check-config-dir) #'ignore)
-                 ((symbol-function 'romacs-agent--state-root) (lambda () root))
+                 ;; SMELL(test-stub): The synthetic harness has no executable.
                  ((symbol-function 'romacs-agent--argv) (lambda (&rest _) '("harness")))
+                 ;; SMELL(test-stub): Count launches without starting a real agent.
                  ((symbol-function 'romacs-agent--launch) (lambda (s &rest _) (push s started)))
+                 ;; SMELL(test-stub): No supervisor socket exists in the fixture.
                  ((symbol-function 'romacs-agent--attach) #'ignore)
+                 ;; SMELL(test-stub): A failed launch must not start a notes host in this fixture.
                  ((symbol-function 'romacs-agent--no-supervisor) #'ignore))
          (unwind-protect (progn ,@body)
            (when (process-live-p login) (delete-process login))
@@ -194,9 +199,8 @@
         (romacs-agent-before-launch-tests--finish login)
         (should (eq (romacs-agent-dispatch session) 'again))
         (setf (romacs-agent-dispatch session) nil)
-        (cl-letf (((symbol-function 'romacs-agent--check-session-config)
-                   (lambda (_) (when (eq action 'config) (user-error "Config disappeared")))))
-          (romacs-agent--dispatch session))
+        (when (eq action 'config) (setf (romacs-agent-config-dir session) (expand-file-name "gone" root)))
+        (romacs-agent--dispatch session)
         (when (eq action 'config)
           (should (romacs-agent-item-kept (car (romacs-agent-queue session)))))
         (should-not (gethash session romacs-agent--attempts))
@@ -248,8 +252,12 @@
       (should (romacs-agent--owed-p child))
       (romacs-agent-before-launch-tests--finish login)
       (should (eq (romacs-agent-state child) 'unstarted))
+      ;; Recovering results from a partial tail must keep this unjournaled end.
+      (romacs-agent-before-launch-tests--record child (romacs-mcp--object "type" "title" "title" "Earlier"
+                                                                        "padding" (make-string 262145 ?a)))
       (romacs-agent--unpublish child)
       (setq child (romacs-agent--load dir))
+      (should (gethash child romacs-agent--turns-partial))
       (should (equal (cadar (romacs-agent-ends child)) "Expired login"))
       (should (romacs-agent-tools--any-wanted-p child))
       (let ((poll (cadr (romacs-agent-tools--started child #'ignore t)))
@@ -259,7 +267,7 @@
       (romacs-agent-before-launch-tests--record child (romacs-mcp--object "type" "title" "title" "Later"))
       (romacs-agent--unpublish child)
       (setq child (romacs-agent--load dir))
-      (should (= (romacs-agent-seq child) 1))
+      (should (= (romacs-agent-seq child) 2))
       (should-not (romacs-agent-tools--any-wanted-p child))
       (should-not started))))
 
@@ -271,6 +279,7 @@
            (child (romacs-agent-start root "work" nil "claude" (list :parent (romacs-agent-id parent))))
            (late (process-sentinel login)))
       (cl-letf (((symbol-function 'romacs-mcp-check-instance) #'ignore)
+                ;; SMELL(test-stub): The parent calls directly without an MCP transport.
                 ((symbol-function 'romacs-agent-tools--caller) (lambda () (romacs-agent-id parent))))
         (romacs-agent-tools--cancel (romacs-mcp--object "taskId" (romacs-agent-id child))))
       (should-not (process-live-p login))
@@ -287,6 +296,7 @@
             (list (lambda (_) (cl-incf checks)
                     (setq login (make-process :name "login" :command '("cat") :connection-type 'pipe :noquery t))))))
       (with-temp-file transcript (insert "{}\n"))
+      ;; SMELL(test-stub): Observe argv construction relative to login completion.
       (cl-letf (((symbol-function 'romacs-agent--argv) (lambda (&rest _) (push checks requested) '("agent"))))
         (let ((child (romacs-agent--import-create (romacs-agent--uuid) 'claude "thread" transcript
                                                   root "Import" "claude" nil nil)))
@@ -327,6 +337,7 @@
                        (setq stopped t)
                        (romacs-agent-stop s)))
                    romacs-agent-event-functions)))
+        ;; SMELL(test-stub): A simulated Stop has no supervisor to signal.
         (cl-letf (((symbol-function 'romacs-agent--stop-harness) #'ignore))
           (should-error (romacs-agent-resume child))))
       (should stopped)
@@ -343,6 +354,7 @@
                     (unless (car models)
                       (setq login (make-process :name "login" :command '("cat") :connection-type 'pipe :noquery t))))))
            (session (romacs-agent-before-launch-tests--turn root)))
+      ;; SMELL(test-stub): No host exists to journal the test selection.
       (cl-letf (((symbol-function 'romacs-agent--note) #'ignore))
         (romacs-agent-send session "work")
         (romacs-agent-select session "new" nil)
@@ -355,9 +367,8 @@
   (romacs-agent-before-launch-tests--with
     (let ((session (romacs-agent-before-launch-tests--turn root))
           (romacs-agent-before-launch-functions (list #'ignore)))
-      (cl-letf (((symbol-function 'romacs-agent--check-session-config)
-                 (lambda (_) (user-error "Config disappeared"))))
-        (should-error (romacs-agent-send session "work" nil nil nil nil t) :type 'user-error))
+      (setf (romacs-agent-config-dir session) (expand-file-name "gone" root))
+      (should-error (romacs-agent-send session "work" nil nil nil nil t) :type 'user-error)
       (should-not (romacs-agent-queue session))
       (should-not (romacs-agent--preparing-p session))
       (should-not started))))
@@ -369,6 +380,7 @@
            (romacs-agent-before-launch-functions (list (lambda (s) (setq child s) (user-error "Denied"))))
            (romacs-mcp-deferred-finish-function nil) (romacs-mcp-deferred-expected-error nil))
       (cl-letf (((symbol-function 'romacs-mcp-check-instance) #'ignore)
+                ;; SMELL(test-stub): The parent calls directly without an MCP transport.
                 ((symbol-function 'romacs-agent-tools--caller) (lambda () id)))
         (let* ((args (romacs-mcp--object "cwd" root "task" "go" "target" (romacs-mcp--object "provider" "claude")))
                (poll (cadr (romacs-agent-tools--delegate args))))
@@ -377,7 +389,7 @@
           (should-not (romacs-agent-tools--any-wanted-p child))))
       (should-not started)
       (let ((romacs-agent-before-launch-functions nil))
-        (romacs-agent-tools--tell child "try again"))
+        (romacs-agent-tools--message-to parent child "try again" "queue"))
       (should (equal started (list child)))
       (should (equal (romacs-agent-item-text (car (last (romacs-agent-queue child)))) "try again")))))
 
@@ -397,9 +409,9 @@
 
 (defun romacs-agent-before-launch-tests--record (session note)
   "Give SESSION a journaled NOTE after the launch failed."
-  (let ((record (romacs-mcp--object "seq" 1 "time" (float-time) "note" note)))
+  (let ((record (romacs-mcp--object "seq" (1+ (romacs-agent-seq session)) "time" (float-time) "note" note)))
     (write-region (concat (romacs-agent--json record) "\n") nil
-                  (expand-file-name "journal.jsonl" (romacs-agent-dir session)) nil 'silent)))
+                  (expand-file-name "journal.jsonl" (romacs-agent-dir session)) t 'silent)))
 
 (ert-deftest romacs-agent-before-launch-restored-renewal-respects-veto ()
   (romacs-agent-before-launch-tests--with
@@ -415,6 +427,80 @@
         (romacs-agent-renew--restored)
         (should (= count 1))
         (should-not started)))))
+
+(ert-deftest romacs-agent-before-launch-stop-at-first-enqueue ()
+  (romacs-agent-before-launch-tests--with
+    (let* (stopped checked
+           (romacs-agent-before-launch-functions (list (lambda (_) (setq checked t))))
+           (romacs-agent-event-functions
+            (cons (lambda (s e)
+                    (when (and (not stopped) (eq (plist-get e :type) 'changed) (romacs-agent-queue s))
+                      (setq stopped s)
+                      (romacs-agent-stop s)))
+                  romacs-agent-event-functions)))
+      ;; SMELL(test-stub): A simulated Stop has no supervisor to signal.
+      (cl-letf (((symbol-function 'romacs-agent--stop-harness) #'ignore))
+        (let ((session (romacs-agent-start root "first" nil "claude")))
+          (should (eq (romacs-agent-state session) 'unstarted))))
+      (should stopped)
+      (should-not checked)
+      (should-not started)
+      (should (equal (mapcar #'romacs-agent-item-text (romacs-agent-queue stopped)) '("first")))
+      (romacs-agent--unpublish stopped)
+      (let ((loaded (romacs-agent--load (romacs-agent-dir stopped))))
+        (romacs-agent--resume-restored loaded)
+        (should-not checked)
+        (should-not started)))))
+
+(ert-deftest romacs-agent-before-launch-retry-uses-the-new-selection ()
+  (dolist (route '(turn persistent message))
+    (romacs-agent-before-launch-tests--with
+      (let* (models
+             (romacs-agent-before-launch-functions
+              (list (lambda (s)
+                      (push (plist-get (romacs-agent-options s) :model) models)
+                      (unless (car models)
+                        (setq login (make-process :name "login" :command '("cat") :connection-type 'pipe :noquery t))))))
+             (session (if (eq route 'persistent) (romacs-agent-start root "work" nil "codex")
+                        (romacs-agent-before-launch-tests--turn root))))
+        ;; SMELL(test-stub): No host exists to journal the test selection.
+        (cl-letf (((symbol-function 'romacs-agent--note) #'ignore))
+          (unless (eq route 'persistent) (romacs-agent-send session "work"))
+          (romacs-agent-select session "new" nil)
+          (romacs-agent-stop session)
+          (should (equal models '(nil)))
+          (if (eq route 'message) (romacs-agent-send session "retry" nil nil nil nil t)
+            (romacs-agent-resume session)))
+        (should (equal models '("new" nil)))
+        (should (equal started (list session)))))))
+
+(ert-deftest romacs-agent-before-launch-watch-waits-for-explicit-retry ()
+  (require 'romacs-agent-watch)
+  (romacs-agent-before-launch-tests--with
+    (let* ((romacs-agent-watch--watches (make-hash-table :test #'equal))
+           (watch (list :unit "job.service")) (checks 0) child
+           (romacs-agent-before-launch-functions
+            (list (lambda (_) (cl-incf checks) (user-error "Login required")))))
+      (should-error (romacs-agent-start root "work" nil "claude" nil (lambda (s) (setq child s))))
+      (puthash (romacs-agent-id child) (list watch) romacs-agent-watch--watches)
+      ;; SMELL(test-stub): The watch reads a synthetic exit without a user service.
+      (cl-letf (((symbol-function 'romacs-agent-watch--exit-record) (lambda (&rest _) '("success" "exited" "0" nil)))
+                ;; SMELL(test-stub): No real reassessment request belongs to this watch.
+                ((symbol-function 'romacs-agent-watch--again) #'ignore))
+        (romacs-agent-watch--report (romacs-agent-id child) watch))
+      (should (= checks 1))
+      (should (= (length (romacs-agent-queue child)) 2))
+      (should-not (gethash (romacs-agent-id child) romacs-agent-watch--watches)))))
+
+(ert-deftest romacs-agent-before-launch-service-reports-refused-launch ()
+  (require 'romacs-agent-service-commands)
+  (romacs-agent-before-launch-tests--with
+    (let* (answer (romacs-agent-before-launch-functions (list (lambda (_) (user-error "Login required")))))
+      (romacs-agent-service--launch (romacs-agent--uuid) root (romacs-agent-rpc-object "provider" "claude")
+                                    (lambda (reply) (setq answer reply)))
+      (should (equal (nth 2 answer) "not-live"))
+      (should (string-match-p "Login required" (nth 3 answer)))
+      (should-not started))))
 
 (provide 'romacs-agent-before-launch-tests)
 ;;; romacs-agent-before-launch-tests.el ends here

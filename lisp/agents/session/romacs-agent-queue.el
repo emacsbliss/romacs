@@ -539,7 +539,8 @@ Settled, it no longer goes on from a usage limit: that message goes."
 (defun romacs-agent--admit (session item &optional first keep)
   "Put ITEM in SESSION's queue (FIRST: ahead of what waits), start what
 lets it go, and dispatch.  On failure the sender keeps ITEM unless
-KEEP requests queuing it for a later resume."
+KEEP requests queuing it for a later resume.  KEEP `pending' saves a
+first prompt without opening the session its caller is launching."
   (romacs-agent--check-item-input session item)
   (when (romacs-agent-item-user item)
     (setf (romacs-agent-item-skills item)
@@ -557,7 +558,8 @@ KEEP requests queuing it for a later resume."
             (if (consp (cadr kept))
                 (signal (caadr kept) (cdadr kept))
               (error "%s" (cadr kept))))
-          (if keep (romacs-agent--open-kept session) (romacs-agent--opened session)))
+          (unless (eq keep 'pending)
+            (if keep (romacs-agent--open-kept session) (romacs-agent--opened session))))
       ((error quit)
        (when romacs-agent--admitting-item (romacs-agent--dequeue session item))
        (signal (car err) (cdr err)))))
@@ -570,7 +572,8 @@ KEEP requests queuing it for a later resume."
 
 (defun romacs-agent--opened (session)
   "Dispatch SESSION, opening it first unless its selection or hold will."
-  (unless (or (romacs-agent-pending-selection session) (romacs-agent--held-p session t))
+  (when (or (romacs-agent--check-error session)
+            (not (or (romacs-agent-pending-selection session) (romacs-agent--held-p session t))))
     (romacs-agent--open session))
   (romacs-agent--dispatch session))
 

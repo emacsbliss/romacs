@@ -118,35 +118,34 @@ Interactively, open the chat without sending an initial prompt."
                (romacs-agent--changed session)
                (romacs-agent--manifest session nil)
                (when prompt (romacs-agent-send session prompt)))
-      (romacs-agent--first-launch
-       session (lambda () (romacs-agent--argv session nil))
-       ;; Its first prompt goes once its harness is ready.  Queued before
-       ;; attaching, which may find the harness ended already.
-       (lambda () (when prompt (romacs-agent-send session prompt)))))))
+      (romacs-agent--first-launch session (lambda () (romacs-agent--argv session nil)) prompt))))
 
-(defun romacs-agent--first-launch (session argv &optional launched)
-  "Launch new SESSION on what ARGV gives, and attach it once LAUNCHED is called.
-Should that signal, no supervisor is left unattached."
+(defun romacs-agent--first-launch (session argv &optional prompt)
+  "Launch new SESSION on what ARGV gives.  Queue PROMPT before a check
+can wait, otherwise before attaching to the newly started supervisor."
   (romacs-agent--begin-run
    session
    (lambda ()
-     (let ((lease (romacs-agent--lease session)))
-       (when romacs-agent-before-launch-functions
+     (let* ((lease (romacs-agent--lease session))
+            (launch (lambda ()
+                      (romacs-agent--launch-under session lease (funcall argv))
+                      (unwind-protect (when prompt (romacs-agent-send session prompt))
+                        (when (romacs-agent--leased-p session lease)
+                          (romacs-agent--attach session romacs-agent--launch-tries))))))
+       (if (not romacs-agent-before-launch-functions)
+           (romacs-agent--launch-attempt session launch)
          (condition-case err
-             (progn
-               (romacs-agent--manifest session nil)
-               (when launched (funcall launched) (setq launched nil))
-               (romacs-agent--check-launch session lease))
+             (progn (romacs-agent--manifest session nil)
+                    (romacs-agent--check-launch session lease))
            ((error quit)
             (when (romacs-agent--leased-p session lease) (romacs-agent--launch-failed session err))
-            (signal (car err) (cdr err)))))
-       (romacs-agent--launch-attempt
-        session
-        (lambda ()
-          (romacs-agent--launch-under session lease (funcall argv))
-          (unwind-protect (when launched (funcall launched))
-            (when (romacs-agent--leased-p session lease)
-              (romacs-agent--attach session romacs-agent--launch-tries)))))))))
+            (signal (car err) (cdr err))))
+         (romacs-agent--launch-attempt
+          session launch
+          (lambda ()
+            (when prompt
+              (romacs-agent--admit session (romacs-agent-item prompt) nil 'pending)
+              (setq prompt nil)))))))))
 
 (defun romacs-agent--create (&rest fields)
   "A new session of FIELDS (`romacs-agent--make''s, :id among them),
@@ -233,7 +232,7 @@ Romacs is resuming THREAD.  Once started, the supervisor owns it."
   (let ((id (romacs-agent--import-id harness config-dir thread))
         (existing (romacs-agent--conversation harness config-dir thread)))
     (if existing
-        (romacs-agent--continue existing nil t)
+        (romacs-agent--continue existing 'resume)
       (romacs-agent--import-create id harness thread transcript cwd title provider config-dir options))))
 
 (defun romacs-agent--check-fork (session)

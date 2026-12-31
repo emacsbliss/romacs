@@ -577,6 +577,7 @@ names it."
                               (and model (list :model model))
                               (and effort (list :effort effort))
                               (and parent (list :parent parent))))
+             (romacs-agent--defer-check-error t)
              (session (romacs-agent-start cwd
                                           (romacs-agent-service--option params "prompt")
                                           (romacs-agent-service--option params "title")
@@ -601,7 +602,9 @@ queued at DEADLINE (a repeat then reads it again,
 (defun romacs-agent-service--launch-state (session)
   "How SESSION's start comes out: written, refused, or `waiting'."
   (let ((id (romacs-agent-id session)))
-    (cond ((or (romacs-agent-unit session) (romacs-agent--per-turn-p session)
+    (cond ((romacs-agent--checking-p session) 'waiting)
+          ((or (romacs-agent-unit session)
+               (and (romacs-agent--per-turn-p session) (not (romacs-agent--check-error session)))
                (and (eq (romacs-agent--session-host-tracking session) 'supervisor)
                     (romacs-agent--verified-host session)))
            (romacs-agent-rpc-object "state" "written" "id" id))

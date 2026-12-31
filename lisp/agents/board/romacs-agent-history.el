@@ -171,7 +171,7 @@ ACTION: the session already going on with it, when there is one,
 attached or resumed."
   (let* ((id (plist-get item :id))
          (known (romacs-agent--native-session (plist-get item :harness) (plist-get item :config-dir) id))
-         (session (if known (romacs-agent--continue known nil t)
+         (session (if known (romacs-agent--continue known 'resume)
                     (romacs-agent-import (plist-get item :harness) id (plist-get item :path)
                                          (plist-get item :cwd) (plist-get item :title)
                                          (plist-get item :provider) (plist-get item :config-dir)))))

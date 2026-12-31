@@ -629,25 +629,29 @@ forking; one still held was never written and the new one takes its place."
                  (romacs-agent--check-resume session)))
       ('resume (romacs-agent--check-resume session)))))
 
-(defun romacs-agent--continue (session &optional message retry)
+(defun romacs-agent--continue (session &optional message)
   "SESSION, going on: attached to its supervisor when one runs, else
 resumed, for a MESSAGE when non-nil (`romacs-agent-resume'); a per-turn
 harness goes on with its next message.  One a worker folds still goes on
-once it is folded.  Only MESSAGE or an explicit RETRY releases a failed check."
-  (when message (romacs-agent--check-message-worktree session))
-  (pcase (if (romacs-agent--check-error session)
-             (and (or message retry) 'resume)
-           (romacs-agent--continuation session))
-    ('attached (when (and message (romacs-agent--records-ended-p session t))
-                 (romacs-agent--check-resume session)
-                 (romacs-agent--relaunch session nil t)))
-    ;; A stopped supervisor leaves its socket behind.
-    ('attach (let ((lease (romacs-agent--lease session)))
-               ;; Launched as its host was looked for, it goes on by that.
-               (unless (or (processp (romacs-agent--attach session 0)) (romacs-agent--preparing-p session)
-                           (not (romacs-agent--leased-p session lease)))
-                 (romacs-agent-resume session message))))
-    ('resume (romacs-agent-resume session message)))
+once it is folded.  MESSAGE `explicit' names a sender, t a notification.
+Only an explicit sender or `resume' (a request without a message)
+retries a failed check."
+  (let ((retry (memq message '(explicit resume)))
+        (message (and message (not (eq message 'resume)))))
+    (when message (romacs-agent--check-message-worktree session))
+    (pcase (if (romacs-agent--check-error session)
+               (and retry 'resume)
+             (romacs-agent--continuation session))
+      ('attached (when (and message (romacs-agent--records-ended-p session t))
+                   (romacs-agent--check-resume session)
+                   (romacs-agent--relaunch session nil t)))
+      ;; A stopped supervisor leaves its socket behind.
+      ('attach (let ((lease (romacs-agent--lease session)))
+                 ;; Launched as its host was looked for, it goes on by that.
+                 (unless (or (processp (romacs-agent--attach session 0)) (romacs-agent--preparing-p session)
+                             (not (romacs-agent--leased-p session lease)))
+                   (romacs-agent-resume session message))))
+      ('resume (romacs-agent-resume session message))))
   session)
 
 (defun romacs-agent--unsupervised-state (session)

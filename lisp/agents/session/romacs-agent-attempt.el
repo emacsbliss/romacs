@@ -166,15 +166,18 @@ A per-turn launch must reselect its prompt inside queue dispatch."
       (setcdr token go)
       (funcall romacs-agent--dispatch-turn-function session))))
 
-(defun romacs-agent--prepare-launch (session token checks launch)
-  "Run CHECKS before LAUNCH for SESSION's attempt TOKEN."
+(defun romacs-agent--prepare-launch (session token checks launch prepare)
+  "PREPARE, then run CHECKS before LAUNCH for SESSION's attempt TOKEN."
   (let ((lease (romacs-agent--lease session)))
     (romacs-agent--check-launch session lease)
     (setf (romacs-agent-lease-phase lease) 'checking)
     (setcdr token 'checking)
     (romacs-agent--save-check session "checking")
-    (romacs-agent--owe-input session nil)
-    (romacs-agent--set-stopped session nil)
+    (when (romacs-agent--check-current-p session lease token)
+      (romacs-agent--owe-input session nil)
+      (romacs-agent--set-stopped session nil))
+    (when (and prepare (romacs-agent--check-current-p session lease token))
+      (funcall prepare))
     (when (romacs-agent--check-current-p session lease token)
       (romacs-agent--run-launch-checks
        session token checks
@@ -183,18 +186,19 @@ A per-turn launch must reselect its prompt inside queue dispatch."
          (when (romacs-agent--check-current-p session lease token)
            (romacs-agent--attempted session token nil next)))))))
 
-(defun romacs-agent--launch-attempt (session launch)
-  "Check and LAUNCH SESSION under a single `romacs-agent-start-deadline'."
+(defun romacs-agent--launch-attempt (session launch &optional prepare)
+  "Check and LAUNCH SESSION under one `romacs-agent-start-deadline'.
+If there are checks, call PREPARE under their lease before the first."
   (let ((token (romacs-agent--attempt session)))
     (romacs-agent--attempted
      session token t
      (lambda ()
        (if-let* ((checks (and romacs-agent-before-launch-functions (romacs-agent--launch-checks))))
-           (romacs-agent--prepare-launch session token checks launch)
+           (romacs-agent--prepare-launch session token checks launch prepare)
          (funcall launch))))))
 
 (defvar romacs-agent--defer-check-error nil
-  "Non-nil when delegation will answer for the child's failure to launch.")
+  "Non-nil when a deferred reply will report the session's launch failure.")
 
 (defun romacs-agent--attempted (session token now launch)
   "Call LAUNCH, SESSION's launch attempt TOKEN, unless the attempt is over
@@ -251,6 +255,12 @@ handles any error there too."
 (defun romacs-agent--retry-check (session)
   "Release SESSION's failed check for a user retry, even if the hook is gone."
   (let ((lease (romacs-agent--lease session)))
+    ;; Commit an account chosen during login while dispatch is still held.
+    (when (and (eq (plist-get (romacs-agent-pending-selection session) :state) 'armed)
+               romacs-agent--settle-function)
+      (funcall romacs-agent--settle-function session))
+    (unless (romacs-agent--leased-p session lease)
+      (user-error "Session was resumed meanwhile"))
     (romacs-agent--save-check session nil)
     (unless (romacs-agent--leased-p session lease)
       (user-error "Session was resumed meanwhile"))
