@@ -150,7 +150,7 @@ Uses `romacs-browser-kill-feedback' so echo styling follows the theme."
   (interactive nil romacs-browser-mode)
   (let ((page (romacs-browser--page))
         (text (current-kill 0)))
-    (if romacs-browser-clicked
+    (if (romacs-browser-clicked-p)
         (romacs-browser-menu-edit :paste text)
       (romacs-browser--focus page t)
       (romacs-browser--text page text))))
@@ -167,7 +167,7 @@ Uses `romacs-browser-kill-feedback' so echo styling follows the theme."
   "Copy the active selection in the browser page to `kill-ring'.
 Reports only the copied character count so secret text is never echoed."
   (interactive nil romacs-browser-mode)
-  (let ((text (if romacs-browser-clicked (romacs-browser--clicked :selection)
+  (let ((text (if (romacs-browser-clicked-p) (romacs-browser--clicked :selection)
                 (romacs-browser--eval romacs-browser--kill-save-js))))
     (if (and (stringp text) (not (string-empty-p text)))
         (progn
@@ -180,7 +180,7 @@ Reports only the copied character count so secret text is never echoed."
 When the selection is non-editable, copies it without mutating the page.
 Reports only the character count so secret text is never echoed."
   (interactive nil romacs-browser-mode)
-  (let* ((res (if romacs-browser-clicked
+  (let* ((res (if (romacs-browser-clicked-p)
                   (let ((text (romacs-browser--clicked :selection)))
                     (romacs-browser-menu-edit :delete t)
                     (list :status "killed" :text text))

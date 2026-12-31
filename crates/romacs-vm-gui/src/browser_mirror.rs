@@ -96,7 +96,8 @@ pub(crate) fn signal(fd: &OwnedFd) { let _ = rustix::io::write(fd, &1_u64.to_ne_
 
 fn page_state(state: &PageState) -> BrowserPageState {
     BrowserPageState { url: state.url.clone(), title: state.title.clone(), loading: state.loading, progress: state.progress,
-                       can_go_back: state.can_go_back, can_go_forward: state.can_go_forward, editable_focus: state.editable_focus, dead: false }
+                       can_go_back: state.can_go_back, can_go_forward: state.can_go_forward, editable_focus: state.editable_focus,
+                       document: 0, dead: false }
 }
 
 fn menu_fields(menu: romacs_browser_proto::ContextMenu) -> Fields {
@@ -163,6 +164,7 @@ impl Mirror {
             Push::ContextMenu { page, menu } => {
                 if self.pages.contains_key(&page) { self.push_fields(page, BrowserEventKind::ContextMenu, menu_fields(menu)); }
             }
+            Push::Document { page, document } => self.set_document(page, document),
         }
     }
 
@@ -254,12 +256,21 @@ impl Mirror {
     /// How many pages, requests and watches the mirror holds.
     pub(crate) fn sizes(&self) -> (usize, usize, usize) { (self.pages.len(), self.replies.len(), self.watchers.len()) }
 
+    fn set_document(&mut self, id: u64, document: u64) {
+        let Some(page) = self.pages.get_mut(&id) else { return };
+        if page.hosting == Hosting::Orphan { return }
+        page.hosting = Hosting::Hosted;
+        page.state.document = document;
+        self.mark_changed(id);
+        self.wake_watchers(id);
+    }
+
     fn set_state(&mut self, id: u64, state: &PageState) {
         let Some(page) = self.pages.get_mut(&id) else { return };
         if page.hosting == Hosting::Orphan { return }
         page.hosting = Hosting::Hosted;
-        // A dead page stays dead whatever the helper says after.
-        page.state = BrowserPageState { dead: page.state.dead, ..page_state(state) };
+        // A dead page stays dead whatever the helper says after; document survives state updates.
+        page.state = BrowserPageState { dead: page.state.dead, document: page.state.document, ..page_state(state) };
         self.mark_changed(id);
         self.wake_watchers(id);
     }
@@ -678,5 +689,17 @@ mod tests {
     fn confirm_on(page: u64, prompt: u64) -> Push {
         let Push::Prompt { ask, .. } = confirm(prompt) else { unreachable!() };
         Push::Prompt { page, prompt, ask }
+    }
+
+    #[test]
+    fn document_counter_advances_and_survives_state_updates() {
+        let mut mirror = Mirror::default();
+        mirror.open(1, "https://a.example/", false);
+        mirror.apply(Push::Document { page: 1, document: 2 });
+        mirror.apply(Push::State { page: 1, state: PageState { url: "https://a.example/?time=45".into(), ..PageState::default() } });
+        assert_eq!(mirror.state(1).map(|s| s.document), Ok(2));
+        let events = mirror.take_events();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].state.as_ref().map(|s| (s.url.as_str(), s.document)), Some(("https://a.example/?time=45", 2)));
     }
 }

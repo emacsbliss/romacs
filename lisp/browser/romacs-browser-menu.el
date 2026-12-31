@@ -50,7 +50,9 @@ Any other press cancels a menu still awaited and arms none."
   ;; at the same spot cannot be told apart from a new right press there.
   (if (romacs-browser--menu-press-p event)
       (progn
-        (setq romacs-browser--click (list :event event :page romacs-browser-page :xy xy))
+        (setq romacs-browser--click
+              (list :event event :page romacs-browser-page :xy xy
+                    :document (romacs-browser--page-document romacs-browser-page)))
         (add-hook 'romacs--key-read-functions #'romacs-browser--menu-input))
     (romacs-browser--cancel-click)))
 
@@ -75,8 +77,8 @@ Any other press cancels a menu still awaited and arms none."
         (old (plist-get romacs-browser-clicked :serial)))
     (when (and old serial (> serial old))
       (let* ((clicked (copy-sequence romacs-browser-clicked))
-             (prefix (if (plist-member clicked :url)
-                         (list :page romacs-browser-page :url (plist-get clicked :url))
+             (prefix (if (plist-member clicked :document)
+                         (list :page romacs-browser-page :document (plist-get clicked :document))
                        (list :page romacs-browser-page))))
         (dolist (field '(:serial :x :y))
           (setq clicked (plist-put clicked field (plist-get targets field))))
@@ -102,42 +104,42 @@ Any other press cancels a menu still awaited and arms none."
        (not (active-minibuffer-window))
        (not (and (fboundp 'romacs-floater-keys-buffer) (romacs-floater-keys-buffer)))))
 
-(defun romacs-browser--page-url (page)
-  "Current URL of PAGE from its live state or buffer state."
-  (plist-get (or (romacs-browser-page-state page) romacs-browser-state) :url))
+(defun romacs-browser--page-document (page)
+  "Current document number of PAGE from its live state or buffer state."
+  (plist-get (or (romacs-browser-page-state page) romacs-browser-state) :document))
 
-(defun romacs-browser--open-menu (page window position targets &optional event)
-  "Offer a context menu for PAGE in WINDOW at POSITION using TARGETS."
+(defun romacs-browser--open-menu (page window position targets document &optional event)
+  "Offer a context menu for PAGE's DOCUMENT in WINDOW at POSITION using TARGETS."
   (let ((owner (and (window-live-p window) (window-buffer window))))
     (when (buffer-live-p owner)
       (with-current-buffer owner
-        (when (romacs-browser--menu-here-p page window)
-          (let ((url (romacs-browser--page-url page)))
-            (setq romacs-browser-clicked (append (list :page page :url url) targets))
-            (unwind-protect
-                (let* ((map (context-menu-map event))
-                       (choice (and romacs-browser-clicked
-                                    (condition-case nil (x-popup-menu position map) (quit nil)))))
-                  ;; The menu reader and the command can each change buffers.
-                  (when (and choice (buffer-live-p owner))
-                    (with-current-buffer owner
-                      (when (and romacs-browser-clicked
-                                 (romacs-browser--menu-here-p page window)
-                                 (equal (romacs-browser--page-url page) url))
-                        (condition-case-unless-debug err
-                            (let ((last-input-event (or event last-input-event)))
-                              (call-interactively (lookup-key map (vconcat choice))))
-                          (error (message "%s" (error-message-string err))))))))
-              (when (buffer-live-p owner)
-                (with-current-buffer owner (setq romacs-browser-clicked nil))))))))))
+        (when (and (romacs-browser--menu-here-p page window)
+                   (equal (romacs-browser--page-document page) document))
+          (setq romacs-browser-clicked (append (list :page page :document document) targets))
+          (unwind-protect
+              (let* ((map (context-menu-map event))
+                     (choice (and romacs-browser-clicked
+                                  (condition-case nil (x-popup-menu position map) (quit nil)))))
+                ;; The menu reader and the command can each change buffers.
+                (when (and choice (buffer-live-p owner))
+                  (with-current-buffer owner
+                    (when (and romacs-browser-clicked
+                               (romacs-browser--menu-here-p page window)
+                               (equal (romacs-browser--page-document page) document))
+                      (condition-case-unless-debug err
+                          (let ((last-input-event (or event last-input-event)))
+                            (call-interactively (lookup-key map (vconcat choice))))
+                        (error (message "%s" (error-message-string err))))))))
+            (when (buffer-live-p owner)
+              (with-current-buffer owner (setq romacs-browser-clicked nil)))))))))
 
 (defun romacs-browser--show-menu (click)
-  "Offer CLICK's commands while its window owns the page."
+  "Offer CLICK's commands while its window still owns the same document."
   (when (eq click romacs-browser--click)
     (romacs-browser--cancel-click)
     (let ((event (plist-get click :event)))
       (romacs-browser--open-menu (plist-get click :page) (posn-window (event-start event))
-                                 event (plist-get click :targets) event))))
+                                 event (plist-get click :targets) (plist-get click :document) event))))
 
 (defun romacs-browser-context-menu-open ()
   "Open the page context menu from the keyboard, guarded like a click menu."
@@ -148,22 +150,27 @@ Any other press cancels a menu still awaited and arms none."
              (xy (and posn (posn-x-y posn))))
         (romacs-browser--open-menu romacs-browser-page window
                                    (list (list (or (car xy) 0) (or (cdr xy) 0)) window)
-                                   '(:kind page)))
+                                   '(:kind page) (romacs-browser--page-document romacs-browser-page)))
     (context-menu-open)))
 
 (defun romacs-browser--menu-end (page type plist)
-  "Drop the waiting or open menu when PAGE ends or navigates."
+  "Drop the waiting or open menu when PAGE ends or loads a new document."
   (cond
    ((memq type '(closed dead crashed))
     (when (eq page (plist-get romacs-browser--click :page)) (romacs-browser--cancel-click))
     (when (or (eq page (plist-get romacs-browser-clicked :page))
               (eq page romacs-browser-page))
       (romacs-browser--close-menu)))
-   ((and (eq type 'state) romacs-browser-clicked
-         (eq page (plist-get romacs-browser-clicked :page))
-         (plist-member romacs-browser-clicked :url)
-         (not (equal (plist-get plist :url) (plist-get romacs-browser-clicked :url))))
-    (romacs-browser--close-menu))))
+   ((and (eq type 'state) (plist-member plist :document))
+    (let ((doc (plist-get plist :document)))
+      (when (and (eq page (plist-get romacs-browser--click :page))
+                 (not (equal doc (plist-get romacs-browser--click :document))))
+        (romacs-browser--cancel-click))
+      (when (and romacs-browser-clicked
+                 (eq page (plist-get romacs-browser-clicked :page))
+                 (plist-member romacs-browser-clicked :document)
+                 (not (equal doc (plist-get romacs-browser-clicked :document))))
+        (romacs-browser--close-menu))))))
 
 (defun romacs-browser--close-menu ()
   "Withdraw the menu of this buffer and invalidate any pending choice."
@@ -198,8 +205,9 @@ Any other press cancels a menu still awaited and arms none."
   menu)
 
 (defun romacs-browser--clicked (field)
-  "Get FIELD from the menu of this buffer's live page."
-  (unless (and romacs-browser-clicked (eq (plist-get romacs-browser-clicked :page) romacs-browser-page)
+  "Get FIELD from the pointer click menu of this buffer's live page."
+  (unless (and (romacs-browser-clicked-p)
+               (eq (plist-get romacs-browser-clicked :page) romacs-browser-page)
                (romacs-browser--live-p))
     (user-error "This page has no active menu"))
   (plist-get romacs-browser-clicked field))

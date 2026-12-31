@@ -12,7 +12,7 @@ use std::fs::File;
 use std::io::Write;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use arc_swap::ArcSwap;
 use cef::{Browser, Registration, RequestContext};
@@ -97,6 +97,20 @@ impl Page {
         let before = self.state.clone();
         change(&mut self.state);
         self.dirty |= self.state != before;
+    }
+
+    /// A new main-frame document started at URL on HOST.
+    pub fn start_document(&mut self, url: &str, host: String) -> u64 {
+        self.loads.started(url);
+        self.blocked_count.store(0, Ordering::Relaxed);
+        self.host.store(Arc::new(host));
+        self.pointer.focused = None;
+        // Nor is a button down on it.
+        self.pointer.buttons = 0;
+        self.update(|state| state.editable_focus = false);
+        self.video.current += 1;
+        self.dirty = true;
+        self.video.current
     }
 
     /// The address became URL: the end that makes, if any.
@@ -237,11 +251,16 @@ impl Helper {
         self.next_call
     }
 
-    /// Push PAGE's state if it changed.
+    /// Push PAGE's state if it changed, sending any new document counter first.
     pub fn flush_page(&mut self, page: u64) {
         let Some(entry) = self.pages.get_mut(&page).filter(|entry| entry.dirty) else { return };
         entry.dirty = false;
+        let document = (entry.video.current != entry.video.sent).then_some(entry.video.current);
         let push = Push::State { page, state: entry.state.clone() };
+        if let Some(document) = document && self.send(&Push::Document { page, document }).is_ok()
+            && let Some(entry) = self.pages.get_mut(&page) {
+            entry.video.sent = document;
+        }
         self.push(&push);
     }
 
@@ -335,5 +354,38 @@ impl Helper {
             self.push(&Push::Closed { page, itself });
         }
         entry
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn start_document_advances_counter_while_address_change_does_not() {
+        let mut page = Page::new(
+            Life::Open(Profile::Normal),
+            "https://a.example/".into(),
+            Loads::new("https://a.example/", 1),
+            Viewport { width: 800, height: 600, scale: 1.0 },
+            false,
+            Arc::new(ArcSwap::from_pointee("a.example".into())),
+            Arc::new(AtomicU64::new(0)),
+        );
+        page.dirty = false;
+        assert_eq!(page.start_document("https://a.example/", "a.example".into()), 1);
+        assert!(page.dirty);
+        assert_eq!(page.video.current, 1);
+
+        page.dirty = false;
+        page.address_changed("https://a.example/?time=45");
+        assert!(page.dirty);
+        assert_eq!(page.state.url, "https://a.example/?time=45");
+        assert_eq!(page.video.current, 1);
+
+        page.dirty = false;
+        assert_eq!(page.start_document("https://a.example/?time=45", "a.example".into()), 2);
+        assert!(page.dirty);
+        assert_eq!(page.video.current, 2);
     }
 }

@@ -72,6 +72,7 @@ fn pushes() -> Vec<Push> {
         Push::ContextMenu { page: 2, menu: ContextMenu { serial: 8, x: -1, y: 7, link: "a".into(), raw_link: "b".into(),
             image: String::new(), selection: "λ".into(), editable: true, edit_flags: 28, misspelling: "helo".into(),
             suggestions: vec!["hello".into(), "help".into()], omitted: vec!["image".into()] } },
+        Push::Document { page: 1, document: 3 },
     ]
 }
 

@@ -26,6 +26,8 @@ pub struct BrowserPageState {
     pub can_go_forward: bool,
     /// The focused element takes text.
     pub editable_focus: bool,
+    /// Main-frame document counter; advances on every main-frame load start.
+    pub document: u64,
     /// Its helper is gone, or it crashed: nothing more will change.
     pub dead: bool,
 }

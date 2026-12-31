@@ -19,7 +19,8 @@ const MAX_FILES: usize = 12;
 
 #[derive(Default)]
 pub struct Documents {
-    pub epoch: u64,
+    pub current: u64,
+    pub sent: u64,
     pub frames: Frames,
 }
 
@@ -204,7 +205,7 @@ fn snapshot(page: u64) -> Option<String> {
     let (document, snapshot) = state::with(|helper| {
         let entry = helper.pages.get(&page)?;
         if !matches!(entry.life, Life::Open(Profile::Normal)) || !web(&url) || url != entry.state.url { return None }
-        Some((entry.video.epoch, entry.video.frames.snapshot(&main)?))
+        Some((entry.video.current, entry.video.frames.snapshot(&main)?))
     })??;
     // A chooser can outlive playback. Only consult live subframes that
     // actually played video, bounded by the committed frame registry.

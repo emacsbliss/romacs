@@ -37,7 +37,8 @@ pub struct Opening {
 pub fn of_page(push: &Push) -> Option<u64> {
     match push {
         Push::State { page, .. } | Push::Event { page, .. } | Push::Closed { page, .. } | Push::Prompt { page, .. }
-        | Push::PromptGone { page, .. } | Push::Download { page, .. } | Push::Mailto { page, .. } | Push::ContextMenu { page, .. } => Some(*page),
+        | Push::PromptGone { page, .. } | Push::Download { page, .. } | Push::Mailto { page, .. } | Push::ContextMenu { page, .. }
+        | Push::Document { page, .. } => Some(*page),
         Push::Ready { .. } | Push::Reply { .. } | Push::PopupOpened { .. } | Push::PrivatePopupOpened { .. } => None,
     }
 }

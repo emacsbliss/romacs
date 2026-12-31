@@ -228,9 +228,11 @@ impl Leaf<'_> {
 
     pub(crate) fn browser_state_plist(&mut self, state: &BrowserPageState) -> Value {
         let (url, title, progress) = (self.browser_text(&state.url), self.browser_text(&state.title), self.float(f64::from(state.progress)));
+        let document = self.browser_int(i128::from(state.document));
         self.browser_plist(vec![(":url", url), (":title", title), (":loading", Value::from_bool(state.loading)), (":progress", progress),
                                 (":can-go-back", Value::from_bool(state.can_go_back)), (":can-go-forward", Value::from_bool(state.can_go_forward)),
-                                (":editable-focus", Value::from_bool(state.editable_focus)), (":dead", Value::from_bool(state.dead))])
+                                (":editable-focus", Value::from_bool(state.editable_focus)), (":document", document),
+                                (":dead", Value::from_bool(state.dead))])
     }
 
     /// N as a Lisp integer, a bignum past the fixnums: a server's word

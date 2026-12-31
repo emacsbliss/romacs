@@ -5,7 +5,7 @@
 //! turn of the loop, by one posted flush.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::AtomicU64;
 
 use arc_swap::ArcSwap;
 // cef-rs's wrap macros name its traits and types unqualified.
@@ -185,20 +185,9 @@ wrap_load_handler! {
             if let Some(frames) = &self.frames { frames.start(frame, main, &url); }
             if !main { return }
             let host = host_of_url(&url).unwrap_or_default();
-            let document = state::with(|helper| {
-                let entry = helper.pages.get_mut(&self.page)?;
-                entry.loads.started(&url);
-                entry.blocked_count.store(0, Ordering::Relaxed);
-                entry.host.store(Arc::new(host));
-                // The new document has focused nothing yet.
-                entry.dirty |= std::mem::take(&mut entry.state.editable_focus);
-                entry.pointer.focused = None;
-                // Nor is a button down on it.
-                entry.pointer.buttons = 0;
-                entry.video.epoch += 1;
-                Some(entry.video.epoch)
-            });
-            if let Some(document) = document.flatten() { crate::requests::document_started(self.page, document); }
+            let mut document = None;
+            change(self.page, |entry| document = Some(entry.start_document(&url, host)));
+            if let Some(document) = document { crate::requests::document_started(self.page, document); }
         }
         fn on_load_end(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, http_status_code: ::std::os::raw::c_int) {
             let Some(frame) = frame.filter(|frame| frame.is_main() != 0) else { return };
