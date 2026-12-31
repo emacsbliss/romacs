@@ -28,6 +28,26 @@
       (yank)
       (should (equal link (nth 3 (romacs-markdown-link-at 2)))))))
 
+(ert-deftest gnosis-link-backlinks-same-heading ()
+  "Two long, identical headings still need the lecture number and whole words."
+  (should (string-prefix-p "Lecture 12 › " (gnosis-backlinks--title
+                                         "Lecture 12:Filtration pressure in the body"
+                                         '(nil nil nil (10)) 29)))
+  (dolist (width '(25 36))
+    (let* ((name "Week 2:Filtration pressure in the body")
+           (line (gnosis-backlinks--title name (list "n" name "n.org" '(6)) width)))
+      (should (string-prefix-p "Week 2 › Filtration" line))
+      (should (<= (string-width line) width))
+      (should-not (string-match-p "p[r]?…$" line)))))
+
+(ert-deftest gnosis-link-backlinks-citation-bracket ()
+  "Closing punctuation belongs to the sentence, outside the bold citation."
+  (let ((text (gnosis-backlinks--sentence "See [" "this note" "] here" 30)))
+    (should (equal text "See [this note] here"))
+    (should (memq 'bold (ensure-list (get-text-property 5 'face text))))
+    (should-not (memq 'bold (ensure-list (get-text-property 14 'face text)))))
+  (should (equal (gnosis-backlinks--sentence "" "Pressure across membranes" "" 12) "Pressure…")))
+
 (ert-deftest gnosis-link-copy-uses-the-heading-only-with-consent ()
   (gnosis-test-with-db
     (with-temp-buffer
