@@ -5,6 +5,7 @@
 (require 'cl-lib)
 (require 'romacs-agent-renew-tests)
 (require 'romacs-agent-agy)
+(require 'romacs-agent-board-now)
 
 (defun romacs-agent-fallback-tests--codex (method &rest params)
   (list 'out (romacs-mcp--object "method" method "params" (apply #'romacs-mcp--object "threadId" "th" params))))
@@ -224,6 +225,62 @@ its old run gone and its new one not begun."
     (romacs-agent-fallback-tests--switch session)
     (romacs-agent-tools--release-held session)
     (should-not (gethash "lead" romacs-agent-tools--pending))))
+
+;; Its failed end unseen, as its user leaves a delegated task's.
+(defun romacs-agent-fallback-tests--said (session)
+  "What a caller and the active threads say of SESSION: its status, state
+key and failure reason, whether the chat above lists it as open, and
+whether its board row is active."
+  (let ((task (romacs-agent-tools--task (romacs-agent-summary (romacs-agent-id session))))
+        (row (romacs-agent-ui--child-row session)))
+    (list (gethash "status" task) (gethash "stateKey" task) (gethash "failureReason" task)
+          (and (romacs-agent-log-threads-open-p row) t) (and (romacs-agent-board-active-p row) t))))
+
+(ert-deftest romacs-agent-fallback-a-task-that-goes-on-is-working ()
+  (dolist (from '(codex claude))
+    (romacs-agent-fallback-tests--with from
+      (setf (romacs-agent-seen-seq session) 0)
+      (romacs-agent-fallback-tests--switch session)
+      ;; No turn has begun under the new harness yet.
+      (should (equal (romacs-agent-fallback-tests--said session) '("running" "working" nil t t)))
+      (romacs-agent-fallback-tests--begin session)
+      (romacs-agent--raise session (list :type 'tool :state 'started :id "a" :name "Bash" :seq (cl-incf (romacs-agent-seq session))))
+      (should (equal (romacs-agent-fallback-tests--said session) '("running" "working" nil t t))))))
+
+(ert-deftest romacs-agent-fallback-a-new-turn-forgets-the-last-ones-failure ()
+  ;; Folded from its records too, as a restart in the middle of the turn does.
+  (pcase-dolist (`(,own ,parent) `((,romacs-agent--fallback-continue nil) (,romacs-agent--limit-continue nil) (nil "lead")))
+    (let ((session (romacs-agent--make :id "s" :harness 'claude :state 'running :seq 0 :seen-seq 0
+                                       :options (and parent (list :parent parent)))))
+      (romacs-agent--apply-event session (list :type 'done :error t :failure 'cyber :reason "flagged" :seq 1))
+      (should (eq (romacs-agent-ui--state-key session) 'failed))
+      (romacs-agent--apply-event session (list :type 'input :text "Go on" :own own :seq 2))
+      (should (eq (romacs-agent-ui--state-key session) 'working))
+      (should-not (romacs-agent-failed session))
+      ;; Its own failure is news again.
+      (romacs-agent--apply-event session (list :type 'done :error t :reason "broke" :seq 3))
+      (should (equal (romacs-agent-failed session) "broke"))
+      (should (eq (romacs-agent-ui--state-key session) 'failed)))))
+
+(ert-deftest romacs-agent-fallback-a-task-that-cannot-go-on-stays-failed ()
+  (let ((failed '("failed" "failed" "flagged" nil nil)))
+    ;; Nowhere to go on.
+    (romacs-agent-fallback-tests--with 'codex
+      (let ((romacs-agent-cyber-fallbacks nil))
+        (setf (romacs-agent-seen-seq session) 0)
+        (romacs-agent-fallback-tests--stop session)
+        (should (equal (romacs-agent-fallback-tests--said session) failed))))
+    ;; Switched, its new harness did not start in time, or at all.
+    (romacs-agent-fallback-tests--with 'codex
+      (setf (romacs-agent-seen-seq session) 0)
+      (romacs-agent-fallback-tests--switch session)
+      (romacs-agent-fallback--failed session "it did not start in time")
+      (should (equal (cdr (romacs-agent-fallback-tests--said session)) (cdr failed))))
+    (romacs-agent-fallback-tests--with 'codex
+      (setf (romacs-agent-seen-seq session) 0)
+      (romacs-agent-fallback-tests--switch session)
+      (romacs-agent--raise session (list :type 'unstarted :text "no such program" :seq (cl-incf (romacs-agent-seq session))))
+      (should (equal (romacs-agent-fallback-tests--said session) '("failed" "failed" "no such program" nil nil))))))
 
 (ert-deftest romacs-agent-fallback-a-restart-keeps-a-switch-under-way ()
   (romacs-agent-fallback-tests--with 'codex
