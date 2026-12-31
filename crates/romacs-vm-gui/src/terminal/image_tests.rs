@@ -321,7 +321,7 @@ fn malformed_oversized_and_unfinished_uploads_never_replace_a_raster() {
         "a=t,i=7,f=24,s=1,v=1;!!!!",
         "a=t,i=7,f=24,s=10001,v=1;AQID",
         "a=t,i=7,f=32,s=10000,v=10000,m=1;AAAA",
-        "a=t,i=7,f=32,s=4294967295,v=2;AAAA",
+        "a=t,i=7,f=32,s=4294967295,v=4294967295;AAAA",
         "a=t,i=7,s=8000,v=5000;!!!!",
         "a=T,i=7,s=2,v=1;AQIDBA==",
         "a=T,i=7,s=1,v=1,c=5000;AQIDBA==",
