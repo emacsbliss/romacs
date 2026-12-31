@@ -71,6 +71,8 @@
       (let ((n (string-to-number (match-string 1 msg))))
         (if (> n 0) (format "Frame %d is outside 0..%d — press j to seek" frame (1- n))
           "Project has no frames — press o to edit source")))
+     ((integerp frame)
+      (format "Frame %d — %s" frame (if (string-empty-p msg) "Bloodshot failed — press g to retry" msg)))
      ((string-empty-p msg) "Bloodshot failed — press g to retry")
      (t msg))))
 
@@ -315,7 +317,11 @@
   "Step forward COUNT frames (default 1) in BUFFER."
   (interactive "p" romacs-bloodshot-review-mode)
   (with-current-buffer (romacs-bloodshot-review--buf buffer)
-    (romacs-bloodshot-review-seek (max 0 (+ (plist-get romacs-bloodshot-review--state :frame) (or count 1))) (current-buffer))))
+    (let* ((st romacs-bloodshot-review--state)
+           (shown (plist-get (plist-get st :still) :frame))
+           (base (if (or (not shown) (eq (plist-get st :status) 'loading))
+                     (plist-get st :frame) shown)))
+      (romacs-bloodshot-review-seek (max 0 (+ base (or count 1))) (current-buffer)))))
 
 (defun romacs-bloodshot-review-previous-frame (&optional count buffer)
   "Step backward COUNT frames (default 1) in BUFFER."

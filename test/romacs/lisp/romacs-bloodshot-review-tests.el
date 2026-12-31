@@ -91,6 +91,13 @@
               (should (string-search "Frame 15 · 0.625 s" (buffer-string))))
             (should-not (string-search "retry" err))
             (should-not (string-match-p "\n" err)))
+          (romacs-bloodshot-review-next-frame 1 buf)
+          (should (= 16 (plist-get (romacs-bloodshot-review-context buf) :frame)))
+          (romacs-bloodshot-review-next-frame 1 buf)
+          (should (= 17 (plist-get (romacs-bloodshot-review-context buf) :frame)))
+          (romacs-bloodshot-review-cancel buf)
+          (romacs-bloodshot-review-previous-frame 1 buf)
+          (should (= 14 (plist-get (romacs-bloodshot-review-context buf) :frame)))
           ;; Unbuilt .blood fails cleanly without implicit build; kill cleans temp dir.
           (setq bbuf (romacs-bloodshot-review blood 0))
           (should (eq (plist-get (romacs-bloodshot-review-context bbuf) :status) 'error))
