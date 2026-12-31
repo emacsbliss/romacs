@@ -32,6 +32,24 @@ struct ScreenRow {
     bottom: bool,
 }
 
+impl ScreenRow {
+    fn of(grid: &Grid<Cell>, line: Line) -> (u64, Self) {
+        let (id, revision) = grid[line].row_stamp();
+        let cursor = &grid.cursor;
+        let cursor = (cursor.point.line == line).then_some((cursor.point.column.0, cursor.input_needs_wrap));
+        (id, Self { revision, cursor, bottom: line + 1 == grid.screen_lines() })
+    }
+}
+
+/// The history rows a capture finds.
+struct Retained {
+    size: usize,
+    cleared: bool,
+    /// Known rows that are gone from the front, and those after them that stay.
+    drop: usize,
+    keep: usize,
+}
+
 #[derive(Default)]
 pub(crate) struct KnownRows {
     history: VecDeque<u64>,
@@ -46,6 +64,13 @@ pub(crate) struct KnownRows {
 }
 
 impl KnownRows {
+    fn retained(&self, grid: &Grid<Cell>, with_history: bool) -> Retained {
+        let size = if with_history { grid.history_size() } else { 0 };
+        let cleared = self.cleared_at != grid.history_clear_revision();
+        let (drop, keep) = self.overlap(grid, size, cleared);
+        Retained { size, cleared, drop, keep }
+    }
+
     fn overlap(&self, grid: &Grid<Cell>, history: usize, cleared: bool) -> (usize, usize) {
         if history != 0 && !cleared && self.width_revision == grid.width_revision() {
             let oldest = grid[grid.topmost_line()].row_stamp().0;
@@ -88,10 +113,7 @@ impl KnownRows {
         damage.order_changed = previous.len() != grid.screen_lines();
         for row in 0..grid.screen_lines() {
             let line = Line::from(row);
-            let (id, revision) = grid[line].row_stamp();
-            let cursor = (grid.cursor.point.line == line)
-                .then_some((grid.cursor.point.column.0, grid.cursor.input_needs_wrap));
-            let state = ScreenRow { revision, cursor, bottom: row + 1 == grid.screen_lines() };
+            let (id, state) = ScreenRow::of(grid, line);
             let old = previous.get(&id);
             damage.order_changed |= old.is_none_or(|(was, _)| *was != line);
             if damage.reflowed || old.is_none_or(|(_, prior)| *prior != state) || dirty.is_none_or(|rows| rows.contains(&id)) {
@@ -109,10 +131,30 @@ impl KnownRows {
         self.ranks.contains_key(&id) || self.screen.contains_key(&id)
     }
 
+    /// The rows with text a capture has not seen, and those of ALSO that GRID
+    /// still has, oldest first. None is every row. A new width edits them all.
+    pub(crate) fn changed(
+        &self,
+        grid: &Grid<Cell>,
+        with_history: bool,
+        also: Option<&HashSet<u64>>,
+    ) -> Vec<ChangedRow> {
+        let Retained { size, drop, keep, .. } = self.retained(grid, with_history);
+        let place = |id| self.ranks.get(id)?.checked_sub(self.first + drop).filter(|&at| at < keep);
+        let mut kept: Vec<_> =
+            also.map_or_else(|| (0..keep).collect(), |ids| ids.iter().filter_map(place).collect());
+        kept.sort_unstable();
+        let history = kept.into_iter().chain(keep..size).map(|at| grid.topmost_line() + at);
+        let screen = (0..grid.screen_lines()).map(Line::from).filter(|&line| {
+            let (id, state) = ScreenRow::of(grid, line);
+            let same = self.screen.get(&id).is_some_and(|(_, prior)| *prior == state);
+            !same || also.is_none_or(|ids| ids.contains(&id))
+        });
+        history.chain(screen).map(|line| ChangedRow { id: grid[line].row_stamp().0, line }).collect()
+    }
+
     pub(crate) fn capture(&mut self, grid: &Grid<Cell>, with_history: bool, dirty: Option<&HashSet<u64>>) -> GridDamage {
-        let history = if with_history { grid.history_size() } else { 0 };
-        let cleared = self.cleared_at != grid.history_clear_revision();
-        let (drop, keep) = self.overlap(grid, history, cleared);
+        let Retained { size: history, cleared, drop, keep } = self.retained(grid, with_history);
         // A retained prefix cannot contain any changed rows.
         let keep = dirty.map_or(0, |rows| {
             rows.iter().filter_map(|id| self.ranks.get(id)?.checked_sub(self.first + drop)).min().map_or(keep, |rank| rank.min(keep))

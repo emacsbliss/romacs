@@ -672,10 +672,13 @@ impl Projection {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::terminal::publication::Publisher;
+    use crate::terminal::images::Images;
+    use crate::terminal::publication::{Publisher, Wanted};
     use alacritty_terminal::event::VoidListener;
     use alacritty_terminal::grid::Dimensions;
     use alacritty_terminal::vte::ansi::{Processor, Rgb, StdSyncHandler};
+
+    const WANTED: Wanted = Wanted { history: true, placeholders: false };
 
     struct Size(usize, usize);
     impl Dimensions for Size {
@@ -729,7 +732,7 @@ mod tests {
             let capture = |term: &mut alacritty_terminal::Term<VoidListener>, publisher: &mut Publisher, cols, rev| {
                 let state = State { columns: cols, rows: 4, running: true, ..State::default() };
                 publisher
-                    .capture(term.grids_mut(), false, true, state, rev, &mut crate::terminal::images::Images::default())
+                    .capture(term.grids_mut(), false, WANTED, state, rev, &mut Images::default())
                     .unwrap()
             };
             parser.advance(&mut term, initial.as_bytes());

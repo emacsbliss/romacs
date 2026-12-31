@@ -3,6 +3,7 @@
 use std::collections::HashSet;
 use std::ops::Range;
 
+use super::cell::IMAGE_PLACEHOLDER;
 use super::{Cell, Column, Dimensions, EventListener, Grid, Line, Term, TermMode};
 
 /// None invalidates the entire grid. Each grid tracks clears only up to the
@@ -12,6 +13,19 @@ pub(super) struct Clears {
     resets: u64,
     through: [u64; 2],
     rows: [Option<HashSet<u64>>; 2],
+    /// Text written since the last reset may name images.
+    placeholders: bool,
+}
+
+impl Clears {
+    /// Note the character C, about to be written.
+    #[inline(always)]
+    pub(super) fn watch(&mut self, c: char) -> char {
+        if c == IMAGE_PLACEHOLDER {
+            self.placeholders = true;
+        }
+        c
+    }
 }
 
 impl<T> Term<T> {
@@ -60,6 +74,11 @@ impl<T> Term<T> {
         self.clears.resets
     }
 
+    /// Whether a cell may hold an `IMAGE_PLACEHOLDER`. False only when none does.
+    pub fn has_placeholders(&self) -> bool {
+        self.clears.placeholders
+    }
+
     /// Put the cursor in COLUMN of its row, whatever the modes are.
     pub fn set_cursor_column(&mut self, column: usize) {
         self.damage_cursor();
@@ -70,6 +89,7 @@ impl<T> Term<T> {
 
     pub(super) fn reset_images(&mut self) {
         self.clears.resets += 1;
+        self.clears.placeholders = false;
         self.clear_images(false);
         self.clear_images(true);
     }

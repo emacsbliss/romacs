@@ -26,7 +26,9 @@ fn rollover_only_reads_appended_history_and_changed_screen_rows() {
         let first = known.capture(&grid, true, Some(&dirty));
         assert_eq!(first.history.len(), history);
         grid.scroll_up(&(Line(0)..Line(4)), 1);
+        let changed = known.changed(&grid, true, Some(&dirty));
         let damage = known.capture(&grid, true, Some(&dirty));
+        assert_eq!(changed, damage.rows);
         assert_eq!((damage.drop_history, damage.keep_history), (1, history - 1));
         assert_eq!(damage.history, [first.screen[0]]);
         assert_eq!(&damage.screen[..3], &first.screen[1..]);
@@ -94,7 +96,9 @@ fn coalesced_width_changes_are_visible_even_if_the_final_width_matches() {
     let first = known.capture(&grid, true, Some(&dirty));
     grid.resize(true, 4, 4);
     grid.resize(true, 4, 8);
+    let changed = known.changed(&grid, true, Some(&dirty));
     let reflowed = known.capture(&grid, true, Some(&dirty));
+    assert_eq!(changed, reflowed.rows);
     assert_eq!(reflowed.screen, first.screen);
     assert_eq!(reflowed.keep_history, 0);
     assert_eq!(reflowed.history, first.history);
@@ -116,7 +120,9 @@ fn a_row_rewritten_between_grow_and_shrink_is_sent_back_as_history() {
     grid.resize(true, 4, 8);
     known.note_resize(&grid);
 
+    let changed = known.changed(&grid, true, Some(&dirty));
     let after = known.capture(&grid, true, Some(&dirty));
+    assert_eq!(changed, after.rows);
     assert_eq!(after.keep_history, 7);
     assert_eq!(after.history, before.history[7..]);
     assert!(after.rows.iter().any(|row| row.line == Line(-1)));
