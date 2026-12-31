@@ -215,9 +215,7 @@
     if (!dialogIds.has(d)) dialogIds.set(d, nextDialog++);
     return dialogIds.get(d);
   };
-  const dialogName = (d) => {
-    return clip(labelOf(d) || firstSeen(d.querySelectorAll(HEADINGS)) || 'dialog', 60);
-  };
+  const dialogName = (d) => labelOf(d) || firstSeen(d.querySelectorAll(HEADINGS)) || 'dialog';
   const LINES = 'tr, li, [role=row], [role=listitem]';
   const ROWS = `${LINES}, article`;
   const TOPS = 'main, [role=main], body, html';
@@ -355,35 +353,63 @@
     }
     return text;
   };
+  // Index line starts once. A title can prefix a line with an adjacent edit link.
+  const headingLines = (root, text) => {
+    const start = {};
+    const entries = Array.from(root.querySelectorAll('h1, h2, h3, h4, h5, h6'), (h) => {
+      const title = squash(h.innerText);
+      let node = start;
+      for (let i = 0; i < title.length; i++) node = (node[title[i]] ??= {});
+      node.lines ??= [];
+      return {h, title, lines: node.lines};
+    });
+    if (!entries.length) return [];
+    for (let end = text.length; end > 0;) {
+      const at = text.lastIndexOf('\\n', end - 1) + 1;
+      let node = start;
+      for (let i = at; i < end; i++) {
+        node = node[text[i]];
+        if (!node) break;
+        if (node.lines) node.lines.push(at);
+      }
+      end = at - 1;
+    }
+    return entries;
+  };
   const prefix = (text, at = 0) => {
     let sample = '';
     for (let i = at; i < text.length && sample.length < 40; i++)
       if (!/\\s/.test(text[i])) sample += text[i];
-    return sample.toLowerCase();
+    return sample;
   };
+  // Sample the next rendered sibling, as innerText sees it in the document.
   const following = (root, h) => {
-    const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-    walk.currentNode = h;
-    let sample = '';
-    for (let i = 0; i < 200 && sample.length < 40; i++) {
-      const node = walk.nextNode();
-      if (!node) break;
-      const parent = node.parentElement;
-      if (!h.contains(node) && parent.tagName !== 'TEXTAREA' && drawn(parent, false)) sample += prefix(node.data);
+    let node = h;
+    for (let i = 0; i < 200 && node !== root; i++) {
+      if (!node.nextSibling) { node = node.parentNode; continue; }
+      node = node.nextSibling;
+      if (node.nodeType === Node.ELEMENT_NODE && !drawn(node, false) && getComputedStyle(node).display !== 'contents') continue;
+      const sample = prefix(node.nodeType === Node.TEXT_NODE ? node.data : node.innerText || '');
+      if (sample) return sample;
     }
-    return sample.slice(0, 40);
+    return '';
   };
-  // A contents list can repeat every heading on a line of its own.
-  const headingAt = (text, at, heading, h, root) => {
-    const after = following(root, h);
-    let first = -1, beside;
-    for (let i = text.indexOf(heading, at); i >= 0; i = text.indexOf(heading, i + 1)) {
-      if (i && text[i - 1] !== '\\n') continue;
-      const end = i + heading.length;
+  // Try the contents entry and the heading. On a miss keep the first candidate.
+  const headingAt = (text, at, root, {h, title, lines}) => {
+    while (lines.length && lines.at(-1) < at) lines.pop();
+    let first = -1, beside, after;
+    for (let n = lines.length - 1; n >= 0; n--) {
+      const i = lines[n], end = i + title.length;
       const rest = text.slice(end, lineEnd(text, end));
-      if (rest.trim() && bare(rest) !== (beside ??= bare(besides(h)))) continue;
-      if (first < 0) first = i;
-      if (!after || prefix(text, end).startsWith(after)) return i;
+      if (rest.trim() && bare(rest) !== (beside ??= bare(besides(h)))) {
+        if (first < 0) lines.pop();
+        continue;
+      }
+      if (first < 0 && !n) return i;
+      after ??= following(root, h);
+      if (prefix(text, end).startsWith(after)) return i;
+      if (first >= 0) break;
+      first = i;
     }
     return first;
   };
@@ -397,10 +423,9 @@
     const pieces = [], headings = [];
     let at = 0, length = 0;
     const put = (piece) => { pieces.push(piece); length += piece.length; };
-    for (const h of root ? root.querySelectorAll('h1, h2, h3, h4, h5, h6') : []) {
-      const heading = squash(h.innerText);
-      if (!heading) continue;
-      const i = headingAt(text, at, heading, h, root);
+    for (const entry of root ? headingLines(root, text) : []) {
+      const {h, title: heading} = entry;
+      const i = headingAt(text, at, root, entry);
       if (i < 0) continue;
       const level = Number(h.tagName[1]);
       put(text.slice(at, i));
@@ -499,7 +524,8 @@
   const SHOWING = ['open', 'hidden', 'aria-hidden', 'aria-busy'];
   const STATES = [...SHOWING, 'class', 'disabled', 'value', 'aria-expanded', 'aria-pressed',
                   'aria-checked', 'aria-selected', 'aria-disabled'];
-  let mutations = 0, last = performance.now();
+  let mutations = 0, inputs = 0, last = performance.now();
+  for (const event of ['input', 'change']) addEventListener(event, () => inputs++, true);
   const loaded = performance.getEntriesByType('navigation')[0];
   if (loaded && loaded.loadEventEnd > 0) last = loaded.loadEventEnd;
   new MutationObserver((records) => {
@@ -514,11 +540,11 @@
   };
   const head = (focus) => {
     const top = dialog();
-    const out = {url: location.href, title: document.title, mutations, quiet: Math.round(performance.now() - last), token};
+    const out = {url: location.href, title: document.title, mutations, inputs, quiet: Math.round(performance.now() - last), token};
     if ([...document.querySelectorAll('[aria-busy=true]')].some(shown) ||
         (location.href !== 'about:blank' && document.body && !document.querySelector(SELECTOR) &&
          !document.querySelector('img, video, canvas, svg, iframe') && !document.body.innerText.trim())) out.pending = true;
-    if (top) { out.dialog = dialogName(top); out.dialogId = dialogId(top); }
+    if (top) { out.dialog = clip(dialogName(top), 60); out.dialogId = dialogId(top); }
     if (focus) out.focus = focused();
     return out;
   };
@@ -535,7 +561,10 @@
     if (window.navigation) navigation.addEventListener('navigate', hear);
     addEventListener('submit', submit, true);
     addEventListener('click', press, true);
-    try { el.click(); } finally {
+    try {
+      if (textField(el)) el.focus();
+      el.click();
+    } finally {
       if (window.navigation) navigation.removeEventListener('navigate', hear);
       removeEventListener('submit', submit, true);
       removeEventListener('click', press, true);
@@ -549,37 +578,63 @@
     const routes = !loads && !!link && !!clicked && clicked.defaultPrevented && page(hrefOf(link)) !== page(before);
     return {loads, opens: opensPage(target) && (sent || (!!clicked && !clicked.defaultPrevented)), routes, downloads};
   };
-  const setValue = (el, value) => {
-    const prototype = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype
-          : el.tagName === 'SELECT' ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
-    Object.getOwnPropertyDescriptor(prototype, 'value').set.call(el, value);
+  const focus = (el, select) => {
+    const before = document.activeElement;
+    const target = () => {
+      const at = document.activeElement;
+      if (at === el || (el.isContentEditable && at?.isContentEditable && at.contains(el))) return el;
+      return at !== before && at !== document.body ? at : null;
+    };
+    el.focus();
+    if (select) {
+      const field = target() || el;
+      if (field.isContentEditable) getSelection().selectAllChildren(field);
+      else if (textField(field)) field.select();
+    }
+    return target();
+  };
+  const noFocus = () => ({error: 'no-focus', focus: focused()});
+  const filled = (el) => el.isConnected ? {line: lineOf(el, true)} : {ref: refOf(el)};
+  const changed = (el) => {
     el.dispatchEvent(new Event('input', {bubbles: true}));
     el.dispatchEvent(new Event('change', {bubbles: true}));
+    return filled(el);
+  };
+  const setValue = (el, value) => {
+    const old = el.value;
+    el.value = value;
+    if (value === '' || el.value) return changed(el);
+    el.value = old;
+    return {error: 'bad-value'};
   };
   const choose = (el, value) => {
-    const option = [...el.options].find((o) => o.value === value) || [...el.options].find((o) => squash(o.text) === value);
+    const options = [...el.options];
+    const option = options.find((o) => o.value === value) || options.find((o) => squash(o.text) === value);
     if (!option) return {error: 'no-option', ...state(el)};
-    setValue(el, option.value);
-    return {};
+    if (option.matches(':disabled')) return {error: 'disabled-option'};
+    el.selectedIndex = option.index;
+    return changed(el);
   };
   const fill = (el, value) => {
+    if (el.matches(':disabled')) return {error: 'locked'};
     if (el.tagName === 'SELECT') return typeof value === 'boolean' ? {error: 'not-a-checkbox'} : choose(el, String(value));
     if (el.tagName === 'INPUT' && /^(checkbox|radio)$/.test(el.type)) {
       const want = value === true || /^(true|on|yes|1|checked)$/i.test(String(value));
       if (el.checked !== want) el.click();
-      return {};
+      return filled(el);
     }
     if (typeof value === 'boolean') return {error: 'not-a-checkbox'};
-    if (el.tagName === 'INPUT' && SETTABLE.test(el.type)) { setValue(el, String(value)); return {}; }
+    if (el.readOnly && !/^(color|range)$/.test(el.type)) return {error: 'locked'};
+    if (el.tagName === 'INPUT' && SETTABLE.test(el.type)) return setValue(el, value);
     if (!textField(el)) return {error: 'not-a-field'};
-    el.focus();
-    if (value === '') {
-      if (el.isContentEditable) { el.textContent = ''; el.dispatchEvent(new Event('input', {bubbles: true})); }
-      else setValue(el, '');
-      return {};
-    }
-    if (el.select) el.select(); else getSelection().selectAllChildren(el);
-    return {type: true};
+    const field = focus(el, value !== '');
+    if (!field || !textField(field)) return noFocus();
+    if (field.readOnly || field.matches(':disabled')) return {error: 'locked'};
+    if (value !== '') return {type: true, ref: refOf(field)};
+    if (!field.isContentEditable) return setValue(field, '');
+    field.textContent = '';
+    field.dispatchEvent(new Event('input', {bubbles: true}));
+    return filled(field);
   };
   window.__romacsRead = {
     token,
@@ -624,10 +679,8 @@
       const el = elementOf(ref);
       if (!el) return {gone: true};
       if (action === 'click') return click(el);
-      if (action === 'focus') { el.focus(); return {}; }
-      const did = fill(el, value);
-      if (!did.error && !did.type && el.isConnected) did.line = lineOf(el, true);
-      return did;
+      if (action === 'focus') return focus(el) ? {} : noFocus();
+      return fill(el, value);
     },
     state(ref) {
       const el = elementOf(ref);
@@ -718,13 +771,12 @@ it did as a plist: `click' gives :loads when another document starts
 loading, :opens when a page opens, :routes when the page took over a
 link to another URL (as a script that routes in the page does), and
 :downloads when it starts a download;
-`focus' nothing; `fill' sets it to VALUE as typing or choosing would:
-:type when VALUE is for the caller to type now (the field focused, its
-text selected), else its elements :line after (none when the fill took
-it away), or :error: `no-option'
-\(with its :options), `not-a-checkbox' for a boolean VALUE, or
-`not-a-field'.  :gone
-when there is no element REF any more."
+`focus' gives an error if focus stayed elsewhere.  `fill' sets VALUE
+as typing or choosing would.  With :type the caller types VALUE now,
+then reads the field at :ref (focus can move).  Otherwise :line gives
+the field after filling, if still there.  A refusal gives :error,
+with :focus for no-focus or :options for no-option.  A missing element
+gives :gone."
   (romacs-browser--read-call page (eq action 'click) nil "act" ref (symbol-name action) (or value :null)))
 
 (defun romacs-browser-read-state (page ref)
@@ -732,11 +784,11 @@ when there is no element REF any more."
   (romacs-browser--read-call page nil nil "state" ref))
 
 (defun romacs-browser-read-head (page &optional timeout focus)
-  "PAGE's :url and :title as its document says them, how many changes
-the document had (:mutations) and for how many milliseconds it has had
-none (:quiet), the :token of the world that read them, a new one for
-each document, and with FOCUS the line of the element that has the
-:focus, or nil; in TIMEOUT seconds at most (10 when nil)."
+  "PAGE's :url and :title as its document says them, the document's
+mutation count (:mutations), input and change event count (:inputs),
+milliseconds since its last visible change (:quiet) and a :token per
+document.  With FOCUS include the focused element's line as :focus
+or nil.  TIMEOUT defaults to 10 seconds."
   (if focus
       (romacs-browser--read-call page nil timeout "head" t)
     (romacs-browser--read-call page nil timeout "head")))

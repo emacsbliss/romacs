@@ -49,6 +49,7 @@
 (declare-function romacs-browser-downloads-quietly "romacs-browser-downloads" (id))
 (declare-function romacs-browser-downloads-release "romacs-browser-downloads" (id))
 (defvar romacs-browser-page)
+(defvar romacs-browser-popup-p)
 (defvar romacs-browser-download-prompt)
 
 (defcustom romacs-agent-browser-idle-close 1800
@@ -272,6 +273,7 @@ one is an agent's too, for browser_pages to say so."
          (state (romacs-agent-browser--state page)))
     (when (and state (gethash opener romacs-agent-browser--opened))
       (let ((buffer (generate-new-buffer " *agent web*")))
+        (with-current-buffer buffer (setq-local romacs-browser-popup-p t))
         (romacs-browser-own-page page buffer)
         (romacs-agent-browser--keep page buffer (gethash opener romacs-agent-browser--owners))
         (unless (plist-get state :dead) (romacs-browser--hidden page nil))
@@ -284,16 +286,20 @@ page does, a download's where it goes too."
        (memq (plist-get plist :type) romacs-agent-browser--hidden-questions)
        t))
 
-(defun romacs-agent-browser--save (plist)
-  "Save the download a page's question PLIST asks about where the user's
-downloads go, without asking or telling the user: its start tells it
-\(`romacs-agent-browser--hear')."
+(defun romacs-agent-browser--save (page plist)
+  "Save PAGE's download PLIST quietly or tell the agent why it was refused."
   (require 'romacs-browser-downloads)
-  (let* ((id (plist-get plist :download))
-         (file (let ((romacs-browser-download-prompt nil)) (romacs-browser-downloads-destination plist))))
+  (let ((id (plist-get plist :download))
+        (prompt (plist-get plist :prompt)))
     (romacs-browser-downloads-quietly id)
-    (unless (ignore-errors (romacs-browser-answer (plist-get plist :prompt) t (list file)) t)
-      (romacs-browser-downloads-release id))))
+    (condition-case err
+        (let ((file (let ((romacs-browser-download-prompt nil)) (romacs-browser-downloads-destination plist))))
+          (romacs-browser-answer prompt t (list file)))
+      ((error quit)
+       (condition-case nil
+           (romacs-browser-answer prompt nil)
+         ((error quit) (romacs-browser-downloads-release id)))
+       (romacs-agent-browser--tell page :questions (concat "Download refused: " (error-message-string err)))))))
 
 (defun romacs-agent-browser--claim-question (page plist)
   "Answer PAGE's question PLIST when PAGE answers it itself, as the act
@@ -302,7 +308,7 @@ act waiting on PAGE then waits a moment for a load to start, not more."
   (when (romacs-agent-browser--answers-p page plist)
     (let ((watch (cl-find page romacs-agent-browser--watches :key #'car)))
       (if (eq (plist-get plist :type) 'download)
-          (romacs-agent-browser--save plist)
+          (romacs-agent-browser--save page plist)
         (let ((ok (romacs-agent-browser--question-answer plist (plist-get (cdr watch) :question)))
               (text (or (plist-get (cdr watch) :answer-text) (plist-get plist :default) "")))
           (ignore-errors
@@ -321,10 +327,8 @@ act waiting on PAGE then waits a moment for a load to start, not more."
   "Tell the waits on PAGE its event TYPE with PLIST; forget it once closed.
 A page an agent opened, or one a tool waits on, tells the pages it opens
 and the downloads it starts; a download's later changes tell nothing,
-and its id is forgotten once it ends, or once a page dies, as a new
-browser counts ids from 1 again."
+and its id is forgotten once it ends."
   (when (eq type 'closed) (romacs-agent-browser--forget page))
-  (when (eq type 'dead) (clrhash romacs-agent-browser--downloads))
   (let* ((told (or (gethash page romacs-agent-browser--owners) (cl-find page romacs-agent-browser--watches :key #'car)))
          (id (plist-get plist :download))
          (started (and (eq type 'download) (not (member (plist-get plist :path) '(nil "")))
@@ -468,21 +472,31 @@ is in; the refs it gave stay."
     (when (and (> ms 0) (not (plist-get read :find))) (user-error "waitMs needs find"))
     (romacs-agent-browser--await-match page read ms)))
 
+(defun romacs-agent-browser--act-on (page ref action &optional value)
+  "Do ACTION on PAGE's REF with VALUE, reporting a refusal before sending input."
+  (let ((did (romacs-browser-read-act page ref action value)))
+    (pcase (plist-get did :error)
+      ((guard (plist-get did :gone)) (user-error "Element %s is gone: take a new browser_snapshot" ref))
+      ("no-focus" (user-error "Element %s did not take focus. Focus is on %s%s" ref (or (plist-get did :focus) "nothing")
+                              (if (eq action 'focus) ". To send the keys there, press without ref" "")))
+      ("locked" (user-error "Element %s is disabled or read-only" ref))
+      ("bad-value" (user-error "Element %s rejected %s and kept its previous value" ref value))
+      ("disabled-option" (user-error "Option %s of element %s is disabled" value ref))
+      ("no-option" (user-error "Element %s has no option %s: %s" ref value (string-join (plist-get did :options) ", ")))
+      ("not-a-checkbox" (user-error "Element %s takes text, not true or false" ref))
+      ('nil did)
+      (_ (user-error "Element %s is no field to fill" ref)))))
+
 (defun romacs-agent-browser--fill-one (page ref value)
   "Set PAGE's field REF to VALUE as typing or choosing would, and return
 its elements line after, or `REF (gone)' when it went meanwhile."
-  (let ((did (romacs-browser-read-act page ref 'fill value)))
-    (pcase (plist-get did :error)
-      ((guard (plist-get did :gone)) (user-error "Element %s is gone: take a new browser_snapshot" ref))
-      ("no-option" (user-error "Element %s has no option %s: %s" ref value (string-join (plist-get did :options) ", ")))
-      ("not-a-checkbox" (user-error "Element %s takes text, not true or false" ref))
-      ('nil)
-      (_ (user-error "Element %s is no field to fill" ref)))
+  (let* ((did (romacs-agent-browser--act-on page ref 'fill value))
+         (target (or (plist-get did :ref) ref)))
     (or (if (plist-get did :type)
             (progn (romacs-browser-call page "Input.insertText" (list :text value) 5)
-                   (plist-get (romacs-browser-read-state page ref) :line))
+                   (plist-get (romacs-browser-read-state page target) :line))
           (plist-get did :line))
-        (format "%d (gone)" ref))))
+        (format "%d (gone)" target))))
 
 (defun romacs-agent-browser--press (page press)
   "Press PRESS, as `romacs-agent-browser-key-press' gives it, on PAGE.
@@ -516,13 +530,10 @@ lines of the fields it set, and :note."
   (pcase action
     ("upload" (romacs-browser-read-upload page ref files)
               (list :note (format "Files selected: %d" (length files))))
-    ("click" (let ((did (romacs-browser-read-act page ref 'click)))
-               (when (plist-get did :gone) (user-error "Element %s is gone: take a new browser_snapshot" ref))
-               did))
+    ("click" (romacs-agent-browser--act-on page ref 'click))
     ((or "type" "select") (list :fields (list (romacs-agent-browser--fill-one page ref text))))
-    ("press" (let ((gone (and ref (plist-get (romacs-browser-read-act page ref 'focus) :gone))))
-               (dolist (press presses) (romacs-agent-browser--press page press))
-               (and gone (list :note (format "Element %s is gone: pressed on the element that has the focus" ref)))))))
+    ("press" (when ref (romacs-agent-browser--act-on page ref 'focus))
+             (dolist (press presses) (romacs-agent-browser--press page press)))))
 
 (defun romacs-agent-browser--act (arguments)
   "Fill the fields and do the act ARGUMENTS name, and answer once what it
@@ -718,7 +729,8 @@ you opened it (mine)."
 
 (romacs-mcp-register-instance-tool "browser_snapshot"
   (concat "Read a page, as little as you need. include: both (default: a first page of elements and of text), \
-outline (its headings, each `INDEX @OFFSET # HEADING', and how many elements), elements, or text. section: a \
+outline (its headings, each `INDEX @OFFSET # HEADING', and how many elements), elements, or text. \
+Headings omitted from the outline are still available by name or index. section: a \
 heading's index or name, for its section's text alone (no heading of that name: the stretch where its words occur \
 most, with a note). limit: characters of text (default 7000). find: words, all of them (whole words when word is \
 true), which gives instead where the text has them near each other (@offset [section index and heading] and the \
@@ -727,6 +739,7 @@ with the most of them, with a note of how many) and the elements whose name has 
 whose name and link; include elements or text gives only those. find with include elements is the cheapest way to \
 a link or a field. With find, waitMs (0 to 10000) retries until all words match in text or an element, \
 returning timedOut if still absent. Use include elements to wait for a control. \
+Controls in iframes and shadow roots are not listed. Use browser_eval for those. \
 Elements are lines `REF ROLE NAME', with ` (CONTEXT)' (when others share its role and name: \
 its card's heading, row text, link or text, which find searches too when the name has one of the words), ` -> HREF', \
 ` [x]'/` [ ]' (checked), ` = VALUE' (a password's never), ` {OPTIONS}' and ` [focused]' as they have them; ROLE is \
@@ -740,17 +753,18 @@ from (next_from: a position in the list, not a ref, where the rest start, of ele
 
 (romacs-mcp-register-instance-tool "browser_act"
   (concat "Act on a page's elements by their snapshot refs, as the user would, and answer once what the act loads \
-is in and the page settled: its url and title, changed (url, content, fields or nothing), the fields' lines after \
-(fields), pages it opened (opened), the dialogs it answered (dialogs), the files it downloaded (downloads), its mail links (mailto), and after \
+is in and the page settled: its url and title, changed (url, content, fields or nothing), each field's line as it \
+was set (fields, before any following action), pages it opened (opened), the dialogs it answered (dialogs), \
+the files it downloaded (downloads), its mail links (mailto), and after \
 a press the element that has the focus (focus). fill, set first: [ref, value] pairs, in their order: text for a text \
 field (replaces its text), a date, time, number or \
 color; an option's value or text for a select; true or false for a checkbox or radio. action, after: click; type \
 (replaces the field's text with text); press (text is keys in `kbd' notation, RET, TAB, <down>, C-a, sent to \
-the element ref focuses, else to the one that has the focus); select (the option whose value or text is text); \
+the element ref focuses, or omit ref to use the current focus); select (the option whose value or text is text); \
 upload (ref of a file input, including a hidden one, and files: absolute local file paths, no directories; \
 selection can start sending immediately). \
-dialog: accept or dismiss a confirm or prompt the act brings up on a hidden page (default: alerts accepted, the \
-rest dismissed); a click's text is what an accepted prompt answers. " romacs-agent-browser--inline
+dialog: accept or dismiss a confirm or prompt the act brings up on a hidden page (dismiss by default). There, alerts are \
+always accepted and leaving a page is accepted unless dialog is dismiss. A click's text is what an accepted prompt answers. " romacs-agent-browser--inline
           romacs-agent-browser--which)
   (append `(("page" . "integer") ("ref" . "integer") ("action" . "string") ("text" . "string")
             ("files" . ,(romacs-mcp--object "type" "array" "minItems" 1 "items" (romacs-mcp--object "type" "string")))
