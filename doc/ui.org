@@ -111,8 +111,8 @@ A module says what it has.  The shared parts show it.
 - Help hangs beside the innermost prompt.  Press =?= to open it and page ahead.
   It shares one outline with its question.  It starts with the keys where the
   question hides what one does, and else with what that had no room for: hidden
-  lines, a cut name.  A bare =y= or =n= that only means yes or no hides
-  nothing.  It repeats
+  lines, a cut name.  “yes” and “no” hide what an answer with a description
+  does; without one even a bare =y= or =n= hides nothing.  It repeats
   nothing that the question says, but for a line cut in its middle: a choice
   without a description is there only where the question lacks its name.
   With nothing to add there is no help, and no key for it.

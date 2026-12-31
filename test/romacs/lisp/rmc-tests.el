@@ -93,11 +93,12 @@ The others have it with the names.  The help's key is for the card's last row to
                     (let ((rmc-tests--rows 4) (max-mini-window-height 2))
                       (car (split-string (car (nth 2 (car (nth 2 (rmc-tests--ask [?? f8 ?n] (concat "Server:\n" lines "\nGo on?") choices))))) "\n"))))))
          (steal '((?s "steal it all" "Take their lock") (?n "nothing at all" "Change nothing"))))
-    (should (equal (funcall first 60 '(?s "steal" "Take their lock") '(?n "no" "Change nothing")) "Line 1 of what it wants"))
+    (should (equal (funcall first 60 '(?s "steal" "Take their lock") '(?n "leave" "Change nothing")) "Line 1 of what it wants"))
     (should (string-match-p "\\`s  steal it all" (apply first 24 steal)))
-    ;; Yes and no need no name, but do where they say more.
+    ;; Yes and no need no name, but with more to say even their names hide it.
     (should (equal (funcall first 12 '(?y "Yes") '(?n "No")) "Server:"))
-    (should (string-match-p "\\`y  Yes" (funcall first 12 '(?y "Yes" "Delete all") '(?n "No"))))))
+    (should (string-match-p "\\`y  Yes" (funcall first 12 '(?y "Yes" "Delete all") '(?n "No"))))
+    (should (string-match-p "\\`y  yes  Try again" (funcall first 60 '(?y "yes" "Try again") '(?n "no" "Stop") '(?l "log"))))))
 
 ;; Red when the help starts with keys that the question names, or gives such a page to each.
 (ert-deftest rmc-help-starts-with-what-the-question-lacks ()
@@ -109,7 +110,7 @@ The others have it with the names.  The help's key is for the card's last row to
       (should (equal (car (funcall pages 60 question '((?y "Yes" "Do it") (?n "No"))))
                      "Edit src/a.py\nDelete old files\nEdit src/b.py\n\ny  Yes  Do it\nn  No"))
       ;; Short choices share a page, after it.
-      (should (equal (nth 1 (funcall pages 4 question '((?y "Yes" "Do it") (?n "No" "Leave it")))) "y  Yes  Do it\nn  No   Leave it\n\n2/2 · ? first"))
+      (should (equal (nth 1 (funcall pages 4 question '((?a "All" "Do it") (?n "None" "Leave it")))) "a  All   Do it\nn  None  Leave it\n\n2/2 · ? first"))
       ;; With nothing to say there is none, nor a key for it.
       (should (equal (funcall pages 60 "Go on?" plain) '(nil nil nil)))
       (should-not (string-search "?" (string-remove-prefix "Go on?" (nth 3 (car (nth 2 (rmc-tests--ask [f8 ?n] "Go on?" plain))))))))))

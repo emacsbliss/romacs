@@ -456,11 +456,12 @@ its choices in its own way."
     `(,prompt ,(seq-remove (lambda (choice) (and (not (caddr choice)) (or (not question) (rmc--names-p question (list choice))))) choices) . ,text)))
 
 (defun rmc--hides-choice-p (question choices)
-  "Whether QUESTION, laid out, has only the key of one of CHOICES.
-A \\`y' or \\`n' that is a mere yes or no needs no name."
+  "Whether QUESTION, laid out, does not say what the key of one of CHOICES does.
+It does by the choice's name, but \"yes\" and \"no\" say it only of one that has
+no description, and then \\`y' and \\`n' alone do too."
   (seq-some (lambda (choice)
-              (not (or (rmc--names-p question (list choice))
-                       (and (not (caddr choice)) (member (cons (car choice) (downcase (cadr choice))) '((?y . "yes") (?n . "no")))))))
+              (if (member (cons (car choice) (downcase (cadr choice))) '((?y . "yes") (?n . "no"))) (caddr choice)
+                (not (rmc--names-p question (list choice)))))
             choices))
 
 (defun rmc--help-in-order (help question how)
