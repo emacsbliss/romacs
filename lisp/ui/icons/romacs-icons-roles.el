@@ -244,6 +244,21 @@ for nil and for a name Romacs Icons lacks."
     (cherry-pick "nf-md-fruit_cherries" nil nil romacs-icons-yellow) (reset "nf-md-backup_restore" nil nil romacs-icons-yellow)
     (bisect "nf-md-arrow_split_vertical" nil nil romacs-icons-yellow) (blame "nf-md-account_search_outline" nil nil romacs-icons-blue)
     (import "nf-md-import" nil nil romacs-icons-dim) (export "nf-md-export" nil nil romacs-icons-dim)
+    ;; What it does to text, and the things a command is about.
+    (case "nf-md-format_letter_case" nil nil romacs-icons-yellow) (indent "nf-md-format_indent_increase" nil nil romacs-icons-yellow)
+    (comment "nf-md-comment_outline" nil nil romacs-icons-yellow) (fill "nf-md-format_align_left" nil nil romacs-icons-yellow)
+    (newline "nf-md-keyboard_return" nil nil romacs-icons-yellow) (highlight "nf-md-format_color_highlight" nil nil romacs-icons-dim)
+    (complete "nf-md-form_dropdown" nil nil romacs-icons-dim) (count "nf-md-counter" nil nil romacs-icons-blue)
+    (recenter "nf-md-format_vertical_align_center" nil nil romacs-icons-cyan) (repeat "nf-md-repeat" nil nil romacs-icons-dim)
+    (lock "nf-md-lock_outline" nil nil romacs-icons-dim) (unlock "nf-md-lock_open_variant_outline" nil nil romacs-icons-dim)
+    (key "nf-md-key_outline" nil nil romacs-icons-dim) (verify "nf-md-check_circle_outline" nil nil romacs-icons-blue)
+    (file "nf-md-file_outline" nil nil romacs-icons-dim) (register "nf-md-alpha_r_box_outline" nil nil romacs-icons-dim)
+    (rectangle "nf-md-rectangle_outline" nil nil romacs-icons-dim) (sexp "nf-md-code_parentheses" nil nil romacs-icons-dim)
+    (abbrev "nf-md-alphabetical_variant" nil nil romacs-icons-dim) (emoji "nf-md-emoticon_outline" nil nil romacs-icons-dim)
+    (time "nf-md-clock_outline" nil nil romacs-icons-dim) (server "nf-md-server" nil nil romacs-icons-dim)
+    (sql "nf-md-database_outline" nil nil romacs-icons-dim) (dictionary "nf-md-book_alphabet" nil nil romacs-icons-dim)
+    (calculator "nf-md-calculator" nil nil romacs-icons-dim) (mouse "nf-md-mouse" nil nil romacs-icons-dim)
+    (menu "nf-md-menu" nil nil romacs-icons-dim)
     ;; Whose a command is, in the hue of its owner's buffers.  An owner's
     ;; mode above has the icon already where it has one.
     (vc "nf-dev-git" nil nil romacs-icons-orange) (project "nf-md-briefcase_outline" nil nil romacs-icons-yellow)

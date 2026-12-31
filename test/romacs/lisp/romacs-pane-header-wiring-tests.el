@@ -126,12 +126,15 @@
       (emacs-lisp-mode)
       (romacs-pane-header--refresh-mode-icon)
       (should (string-prefix-p (string (romacs-icons-glyph "nf-custom-emacs") ?\s) romacs-pane-header--mode-icon)))
-    ;; A mode no icon names (fundamental, special) shows Romacs's R.
-    (dolist (mode '(fundamental-mode special-mode))
-      (with-temp-buffer
-        (funcall mode)
-        (romacs-pane-header--refresh-mode-icon)
-        (should (string-prefix-p (string #xFE038 ?\s) romacs-pane-header--mode-icon))))))
+    ;; A view no icon names shows Romacs's R, a file its own icon as in lists.
+    (with-temp-buffer
+      (special-mode)
+      (romacs-pane-header--refresh-mode-icon)
+      (should (string-prefix-p (string #xFE038 ?\s) romacs-pane-header--mode-icon))
+      (setq buffer-file-name "/tmp/main.rs")
+      (romacs-pane-header--refresh-mode-icon)
+      (setq buffer-file-name nil)
+      (should (string-prefix-p (string (romacs-icons-glyph "nf-dev-rust") ?\s) romacs-pane-header--mode-icon)))))
 
 (ert-deftest romacs-pane-header-refreshes-diagnostics-on-icon-change ()
   (let ((before romacs-icons-ascii))

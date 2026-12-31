@@ -36,7 +36,9 @@ tables INDEX was built from (`romacs-icons--tables').")
 (defun romacs-icons--tables ()
   "The tables icons are picked from, in `romacs-icons--index' order."
   (list romacs-icons-file-names romacs-icons-file-prefixes romacs-icons-file-suffixes
-        romacs-icons-file-extensions romacs-icons-directories romacs-icons-modes romacs-icons-kinds))
+        romacs-icons-file-extensions romacs-icons-directories romacs-icons-modes romacs-icons-kinds
+        ;; What `romacs-icons--mode' keeps is from these too.
+        romacs-icons-command-things romacs-icons-command-owners romacs-icons-roles))
 
 (defun romacs-icons--string (row)
   "ROW's icon, (KEY GLYPH FACE) as a string, or nil for a glyph Romacs Icons lacks."
@@ -113,14 +115,18 @@ the longest KEY first."
                (gethash extension (plist-get index :extensions)))))))
 
 (defun romacs-icons--mode (mode index)
-  "The icon of MODE or of its nearest parent INDEX names, or nil."
+  "MODE's icon by INDEX, else that of what its name is about, else its
+nearest parent's, or nil."
   (let* ((cache (plist-get index :by-mode))
          (found (gethash mode cache 'unknown)))
     (when (eq found 'unknown)
       (let ((modes (plist-get index :modes)))
-        (setq found (cl-some (lambda (m) (gethash m modes)) (derived-mode-all-parents mode))))
-      ;; A mode not loaded yet has no parents to know.
-      (when (or found (not (autoloadp (symbol-function mode))))
+        (setq found (cl-some (lambda (m)
+                               (or (gethash m modes)
+                                   (when-let* ((role (romacs-icons-subject-role m))) (romacs-icons-for-role role))))
+                             (derived-mode-all-parents mode))))
+      ;; The parents of a mode not loaded yet are still to come.
+      (when (and (fboundp mode) (not (autoloadp (symbol-function mode))))
         (puthash mode found cache)))
     found))
 
@@ -162,13 +168,20 @@ none has one or when Romacs Icons does not show (`romacs-icons-p')."
 
 (defun romacs-icons-for-buffer (&optional buffer)
   "BUFFER's icon: its file's where a table names the file, else its major
-mode's, else a file's; nil when Romacs Icons does not show (`romacs-icons-p')."
+mode's, else for a file a blank page and for a view Romacs's R; nil when
+Romacs Icons does not show (`romacs-icons-p')."
   (when (romacs-icons-p)
     (let ((index (romacs-icons--index))
           (file (buffer-file-name buffer)))
       (or (and file (romacs-icons--file (file-name-nondirectory file) index))
           (romacs-icons--mode (buffer-local-value 'major-mode (or buffer (current-buffer))) index)
-          (gethash 'file (plist-get index :kinds))))))
+          (if file (gethash 'file (plist-get index :kinds)) (romacs-icons-for-role 'romacs))))))
+
+(defun romacs-icons--major-mode-p (command)
+  "Whether COMMAND is a major mode by its parent or its row in
+`romacs-icons-modes': of any other command `romacs-icons-for-mode' would tell
+only whose it is."
+  (or (get command 'derived-mode-parent) (gethash command (plist-get (romacs-icons--index) :modes))))
 
 (defun romacs-icons-for-command (command &optional without-owner)
   "The icon of COMMAND, a symbol, in its face, or nil for none: that of its
@@ -179,7 +192,7 @@ off; put it in a `romacs-icons-cell', which knows the surface.  A command
 with no icon, or a misleading one, declares its role:
 \(put \\='COMMAND \\='romacs-icon ROLE)."
   (and command (symbolp command) romacs-icons-mode
-       (or (and (not (get command 'romacs-icon)) (romacs-icons-for-mode command))
+       (or (and (not (get command 'romacs-icon)) (romacs-icons--major-mode-p command) (romacs-icons-for-mode command))
            (when-let* ((role (romacs-icons-command-role command without-owner))) (romacs-icons-for-role role)))))
 
 (defun romacs-icons--for-candidate (category candidate)
@@ -197,13 +210,13 @@ with no icon, or a misleading one, declares its role:
   "What goes before CANDIDATE, of completion CATEGORY: its icon's column
 \(`romacs-icons-cell'), blank for one that has none; nil for a category
 without icons here.  Files, buffers and modes have them as glyphs only,
-commands as symbols too."
-  (when (eq category 'multi-category)
-    (when-let* ((real (get-text-property 0 'multi-category candidate)))
-      (setq category (car real) candidate (cdr real))))
-  (when (or (eq category 'command)
-            (and (memq category '(file project-file recentf buffer project-buffer)) (romacs-icons-p)))
-    (when (romacs-icons-show-p 'completion)
+commands as symbols too.  A list of several categories has the column in
+every row: one row cannot tell what the others are."
+  (when (and (romacs-icons-show-p 'completion)
+             (or (memq category '(command multi-category))
+                 (and (memq category '(file project-file recentf buffer project-buffer)) (romacs-icons-p))))
+    (pcase-let ((`(,category . ,candidate) (or (and (eq category 'multi-category) (get-text-property 0 'multi-category candidate))
+                                               (cons category candidate))))
       (romacs-icons-cell (romacs-icons--for-candidate category candidate) 'completion))))
 
 ;; nerd-icons' API is built in (lisp/ui/icons/nerd-icons.el): a package that
