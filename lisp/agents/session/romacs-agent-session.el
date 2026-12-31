@@ -363,8 +363,15 @@ REAPED: its task is done and it only sleeps (`romacs-agent-reaped-p'); it
 reads idle, and its next message resumes it."
   (cond
    ((romacs-agent--check-error session)
-    (romacs-agent--revoke session)
-    (romacs-agent-watch-stop session))
+    (let ((lease (romacs-agent--lease session)))
+      (romacs-agent--revoke session)
+      (romacs-agent-watch-stop session)
+      ;; Another editor may have resumed the held session.
+      (when (and (or (process-live-p (romacs-agent-connection session))
+                     (romacs-agent--verified-host session))
+                 (romacs-agent--leased-p session lease))
+        (setf (romacs-agent-lease-check-error lease) nil)
+        (romacs-agent--stop-run session reaped))))
    ((or (romacs-agent--checking-p session)
         (eq (car-safe (gethash session romacs-agent--relaunching)) 'turn))
     (let ((lease (romacs-agent--lease session)))

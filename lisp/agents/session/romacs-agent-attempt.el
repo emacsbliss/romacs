@@ -141,12 +141,12 @@ Stop or replacement during the manifest read revokes the same lease."
 (put 'romacs-agent--save-check 'romacs-lint-cost '(wait . "writes the session manifest"))
 (defun romacs-agent--save-check (session status &optional seq expected)
   "Keep SESSION's check STATUS and failure SEQ.
-Replace only EXPECTED, a string or list of acceptable old values."
+If EXPECTED is given, replace only that marker."
   (romacs-agent--change-manifest
    session (lambda (manifest)
              (let ((old (gethash "beforeLaunch" manifest)))
                (when (and (not expected) (stringp old)) (romacs-agent--check-available old))
-               (when (and expected (not (member old (ensure-list expected))))
+               (when (and expected (not (equal expected old)))
                  (user-error "Another launch replaced the before-launch check"))
                (list "beforeLaunch" (or status :null) "beforeLaunchSeq" (or seq :null)))))
   (let ((manifest (romacs-agent--manifest-of session)))
@@ -330,21 +330,25 @@ Stop can withdraw the restart from a selection observer or a file wait."
   (let ((lease (romacs-agent--lease session))
         (restart (romacs-agent--claim-restart session)))
     (unwind-protect
-        (progn
-          (when (and (eq (plist-get (romacs-agent-pending-selection session) :state) 'armed)
+        (let ((host (romacs-agent--verified-host session)))
+          (when (and (not host) (eq restart (gethash session romacs-agent--relaunching))
+                     (romacs-agent--leased-p session lease)
+                     (eq (plist-get (romacs-agent-pending-selection session) :state) 'armed)
                      romacs-agent--settle-function)
             (funcall romacs-agent--settle-function session))
           (when (and (eq restart (gethash session romacs-agent--relaunching))
                      (romacs-agent--leased-p session lease))
-            ;; A failed write of the hold can leave the same run's own marker.
-            (romacs-agent--save-check session nil nil (list (concat "held:" (romacs-agent-lease-check-error lease))
-                                                            (romacs-agent--owner-key lease)))
+            ;; The cached reason can be older than the manifest.  An explicit
+            ;; retry releases any hold, but never a live editor's check.
+            (unless host (romacs-agent--save-check session nil))
             (when (romacs-agent--leased-p session lease)
-              (if (romacs-agent--release-restart session restart)
-                  (progn (setf (romacs-agent-lease-check-error lease) nil) t)
-                (romacs-agent--save-check session (concat "held:" (romacs-agent-lease-check-error lease))
-                                          (romacs-agent-lease-end-seq lease))
-                nil))))
+              (cond ((romacs-agent--release-restart session restart)
+                     (setf (romacs-agent-lease-check-error lease) nil)
+                     (if host (progn (romacs-agent--attach session 0 nil nil lease) nil) t))
+                    ((not host)
+                     (romacs-agent--save-check session (concat "held:" (romacs-agent-lease-check-error lease))
+                                               (romacs-agent-lease-end-seq lease))
+                     nil)))))
       (romacs-agent--release-restart session restart))))
 
 (provide 'romacs-agent-attempt)

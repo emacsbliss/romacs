@@ -207,24 +207,23 @@ on whatever becomes of this server."
 
 (defun romacs-agent--write-turn (session lease text images messages)
   "Write TEXT, IMAGES and MESSAGES for SESSION under LEASE."
-  (romacs-agent--check-launch session lease)
-  (when messages
-    ;; Its prompt's record is the supervisor's: the messages' go before
-    ;; it, read with it (`romacs-agent--record').
-    ;; Named by its prompt: only that prompt takes them (a launch that
-    ;; failed leaves them to no later one).
-    (pcase-let ((`(,prompt . ,messages) (romacs-agent--prepare-prompt text messages (float-time) session)))
-      (romacs-agent--note session (romacs-mcp--object "type" "messages" "text" text
-                                                      "prompt" (secure-hash 'sha1 prompt)
-                                                      "messages" (vconcat (mapcar #'romacs-agent--message-json messages))))
-      (setq text prompt)))
   (romacs-agent--check-session-config session)
-  (let ((input (expand-file-name "input" (romacs-agent-dir session)))
-        (images (romacs-agent--sendable-images images)))
+  (let* ((input (expand-file-name "input" (romacs-agent-dir session)))
+         (images (romacs-agent--sendable-images images))
+         (prepared (and messages (romacs-agent--prepare-prompt text messages (float-time) session)))
+         (prompt (or (car prepared) text)))
+    (romacs-agent--check-launch session lease)
     (let ((coding-system-for-write 'utf-8-unix))
-      (write-region text nil input nil 'silent))
+      (write-region prompt nil input nil 'silent))
     (set-file-modes input #o600)
     (romacs-agent--check-launch session lease)
+    ;; Only record messages for a prompt ready to launch.  Its supervisor
+    ;; journals the prompt itself and only that prompt takes this note.
+    (when prepared
+      (romacs-agent--note session (romacs-mcp--object "type" "messages" "text" text
+                                                      "prompt" (secure-hash 'sha1 prompt)
+                                                      "messages" (vconcat (mapcar #'romacs-agent--message-json (cdr prepared)))))
+      (romacs-agent--check-launch session lease))
     (romacs-agent--launch-turn session input images)))
 
 (defun romacs-agent--launch-turn (session input images)

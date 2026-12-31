@@ -95,5 +95,43 @@
           (cancel-timer timer))
         (romacs-agent-stop a)))))
 
+(ert-deftest romacs-agent-before-launch-retries-a-failed-initial-write ()
+  (romacs-agent-before-launch-tests--with
+    (let ((romacs-agent-before-launch-functions '(ignore))
+          (save (symbol-function 'romacs-agent--save-check)) child)
+      ;; SMELL(test-stub): Lose only the initial preparation marker.
+      (cl-letf (((symbol-function 'romacs-agent--save-check)
+                 (lambda (s status &rest rest)
+                   (if (and status (string-prefix-p "checking:" status)) (error "Disk full")
+                     (apply save s status rest)))))
+        (should-error (romacs-agent-start root "keep" nil "codex" nil (lambda (s) (setq child s)))))
+      (should (romacs-agent--check-error child))
+      (romacs-agent-resume child)
+      (should (equal started (list child))))))
+
+(ert-deftest romacs-agent-before-launch-held-peer-follows-replacement ()
+  (dolist (action '(resume stop attached))
+    (romacs-agent-before-launch-tests--with
+      (let ((romacs-agent-before-launch-functions (list (lambda (_) (user-error "Expired"))))
+            s attached stopped)
+        (should-error (romacs-agent-start root nil nil "codex" nil (lambda (child) (setq s child))))
+        (let* ((romacs-agent--sessions (make-hash-table :test #'equal))
+               (romacs-agent-before-launch-functions nil)
+               (b (romacs-agent--load (romacs-agent-dir s))))
+          (romacs-agent-resume b)
+          (should (equal started (list b)))
+          (romacs-agent--attempt-over b)
+          ;; SMELL(test-stub): The peer's host answers, without a real socket or unit.
+          (cl-letf (((symbol-function 'romacs-agent--verified-host) #'always)
+                    ((symbol-function 'romacs-agent--attach) (lambda (&rest _) (setq attached t)))
+                    ((symbol-function 'romacs-agent--stop-harness) (lambda (&rest _) (setq stopped t))))
+            (pcase action
+              ('resume (romacs-agent-resume s) (should attached))
+              ('stop (romacs-agent-stop s) (should stopped))
+              ('attached (romacs-agent--lease-attached s)
+                         (romacs-agent--lease-acknowledged s (romacs-agent-lease-host-run (romacs-agent--lease b)))))
+            (should-not (romacs-agent--check-error s))
+            (should (equal started (list b)))))))))
+
 (provide 'romacs-agent-launch-owner-tests)
 ;;; romacs-agent-launch-owner-tests.el ends here

@@ -201,6 +201,8 @@ A run found here, not launched, is known by that name from now."
               ((romacs-agent--host-awaited-p session host-run)))
     (unless (romacs-agent--awaited-run session)
       (setf (romacs-agent-lease-host-run lease) (romacs-agent--minted-run host-run)))
+    ;; A new supervisor can have been launched by another editor.
+    (when host-run (setf (romacs-agent-lease-check-error lease) nil))
     (setf (romacs-agent-lease-phase lease) 'begun (romacs-agent-lease-ended lease) nil
           (romacs-agent-lease-end-seq lease) nil
           (romacs-agent-lease-shadow lease) nil (romacs-agent-lease-predecessor lease) nil)))

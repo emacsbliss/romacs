@@ -313,7 +313,9 @@ meanwhile; unwritten, it is let go again."
              (not (eq session (car romacs-agent--approved-turn))))
         (condition-case err
             (romacs-agent--checked-turn session #'romacs-agent--dispatch-next)
-          (error (when (eq next romacs-agent--admitting-item) (signal (car err) (cdr err)))))
+          (error (cond ((eq next romacs-agent--admitting-item) (signal (car err) (cdr err)))
+                       ((eq (car err) 'romacs-agent-busy-peer)
+                        (romacs-agent--raise session (list :type 'error :text (error-message-string err))) nil))))
       (when next
         (when (memq next (romacs-agent-queue session))
           (setf (romacs-agent-item-held next) 'sending))
