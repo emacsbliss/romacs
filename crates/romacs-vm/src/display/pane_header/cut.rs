@@ -298,6 +298,22 @@ fn tab_parts(p: &PieceOut) -> (Option<std::ops::Range<usize>>, Option<usize>) {
     (name, None)
 }
 
+/// The embedded tab's share protects the line until we know its width.
+/// Use only columns left after every segment, including the alignment gap.
+pub(super) fn restore_name(pieces: &mut [PieceOut], columns: usize, rule: Option<&WidthRule>, full: &str, maximum: usize) {
+    let used: usize = pieces.iter().map(|p| p.width).sum();
+    let Some(tab) = pieces.iter_mut().find(|p| p.name.as_deref() == Some("tab")) else { return };
+    let (Some(span), _) = tab_parts(tab) else { return };
+    let before = text_columns(&tab.text[span.clone()], rule);
+    let limit = maximum.min(before + columns.saturating_sub(used));
+    if limit <= before { return; }
+    let shown = middle_cut(full, limit, rule);
+    if text_columns(&shown, rule) > before {
+        splice(tab, span.start, span.end, &shown);
+        tab.width = text_columns(&tab.text, rule);
+    }
+}
+
 /// The name may already have yielded columns to the mode at the
 /// embedded tab's limit. Count them again when the label goes.
 fn unlabelled_width(tab: &PieceOut, longer: Option<&str>, rule: Option<&WidthRule>) -> usize {
@@ -416,6 +432,26 @@ mod tests {
         p.reserve = mark.map(|m| text.find(m).unwrap());
         p.width = text.chars().count();
         p
+    }
+
+    #[test]
+    fn renamed_occur_uses_only_spare_columns_up_to_the_name_limit() {
+        let name = "*Occur: a rather long search in journal.el*";
+        let hints = "RET open · e edit · g refresh · ? keys";
+        for (columns, maximum, expected) in [(95, 48, 43), (95, 41, 41), (86, 48, 41), (74, 48, 29)] {
+            let (limit, _) = embedded_name_budget(columns, 6, name.len(), 0);
+            let short = middle_cut(name, limit, None);
+            let mut tab = piece("tab", &format!(" O {short} • "), None, None);
+            tab.clicks = vec![ClickPiece::Plain(3), ClickPiece::BufferName(short.len()), ClickPiece::Plain(" • ".len())];
+            let mut row = [tab, PieceOut::blank(), piece("header-line", hints, Some(85), Some("? keys"))];
+            assert!(!super::needs_fit(&row, columns));
+            super::restore_name(&mut row, columns, None, name, maximum);
+            let shown = middle_cut(name, expected, None);
+            assert_eq!(row[0].text, format!(" O {shown} • "));
+            assert_eq!(row[0].width, expected + 6);
+            assert_eq!(super::tab_parts(&row[0]).0, Some(3..3 + shown.len()));
+            assert_eq!(row[2].text, hints);
+        }
     }
 
     #[test]
