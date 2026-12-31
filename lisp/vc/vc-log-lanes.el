@@ -61,5 +61,64 @@ so leave a gap."
                        (if (= i node) (+ mark (if gap 64 0)) 0))))))
         (cons next row))))))
 
+(defun vc-log-lanes-cap (graph caps index)
+  "Remove rails after their final child in CAPS on GRAPH at INDEX."
+  (let (result)
+    (pcase-dolist (`(,lane . ,last) caps)
+      (when (and (> index last) (< lane (length graph)))
+        (unless result (setq result (copy-sequence graph)))
+        (aset result lane (if (= (aref graph lane) 140) 12 0))))
+    (or result graph)))
+
+(defun vc-log-lanes-columns (rows width chosen first)
+  "Choose stable lane slots for ROWS displayed together in WIDTH cells.
+Keep CHOSEN, FIRST and the trunk, then favour lanes with the most
+visible commits.  Reserve the last column for overflow if needed."
+  (let ((scores (make-vector (1+ vc-log-lanes-limit) 0)) live)
+    (dolist (row rows)
+      (dotimes (i (length row))
+        (let ((mask (aref row i)))
+          (unless (memq mask '(0 12))
+            (when (zerop (aref scores i))
+              (push i live)
+              (aset scores i 1))
+            (unless (zerop (logand mask 48)) (cl-incf (aref scores i)))))))
+    (when (> (length live) width)
+      (cl-loop for i in (list 0 first chosen) for priority from 2
+               when i do (aset scores i (+ (length rows) priority)))
+      (setq live (seq-take (sort (reverse live)
+                                 (lambda (a b) (> (aref scores a) (aref scores b))))
+                           (1- width))))
+    (sort (copy-sequence live) #'<)))
+
+(defun vc-log-lanes-project (row columns)
+  "Route ROW through COLUMNS, gathering hidden endpoints at the right.
+Never join a rail just because a projected edge now passes across it."
+  (let* ((end (length columns)) (cells (make-vector (1+ end) 0))
+         (left end) (right 0) overflow (slot 0) (rest columns))
+    (dotimes (i (length row))
+      (let* ((mask (aref row i)) (visible (eq i (car rest)))
+             (at (if visible slot end))
+             (node (logand mask 112))
+             (joint (and (/= 0 (logand mask 12)) (/= 0 (logand mask 2)))))
+        (when (or (> node 0) joint)
+          (setq left (min left at) right (max right at)))
+        (cond
+         (visible
+          (aset cells at (if (or joint (> node 0)) (+ node (logand mask 3))
+                           (if (memq mask '(3 140)) 140 0)))
+          (pop rest)
+          (cl-incf slot))
+         ((not (memq mask '(0 12)))
+          (setq overflow t)
+          (when (> node 0) (aset cells end node))))))
+    (dotimes (i (1+ end))
+      (let ((mask (aref cells i))
+            (arms (+ (if (< left i (1+ right)) 4 0) (if (< (1- left) i right) 8 0))))
+        (aset cells i (cond ((= mask 140) (if (= arms 12) 140 3))
+                            ((and (= i end) (= mask 0)) 64)
+                            (t (+ mask arms))))))
+    (if overflow cells (substring cells 0 end))))
+
 (provide 'vc-log-lanes)
 ;;; vc-log-lanes.el ends here

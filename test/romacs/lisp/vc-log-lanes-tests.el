@@ -240,6 +240,7 @@
               (progn
                 (romacs-list-rows-show (vc-log-graph-source vc-log-graph--feed))
                 (should vc-log-graph--follow-timer)
+                (cancel-timer vc-log-graph--follow-timer)
                 (vc-log-graph--follow-update log vc-log-graph--feed)
                 (should (vc-log-graph--inspector-window))
                 (setq pane (window-buffer (vc-log-graph--inspector-window)))
@@ -252,6 +253,47 @@
                 (run-hooks 'quit-window-hook)
                 (should-not (get-buffer-window pane)))
             (when (buffer-live-p pane) (kill-buffer pane))))))))
+
+(ert-deftest vc-log-lanes-copy-caps-outside-viewport ()
+  (save-window-excursion
+    (delete-other-windows)
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (vc-log-graph-mode)
+      (let ((feed (vc-log-graph--feed-make
+                   :origins (make-vector vc-log-lanes-limit nil)
+                   :parse (lambda (line) (list :id (car line) :short (car line) :time 0
+                                               :parents (cadr line) :subject "change")))))
+        (setq vc-log-graph--feed feed vc-log-graph--preview nil)
+        (vc-log-graph--feed-add feed '(("a" ("missing" "b")) ("b" ("c")) ("c" ())))
+        (vc-log-graph--ended feed nil)
+        (romacs-list-rows-show (vc-log-graph-source feed))
+        (vc-log-track--update)
+        (forward-line 1)
+        (let ((at (+ (pos-bol) 1 (nth 2 (assoc "Commit" romacs-list-rows-columns)))))
+          (should (equal " *" (filter-buffer-substring at (+ at 2))))
+          (set-window-buffer (selected-window) (get-buffer-create "*scratch*"))
+          (vc-log-track--update)
+          (should (equal " *" (filter-buffer-substring at (+ at 2)))))))))
+
+(ert-deftest vc-log-lanes-fits-the-chosen-branch-and-releases-caps ()
+  (let* ((row [3 3 3 3 3 3 3 3 25 140 7])
+         (cols (vc-log-lanes-columns (list row) 5 8 10))
+         (projected (vc-log-lanes-project row cols)))
+    (should (equal (seq-take cols 1) '(0)))
+    (should (member 8 cols))
+    (should (member 10 cols))
+    (should (= (aref projected (cl-position 8 cols)) 25))
+    (should (= (aref projected (cl-position 10 cols)) 7))
+    (let* ((caps (cl-loop for i below 8 collect (cons i 12)))
+           (capped (vc-log-lanes-cap row caps 13))
+           (active (vc-log-lanes-columns (list capped) 5 8 10)))
+      (should (equal active '(8 9 10)))
+      (should (equal (vc-log-lanes-project capped active) [25 140 7])))))
+
+(ert-deftest vc-log-lanes-missing-parents-mark-connected-rows ()
+  (let ((romacs-icons-ascii nil))
+    (should (string-search "┊" (vc-log-graph--graph [106 6] 4)))))
 
 (provide 'vc-log-lanes-tests)
 ;;; vc-log-lanes-tests.el ends here

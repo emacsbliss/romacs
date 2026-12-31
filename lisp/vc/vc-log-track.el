@@ -4,6 +4,7 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'vc-log-lanes)
 (require 'romacs-list-rows)
 (require 'romacs-theme)
 (require 'romacs-icons-roles)
@@ -82,7 +83,8 @@
   (let ((edges (logand mask 15))
         (merge (/= 0 (logand mask 32)))
         (node (/= 0 (logand mask 48))))
-    (cond (romacs-icons-ascii
+    (cond ((= mask 64) (vc-log-track--gap))
+          (romacs-icons-ascii
            (cond (merge "o") (node "*") ((= edges 0) " ") ((<= edges 3) "|")
                  ((zerop (logand edges 3)) "-") (t "+")))
           ((= mask 140) "\uF60E")
@@ -107,22 +109,34 @@
              (t " "))))
    (substring-no-properties text) t t))
 
-(defun vc-log-graph--graph (graph width)
-  "Draw GRAPH in WIDTH columns, folding excess lanes into the final cell."
-  (let* ((fold (> (length graph) width))
-         (end (min (length graph) (if fold (1- width) width)))
-         (node (vc-log-graph--node graph))
-         (pieces nil))
+(defun vc-log-track--ink (mask i node columns lane first)
+  "Face of projected cell I with MASK.  Light LANE up to FIRST."
+  (let* ((slot (if columns (nth i columns) i))
+         (to (or first lane))
+         (owner (if (or (memq mask '(12 140)) (/= 0 (logand mask 48))) node slot)))
+    (cond
+     ((= mask 64) 'vc-log-graph-hint)
+     ((and lane slot (<= (min lane to) slot (max lane to))
+           (not (and (= lane to) (memq mask '(12 140)))))
+      (aref vc-log-track--bright (% lane (length vc-log-track--bright))))
+     ((/= 0 (logand mask 48)) (list (vc-log-graph--lane owner) 'vc-log-graph-commit))
+     (t (vc-log-graph--lane owner)))))
+
+(defun vc-log-graph--graph (graph width &optional columns lane first)
+  "Draw GRAPH in WIDTH columns.  COLUMNS projects lanes for one window."
+  (let* ((node (vc-log-graph--node graph))
+         (slots (or columns (and (> (length graph) width) (number-sequence 0 (- width 2)))))
+         (cells (if slots (vc-log-lanes-project graph slots) graph))
+         (gap (/= 0 (logand 64 (aref graph node))))
+         (end (length cells)) pieces)
     (dotimes (i end)
-      (let* ((mask (aref graph i))
-             (lane (vc-log-graph--lane (if (memq mask '(12 140)) node i))))
+      (let ((mask (aref cells i)))
         (push (propertize (vc-log-graph--glyph mask) 'face
-                          (if (= i node) (list lane 'vc-log-graph-commit) lane)) pieces)))
-    (when fold
-      (push (if (>= node end)
-                (propertize (vc-log-graph--glyph (logand (aref graph node) 48)) 'face (vc-log-graph--lane node))
-              (propertize (vc-log-track--gap) 'face 'vc-log-graph-hint)) pieces))
-    (concat (apply #'concat (nreverse pieces)) (make-string (if fold 0 (- width end)) ?\s))))
+                          (vc-log-track--ink mask i node slots lane first)) pieces)))
+    (when (and gap (< end width))
+      (push (propertize (vc-log-track--gap) 'face 'vc-log-graph-hint) pieces)
+      (cl-incf end))
+    (concat (apply #'concat (nreverse pieces)) (make-string (- width end) ?\s))))
 
 (defvar-local vc-log-track-caps nil "Lanes and last child indices for excluded parents.")
 (defvar-local vc-log-track-sparse nil "Whether the backend omits commits.")
@@ -155,56 +169,54 @@
     (overlay-put strip 'display text)
     (push strip (cddr (assq window vc-log-track--shown)))))
 
-(defun vc-log-track--light (at graph lane first width window)
-  "Light the visible portion of LANE as it turns towards FIRST at AT."
-  (let* ((end (if (> (length graph) width) (1- width) (length graph)))
-         (face (aref vc-log-track--bright (% lane (length vc-log-track--bright))))
-         (to (or first lane)))
-    (cl-loop for i from (min lane to) to (min (1- end) (max lane to))
-             for mask = (aref graph i)
-             unless (and (memq mask '(12 140)) (= lane to))
-             do (vc-log-track--strip (+ at i) (propertize (vc-log-graph--glyph mask) 'face face) window))))
+(defun vc-log-track--rows (start height)
+  "Visible rows and capped masks from START through HEIGHT."
+  (goto-char start)
+  (let (rows)
+    (dotimes (_ (1+ height))
+      (when-let* ((row (get-text-property (point) 'romacs-list-row))
+                  (graph (plist-get (aref row 6) :graph)))
+        (push (list (point) row (vc-log-lanes-cap graph vc-log-track-caps (aref row 5))) rows))
+      (forward-line 1))
+    (nreverse rows)))
 
-(defun vc-log-track--cap (row at width window)
-  "Cover rails past the last child of an excluded parent in ROW."
-  (let* ((graph (plist-get (aref row 6) :graph))
-         (end (if (> (length graph) width) (1- width) (length graph))))
-    (pcase-dolist (`(,i . ,last) vc-log-track-caps)
-      (when (and (> (aref row 5) last) (< i end))
-        (pcase (aref graph i)
-          (3 (vc-log-track--strip (+ at i) " " window))
-          (140 (vc-log-track--strip (+ at i) (vc-log-graph--glyph 12) window)))))))
+(defun vc-log-track--columns (rows chosen width)
+  "Fit the chosen commit's branch when ROWS exceed WIDTH."
+  (when (seq-some (lambda (item) (> (length (nth 2 item)) width)) rows)
+    (let ((item (assq chosen rows)))
+      (vc-log-lanes-columns (mapcar #'caddr rows) width
+                            (and item (vc-log-graph--node (nth 2 item)))
+                            (and item (plist-get (aref (cadr item) 6) :first-lane))))))
 
 (defun vc-log-track--trace (window start sparse)
   "Trace the chosen commit through WINDOW's visible rows from START."
   (let* ((chosen (save-excursion (goto-char (window-point window)) (pos-bol)))
          (offset (1+ (nth 2 (assoc "Commit" romacs-list-rows-columns))))
          (previous (save-excursion (goto-char start) (when (zerop (forward-line -1)) (vc-log-track--record))))
-         (record (progn (goto-char start) (vc-log-track--record)))
+         (rows (vc-log-track--rows start (window-body-height window)))
+         (width (and rows (vc-log-track-width (aref (cadar rows) 7))))
+         (slots (unless sparse (vc-log-track--columns rows chosen width)))
          lane)
-    (dotimes (_ (1+ (window-body-height window)))
-      (when record
-        (let* ((at (point))
-               (row (get-text-property at 'romacs-list-row))
-               (graph (plist-get record :graph))
-               (width (vc-log-track-width (aref row 7)))
-               (node (vc-log-graph--node graph))
-               (next (progn (forward-line 1) (vc-log-track--record))))
-          (when (= at chosen) (setq lane node))
-          (when (and vc-log-track-caps (not sparse))
-            (vc-log-track--cap row (+ at offset) width window)
-            (when-let* ((last (alist-get lane vc-log-track-caps)))
-              (when (> (aref row 5) last) (setq lane nil))))
-          (cond
-           (sparse
-            (let* ((mask (vc-log-track--sparse previous record next))
-                   (glyph (vc-log-track--sparse-cell mask)))
-              (vc-log-track--strip (+ at offset) (propertize glyph 'face 'vc-log-graph-lane-1) window)))
-           (lane
-            (vc-log-track--light (+ at offset) graph lane
-                                 (and (= lane node) (plist-get record :first-lane)) width window)))
-          (when (eq lane node) (setq lane (plist-get record :first-lane)))
-          (setq previous record record next))))))
+    (while rows
+      (pcase-let* ((`(,at ,row ,graph) (pop rows))
+                   (record (aref row 6))
+                   (node (vc-log-graph--node graph))
+                   (first (plist-get record :first-lane)))
+        (when (= at chosen) (setq lane node))
+        (when-let* ((last (alist-get lane vc-log-track-caps)))
+          (when (> (aref row 5) last) (setq lane nil)))
+        (cond
+         (sparse
+          (let* ((next (and rows (aref (cadar rows) 6)))
+                 (mask (vc-log-track--sparse previous record next))
+                 (glyph (vc-log-track--sparse-cell mask)))
+            (vc-log-track--strip (+ at offset) (propertize glyph 'face 'vc-log-graph-lane-1) window)))
+         ((or lane slots (not (eq graph (plist-get record :graph))))
+          (vc-log-track--strip (+ at offset)
+                               (vc-log-graph--graph graph width slots lane (and (eq lane node) first))
+                               window)))
+        (when (eq lane node) (setq lane first))
+        (setq previous record)))))
 
 (defun vc-log-track--paint (window start sparse)
   "Replace WINDOW's strips for a changed view from START, SPARSE if filtered."
@@ -229,17 +241,38 @@
     (dolist (w windows)
       (vc-log-track--paint w (or (and (eq w window) start) (window-start w)) sparse))))
 
+(defun vc-log-track--copy-cells (text from at glyph)
+  "Copy the part of GLYPH at AT included in TEXT starting at FROM."
+  (cl-loop for i from (max at from) below (min (+ from (length text)) (+ at (length glyph)))
+           do (aset text (- i from) (aref glyph (- i at)))))
+
+(defun vc-log-track--copy-caps (text from)
+  "Cap rails in TEXT from FROM, including rows outside the window."
+  (save-excursion
+    (goto-char from)
+    (beginning-of-line)
+    (let ((offset (1+ (nth 2 (assoc "Commit" romacs-list-rows-columns))))
+          (end (+ from (length text))))
+      (while (< (point) end)
+        (when-let* ((row (get-text-property (point) 'romacs-list-row))
+                    (graph (plist-get (aref row 6) :graph)))
+          (unless (aref row 10)
+            (let ((capped (vc-log-lanes-cap graph vc-log-track-caps (aref row 5))))
+              (unless (eq capped graph)
+                (vc-log-track--copy-cells text from (+ (point) offset)
+                                          (vc-log-graph--graph capped (vc-log-track-width (aref row 7))))))))
+        (forward-line 1)))))
+
 (defun vc-log-track--copy-region (original beg end &optional delete)
   "Use the graph displayed by this window when copying from BEG to END."
   (let* ((from (min beg end)) (to (max beg end))
          (text (funcall original beg end delete))
          (window (get-buffer-window (current-buffer))))
     (when (and (not delete) (= (length text) (- to from)))
+      (when vc-log-track-caps (vc-log-track--copy-caps text from))
       (dolist (strip (cddr (assq window vc-log-track--shown)))
         (when (overlay-buffer strip)
-          (let ((at (overlay-start strip)) (glyph (overlay-get strip 'display)))
-            (cl-loop for i from (max at from) below (min to (overlay-end strip))
-                     do (aset text (- i from) (aref glyph (- i at))))))))
+          (vc-log-track--copy-cells text from (overlay-start strip) (overlay-get strip 'display)))))
     (vc-log-track--copy text)))
 
 (defun vc-log-track-setup ()
