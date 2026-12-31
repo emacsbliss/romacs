@@ -412,7 +412,7 @@ wakes no one besides."
     (romacs-mcp-defer
      (lambda ()
        (cond (next (funcall next))
-             ((romacs-agent--checking-p child) nil)
+             ((romacs-agent--preparing-p child) nil)
              ((eq (romacs-agent-state child) 'unstarted)
               (romacs-agent-tools--failed-launch
                child parent (format "Task %s (%s) did not start: %s" (romacs-agent-id child) (romacs-agent-title child)

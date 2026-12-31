@@ -602,7 +602,7 @@ queued at DEADLINE (a repeat then reads it again,
 (defun romacs-agent-service--launch-state (session)
   "How SESSION's start comes out: written, refused, or `waiting'."
   (let ((id (romacs-agent-id session)))
-    (cond ((romacs-agent--checking-p session) 'waiting)
+    (cond ((romacs-agent--preparing-p session) 'waiting)
           ((or (romacs-agent--check-error session)
                (memq (romacs-agent-state session) '(unstarted ended)))
            (list 'error -32012 "not-live"

@@ -320,7 +320,7 @@ relaunch owns its own resume (romacs#313)."
            (romacs-agent--systemctl-stop
             (romacs-agent-unit session)
             (lambda (ok) (romacs-agent--after-stop session #'romacs-agent--resume-promised nil (not ok)))))
-          ((romacs-agent--relaunch-gone-p session) (let ((romacs-agent--automatic-launch t)) (funcall romacs-agent--resume-function session t)))
+          ((romacs-agent--relaunch-gone-p session) (let ((romacs-agent--automatic-launch session)) (funcall romacs-agent--resume-function session t)))
           ((eql tries 0) (message "Supervisor still running for session %s" (romacs-agent-id session)))
           (t (run-at-time 0.1 nil #'romacs-agent--after-stop session #'romacs-agent--resume-promised
                           (1- (or tries romacs-agent--exit-tries)))))))

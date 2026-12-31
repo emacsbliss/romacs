@@ -431,7 +431,7 @@ Sleeping is reversible.  A user's explicit Stop is final for this retry."
                 (romacs-agent--resume-function
                  ;; Its turn is over: what waits is next, not that turn again.
                  (romacs-agent--release-restart session restart)
-                 (let ((romacs-agent--automatic-launch t))
+                 (let ((romacs-agent--automatic-launch session))
                    (funcall romacs-agent--resume-function session (and (romacs-agent-queue session) t)))
                  (setq launched t))))
       (romacs-agent--release-restart session restart)

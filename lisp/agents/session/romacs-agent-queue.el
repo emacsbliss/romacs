@@ -309,7 +309,7 @@ meanwhile; unwritten, it is let go again."
     (if (and next (romacs-agent--per-turn-p session)
              (not (eq session (car romacs-agent--approved-turn))))
         (condition-case err
-            (romacs-agent--checked-turn session #'romacs-agent--dispatch-next (romacs-agent--explicit-turn-p next))
+            (romacs-agent--checked-turn session #'romacs-agent--dispatch-next (romacs-agent--explicit-turn-p session next))
           (error (cond ((eq next romacs-agent--admitting-item) (signal (car err) (cdr err)))
                        ((eq (car err) 'romacs-agent-busy-peer)
                         (romacs-agent--raise session (list :type 'error :text (error-message-string err))) nil))))
@@ -492,7 +492,7 @@ restart an ended harness."
                  ((or (gethash (romacs-agent-unit session) romacs-agent--unit-stops)
                       (eq (romacs-agent--session-host-tracking session) 'supervisor))
                   (romacs-agent--resume-promised session))
-                 (t (let ((romacs-agent--automatic-launch (not user))) (romacs-agent-resume session t)))))
+                 (t (let ((romacs-agent--automatic-launch (unless user session))) (romacs-agent-resume session t)))))
           ((and user (not (romacs-agent-cancelled session)) (not (eq (romacs-agent-state session) 'starting)))
            (romacs-agent--continue session 'explicit))
           ((romacs-agent--ended-p session) (romacs-agent--message-ended session))

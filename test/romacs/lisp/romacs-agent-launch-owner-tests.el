@@ -203,5 +203,102 @@
             (should-not started)
             (should (equal (mapcar #'romacs-agent-item-text (romacs-agent-queue reloaded)) '("keep")))))))))
 
+(ert-deftest romacs-agent-before-launch-explicit-retry-scoped-to-session ()
+  ;; Resuming A must not let a synchronous observer's automatic delivery
+  ;; bypass a persisted veto on preloaded per-turn session B.
+  (romacs-agent-before-launch-tests--with
+    (let* ((a (romacs-agent--create :id (romacs-agent--uuid) :harness 'claude
+                                    :provider "claude" :cwd root :title "A" :state 'ended))
+           (b-owner (romacs-agent-before-launch-tests--turn root))
+           (b (copy-romacs-agent b-owner)) notified)
+      (romacs-agent--manifest a nil)
+      (let ((romacs-agent-before-launch-functions (list (lambda (_) (user-error "Denied")))))
+        (should-error (romacs-agent-send b-owner "x" nil nil nil nil t) :type 'user-error))
+      (let ((romacs-agent-before-launch-functions nil)
+            (romacs-agent-event-functions
+             (cons (lambda (s e)
+                     (when (and (eq s a) (eq (plist-get e :type) 'changed) (not notified))
+                       (setq notified t)
+                       (romacs-agent-tools--deliver b "child result" #'ignore nil nil 'next)))
+                   romacs-agent-event-functions)))
+        (romacs-agent-resume a))
+      (should notified)
+      (should (equal started (list a)))
+      (should (romacs-agent--check-error b))
+      (should (romacs-agent-queue b)))))
+
+(ert-deftest romacs-agent-before-launch-stop-during-environment-on-hookless-retry ()
+  ;; Stopping a hookless retry during environment preparation must keep
+  ;; the persisted hold intact and not auto-resume on reload.
+  (let ((real-launch (symbol-function 'romacs-agent--launch)))
+    (romacs-agent-before-launch-tests--with
+      (let ((romacs-agent-before-launch-functions (list (lambda (_) (user-error "Denied"))))
+            child dir stopped spawned)
+        (should-error (romacs-agent-start root "keep" nil "codex" nil (lambda (c) (setq child c)))
+                      :type 'user-error)
+        (setq dir (romacs-agent-dir child))
+        (let ((romacs-agent-before-launch-functions nil))
+          ;; SMELL(test-stub): Restore real launch so environment preparation runs before spawn.
+          (cl-letf (((symbol-function 'romacs-agent--launch) real-launch)
+                    ;; SMELL(test-stub): No notes host exists in this isolated fixture.
+                    ((symbol-function 'romacs-agent--end-notes-host) #'ignore)
+                    ;; SMELL(test-stub): No relay server runs in this isolated fixture.
+                    ((symbol-function 'romacs-agent-relay-claimed) #'ignore)
+                    ;; SMELL(test-stub): Observe Stop without signalling any host.
+                    ((symbol-function 'romacs-agent--stop-harness) #'ignore)
+                    ;; SMELL(test-stub): Inject Stop during slow environment preparation.
+                    ((symbol-function 'romacs-agent--project-environment)
+                     (lambda (env) (unless stopped (setq stopped t) (romacs-agent-stop child)) env))
+                    ;; SMELL(test-stub): Record whether spawn would be reached.
+                    ((symbol-function 'romacs-agent--spawn) (lambda (&rest _) (setq spawned t) nil)))
+            (should-error (romacs-agent-resume child))))
+        (should stopped)
+        (should-not spawned)
+        (let ((romacs-agent--sessions (make-hash-table :test #'equal))
+              (romacs-agent-before-launch-functions nil))
+          (let ((reloaded (romacs-agent--load dir)))
+            (romacs-agent--resume-restored reloaded)
+            (romacs-agent--dispatch reloaded)
+            (should (romacs-agent--check-error reloaded))
+            (should-not started)
+            (should (equal (mapcar #'romacs-agent-item-text (romacs-agent-queue reloaded)) '("keep")))))))))
+
+(ert-deftest romacs-agent-before-launch-polls-wait-through-per-turn-preparation ()
+  ;; Delegate and service polls must stay waiting while a per-turn launch
+  ;; is still preparing after async approval, then report a config failure.
+  (require 'romacs-agent-service-commands)
+  (romacs-agent-before-launch-tests--with
+    (let* ((romacs-agent-before-launch-functions
+            (list (lambda (_s) (setq login (make-process :name "login" :command '("cat")
+                                                         :connection-type 'pipe :noquery t)))))
+           (session (romacs-agent-before-launch-tests--turn root))
+           (poll (cadr (romacs-agent-tools--started session (lambda () 'accepted) t)))
+           (orig-check (symbol-function 'romacs-agent--check-session-config))
+           mid-delegate mid-service checked)
+      (romacs-agent-send session "first" nil nil nil nil t)
+      (setf (romacs-agent-config-dir session) (expand-file-name "gone" root))
+      ;; SMELL(test-stub): Poll while configuration validation runs in preparing phase.
+      (cl-letf (((symbol-function 'romacs-agent--check-session-config)
+                 (lambda (s)
+                   (when (and (eq s session) (not checked))
+                     (setq checked t
+                           mid-delegate (funcall poll)
+                           mid-service (romacs-agent-service--launch-state s)))
+                   (funcall orig-check s))))
+        (let ((until (+ (float-time) 5)))
+          (process-send-eof login)
+          (while (and (or (process-live-p login)
+                          (eq (cdr (car (gethash session romacs-agent--attempts))) login))
+                      (< (float-time) until))
+            (accept-process-output nil 0.1))))
+      (should checked)
+      (should-not mid-delegate)
+      (should (eq mid-service 'waiting))
+      (should-not started)
+      (should-error (funcall poll) :type 'user-error)
+      (let ((svc (romacs-agent-service--launch-state session)))
+        (should (eq (car-safe svc) 'error))
+        (should (equal (nth 2 svc) "not-live"))))))
+
 (provide 'romacs-agent-launch-owner-tests)
 ;;; romacs-agent-launch-owner-tests.el ends here

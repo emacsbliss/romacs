@@ -174,18 +174,12 @@ refuse the write when it returns nil."
       (error "Could not save before-launch status for %s" (romacs-agent-title session)))))
 
 (defun romacs-agent--clear-held-before-launch (session lease)
-  "Clear SESSION's persisted hold right before spawning under LEASE."
-  (when-let* ((held (romacs-agent--check-error session)))
-    (romacs-agent--save-check
-     session nil nil nil
-     (lambda () (and (romacs-agent--leased-p session lease) (romacs-agent--preparing-p session))))
-    (cond ((and (romacs-agent--leased-p session lease) (romacs-agent--preparing-p session))
-           (setf (romacs-agent-lease-check-error lease) nil))
-          ((romacs-agent--leased-p session lease)
-           (with-demoted-errors "Cannot keep check failure: %S"
-             (romacs-agent--save-check session (concat "held:" held) (romacs-agent-lease-end-seq lease)))
-           (romacs-agent--check-launch session lease))
-          (t (romacs-agent--check-launch session lease)))))
+  "Clear SESSION's persisted hold after a launch under LEASE commits."
+  (when (and (romacs-agent--check-error session)
+             (romacs-agent--leased-p session lease) (romacs-agent--preparing-p session))
+    (romacs-agent--save-check session nil)
+    (when (romacs-agent--leased-p session lease)
+      (setf (romacs-agent-lease-check-error lease) nil))))
 
 (defun romacs-agent--turn-write-failed (session lease err)
   "Report an asynchronous per-turn failure ERR for SESSION under LEASE."
@@ -202,9 +196,9 @@ refuse the write when it returns nil."
      (romacs-agent--turn-write-failed session lease err)
      (signal (car err) (cdr err)))))
 
-(defun romacs-agent--explicit-turn-p (item)
-  "Whether dispatching ITEM may retry a persisted check hold."
-  (or romacs-agent--explicit-launch
+(defun romacs-agent--explicit-turn-p (session item)
+  "Whether dispatching ITEM in SESSION may retry a persisted check hold."
+  (or (eq session romacs-agent--explicit-launch)
       (and (eq item romacs-agent--admitting-item)
            (or (romacs-agent-item-user item) (romacs-agent-item-messages item)))))
 
