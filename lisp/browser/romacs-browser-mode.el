@@ -162,7 +162,7 @@ Defaults to nil so the web page fills the entire viewport."
                ("<remap> <scroll-up-command>" . romacs-browser-scroll-page-down)
                ("<remap> <scroll-down-command>" . romacs-browser-scroll-page-up)
                ("<remap> <beginning-of-buffer>" . romacs-browser-scroll-top)
-               ("<remap> <end-of-buffer>" . romacs-browser-scroll-bottom)))
+               ("<remap> <end-of-buffer>" . romacs-browser-scroll-bottom) ("<remap> <context-menu-open>" . romacs-browser-context-menu-open)))
       (define-key map (kbd (car binding)) (cdr binding)))
     ;; Override `special-mode-map's non-browser page keys and forward
     ;; unbound non-printing keys to the page.

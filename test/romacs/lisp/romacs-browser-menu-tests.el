@@ -151,19 +151,21 @@
                     ((symbol-function 'romacs-browser--mouse) (lambda (&rest _) nil))
                     ((symbol-function 'run-at-time) (lambda (_ _ fun arg) (setq later (lambda () (funcall fun arg)))))
                     ((symbol-function 'x-popup-menu) (lambda (ev _) (push (car ev) opened) nil)))
-            (dolist (pair '((down-mouse-1 mouse-1) (down-mouse-2 mouse-2)))
+            (let ((system-type 'gnu/linux))
+              (dolist (pair '((down-mouse-1 mouse-1) (down-mouse-2 mouse-2) (C-down-mouse-1 C-mouse-1)))
+                (setq opened nil later nil)
+                (click 'down-mouse-3 'mouse-3)
+                (click (car pair) (cadr pair))
+                (romacs-browser-menu-handle 7 target)
+                (when later (funcall later))
+                (should-not opened)
+                (should-not romacs-browser--click)))
+            (let ((system-type 'darwin))
               (setq opened nil later nil)
-              (click 'down-mouse-3 'mouse-3)
-              (click (car pair) (cadr pair))
+              (click 'C-down-mouse-1 'C-mouse-1)
               (romacs-browser-menu-handle 7 target)
               (when later (funcall later))
-              (should-not opened)
-              (should-not romacs-browser--click))
-            (setq opened nil later nil)
-            (click 'C-down-mouse-1 'C-mouse-1)
-            (romacs-browser-menu-handle 7 target)
-            (when later (funcall later))
-            (should (equal opened '(C-down-mouse-1)))))))))
+              (should (equal opened '(C-down-mouse-1))))))))))
 
 (ert-deftest romacs-browser-menu-end-leaves-unrelated-floater-alone ()
   "Closing a page dismisses only its own click menu, never another floater."
@@ -173,7 +175,6 @@
             (other-buf (generate-new-buffer " *other-origin*"))
             (floater (generate-new-buffer " *other-floater*"))
             (menu-buf (generate-new-buffer " *page-click-menu*"))
-            (pos (list (selected-window) 1 '(3 . 2) 0 nil 1 '(0 . 0) nil '(0 . 0) '(8 . 16)))
             dismissed)
         (unwind-protect
             (progn
@@ -186,7 +187,7 @@
                           ((symbol-function 'romacs-popup-dismiss) (lambda (&optional b) (push b dismissed))))
                   ;; Unrelated non-click-menu floater taking keys stays open and blocks new menu.
                   (let ((romacs-floater--keys-buffer floater))
-                    (should-not (romacs-browser--menu-here-p 7 (list 'down-mouse-3 pos)))
+                    (should-not (romacs-browser--menu-here-p 7 (selected-window)))
                     (romacs-browser--menu-end 7 'closed nil)
                     (should-not dismissed))
                   ;; Click menu for another buffer stays open.
@@ -204,16 +205,62 @@
                     (should (equal dismissed (list menu-buf)))))))
           (kill-buffer other-buf) (kill-buffer floater) (kill-buffer menu-buf))))))
 
-(ert-deftest romacs-browser-menu-keyboard-open ()
-  "Opening the context menu without a click offers the live page's commands."
-  (with-temp-buffer
-    (romacs-browser-mode)
-    (let ((romacs-browser-page 7) (romacs-browser-clicked nil)
-          (romacs-browser-state '(:can-go-back t :can-go-forward nil)))
-      (cl-letf (((symbol-function 'romacs-browser-page-state) (lambda (_) '(:dead nil))))
-        (let ((rows (romacs-click-menu--rows (romacs-browser-context-menu (make-sparse-keymap) nil))))
-          (should (equal (delq nil (mapcar (lambda (r) (car (romacs-click-menu-row-path r))) rows))
-                         '(romacs-browser-back romacs-browser-forward romacs-browser-reload romacs-browser-copy-url))))))))
+(defun romacs-browser-menu-tests--run-guard (popup opener menu-buf case cmd open-fn)
+  "Run OPEN-FN for POPUP, apply guard CASE while the menu shows, and pick CMD."
+  (let ((url "https://a.example/") (kill-ring nil) (interprogram-cut-function nil) dismissed ran)
+    (switch-to-buffer popup)
+    (with-current-buffer menu-buf
+      (romacs-click-menu-mode)
+      (setq romacs-click-menu--origin (cons (selected-window) popup)))
+    (cl-letf (((symbol-function 'romacs-browser-page-state) (lambda (_) (list :url url :dead nil)))
+              ((symbol-function 'romacs-popup-dismiss) (lambda (&optional b) (push b dismissed)))
+              ((symbol-function 'romacs-browser--go) (lambda (p a) (push (list p a) ran)))
+              ((symbol-function 'x-popup-menu)
+               (lambda (_ map)
+                 (should (eq (lookup-key map (vector cmd)) cmd))
+                 (let ((romacs-floater--keys-buffer menu-buf))
+                   (pcase case
+                     ('popup-closed (romacs-browser--menu-end 9 'closed nil) (switch-to-buffer opener))
+                     ('other-buffer (switch-to-buffer opener))
+                     ('navigated (setq url "https://b.example/")
+                                 (romacs-browser--menu-end 9 'state (list :url url)))))
+                 (list cmd))))
+      (funcall open-fn))
+    (cons (or ran kill-ring) dismissed)))
+
+(ert-deftest romacs-browser-menu-keyboard-guards ()
+  "Page menus dismiss on close/navigation and never run commands on another page."
+  (save-window-excursion
+    (let ((opener (generate-new-buffer " *opener*")) (popup (generate-new-buffer " *popup*"))
+          (menu-buf (generate-new-buffer " *kbd-menu*")) (romacs-browser--buffers (make-hash-table)))
+      (unwind-protect
+          (progn
+            (with-current-buffer opener
+              (romacs-browser-mode) (setq romacs-browser-page 1) (puthash 1 opener romacs-browser--buffers))
+            (with-current-buffer popup
+              (romacs-browser-mode) (setq romacs-browser-page 9) (puthash 9 popup romacs-browser--buffers)
+              (setq romacs-browser-state '(:url "https://a.example/" :can-go-back t :can-go-forward t)))
+            (switch-to-buffer popup)
+            (should (eq (key-binding [S-f10]) 'romacs-browser-context-menu-open))
+            ;; Normal keyboard choice runs on its own page.
+            (should (equal (car (romacs-browser-menu-tests--run-guard
+                                 popup opener menu-buf 'same 'romacs-browser-reload #'romacs-browser-context-menu-open))
+                           '((9 reload))))
+            ;; Guarded keyboard cases: closed popup, window switched to opener, and navigated page.
+            (dolist (case '(popup-closed other-buffer navigated))
+              (dolist (cmd '(romacs-browser-back romacs-browser-forward romacs-browser-reload romacs-browser-copy-url))
+                (let ((res (romacs-browser-menu-tests--run-guard
+                            popup opener menu-buf case cmd #'romacs-browser-context-menu-open)))
+                  (should-not (car res))
+                  (when (memq case '(popup-closed navigated))
+                    (should (equal (cdr res) (list menu-buf)))))))
+            ;; Click menu whose window shows another buffer before choice runs nothing.
+            (let* ((pos (list (selected-window) 1 '(3 . 2) 0 nil 1 '(0 . 0) nil '(0 . 0) '(8 . 16)))
+                   (click (list :event (list 'down-mouse-3 pos) :page 9 :released t :targets '(:serial 1))))
+              (should-not (car (romacs-browser-menu-tests--run-guard
+                                popup opener menu-buf 'other-buffer 'romacs-browser-reload
+                                (lambda () (let ((romacs-browser--click click)) (romacs-browser--show-menu click))))))))
+        (kill-buffer opener) (kill-buffer popup) (kill-buffer menu-buf)))))
 
 (provide 'romacs-browser-menu-tests)
 ;;; romacs-browser-menu-tests.el ends here
