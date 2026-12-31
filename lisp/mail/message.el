@@ -3121,14 +3121,10 @@ See also `message-forbidden-properties'."
 Like `text-mode', but with these additional commands:
 
 \\{message-mode-map}"
-  (setq-local message-reply-buffer nil)
-  (setq-local message-inserted-headers nil)
-  (setq-local message-send-actions nil)
-  (setq-local message-return-action nil)
-  (setq-local message-exit-actions nil)
-  (setq-local message-kill-actions nil)
-  (setq-local message-postpone-actions nil)
-  (setq-local message-draft-article nil)
+  (setq-local message-reply-buffer nil message-inserted-headers nil message-draft-article nil
+	      message-send-actions nil message-return-action nil message-exit-actions nil
+	      message-kill-actions nil message-postpone-actions nil message-reply-headers nil
+	      message-sent-message-via nil message-mime-part 0)
   (setq buffer-offer-save t)
   (setq-local facemenu-add-face-function
        (lambda (face end)
@@ -3138,52 +3134,44 @@ Like `text-mode', but with these additional commands:
 	     (error "Face %s not configured for %s mode" face mode-name)))
 	 ""))
   (setq-local facemenu-remove-face-function t)
-  (setq-local message-reply-headers nil)
-  (make-local-variable 'message-newsreader)
-  (make-local-variable 'message-mailer)
-  (make-local-variable 'message-post-method)
-  (setq-local message-sent-message-via nil)
-  (setq-local message-mime-part 0)
+  (mapc #'make-local-variable '(message-newsreader message-mailer message-post-method))
   (message-setup-fill-variables)
   (yank-media-handler "image/.*" #'message--yank-media-image-handler)
   (when message-fill-column
     (setq fill-column message-fill-column)
-    (turn-on-auto-fill))
+    (save-current-buffer (turn-on-auto-fill)))
   ;; Allow using comment commands to add/remove quoting.
-  ;; (setq-local comment-start message-yank-prefix)
   (when message-yank-prefix
     (setq-local comment-start message-yank-prefix)
-    (setq-local comment-start-skip
-                (concat "^" (regexp-quote message-yank-prefix) "[ \t]*")))
+    (setq-local comment-start-skip (concat "^" (regexp-quote message-yank-prefix) "[ \t]*")))
   (setq-local font-lock-defaults '(message-font-lock-keywords t))
-  (if (boundp 'tool-bar-map)
-      (setq-local tool-bar-map (message-make-tool-bar)))
-  ;; Mmmm... Forbidden properties...
-  (add-hook 'after-change-functions #'message-strip-forbidden-properties
-	    nil 'local)
+  (when (boundp 'tool-bar-map) (setq-local tool-bar-map (message-make-tool-bar)))
+  (add-hook 'after-change-functions #'message-strip-forbidden-properties nil 'local)
   ;; Allow mail alias things.
   (cond
    ((message-mail-alias-type-p 'abbrev)
-    (mail-abbrevs-setup))
+    (save-current-buffer (mail-abbrevs-setup)))
    ((message-mail-alias-type-p 'ecomplete)
     (ecomplete-setup)))
   (add-hook 'completion-at-point-functions #'message-completion-function nil t)
-  (unless buffer-file-name
-    (message-set-auto-save-file-name))
+  (unless buffer-file-name (message-set-auto-save-file-name))
   (unless (buffer-base-buffer)
-    ;; Don't enable multibyte on an indirect buffer.  Maybe enabling
-    ;; multibyte is not necessary at all. -- zsh
+    ;; Don't enable multibyte on an indirect buffer.
     (mm-enable-multibyte))
   (setq-local indent-tabs-mode nil) ; No tabs for indentation.
-  (mml-mode)
+  (save-current-buffer (mml-mode))
   ;; Syntactic fontification. Helps `show-paren-mode',
   ;; `electric-pair-mode', and C-M-* navigation by syntactically
   ;; excluding citations and other artifacts.
-  ;;
   (setq-local syntax-propertize-function #'message--syntax-propertize)
   (setq-local parse-sexp-ignore-comments t)
   (setq-local message-encoded-mail-cache nil)
   (setq-local image-crop-buffer-text-function #'message--update-image-crop))
+
+(defun message-run-hook (hook)
+  "Run HOOK like `run-hooks', but each function of it from the current buffer."
+  (run-hook-wrapped hook (lambda (function)
+			   (save-current-buffer (funcall function) nil))))
 
 (defun message-setup-fill-variables ()
   "Setup message fill variables."
@@ -3698,10 +3686,8 @@ are null."
 	     ((and (null message-signature)
 		   force)
 	      t)
-	     ((functionp message-signature)
-	      (funcall message-signature))
-	     ((listp message-signature)
-	      (eval message-signature t))
+	     ((functionp message-signature) (save-current-buffer (funcall message-signature)))
+	     ((listp message-signature) (save-current-buffer (eval message-signature t)))
 	     (t message-signature)))
 	   signature-file)
       (setq signature
@@ -3994,7 +3980,7 @@ To use this automatically, you may add this function to
 			       (point)))
 		  (unless arg
 		    (let ((message--yank-quoting t))
-		      (funcall message-cite-function))
+		      (save-current-buffer (funcall message-cite-function)))
 		    (unless (eq (char-before (mark t)) ?\n)
 		      (let ((pt (point)))
 			(goto-char (mark t))
@@ -4058,17 +4044,12 @@ This function uses `mail-citation-hook' if that is non-nil."
   (let ((quote-start (point))
 	(quote-end (copy-marker (or (mark t) (point-max)) t)))
     (unwind-protect
-	(if (and (boundp 'mail-citation-hook)
-		 mail-citation-hook)
-	    (run-hooks 'mail-citation-hook)
+	(if (bound-and-true-p mail-citation-hook)
+	    (message-run-hook 'mail-citation-hook)
 	  (let* ((start (point))
 		 (end (mark t))
 		 (x-no-archive nil)
-		 (functions
-		  (when message-indent-citation-function
-		    (if (listp message-indent-citation-function)
-			message-indent-citation-function
-		      (list message-indent-citation-function))))
+		 (functions (ensure-list message-indent-citation-function))
 		 ;; This function may be called by `gnus-summary-yank-message' and
 		 ;; may insert a different article from the original.  So, we will
 		 ;; modify the value of `message-reply-headers' with that article.
@@ -4100,11 +4081,11 @@ This function uses `mail-citation-hook' if that is non-nil."
 		  ;; Insert a blank line if it is peeled off.
 		  (insert "\n"))))
 	    (goto-char start)
-	    (mapc #'funcall functions)
+	    (dolist (function functions) (save-current-buffer (funcall function)))
 	    (when message-citation-line-function
 	      (unless (bolp)
 		(insert "\n"))
-	      (funcall message-citation-line-function))
+	      (save-current-buffer (funcall message-citation-line-function)))
 	    (when (and x-no-archive
 		       (not message-cite-articles-with-x-no-archive)
 		       (string-match "yes" x-no-archive))
@@ -4399,8 +4380,7 @@ It should typically alter the sending method in some way or other."
     (put-text-property (point-min) (point-max) 'read-only nil))
   (message-update-smtp-method-header)
   (message-fix-before-sending)
-  (run-hooks 'message-send-hook)
-  (mml-secure-bcc-is-safe)
+  (message-run-hook 'message-send-hook)
   (when message-confirm-send
     (or (y-or-n-p "Send message? ")
 	(keyboard-quit)))
@@ -4417,6 +4397,8 @@ It should typically alter the sending method in some way or other."
     (while (and success
 		(setq elem (pop alist)))
       (when (funcall (cadr elem))
+	;; `message-send-mail' asks once its own hook ran.  Another way does not.
+	(unless (eq (caddr elem) #'message-send-via-mail) (mml-secure-bcc-is-safe))
 	(when (and (or (not (memq (car elem)
 				  message-sent-message-via))
 		       (message-fetch-field "supersedes")
@@ -4446,8 +4428,7 @@ It should typically alter the sending method in some way or other."
     (when (or dont-barf-on-no-method
 	      (and success sent))
       (message-do-fcc)
-      (save-excursion
-	(run-hooks 'message-sent-hook))
+      (save-excursion (message-run-hook 'message-sent-hook))
       (message message-sent-message)
       ;; Do ecomplete address snarfing.
       (when (and (message-mail-alias-type-p 'ecomplete)
@@ -4843,55 +4824,48 @@ If you always want Gnus to send messages in one piece, set
           (message-multi-smtp-send-mail)))
     (message-send-mail-partially)))
 
+(defun message--complete-mail-headers (news)
+  "Give the mail in the current buffer the headers it still needs.
+NEWS when it is posted too."
+  (save-restriction
+    (message-narrow-to-headers)
+    (let ((headers message-required-mail-headers)
+	  (message-deletable-headers (if news nil message-deletable-headers)))
+      ;; Generate the Mail-Followup-To header if the header is not there...
+      (if (and (message-subscribed-p) (not (mail-fetch-field "mail-followup-to")))
+	  (push (cons "Mail-Followup-To" (message-make-mail-followup-to)) headers)
+	;; otherwise, delete the MFT header if the field is empty
+	(when (equal "" (mail-fetch-field "mail-followup-to"))
+	  (message-remove-header "Mail-Followup-To")))
+      (message-generate-headers headers))
+    (message--check-continuation-headers)
+    (message--fold-long-headers)
+    ;; Let the user do all of the above.
+    (message-run-hook 'message-header-hook)))
+
 (defun message-send-mail (&optional _)
   (require 'mail-utils)
-  (let* ((tembuf (message-generate-new-buffer-clone-locals " message temp"))
-	 (case-fold-search nil)
+  (let* ((case-fold-search nil)
 	 (news (message-news-p))
 	 (mailbuf (current-buffer))
 	 (message-this-is-mail t)
-	 ;; gnus-setup-posting-charset is autoloaded in mml.el (FIXME
-	 ;; maybe it should not be), which this file requires.  Hence
-	 ;; the fboundp test is always true.  Loading it from gnus-msg
-	 ;; loads many Gnus files (Bug#5642).  If
-	 ;; gnus-group-posting-charset-alist hasn't been customized,
-	 ;; this is just going to return nil anyway.  FIXME it would
-	 ;; be good to improve this further, because even if g-g-p-c-a
-	 ;; has been customized, that is likely to just be for news.
-	 ;; Eg either move the definition from gnus-msg, or separate out
-	 ;; the mail and news parts.
+	 ;; Where that alist is bound: loading it loads much of Gnus (Bug#5642).
 	 (message-posting-charset
 	  (if (and (fboundp 'gnus-setup-posting-charset)
 		   (boundp 'gnus-group-posting-charset-alist))
 	      (gnus-setup-posting-charset nil)
 	    message-posting-charset))
-	 (headers message-required-mail-headers)
-	 options)
-    (save-restriction
-      (message-narrow-to-headers)
-      ;; Generate the Mail-Followup-To header if the header is not there...
-      (if (and (message-subscribed-p)
-	       (not (mail-fetch-field "mail-followup-to")))
-	  (setq headers
-		(cons
-		 (cons "Mail-Followup-To" (message-make-mail-followup-to))
-		 message-required-mail-headers))
-	;; otherwise, delete the MFT header if the field is empty
-	(when (equal "" (mail-fetch-field "mail-followup-to"))
-	  (message-remove-header "Mail-Followup-To")))
-      ;; Insert some headers.
-      (let ((message-deletable-headers
-	     (if news nil message-deletable-headers)))
-	(message-generate-headers headers))
-      ;; Check continuation headers.
-      (message--check-continuation-headers)
-      (message--fold-long-headers)
-      ;; Let the user do all of the above.
-      (run-hooks 'message-header-hook))
-    (setq options message-options)
+	 options
+	 (tembuf (message-generate-new-buffer-clone-locals " message temp")))
     (unwind-protect
 	(with-current-buffer tembuf
 	  (erase-buffer)
+	  (with-current-buffer mailbuf
+	    (message--complete-mail-headers news)
+	    ;; Its hook can change to whom the mail goes and that it is encrypted.
+	    (mml-secure-bcc-is-safe)
+	    (message-options-set-recipient)
+	    (setq options message-options))
 	  (setq message-options options)
 	  ;; Avoid copying text props (except hard newlines).
 	  (insert (with-current-buffer mailbuf
@@ -4935,19 +4909,11 @@ If you always want Gnus to send messages in one piece, set
 		     (or (message-fetch-field "cc")
 			 (message-fetch-field "bcc")
 			 (message-fetch-field "to"))
-		     (let ((content-type (message-fetch-field
-					  "content-type")))
+		     (let ((content-type (message-fetch-field "content-type")))
 		       (and
-			(or
-			 (not content-type)
-			 (string= "text/plain"
-				  (car
-				   (mail-header-parse-content-type
-				    content-type))))
-			(not
-			 (string= "base64"
-				  (message-fetch-field
-				   "content-transfer-encoding")))))))
+			(or (not content-type)
+			    (string= "text/plain" (car (mail-header-parse-content-type content-type))))
+			(not (string= "base64" (message-fetch-field "content-transfer-encoding")))))))
 	    (message-insert-courtesy-copy
 	     (with-current-buffer mailbuf
 	       message-courtesy-message)))
@@ -5378,7 +5344,7 @@ In posting styles use `(\"Expires\" (make-expires-date 30))'."
   (let* ((organization
 	  (when message-user-organization
 	    (if (functionp message-user-organization)
-		(funcall message-user-organization)
+		(save-current-buffer (funcall message-user-organization))
 	      message-user-organization))))
     (with-temp-buffer
       (mm-enable-multibyte)
@@ -5774,7 +5740,7 @@ Headers already prepared in the buffer are not modified."
 		  ;; this header.
 		  (setq header (cdr elem))
 		  (or (and (functionp (cdr elem))
-			   (funcall (cdr elem)))
+			   (save-current-buffer (funcall (cdr elem))))
 		      (and (symbolp (cdr elem))
 			   (plist-get header-values (cdr elem)))))
 		 ((consp elem)
@@ -5785,7 +5751,7 @@ Headers already prepared in the buffer are not modified."
 		  (or (and (stringp (cdr elem))
 			   (cdr elem))
 		      (and (functionp (cdr elem))
-			   (funcall (cdr elem)))))
+			   (save-current-buffer (funcall (cdr elem))))))
 		 ((and (symbolp header)
 		       (plist-member header-values header))
 		  ;; The element is a symbol.  We insert the value of
@@ -6190,7 +6156,7 @@ moved to the beginning."
 	       name)
       (set-buffer name))
     (erase-buffer)
-    (message-mode)))
+    (save-current-buffer (message-mode))))
 
 (defun message-do-send-housekeeping ()
   "Kill old message buffers."
@@ -6329,7 +6295,7 @@ are not included."
   (when message-default-headers
     (insert
      (if (functionp message-default-headers)
-         (funcall message-default-headers)
+         (save-current-buffer (funcall message-default-headers))
        message-default-headers))
     (or (bolp) (insert ?\n)))
   (insert (concat mail-header-separator "\n"))
@@ -6362,15 +6328,15 @@ are not included."
                 message-required-headers)
         message-generate-headers-first
         '(Lines Subject)))))
-  (run-hooks 'message-signature-setup-hook)
+  (message-run-hook 'message-signature-setup-hook)
   (message-insert-signature)
   (save-restriction
     (message-narrow-to-headers)
-    (run-hooks 'message-header-setup-hook))
+    (message-run-hook 'message-header-setup-hook))
   (setq buffer-undo-list nil)
   ;; Gnus posting styles are applied via buffer-local `message-setup-hook'
   ;; values.
-  (run-hooks 'message-setup-hook)
+  (message-run-hook 'message-setup-hook)
   ;; Do this last to give it precedence over posting styles, etc.
   (when (message-mail-p)
     (save-restriction
@@ -6396,14 +6362,12 @@ Two messages can start in the same second."
 (defun message-set-auto-save-file-name ()
   "Associate the message buffer with a file in the drafts directory."
   (when message-auto-save-directory
-    (unless (file-directory-p
-	     (directory-file-name message-auto-save-directory))
+    (unless (file-directory-p (directory-file-name message-auto-save-directory))
       (make-directory message-auto-save-directory t))
     ;; Save the draft in a regular file in `message-auto-save-directory',
     ;; with a time-based suffix so that several drafts can coexist.
     (setq buffer-file-name (message--free-draft-name))
-    (let ((auto-save-visited-file-name nil))
-      (auto-save-mode 1))
+    (let ((auto-save-visited-file-name nil)) (save-current-buffer (auto-save-mode 1)))
     (clear-visited-file-modtime)
     (setq buffer-file-coding-system message-draft-coding-system)))
 
@@ -6724,7 +6688,7 @@ Do so by calling each one-argument function in the list of functions
 specified by FUNCTIONS, if non-nil, or by the variable
 `message-simplify-subject-functions' otherwise."
   (dolist (fun (or functions message-simplify-subject-functions) subject)
-    (setq subject (funcall fun subject))))
+    (setq subject (save-current-buffer (funcall fun subject)))))
 
 ;;;###autoload
 (defun message-reply (&optional to-address wide switch-function)
@@ -7445,7 +7409,7 @@ is for the internal use."
       (when gcc
 	(message-goto-eoh)
 	(insert "Gcc: " gcc "\n"))
-      (run-hooks 'message-sent-hook)
+      (message-run-hook 'message-sent-hook)
       (kill-buffer (current-buffer)))
     (message "Resending message to %s...done" address)))
 
@@ -7955,7 +7919,7 @@ From headers in the original article."
 	     ","))))
 	 (email
           (cond ((functionp message-alternative-emails)
-                 (car (cl-remove-if-not message-alternative-emails emails)))
+                 (car (save-current-buffer (cl-remove-if-not message-alternative-emails emails))))
                 (t (cl-loop for email in emails
                             if (string-match-p message-alternative-emails email)
                             return email)))))
@@ -8167,7 +8131,7 @@ Header and body are separated by `mail-header-separator'."
       (setq buff (generate-new-buffer "*mail - form letter*"))
       (with-current-buffer buff
 	(insert text)
-	(message-mode)
+	(save-current-buffer (message-mode))
 	(setq to (message-fetch-field "To"))
 	(switch-to-buffer buff)
 	(when force
