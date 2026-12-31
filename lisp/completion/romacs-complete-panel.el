@@ -141,7 +141,9 @@ is a field, where such text would look marked."
          (width (- (romacs-complete--window-width) (if (romacs-complete--given) 4 1)))
          (indent (and (romacs-complete--given) romacs-complete-indent))
          (hint (and indent
-                    (cons (string-trim (substring-no-properties (romacs-key-hints '((romacs-complete-insert . "")))))
+                    ;; Without its key the row of a field still looks as one.
+                    (cons (if (romacs-layer-question-reads-p) ""
+                            (string-trim (substring-no-properties (romacs-key-hints '((romacs-complete-insert . ""))))))
                           (if (romacs-complete--text) (list (default-font-width)) 1))))
          (layout (romacs-complete--layout
                   rows romacs-complete-count romacs-complete--index width indent hint

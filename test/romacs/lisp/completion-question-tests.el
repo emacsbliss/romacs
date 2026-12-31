@@ -417,27 +417,36 @@ Nil is for no card.  Fail if one shows while a question waits."
           (romacs-complete-mode (if on 1 -1))))
       (should (equal (mapcar #'car during) '(t nil))))))
 
-;; Red when a reader without a match, which waits under a question, still names the key for its text.
-(ert-deftest completion-question-hides-the-key-of-a-reader-without-a-match ()
+;; Red when a list that waits under a question still names a key: the one for typed text without
+;; a match or, in a field, the one that takes the row; or when that row looks different meanwhile.
+(ert-deftest completion-question-hides-the-keys-of-the-list-under-it ()
   (completion-question-tests--with-source
-    (let* ((on romacs-complete-mode) mini names
+    (let* ((on romacs-complete-mode) mini names looks
            (look (lambda () (interactive)
-                   (push (and (string-search "use typed text" (with-current-buffer mini (apply #'concat romacs-complete--lines))) t) names)))
+                   (let ((text (with-current-buffer mini (apply #'concat romacs-complete--lines))))
+                     (push (and (string-match-p "use typed text\\|TAB" text) t) names)
+                     (push (get-text-property 0 'romacs-block text) looks))))
            (map (define-keymap "<f9>" (local-key-binding [f9]) "<f8>" look))
            (completion-question-tests--waiting look))
-      (local-set-key [f7] (lambda () (interactive)
-                            (minibuffer-with-setup-hook
-                                (:append (lambda ()
-                                           (setq mini (current-buffer))
-                                           (use-local-map (make-composed-keymap map (current-local-map)))))
-                              (completing-read "Pick: " '("one")))))
-      (unwind-protect
-          (progn
-            (romacs-complete-mode 1)
-            (condition-case nil (execute-kbd-macro [f7 ?z f8 f9 ?\r f8 ?\C-g]) (quit nil)))
-        (unless on (romacs-complete-mode -1)))
-      (should (equal answer "go"))
-      (should (equal (nreverse names) '(t nil t))))))
+      (pcase-dolist (`(,typed . ,place) (list '(?z . bottom) (cons ?o (lambda () '(1 1 40 1)))))
+        (setq names nil looks nil answer nil)
+        (local-set-key [f7] (lambda () (interactive)
+                              (minibuffer-with-setup-hook
+                                  (:append (lambda ()
+                                             (setq mini (current-buffer))
+                                             (setq-local romacs-complete-position place romacs-complete-preselect (if (eq typed ?o) 'prompt 'first))
+                                             (use-local-map (make-composed-keymap map (current-local-map)))))
+                                (completing-read "Pick: " '("one")))))
+        (unwind-protect
+            ;; A batch frame has no font, which the ground of a box asks for.
+            (cl-letf (((symbol-function 'window-font-width) (lambda (&rest _) 1)))
+              (romacs-complete-mode 1)
+              (condition-case nil (execute-kbd-macro (vector 'f7 typed 'f8 'f9 ?\r 'f8 ?\C-g)) (quit nil)))
+          (unless on (romacs-complete-mode -1)))
+        (should (equal answer "go"))
+        (should (equal (nreverse names) '(t nil t)))
+        (should (eq (and (car looks) t) (eq typed ?o)))
+        (should (length= (seq-uniq looks) 1))))))
 
 (provide 'completion-question-tests)
 ;;; completion-question-tests.el ends here

@@ -210,7 +210,7 @@ When the message overlay goes away, restore the count at once."
           (when (rmc-after-question (lambda () (romacs-complete--go-on reader caret)))
             (setq romacs-complete--caret caret)
             (setq-local cursor-type nil)
-            (when (and (not romacs-complete--candidates) (romacs-complete--unmatched-p))
+            (when (if romacs-complete--candidates (romacs-complete--given) (romacs-complete--unmatched-p))
               (with-selected-window window (romacs-complete--lay-out)))))))))
 
 (defun romacs-complete--go-on (reader caret)
