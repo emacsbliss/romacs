@@ -611,6 +611,27 @@ SAY takes how it is said, of PROMPT and CHOICES."
               (romacs-layer-question nil))
           (kill-buffer list))))))
 
+;; Red when a question in a low frame goes where its help has no room.
+(ert-deftest rmc-question-in-a-low-frame-leaves-room-for-its-help ()
+  (rmc-card-tests--short-pane
+    (let ((list (get-buffer-create " *list*")) (height (symbol-function 'frame-native-height)) (floor 0) host without)
+      (cl-letf (((symbol-function 'romacs--minibuffer-host) (lambda (&rest _) host))
+                ((symbol-function 'romacs-chrome-top) (lambda (&rest _) 30))
+                ((symbol-function 'romacs-chrome-window-edges) (lambda (_) (list 0 30 (- (frame-native-width) 8) floor)))
+                ((symbol-function 'romacs-chrome-bottom) (lambda (&rest _) floor))
+                ((symbol-function 'frame-native-height)
+                 (lambda (&optional frame) (if (and frame (frame-parent frame)) (funcall height frame) floor))))
+        (unwind-protect
+            (dolist (low (number-sequence 120 200 5))
+              (setq host nil floor low)
+              (setq host (romacs-layer-show list :position '(pixel 0 34) :columns (frame-width) :lines (/ (- floor 54) (float (frame-char-height)))))
+              (romacs-layer-question "Go on?")
+              (romacs-layer-toast "Go on?")
+              (unless (nthcdr 3 (rmc--card-plan '(nil nil . "1\n2\n3\n4\n5\n6"))) (push floor without))
+              (romacs-layer-question nil))
+          (kill-buffer list)))
+      (should-not without))))
+
 ;; Red when a question's words have the accent of its keys, a changed prompt face is lost, or
 ;; another prompt or message changes too.
 (ert-deftest rmc-question-leaves-the-accent-to-its-keys ()
@@ -627,7 +648,19 @@ SAY takes how it is said, of PROMPT and CHOICES."
             (put 'minibuffer-prompt 'face-modified modified)))
         (romacs-layer-question nil)
         (romacs-layer-toast "Saved")
-        (should-not (with-current-buffer (caar romacs-layer--toasts) (funcall shown)))))
+        (should-not (with-current-buffer (caar romacs-layer--toasts) (funcall shown))))
+      ;; Those the user has for every buffer.
+      (let ((mine (default-value 'face-remapping-alist)))
+        (unwind-protect
+            (dolist (all '(((minibuffer-prompt warning) (shadow italic)) ((shadow italic))))
+              (setq-default face-remapping-alist all)
+              (dolist (question '("Go on?" nil))
+                (romacs-layer-question question)
+                (romacs-layer-toast (or question "Saved"))
+                (with-current-buffer (caar romacs-layer--toasts)
+                  (should (equal face-remapping-alist (if (and question (not (cdr all))) (cons '(minibuffer-prompt bold) all) all)))))
+              (romacs-layer-question nil))
+          (setq-default face-remapping-alist mine))))
     (let ((look (lambda () (interactive) (push (funcall shown) seen))) (noninteractive nil) (y-or-n-p-use-read-key nil))
       (dolist (rmc-tests--asker '(y-or-n-p read-string))
         (let ((map (current-global-map)))
