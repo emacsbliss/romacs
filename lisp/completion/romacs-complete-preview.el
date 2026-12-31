@@ -31,11 +31,14 @@ Playback starts only on request."
   "Non-nil means never show this buffer's contents in a preview.")
 
 (defcustom romacs-complete-private-files
-  (rx (or (seq (or string-start "/")
-               (or ".authinfo" ".netrc" ".env" ".npmrc" ".pypirc"
-                   "id_rsa" "id_dsa" "id_ecdsa" "id_ed25519" "identity")
-               (or string-end "." "~"))
-          (seq "." (or "gpg" "age" "asc" "pem" "key" "p12" "pfx") string-end)))
+  (rx (or (seq (or string-start "/") (optional "#")
+               (or ".authinfo" ".netrc" ".env" ".npmrc" ".pypirc" ".git-credentials" ".pgpass" ".my.cnf"
+                   (seq ".aws/" (optional "#") "credentials")
+                   (seq ".ssh/" (optional "#") "id_" (* (not (any "/"))))
+                   "id_rsa" "id_dsa" "id_ecdsa" "id_ed25519" (seq "id_" (+ (not (any "/"))) "_sk") "identity")
+               (or string-end "." "~" "#"))
+          (seq "." (or "gpg" "age" "asc" "pem" "key" "p12" "pfx")
+               (optional (or "#" "~" (seq ".~" (+ digit) "~"))) string-end)))
   "Files matching this regexp get a heading only, without reading the file."
   :group 'romacs-complete
   :type 'regexp)
@@ -143,11 +146,11 @@ callback for its snapshot.  It runs in the reader, after a short idle.")
 (defun romacs-complete--image (file type root columns lines)
   "Fit the worker's checked FILE of TYPE within COLUMNS and LINES of ROOT."
   (let ((width (* (1- columns) (frame-char-width root)))
-        (height (* lines (frame-char-height root))))
+        (height (* (max 1 (1- lines)) (frame-char-height root))))
     (if (eq type 'media)
         (list 'media file width height)
       (create-image file type nil :scale 1 :max-width width
-                    :max-height (if (eq type 'gif) (- height (frame-char-height root)) height)))))
+                    :max-height (if (and (eq type 'gif) (> lines 2)) (- height (frame-char-height root)) height)))))
 
 (defun romacs-complete--preview-hint ()
   "The key that plays a recording or a GIF."
@@ -192,10 +195,12 @@ callback for its snapshot.  It runs in the reader, after a short idle.")
           ((pred stringp)
            (setq-local truncate-lines (not (text-property-any 0 (length content) 'romacs-preview-prose t content))
                        word-wrap t truncate-partial-width-windows nil)
-           (insert content))
+           (unless (romacs-secret-in 0 (length content) content) (insert content)))
           (`(media ,file ,width ,height)
+           (insert "\n")
            (romacs-media-preview-insert file width height (romacs-complete--preview-hint)))
           (`(image . ,properties)
+           (insert "\n")
            (romacs-media-preview-image content)
            (when (eq (plist-get properties :type) 'gif)
              (insert "\n" (romacs-complete--preview-hint)))))
@@ -257,7 +262,8 @@ callback for its snapshot.  It runs in the reader, after a short idle.")
              (at start) parts)
         (while (< at end)
           (let ((next (next-char-property-change at end)))
-            (unless (or (get-char-property at 'invisible) (get-char-property at 'display))
+            (unless (or (get-char-property at 'romacs-secret)
+                        (get-char-property at 'invisible) (get-char-property at 'display))
               (let ((text (buffer-substring-no-properties at next)))
                 (when-let* ((face (get-char-property at 'face)))
                   (put-text-property 0 (length text) 'face face text))
@@ -269,15 +275,21 @@ callback for its snapshot.  It runs in the reader, after a short idle.")
   "Wrap TEXT at word boundaries without changing its line breaks."
   (propertize text 'romacs-preview-prose t))
 
+(defun romacs-complete--private-buffer-p ()
+  "An indirect buffer shares the privacy of its source."
+  (or romacs-preview-private (romacs-decrypted-buffer-p)
+      (with-current-buffer (or (buffer-base-buffer) (current-buffer))
+        (or romacs-preview-private
+            (romacs-complete--private-file-p buffer-file-name)
+            (romacs-complete--private-file-p buffer-file-truename)))))
+
 (defun romacs-complete--buffer-preview (name width lines deliver)
   "Copy a bounded excerpt at point, leaving NAME where it is."
   (funcall deliver
            (when-let* ((source (get-buffer name)))
              (with-current-buffer source
                (concat (romacs-complete--preview-heading 'buffer name (format-mode-line mode-name) width)
-                       (unless (or romacs-preview-private (romacs-complete--private-file-p buffer-file-name)
-                                   (and (buffer-base-buffer)
-                                        (buffer-local-value 'romacs-preview-private (buffer-base-buffer))))
+                       (unless (romacs-complete--private-buffer-p)
                          (let ((text (romacs-complete--excerpt lines)))
                            (if (derived-mode-p 'text-mode) (romacs-complete-preview-prose text) text))))))))
 

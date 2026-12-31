@@ -185,8 +185,6 @@ Return the new length.  The handler needs a file, which never outlives this."
       (let ((inhibit-quit t)) (delete-file tmpfile)))))
 
 (defvar last-coding-system-used)
-(put 'romacs-preview-private 'permanent-local t)
-
 (defun epa-file-insert-file-contents (file &optional visit beg end replace)
   (barf-if-buffer-read-only)
   (if (and visit (or beg end))
@@ -255,8 +253,7 @@ Return the new length.  The handler needs a file, which never outlives this."
 	       (signal (if exists 'file-error 'file-missing)
 		       (cons "Opening input file" (cdr error))))))
           (set-buffer buf) ;In case timer/filter changed/killed it (bug#16029)!
-	  (setq-local romacs-preview-private t
-                      epa-file-encrypt-to
+	  (setq-local epa-file-encrypt-to
                       (mapcar #'car (epg-context-result-for
                                      context 'encrypted-to)))
 	  (if (or beg end)

@@ -115,37 +115,87 @@
   (with-temp-buffer
     ;; SMELL(test-stub): the batch frame has no pixel layout to query.
     (cl-letf (((symbol-function 'romacs-complete--row-cut)
-               (lambda (_edge &optional above) (if above 25 19))))
+               (lambda (_edge &optional above) (if above 25 19)))
+              ((symbol-function 'frame-char-height) (lambda () 25)))
       (should (= (romacs-complete--snap-top 68 68) 87)))
     (should (= (romacs-complete--snap-top 68 68) 87))))
+
+(ert-deftest romacs-complete-top-stays-over-a-banner ()
+  (with-temp-buffer
+    ;; SMELL(test-stub): the batch frame has no pixel layout to query.
+    (cl-letf (((symbol-function 'romacs-complete--row-cut)
+               (lambda (_edge &optional above) (if above 50 710))))
+      (should (= (romacs-complete--snap-top 93 68) 93)))))
+
+(defun romacs-complete-file-tests--preview ()
+  (let (text)
+    (romacs-complete--buffer-preview (buffer-name) 80 18 (lambda (s) (setq text s)))
+    text))
+
+(ert-deftest romacs-complete-preview-omits-marked-spans ()
+  (with-temp-buffer
+    (insert "Before " (propertize "private-value" 'romacs-secret t) " after")
+    (should (string-search "Before  after" (romacs-complete-file-tests--preview)))))
+
+(ert-deftest romacs-complete-preview-refuses-a-marked-snapshot ()
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (let ((romacs-complete--preview-window (selected-window))
+            (romacs-complete--preview-state (list (current-buffer) "a" 80 20)))
+        (insert "previous")
+        (romacs-complete--preview-draw romacs-complete--preview-state (propertize "private" 'romacs-secret t))
+        (should (zerop (buffer-size)))))))
+
+(ert-deftest romacs-complete-preview-omits-decrypted-buffers ()
+  (require 'plstore)
+  (require 'epa-hook)
+  (dolist (owner '(plstore epa org-crypt))
+    (with-temp-buffer
+      (pcase owner
+        ('plstore (plstore-mode))
+        ('epa (setq-local epa-file--decrypted t))
+        ('org-crypt (setq-local org-crypt--decrypted t)))
+      (insert "private-value")
+      (should-not (string-search "private-value" (romacs-complete-file-tests--preview))))))
+
+(ert-deftest romacs-complete-preview-checks-the-target-of-an-open-symlink ()
+  (let* ((dir (make-temp-file "picker" t))
+         (file (expand-file-name ".netrc" dir))
+         (alias (expand-file-name "alias.txt" dir)))
+    (unwind-protect
+        (progn
+          (with-temp-file file (insert "machine example.org password private-value"))
+          (make-symbolic-link file alias)
+          (with-current-buffer (find-file-noselect alias t)
+            (unwind-protect
+                (should-not (string-search "private-value" (romacs-complete-file-tests--preview)))
+              (kill-buffer))))
+      (delete-directory dir t))))
 
 (ert-deftest romacs-complete-keep-private-text-out-of-previews ()
   (require 'org)
   (require 'auth-source)
   (require 'romacs-pass)
-  (cl-labels ((preview ()
-                (let (text)
-                  (romacs-complete--buffer-preview (buffer-name) 80 18 (lambda (s) (setq text s)))
-                  text)))
-    (let ((buffer (romacs-pass--edit-buffer "example/test")))
-      (unwind-protect
-          (with-current-buffer buffer
-            (romacs-pass--edit-fill buffer "private-value\n")
-            (should-not (string-match-p "private-value" (preview))))
-        (kill-buffer buffer)))
-    (with-temp-buffer
-      (insert "machine example.org login me password private-value\n")
-      (authinfo-mode)
-      (should-not (string-match-p "private-value" (preview))))
-    (with-temp-buffer
-      (org-mode)
-      (insert "* Heading\nfolded text\n* Next\n")
-      (goto-char 1)
-      (org-overview)
-      (overlay-put (make-overlay 3 10) 'display "Label")
-      (let ((text (preview)))
-        (should (string-match-p "Next" text))
-        (should-not (string-match-p "Heading\\|folded text" text))))))
+  (let ((buffer (romacs-pass--edit-buffer "example/test")))
+    (unwind-protect
+        (with-current-buffer buffer
+          (romacs-pass--edit-fill buffer "private-value\n")
+          (should-not (string-match-p "private-value" (romacs-complete-file-tests--preview))))
+      (kill-buffer buffer)))
+  (with-temp-buffer
+    (insert "machine example.org login me password private-value\n")
+    (authinfo-mode)
+    (should-not (string-match-p "private-value" (romacs-complete-file-tests--preview))))
+  (with-temp-buffer
+    (org-mode)
+    (insert "* Heading\nfolded text\n* Next\n")
+    (goto-char 1)
+    (org-overview)
+    (overlay-put (make-overlay 3 10) 'display "Label")
+    (let ((text (romacs-complete-file-tests--preview)))
+      (should (string-match-p "Next" text))
+      (should-not (string-match-p "Heading\\|folded text" text)))))
 
 (ert-deftest romacs-complete-file-quoted-preview ()
   (let* ((dir (file-name-as-directory (make-temp-file "picker" t)))
@@ -173,13 +223,15 @@
     (should (equal text (romacs-complete-preview-prose text)))))
 
 (ert-deftest romacs-complete-private-files-need-no-read ()
-  (dolist (name '(".authinfo" ".netrc" ".env.local" "id_ed25519" "client.key" "client.pem" "notes.gpg"))
+  (dolist (name '(".authinfo" ".netrc" ".env.local" "id_ed25519" "client.key" "client.pem" "notes.gpg"
+                  "id_ed25519_sk" "id_ecdsa_sk" ".git-credentials" ".pgpass" ".my.cnf" ".aws/credentials"
+                  ".ssh/id_work" "#.authinfo#" "client.key~" "client.key.~3~" ".aws/#credentials#"))
     (let (text romacs-complete--preview-job)
       (unwind-protect
           (progn
             (romacs-complete-preview-file name 48 10 (lambda (s) (setq text s)))
             (should-not romacs-complete--preview-job)
-            (should (string-search name text)))
+            (should (string-search (file-name-nondirectory name) text)))
         (romacs-complete--preview-stop)))))
 
 (ert-deftest romacs-complete-preview-pages-follow-the-selection ()
@@ -219,7 +271,7 @@
                  (image (romacs-complete--image file 'svg frame (car size) (cdr size)))
                  (props (cdr image))
                  (width (* (car size) (frame-char-width frame)))
-                 (height (* (cdr size) (frame-char-height frame))))
+                 (height (* (1- (cdr size)) (frame-char-height frame))))
             (should (<= 1 (plist-get props :max-width) width))
             (should (<= 1 (plist-get props :max-height) height))
             (should-not (or (plist-get props :width) (plist-get props :height)))

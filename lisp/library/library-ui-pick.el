@@ -109,7 +109,7 @@ An interrupted page leaves no partial titles or cursor in the reader."
          path width (max 1 (- lines 5))
          (lambda (cover)
            (funcall deliver (if (eq (car-safe cover) 'image)
-                                (concat (propertize " " 'display cover) "\n" text)
+                                (concat "\n" (propertize " " 'display cover) "\n" text)
                               text))))
       (funcall deliver text))))
 

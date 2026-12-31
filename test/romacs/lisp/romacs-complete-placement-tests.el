@@ -262,13 +262,14 @@ chrome's bottom layers end and `window' has no placement."
                 ((symbol-function 'image-multi-frame-p) (lambda (_) '(2 . 0.1))))
         (romacs-complete--preview-draw romacs-complete--preview-state
                                        (list 'image :file "demo.gif" :type 'gif :max-width 120 :max-height 80))
+        (should (eq (char-after (point-min)) ?\n))
         (romacs-media-preview-toggle (current-buffer))
-        (let* ((image (get-text-property (point-min) 'display))
+        (let* ((image (get-text-property (1+ (point-min)) 'display))
                (timer (image-animate-timer image)))
           (should (timerp timer))
           (romacs-complete--preview-draw romacs-complete--preview-state
                                          (list 'image :file "demo.gif" :type 'gif :max-width 90 :max-height 70))
-          (should (eq timer (image-animate-timer (get-text-property (point-min) 'display))))
+          (should (eq timer (image-animate-timer (get-text-property (1+ (point-min)) 'display))))
           (should (= 90 (plist-get (cdr image) :max-width)))
           (romacs-complete--preview-draw romacs-complete--preview-state '(media "other.mp4" 100 80))
           (should-not (image-animate-timer image)))))))

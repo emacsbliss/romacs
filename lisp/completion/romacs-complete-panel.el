@@ -105,8 +105,9 @@ in, for their text to start where what is typed does.")
   (let ((category (romacs-complete--metadata-get 'category)))
     (romacs-complete--align-count
      (and (romacs-icons-show-p 'completion) (not (bound-and-true-p nerd-icons-completion-mode))
-          (romacs-icons-for-completion category (if (and (eq category 'multi-category) (> romacs-complete--total 0))
-                                                    (aref romacs-complete--candidates 0) ""))
+          (or (memq category '(library-item romacs-link))
+              (romacs-icons-for-completion category (if (and (eq category 'multi-category) (> romacs-complete--total 0))
+                                                        (aref romacs-complete--candidates 0) "")))
           "  "))))
 
 (defun romacs-complete--prompt-selection ()
@@ -237,10 +238,7 @@ as `face-remapping-alist' has it, or nil: its candidates' does so too."
       (let ((faces (romacs-complete--row-faces text)))
         (unless (equal face-remapping-alist faces)
           (setq-local face-remapping-alist faces)))
-      (use-local-map romacs-complete-mouse-map)
-      ;; Wheel events over rows scroll candidates even in precision mode.
-      (setq-local minor-mode-overriding-map-alist
-                  (list (cons 'pixel-scroll-precision-mode romacs-complete-mouse-map)))
+      (romacs-complete-mouse--install romacs-complete-mouse-map)
       (setq-local truncate-lines t mode-line-format nil header-line-format nil
                   cursor-type nil cursor-in-non-selected-windows nil
                   ;; A truncated candidate ends in the layer's one-cell `›', not `$'.
@@ -364,7 +362,7 @@ Return nil without a layout, so the next placement measures again."
   "Requested and actual top, held while previews change the text underneath.")
 
 (defun romacs-complete--snap-top (top minimum)
-  "Align TOP once.  If going up would crowd the header, clear the line below."
+  "Align TOP once.  Clear an ordinary line below the header, never chase a banner."
   (unless (eq top (car romacs-complete--snapped-top))
     (setq romacs-complete--snapped-top
           (when-let* ((cut (romacs-complete--row-cut top t))
@@ -372,7 +370,7 @@ Return nil without a layout, so the next placement measures again."
             (cond ((>= start minimum) (cons top start))
                   ((< top minimum) (cons top top))
                   (t (when-let* ((rest (romacs-complete--row-cut top)))
-                       (cons top (+ top rest))))))))
+                       (cons top (if (< rest (* 2 (frame-char-height))) (+ top rest) top))))))))
   (or (cdr romacs-complete--snapped-top) top))
 
 (defvar-local romacs-complete--snapped-bottom nil

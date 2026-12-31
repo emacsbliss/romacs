@@ -9,6 +9,17 @@
 (require 'ert)
 (require 'romacs-complete)
 
+(ert-deftest romacs-complete-prompt-clears-the-library-icon ()
+  (with-temp-buffer
+    (insert "Library: ")
+    (let ((romacs-complete--count-ov (make-overlay 1 1))
+          (romacs-complete--metadata '(metadata (category . library-item)))
+          (romacs-icons-mode t)
+          (romacs-icons-surfaces '(completion)))
+      (romacs-complete--display-count)
+      (should (equal (overlay-get romacs-complete--count-ov 'before-string)
+                     (romacs-icons-cell nil 'completion))))))
+
 (ert-deftest romacs-complete-count-keeps-the-pixel-remainder ()
   (with-temp-buffer
     (insert "Pick: 🙂")
