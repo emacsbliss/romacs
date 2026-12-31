@@ -316,9 +316,13 @@ KNOWN is as `library-query-parse' takes it, by default the database's."
    (library-tests--with '("Real/B/book.pdf" "Real/B/Course/lesson.pdf") nil
     (make-symbolic-link (expand-file-name "Real" library-tests--root) (expand-file-name "Link" library-tests--root))
     (dolist (names '(("Real/B" . "Link/B/Course") ("Link/B" . "Real/B/Course")))
-      (library--do "DELETE FROM items")
-      (setq library-sources (list (library-tests--source (car names)) (library-tests--source (cdr names))))
-      (library-tests--refresh)
+      (let ((before (mapcar #'car library-sources)))
+        (setq library-sources (list (library-tests--source (car names)) (library-tests--source (cdr names))))
+        (library-tests--refresh)
+        ;; Those of the names before stay until they are forgotten.
+        (dolist (name before)
+          (should (library--select "SELECT 1 FROM items WHERE source = ?" name))
+          (library-forget-source name)))
       (should (equal (library--select "SELECT source, title FROM items ORDER BY title") `((,(car names) "book") (,(cdr names) "lesson"))))))))
 
 (ert-deftest library-source-in-a-source-is-its-own ()
@@ -347,6 +351,7 @@ KNOWN is as `library-query-parse' takes it, by default the database's."
         (setq library-sources (take 1 library-sources))
         (library-tests--refresh)
         (should (assoc "B/Course/1/lesson.pdf" (items)))
+        (library-forget-source "Course")
         (should-not (assoc "B/Course/1/" (items)))
         (should (equal (plist-get (library-item kept) :path) (at "B/Course/2/lesson.pdf"))))))))
 
@@ -429,21 +434,21 @@ KNOWN is as `library-query-parse' takes it, by default the database's."
       (should (equal (mapcar #'library-count-by '(type source)) '(((paper . 3)) (("R" . 3)))))))))
 
 (ert-deftest library-refresh-leaves-what-no-source-tells-of ()
-  "A game whose scanner is not set up must outlive a refresh, until it is forgotten."
+  "Games whose scanner is not set up outlive a refresh, until they are forgotten."
   (library-tests--here
    (library-tests--with '("B/book.pdf") (list (library-tests--source "B"))
-    (cl-flet ((entry (path title)
-                (library--write-entry (library-scan-entry (list path title) '("Steam" :type game)))))
-      (entry "steam://rungameid/1" "Sekiro")
-      (entry "steam://rungameid/2" "Hades"))
+    (dotimes (n 120)
+      (library--write-entry (library-scan-entry (list (format "steam://rungameid/%d" n) (format "Game %d" n)) '("Steam" :type game))))
     (library-id "steam://rungameid/1")
-    (library-tests--refresh)
-    (should (equal (sort (library-tests--titles "") #'string<) '("Hades" "Sekiro" "book")))
+    (dolist (sources (list nil library-sources))
+      (let ((library-sources sources)) (library-tests--refresh))
+      (should (equal (library-count-by 'source) '(("Steam" . 120) ("B" . 1)))))
     (should-error (library-forget-source "B") :type 'user-error)
+    ;; A missing book is the next refresh's affair, not this command's.
+    (delete-file (expand-file-name "B/book.pdf" library-tests--root))
     (library-forget-source "Steam")
-    (library-tests--await #'library-tests--settled-p)
-    (should (equal (sort (library-tests--titles "") #'string<) '("Sekiro" "book")))
-    (should (equal (mapcar #'car library-sources) '("B"))))))
+    (library-tests--await (lambda () (equal (length (library-tests--titles "")) 2)))
+    (should (equal (sort (library-tests--titles "") #'string<) '("Game 1" "book"))))))
 
 ;;;; What comes late
 

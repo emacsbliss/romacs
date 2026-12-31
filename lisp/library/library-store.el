@@ -257,9 +257,15 @@ No file is touched.  What you opened, linked, tagged or added stays."
                           nil t)))
   (when (or (string-empty-p source) (assoc source library-sources))
     (user-error "Not a source taken from `library-sources': %s" source))
-  ;; A scan in which it is there and has nothing.
-  (let ((library-sources (append library-sources `((,source :scan ignore)))))
-    (library-refresh)))
+  (library--forget source))
+
+(defun library--forget (source)
+  "Delete the items of SOURCE nobody used, a few in a turn, unless it is back."
+  (unless (assoc source library-sources)
+    (library--do "DELETE FROM items WHERE path IN (SELECT path FROM items WHERE source = ? AND digest IS NULL LIMIT 50)" source)
+    (if (library--select "SELECT 1 FROM items WHERE source = ? AND digest IS NULL LIMIT 1" source)
+        (run-with-timer 0.005 nil #'library--forget source)
+      (run-hooks 'library-refresh-hook))))
 
 (defun library-refreshing-p ()
   "Whether the sources are being looked at now."
