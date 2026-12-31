@@ -6,6 +6,7 @@
 (require 'romacs-agent-renew-tests)
 (require 'romacs-agent-agy)
 (require 'romacs-agent-board-now)
+(require 'romacs-agent-workers)
 
 (defun romacs-agent-fallback-tests--codex (method &rest params)
   (list 'out (romacs-mcp--object "method" method "params" (apply #'romacs-mcp--object "threadId" "th" params))))
@@ -55,27 +56,33 @@
 its running parent, its stop events delivered, a claude, a codex and an agy
 instance beside it; `told' has what its parent is told."
   (declare (indent 1))
-  `(romacs-agent-renew-tests--with ,harness
-     (let* ((romacs-agent-providers (mapcar (lambda (name) (let ((dir (expand-file-name name root)))
-                                                             (make-directory dir t)
-                                                             (cons name dir)))
-                                            '("claude" "codex" "agy")))
-            (romacs-agent--room (make-hash-table :test #'equal)) (romacs-agent--room-loaded t)
-            (romacs-agent-tools--pending (make-hash-table :test #'equal))
-            (parent (romacs-agent--make :id "lead" :harness 'claude :state 'running :caught-up t))
-            (told nil))
-       (puthash "lead" parent romacs-agent--sessions)
-       (puthash (romacs-agent-id session) session romacs-agent--sessions)
-       (setf (romacs-agent-options session) (list :parent "lead" :wake "end" :model "first")
-             (romacs-agent-model session) "first"
-             (romacs-agent-caught-up session) t
-             (romacs-agent-harness-session session) "th"
-             (romacs-agent-answering session) "m1")
-       (when (eq (romacs-agent-harness session) 'codex) (romacs-agent-fallback-tests--codex-journal session))
-       (romacs-agent--manifest session nil)
-       (cl-letf (((symbol-function 'romacs-agent-tools--deliver)
-                  (lambda (to text &rest _) (push (cons (romacs-agent-id to) text) told))))
-         ,@body))))
+  ;; The fixture's timers go with it: a refresh queued here would never run,
+  ;; and hold back the session's own.
+  `(let ((romacs-agent-ui--children-timer nil)
+         (romacs-agent-ui--children-changed (make-hash-table :test #'eq))
+         (romacs-agent--summaries (make-hash-table :test #'equal))
+         (romacs-agent--going-on (make-hash-table :test #'eq :weakness 'key)))
+     (romacs-agent-renew-tests--with ,harness
+       (let* ((romacs-agent-providers (mapcar (lambda (name) (let ((dir (expand-file-name name root)))
+                                                               (make-directory dir t)
+                                                               (cons name dir)))
+                                              '("claude" "codex" "agy")))
+              (romacs-agent--room (make-hash-table :test #'equal)) (romacs-agent--room-loaded t)
+              (romacs-agent-tools--pending (make-hash-table :test #'equal))
+              (parent (romacs-agent--make :id "lead" :harness 'claude :state 'running :caught-up t))
+              (told nil))
+         (puthash "lead" parent romacs-agent--sessions)
+         (puthash (romacs-agent-id session) session romacs-agent--sessions)
+         (setf (romacs-agent-options session) (list :parent "lead" :wake "end" :model "first")
+               (romacs-agent-model session) "first"
+               (romacs-agent-caught-up session) t
+               (romacs-agent-harness-session session) "th"
+               (romacs-agent-answering session) "m1")
+         (when (eq (romacs-agent-harness session) 'codex) (romacs-agent-fallback-tests--codex-journal session))
+         (romacs-agent--manifest session nil)
+         (cl-letf (((symbol-function 'romacs-agent-tools--deliver)
+                    (lambda (to text &rest _) (push (cons (romacs-agent-id to) text) told))))
+           ,@body)))))
 
 (defun romacs-agent-fallback-tests--stop (session)
   "End SESSION's turn at a cybersecurity filter."
