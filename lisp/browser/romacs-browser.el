@@ -264,8 +264,8 @@ it asks the user (a `prompt' event's)."
                                     timeout)))
     (json-parse-string json :object-type 'plist :null-object nil :false-object nil)))
 
-(put 'romacs-browser-user-gesture 'romacs-lint-cost '(wait . "waits for the browser to register input"))
-(defun romacs-browser-user-gesture (page timeout)
+(put 'romacs-browser--user-gesture 'romacs-lint-cost '(wait . "waits for the browser to register input"))
+(defun romacs-browser--user-gesture (page timeout)
   "Register user input on PAGE before a script, waiting at most TIMEOUT seconds.
 Chromium counts a second scripted download as automatic even with
 userGesture set and can block the site.  This buttonless press can
@@ -287,7 +287,7 @@ While installation is pending, the value is (nil . INSTALLER-COUNT).")
 return its value, as the user's own act when GESTURE.  Signals an error
 with the page's message when it throws.  For REMOTE, return the
 object id instead, for the caller to release."
-  (when gesture (romacs-browser-user-gesture page (max 0.01 (- deadline (float-time)))))
+  (when gesture (romacs-browser--user-gesture page (max 0.01 (- deadline (float-time)))))
   (let* ((reply (romacs-browser-call page "Runtime.evaluate"
                                      (append (list :expression expression :contextId context :returnByValue (if remote :false t))
                                              (and gesture '(:userGesture t)))
