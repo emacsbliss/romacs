@@ -52,7 +52,9 @@
             (plist-get job :status) (if failure 'failed 'done)
             (plist-get job :done) nil)
       (romacs-video--cleanup job)
-      (cond (failure (message "%s failed: %s" (plist-get job :program) failure))
+      (cond (failure
+             (unless (plist-get job :quiet)
+               (message "%s failed: %s" (plist-get job :program) failure)))
             ((and (not done) (stringp result)) (message "Saved %s" result)))
       (when done
         (condition-case err
@@ -147,7 +149,7 @@ receives the exit code and stdout.  A non-nil result accepts the exit."
 
 (defun romacs-video--job (&optional output program done)
   (list :program (or program (romacs-video--program)) :status 'running :process nil
-        :result nil :error nil :output output :temporary nil :done done))
+        :result nil :error nil :output output :temporary nil :done done :quiet nil))
 
 (defun romacs-video--publish (job file)
   (let ((output (plist-get job :output))
