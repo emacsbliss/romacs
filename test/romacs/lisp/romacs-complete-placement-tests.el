@@ -449,6 +449,24 @@ each is from the next one's top: (TOP HEIGHT STEP), or nil without lines.")
       (dolist (max-mini-window-height '(0.9 40))
         (should (= top (cadr (romacs-complete-placement-tests--placed 1))))))))
 
+(ert-deftest romacs-complete-grouped-list-fills-a-short-frame ()
+  (let ((limit romacs-complete-count))
+    (romacs-complete-placement-tests--in-prompt
+      (let ((romacs-complete-position 'top)
+            (romacs-complete-count limit)
+            (completion-extra-properties
+             (list :group-function (lambda (s transform) (if transform (substring s 1) (substring s 0 1))))))
+        (cl-letf (((symbol-function 'frame-native-height) (lambda (_) 490))
+                  ((symbol-function 'frame-text-height) (lambda (_) 478))
+                  ((symbol-function 'frame-native-width) (lambda (_) 960))
+                  ((symbol-function 'romacs-chrome-top) (lambda (_) 43)))
+          (dolist (pair (romacs-complete--compute '("" . 0) '("A1" "B2" "B3" "C4" "D5" "D6" "E7" "F8") nil nil t))
+            (set (car pair) (cdr pair)))
+          (let* ((room (romacs-complete--rows))
+                 (rows (cdr (romacs-complete--prepare-rows 0 room romacs-complete--titles))))
+            (should (length= rows 12))
+            (should (= (cl-count-if #'consp rows) 7))))))))
+
 (ert-deftest romacs-complete-short-frame-leaves-half-a-line-below-the-header ()
   (romacs-complete-placement-tests--in-prompt
     (let ((romacs-complete-position 'top) (height 340)
