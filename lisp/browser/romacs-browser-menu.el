@@ -62,7 +62,8 @@
   (let ((serial (plist-get targets :serial))
         (clicked (copy-sequence romacs-browser-clicked)))
     (when (> serial (plist-get clicked :serial))
-      (setq clicked (plist-put clicked :serial serial))
+      (dolist (field '(:serial :x :y))
+        (setq clicked (plist-put clicked field (plist-get targets field))))
       (if (equal clicked (append (list :page romacs-browser-page) targets))
           (setq romacs-browser-clicked clicked)
         (romacs-browser--close-menu)))))
@@ -99,8 +100,10 @@
                 (when (and choice (buffer-live-p owner))
                   (with-current-buffer owner
                     (when (and romacs-browser-clicked (romacs-browser--menu-here-p page event))
-                      (let ((last-input-event event))
-                        (call-interactively (lookup-key map (vconcat choice))))))))
+                      (condition-case err
+                          (let ((last-input-event event))
+                            (call-interactively (lookup-key map (vconcat choice))))
+                        (error (message "%s" (error-message-string err))))))))
             (when (buffer-live-p owner)
               (with-current-buffer owner (setq romacs-browser-clicked nil)))))))))
 

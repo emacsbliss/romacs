@@ -62,10 +62,12 @@ are authoritative for Cut (4), Copy (8) and Paste (16)."
                               '(romacs-browser-menu-open-link "Open Link in New Buffer" t))
                             (unless (string-empty-p raw)
                               '(romacs-browser-menu-copy-link "Copy Link URL" t)))))
-         (images (when (or (not (string-empty-p image)) (member "image" (plist-get target :omitted)))
+         (images (cond
+                  ((member "image" (plist-get target :omitted)) '((ignore "Image URL Too Long" nil)))
+                  ((not (string-empty-p image))
                    (list (list 'romacs-browser-menu-save-image "Save Image…"
                                (or (funcall web image) (string-prefix-p "data:" image) (string-prefix-p "blob:" image)))
-                         (list 'romacs-browser-menu-copy-image "Copy Image URL" (not (string-empty-p image)))))))
+                         '(romacs-browser-menu-copy-image "Copy Image URL" t))))))
     (or (delq nil (append (romacs-browser--menu-edits target) (list links images)))
         (list (list (list 'romacs-browser-back "Back" (plist-get state :can-go-back))
                     (list 'romacs-browser-forward "Forward" (plist-get state :can-go-forward))

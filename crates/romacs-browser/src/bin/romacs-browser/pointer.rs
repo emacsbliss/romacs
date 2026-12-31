@@ -11,6 +11,8 @@ pub struct Pointer {
     pub buttons: u32,
     /// Last context click, identified by its helper serial and Chromium frame.
     pub menu: Option<(u64, String)>,
+    /// Frame whose editable node last gained focus in the renderer.
+    pub focused: Option<String>,
 }
 
 /// CEF's flag of BUTTON held down (`EVENTFLAG_*_MOUSE_BUTTON`).

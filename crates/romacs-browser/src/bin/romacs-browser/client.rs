@@ -125,7 +125,15 @@ wrap_client! {
                 return 1;
             }
             let Some(editable) = crate::render::focus_message(message) else { return 0 };
-            update(self.page, |state| state.editable_focus = editable);
+            let id = frame.as_deref().map(identifier).filter(|s| !s.is_empty());
+            change(self.page, |entry| {
+                entry.update(|state| state.editable_focus = editable);
+                if editable {
+                    entry.pointer.focused = id;
+                } else if entry.pointer.focused == id {
+                    entry.pointer.focused = None;
+                }
+            });
             1
         }
     }
@@ -184,6 +192,7 @@ wrap_load_handler! {
                 entry.host.store(Arc::new(host));
                 // The new document has focused nothing yet.
                 entry.dirty |= std::mem::take(&mut entry.state.editable_focus);
+                entry.pointer.focused = None;
                 // Nor is a button down on it.
                 entry.pointer.buttons = 0;
                 entry.video.epoch += 1;
@@ -351,6 +360,7 @@ wrap_request_handler! {
                 helper.fail_calls(self.page, &format!("page {} crashed", self.page));
                 if let Some(entry) = helper.pages.get_mut(&self.page) {
                     entry.pointer.buttons = 0;
+                    entry.pointer.focused = None;
                 }
                 helper.event(self.page, PageEvent::Crashed, status);
             });

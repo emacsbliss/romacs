@@ -10,11 +10,11 @@ use crate::{client, requests, state};
 wrap_context_menu_handler! {
     pub struct Menu { page: u64 }
     impl ContextMenuHandler {
-        fn on_before_context_menu(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>,
+        fn on_before_context_menu(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>,
                                   params: Option<&mut ContextMenuParams>, model: Option<&mut MenuModel>) {
             if let Some(model) = model { model.clear(); }
             let Some(params) = params else { return };
-            let id = frame.as_deref().map(client::identifier).filter(|s| !s.is_empty());
+            let id = clicked_frame(browser.as_deref(), frame.as_deref(), params);
             let mut menu = targets(params);
             state::with(|helper| {
                 menu.serial = helper.next_interaction();
@@ -33,8 +33,39 @@ wrap_context_menu_handler! {
     }
 }
 
+fn clicked_frame(browser: Option<&Browser>, frame: Option<&Frame>, params: &ContextMenuParams) -> Option<String> {
+    let frame = frame?;
+    let frame_url = CefString::from(&params.frame_url()).to_string();
+    let page_url = CefString::from(&params.page_url()).to_string();
+    if frame.is_main() == 0 || frame_url.is_empty() || frame_url == page_url {
+        return Some(client::identifier(frame)).filter(|s| !s.is_empty());
+    }
+    // After a focused subframe navigates, CEF can pass the main frame while
+    // params.frame_url still names the subframe. Bind to it only if unique.
+    let browser = browser?;
+    let mut ids = CefStringList::new();
+    browser.frame_identifiers(Some(&mut ids));
+    let mut found = None;
+    for id in ids {
+        let Some(candidate) = browser.frame_by_identifier(Some(&CefString::from(id.as_str()))) else { continue };
+        if candidate.is_valid() == 0 || candidate.is_main() != 0 { continue }
+        if CefString::from(&candidate.url()).to_string() == frame_url {
+            if found.is_some() { return None }
+            found = Some(id);
+        }
+    }
+    found.filter(|s| !s.is_empty())
+}
+
 fn targets(params: &ContextMenuParams) -> ContextMenu {
     let mut omitted = Vec::new();
+    let image = if params.media_type() == ContextMenuMediaType::IMAGE {
+        let text = CefString::from(&params.source_url()).to_string();
+        if text.is_empty() || text.len() > 1 << 20 {
+            omitted.push("image".to_owned());
+            String::new()
+        } else { text }
+    } else { String::new() };
     let mut whole = |name: &str, value: CefStringUserfree| {
         let text = CefString::from(&value).to_string();
         if text.len() <= 1 << 20 { return text }
@@ -43,9 +74,6 @@ fn targets(params: &ContextMenuParams) -> ContextMenu {
     };
     let mut list = CefStringList::new();
     params.dictionary_suggestions(Some(&mut list));
-    let image = if params.media_type() == ContextMenuMediaType::IMAGE {
-        whole("image", params.source_url())
-    } else { String::new() };
     let misspelling = whole("misspelling", params.misspelled_word());
     ContextMenu {
         x: params.xcoord(), y: params.ycoord(),
@@ -77,9 +105,19 @@ fn act(page: u64, params: &Value) -> Result<(), &'static str> {
     }
 
     let serial = params["serial"].as_u64().ok_or("missing click")?;
-    let frame = browser.focused_frame().filter(|f| f.is_valid() != 0).ok_or("the page moved on")?;
-    let clicked = (serial, client::identifier(&frame));
-    if state::with(|h| h.pages.get(&page).and_then(|p| p.pointer.menu.as_ref()) == Some(&clicked)) != Some(true) {
+    let (held, renderer_focus) = state::with(|h| {
+        let pointer = &h.pages.get(&page)?.pointer;
+        let held = pointer.menu.as_ref().filter(|(s, _)| *s == serial).map(|(_, id)| id.clone())?;
+        Some((held, pointer.focused.clone()))
+    }).flatten().ok_or("the page moved on")?;
+    let frame = browser.frame_by_identifier(Some(&CefString::from(held.as_str())))
+        .filter(|f| f.is_valid() != 0).ok_or("the page moved on")?;
+    let focused = browser.focused_frame().filter(|f| f.is_valid() != 0).ok_or("the page moved on")?;
+    // After a focused subframe navigates, CEF can report the main frame as
+    // focused. Trust the live subframe only if neither CEF nor the renderer
+    // reports focus in another frame.
+    if (client::identifier(&focused) != held && (frame.is_main() != 0 || focused.is_main() == 0))
+        || renderer_focus.as_deref().is_some_and(|id| id != held) {
         return Err("the page moved on");
     }
     if let Some(word) = params["replace"].as_str() {
