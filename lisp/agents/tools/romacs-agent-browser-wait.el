@@ -36,7 +36,8 @@
 (declare-function romacs-browser-page-buffer "romacs-browser" (page))
 (declare-function romacs-browser-navigate "romacs-browser" (page url))
 (declare-function romacs-browser--go "prims/browser.rs" (id how))
-(declare-function romacs-browser-load-ended "romacs-browser" (page))
+(declare-function romacs-browser-load-ended "romacs-browser" (page &optional state))
+(declare-function romacs-browser-dialogs-pending "romacs-browser-dialogs" (page))
 (declare-function romacs-browser-page-state "prims/browser.rs" (id))
 (declare-function romacs-browser-read-head "romacs-browser-read" (page &optional timeout focus))
 (declare-function romacs-browser-read "romacs-browser-read" (page options &optional timeout))
@@ -226,6 +227,11 @@ section it took by its words and of matches with only some of them."
   "LINE, of what a page did, as what came after the answer LABEL."
   (if label (format "after %s: %s" label line) line))
 
+(defun romacs-agent-browser--question-name (plist)
+  "The message or kind of question PLIST, if known."
+  (let ((text (plist-get plist :message)))
+    (when plist (if (string-empty-p (or text "")) (format "%s" (plist-get plist :type)) text))))
+
 (defun romacs-agent-browser--heard (watch type plist)
   "Return WATCH after its page's event TYPE with PLIST.
 :gone records how the page ended, :asked a question for the user,
@@ -236,9 +242,7 @@ section it took by its words and of matches with only some of them."
       ((or 'crashed 'dead 'closed)
        (if (consp (plist-get watch :gone)) watch (plist-put watch :gone type)))
       ('prompt (if (eq (plist-get plist :type) 'download) watch
-                 (plist-put watch :asked (let ((message (plist-get plist :message)))
-                                           (if (and message (not (string-empty-p message))) message
-                                             (format "%s" (plist-get plist :type)))))))
+                 (plist-put watch :asked (romacs-agent-browser--question-name plist))))
       ((or 'popup 'mailto) (plist-put watch :popped t))
       ('download
        (let ((id (plist-get plist :download)))
@@ -465,7 +469,11 @@ gone, dead, held by a question it asks the user, or slow."
 (defun romacs-agent-browser--attempt (function page &rest arguments)
   "Read PAGE with FUNCTION and ARGUMENTS.  Retry only self-answered questions."
   (condition-case err (apply function page arguments)
-    (romacs-browser-asking (if (gethash page romacs-agent-browser--opened) 'timeout 'asked))
+    (romacs-browser-asking
+     (if (gethash page romacs-agent-browser--opened) 'timeout
+       (require 'romacs-browser-dialogs)
+       (let ((name (romacs-agent-browser--question-name (romacs-browser-dialogs-pending page))))
+         (cons 'asked (if name (concat romacs-agent-browser--asking ": " name) romacs-agent-browser--asking)))))
     (error (if (equal err '(error "Timed out waiting for the browser")) 'timeout (cons 'failed err)))))
 
 (defun romacs-agent-browser--look-time (end now limit)
@@ -477,7 +485,7 @@ A late timer must still observe the document at the deadline."
   "Next find operation at NOW after RESULT begun at BEGAN.
 Keep LAST until END unless GONE."
   (cond (gone (list 'finish (list :error (romacs-agent-browser--note (list :gone gone) 'done))))
-        ((eq result 'asked) (list 'finish (list :error romacs-agent-browser--asking)))
+        ((eq (car-safe result) 'asked) (list 'finish (list :error (cdr result))))
         ((eq (car-safe result) 'failed) result)
         ((and last (not (plist-get last :error))
               (or (> (or (plist-get last :elementCount) 0) 0)
@@ -544,7 +552,8 @@ Reconsider both after each HEAD and inline READ, begun at BEGAN, which can park.
                            (+ (plist-get watch :until-start) romacs-agent-browser--settle-seconds))))
            '(resume))
           ((or note (plist-get watch :not-sent)) (list 'finish nil nil note))
-          ((or (eq head 'asked) (eq read 'asked)) (list 'finish nil nil romacs-agent-browser--asking))
+          ((eq (car-safe head) 'asked) (list 'finish nil nil (cdr head)))
+          ((eq (car-safe read) 'asked) (list 'finish nil nil (cdr read)))
           ((numberp load) (list 'load load))
           ((romacs-agent-browser--stale-p watch state head read) '(reset))
           ((romacs-agent-browser--early-p watch now) '(early))
@@ -605,7 +614,7 @@ does not need."
       (while t
         (let* ((w (cdr watch))
                (state (romacs-agent-browser--state page))
-               (ended (and state (eq (plist-get w :kind) 'session) (romacs-browser-load-ended page)))
+               (ended (and state (eq (plist-get w :kind) 'session) (romacs-browser-load-ended page state)))
                (now (float-time)))
           (pcase (romacs-agent-browser--decision w state ended head read now began)
             ('(early) (throw 'answer nil))

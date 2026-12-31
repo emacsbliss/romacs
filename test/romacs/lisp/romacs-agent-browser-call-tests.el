@@ -11,6 +11,7 @@
 (require 'romacs-test-cef)
 (require 'romacs-agent-browser)
 (require 'romacs-browser-read)
+(require 'romacs-browser-dialogs)
 
 (defun romacs-agent-browser-call-tests--run (handler &rest pairs)
   "Drive HANDLER with PAIRS until the reply or its error."
@@ -311,6 +312,24 @@
        (should (equal (plist-get (romacs-browser-page-state page) :url) good))
        (should (equal (gethash "url" (romacs-agent-browser-call-tests--run
                                       #'romacs-agent-browser--navigate "page" page "go" "reload")) bad))))))
+
+(ert-deftest romacs-agent-browser-navigate-past-an-open-question ()
+  "A question from the page being left cannot end the new load."
+  (romacs-agent-browser-call-tests--refusal
+   (lambda (page good _bad _open)
+     (let ((romacs-browser-dialogs--asking t) (romacs-browser-dialogs--queue nil)
+           (target (concat good "next")))
+       (romacs-agent-browser--set-hidden page nil)
+       (romacs-agent-browser-call-tests--run #'romacs-agent-browser--eval "page" page
+                                             "expression" "setTimeout(()=>confirm('Pay now?'),50);1")
+       (let ((end (+ (float-time) 4)))
+         (while (and (not (assq page romacs-browser-dialogs--queue)) (< (float-time) end))
+           (romacs--browser-dispatch)
+           (sleep-for 0.02)))
+       (should (assq page romacs-browser-dialogs--queue))
+       (let ((reply (romacs-agent-browser-call-tests--run #'romacs-agent-browser--navigate "page" page "url" target)))
+         (should (equal (gethash "url" reply) target))
+         (should-not (gethash "note" reply)))))))
 
 (provide 'romacs-agent-browser-call-tests)
 ;;; romacs-agent-browser-call-tests.el ends here

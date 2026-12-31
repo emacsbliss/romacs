@@ -61,6 +61,14 @@ struct Page {
     changed: bool,
 }
 
+impl Page {
+    fn load_ended(&self) -> bool { self.ended >= self.load }
+
+    fn snapshot(&self) -> BrowserPageState {
+        BrowserPageState { load_ended: self.load_ended(), ..self.state.clone() }
+    }
+}
+
 /// One request and its wake destination. A deferred caller has no
 /// descriptor and looks again when the next event batch arrives.
 struct Reply {
@@ -127,14 +135,14 @@ impl Mirror {
     }
 
     pub(crate) fn state(&self, page: u64) -> Result<BrowserPageState, String> {
-        self.pages.get(&page).map(|p| p.state.clone()).ok_or_else(|| format!("No browser page {page}"))
+        self.pages.get(&page).map(Page::snapshot).ok_or_else(|| format!("No browser page {page}"))
     }
 
     /// Whether PAGE's last load has ended, or the page waits on a prompt
     /// and so goes no further until Lisp answers.
     pub(crate) fn settled(&self, page: u64) -> Result<bool, String> {
         let asking = self.asks.stall(page) >= Stall::Load;
-        self.pages.get(&page).map(|p| p.state.dead || p.ended >= p.load || asking).ok_or_else(|| format!("No browser page {page}"))
+        self.pages.get(&page).map(|p| p.state.dead || p.load_ended() || asking).ok_or_else(|| format!("No browser page {page}"))
     }
 
     /// Whether events wait for Lisp.
@@ -395,7 +403,7 @@ impl Mirror {
         let states = changed.into_iter().filter_map(|id| {
             let page = self.pages.get_mut(&id)?;
             page.changed = false;
-            Some(BrowserEvent { page: id, state: Some(page.state.clone()), ..BrowserEvent::default() })
+            Some(BrowserEvent { page: id, state: Some(page.snapshot()), ..BrowserEvent::default() })
         });
         let downloads = std::mem::take(&mut self.downloads).into_iter()
             .map(|(id, page, download)| BrowserEvent { page, kind: BrowserEventKind::Download, fields: browser_prompts::download_fields(id, &download), ..BrowserEvent::default() });

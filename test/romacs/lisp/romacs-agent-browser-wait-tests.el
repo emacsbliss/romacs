@@ -7,6 +7,7 @@
   (require 'romacs-agent-test-state))
 (require 'romacs-agent-browser)
 (require 'romacs-browser-read)
+(require 'romacs-browser-dialogs)
 
 (ert-deftest romacs-agent-browser-head-miss-retries-without-extending-the-budget ()
   (let ((now 1.0) (tries 0) (romacs-agent-browser--watches nil)
@@ -190,7 +191,8 @@
                          (romacs-mcp--object "exception" (romacs-mcp--object "value" t))))))
 
 (ert-deftest romacs-agent-browser-find-distinguishes-who-answers ()
-  (let ((romacs-agent-browser--opened (make-hash-table)))
+  (let ((romacs-agent-browser--opened (make-hash-table))
+        (romacs-browser-dialogs--queue '((2 :type confirm :message "Pay now?"))))
     (puthash 1 t romacs-agent-browser--opened)
     (cl-letf (((symbol-function 'romacs-browser-read)
                (lambda (page &rest _) (signal 'romacs-browser-asking (list page)))))
@@ -200,7 +202,7 @@
         (should (eq (car (funcall look 1)) 'retry))
         (let ((result (funcall look 2)))
           (should (eq (car result) 'finish))
-          (should (string-match-p "asks the user" (plist-get (cadr result) :error))))))))
+          (should (string-match-p "asks the user.*Pay now" (plist-get (cadr result) :error))))))))
 
 (ert-deftest romacs-agent-browser-discards-looks-across-documents ()
   (let ((watch '(:kind act :navigations 1 :looked 1 :until-start 2 :until 30

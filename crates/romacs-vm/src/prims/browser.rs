@@ -86,7 +86,9 @@ fn romacs_browser_close(cx, id: Value) {
 
 // Page ID's state as last pushed, never waiting: (:url URL :title TITLE
 // :loading BOOL :progress FLOAT :can-go-back BOOL :can-go-forward BOOL
-// :editable-focus BOOL :dead BOOL :navigations COUNT :error FAILURE).
+// :editable-focus BOOL :dead BOOL :load-ended BOOL :navigations COUNT :error FAILURE).
+// :load-ended records the end of the last session load, independently
+// of page-initiated loads and prompts that interrupt a blocking wait.
 // COUNT rises when a main-frame navigation begins, including a cached
 // restore. FAILURE is nil or (:url REFUSED-URL :code NET-ERROR).
 defsubr! { name = "romacs-browser-page-state", gnu = "romacs:browser", effect = Global,

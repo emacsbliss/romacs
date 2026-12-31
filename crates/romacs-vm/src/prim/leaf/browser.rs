@@ -234,7 +234,7 @@ impl Leaf<'_> {
             let code = self.browser_int(i128::from(*code));
             self.browser_plist(vec![(":url", url), (":code", code)])
         });
-        self.browser_plist(vec![(":navigations", navigations), (":error", error),
+        self.browser_plist(vec![(":load-ended", Value::from_bool(state.load_ended)), (":navigations", navigations), (":error", error),
                                 (":url", url), (":title", title), (":loading", Value::from_bool(state.loading)), (":progress", progress),
                                 (":can-go-back", Value::from_bool(state.can_go_back)), (":can-go-forward", Value::from_bool(state.can_go_forward)),
                                 (":editable-focus", Value::from_bool(state.editable_focus)), (":dead", Value::from_bool(state.dead))])

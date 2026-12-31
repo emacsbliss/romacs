@@ -20,6 +20,8 @@ pub struct BrowserPageState {
     pub url: String,
     pub title: String,
     pub loading: bool,
+    /// The helper reported the end of the session's most recent load.
+    pub load_ended: bool,
     /// Main-frame navigations begun, including cached history restores.
     pub navigations: u64,
     /// Refused URL and network error, independent of the displayed address.

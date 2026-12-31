@@ -215,10 +215,12 @@ and ends.  Waits at most TIMEOUT seconds when non-nil; C-g quits the
 wait."
   (romacs-browser--wait page timeout))
 
-(defun romacs-browser-load-ended (page)
-  "PAGE's state when its current load (as `romacs-browser-wait-load'
-says it) has ended, else nil, at once."
-  (condition-case nil (romacs-browser--wait page 0) (error nil)))
+(defun romacs-browser-load-ended (page &optional state)
+  "Return PAGE's STATE if its last session load ended, nil otherwise.
+Read STATE now when omitted.  A question wakes `romacs-browser-wait-load'
+but cannot by itself end the load."
+  (let ((state (or state (ignore-errors (romacs-browser-page-state page)))))
+    (and (plist-get state :load-ended) state)))
 
 (defun romacs-browser-answer (prompt ok &optional values)
   "Answer PROMPT, a `prompt' event's :prompt: when OK, with VALUES, a list

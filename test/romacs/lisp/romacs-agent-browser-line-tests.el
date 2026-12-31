@@ -479,5 +479,41 @@
         (should (equal (gethash "earlier" answer) "after browser_act click 3: download complete: /d/a")))
       (funcall (nth 3 b)))))
 
+(ert-deftest romacs-agent-browser-line-reset-during-inline-read ()
+  "A document replaced during the read needs its own head, text and question."
+  (dolist (asked '(nil t))
+    (romacs-agent-browser-line--with-page
+      (let ((reads 0) (heads 0) (looks 0)
+            (watch (romacs-agent-browser--watch 1 'act 0 :read '(:include "text"))))
+        (setq now 11.0)
+        (cl-letf (((symbol-function 'romacs-agent-browser--state)
+                   (lambda (_) (when (> (cl-incf looks) 12) (error "Reset did not converge")) state))
+                  ((symbol-function 'romacs-browser-read-head)
+                   (lambda (&rest _) (cl-incf heads) (append state '(:quiet 900))))
+                  ((symbol-function 'romacs-browser-read)
+                   (lambda (&rest _)
+                     (cond ((= (cl-incf reads) 1) (setq state '(:url "v" :title "B" :navigations 1)) '(:text "old"))
+                           (asked (signal 'romacs-browser-asking '(1)))
+                           (t '(:text "new"))))))
+          (let ((answer (car (romacs-agent-browser--answer watch))))
+            (should (= heads 2))
+            (should (= reads 2))
+            (should (equal (gethash "title" answer) "B"))
+            (if asked
+                (progn (should (string-match-p "asks the user" (gethash "note" answer)))
+                       (should-not (gethash "text" answer)))
+              (should (equal (gethash "text" answer) "new")))))))))
+
+(ert-deftest romacs-agent-browser-line-fill-navigates ()
+  "The fill itself starts a document, before the final action or settle read."
+  (romacs-agent-browser-line--with-page
+    (setq effect (lambda () (setq state '(:url "u" :title "A" :loading t :navigations 1))))
+    (let ((job (romacs-agent-browser--act (romacs-mcp--object "page" 1 "fill" [[2 "a"]] "include" "none"))))
+      (setq now 13.0)
+      (should-not (funcall (nth 1 job)))
+      (setq state '(:url "v" :title "B" :navigations 1))
+      (should (equal (gethash "title" (car (funcall (nth 1 job)))) "B"))
+      (funcall (nth 3 job)))))
+
 (provide 'romacs-agent-browser-line-tests)
 ;;; romacs-agent-browser-line-tests.el ends here
