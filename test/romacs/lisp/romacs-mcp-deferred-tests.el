@@ -162,7 +162,7 @@ starts the session's undo timer in those lists."
 (defun romacs-mcp-deferred-tests--fire (timer)
   "Run TIMER as the command loop does, off its list first."
   (cancel-timer timer)
-  (funcall (timer--function timer)))
+  (apply (timer--function timer) (timer--args timer)))
 
 (defun romacs-mcp-deferred-tests--session ()
   "What these tests could disturb in the session that runs them."
@@ -326,6 +326,24 @@ withdrawable."
          (should (equal cleaned '(older)))
          (romacs-mcp--withdraw peer 9 1)
          (should (equal cleaned '(newer older))))))))
+
+(ert-deftest romacs-mcp-deferred-parked-poll-leaves-an-alarm ()
+  "A fired one-shot must not strand an older settling request during a read."
+  (romacs-mcp-deferred-tests--with
+   (lambda (peer)
+     (let (during asked)
+       (romacs-mcp-deferred-tests--defer peer 1 (lambda () (push 1 asked) nil) (+ (float-time) 0.1))
+       (romacs-mcp-deferred-tests--defer
+        peer 2 (lambda ()
+                 (push 2 asked)
+                 (when (memq romacs-mcp--deferred-alarm timer-list)
+                   (romacs-mcp-deferred-tests--fire romacs-mcp--deferred-alarm)
+                   (setq during (copy-sequence asked)))
+                 '("done"))
+        (float-time))
+       (cl-letf (((symbol-function 'process-send-string) #'ignore))
+         (romacs-mcp-deferred-tests--fire romacs-mcp--deferred-alarm))
+       (should (equal during '(1 2)))))))
 
 (provide 'romacs-mcp-deferred-tests)
 ;;; romacs-mcp-deferred-tests.el ends here

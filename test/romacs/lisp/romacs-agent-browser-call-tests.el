@@ -203,5 +203,30 @@
           (should-not (file-exists-p partial)))
       (when (and partial (file-exists-p partial)) (delete-file partial)))))
 
+(ert-deftest romacs-agent-browser-withdrawn-snapshot-preserves-earlier ()
+  "Withdrawal while reading leaves late events for a subsequent answer."
+  (dolist (ms '(0 9000))
+    (let ((wanted t) (reads 0) (romacs-agent-browser--late (make-hash-table)))
+      (puthash 4 '("confirm dismissed") romacs-agent-browser--late)
+      (cl-letf (((symbol-function 'romacs-browser-page-buffer) (lambda (_) (current-buffer)))
+                ((symbol-function 'romacs-browser-page-state) (lambda (_) '(:title "a")))
+                ((symbol-function 'romacs-mcp-call-wanted-function) (lambda () (lambda () wanted)))
+                ((symbol-function 'romacs-browser-read)
+                 (lambda (&rest _) (cl-incf reads) (setq wanted nil) '(:matchCount 1))))
+        (let ((job (romacs-agent-browser--snapshot (romacs-mcp--object "page" 4 "find" "a" "waitMs" ms))))
+          (should (zerop reads))
+          (funcall (nth 1 job))
+          (should (= reads 1))
+          (should (equal (romacs-agent-browser--take-late 4) '("confirm dismissed"))))))))
+
+(ert-deftest romacs-agent-browser-quit-ends-snapshot ()
+  "A quit during either read must not look like a poll still pending."
+  (dolist (ms '(0 9000))
+    (cl-letf (((symbol-function 'romacs-browser-page-buffer) (lambda (_) (current-buffer)))
+              ((symbol-function 'romacs-browser-page-state) (lambda (_) '(:title "a")))
+              ((symbol-function 'romacs-browser-read) (lambda (&rest _) (signal 'quit nil))))
+      (let ((job (romacs-agent-browser--snapshot (romacs-mcp--object "page" 4 "find" "a" "waitMs" ms))))
+        (should-error (with-local-quit (funcall (nth 1 job))) :type 'user-error)))))
+
 (provide 'romacs-agent-browser-call-tests)
 ;;; romacs-agent-browser-call-tests.el ends here

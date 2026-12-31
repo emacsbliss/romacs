@@ -429,30 +429,34 @@ is in; the refs it gave stay."
                                 "mine" (if (equal (gethash page romacs-agent-browser--owners 'nobody) caller) t :false)
                                 "dead" (if (plist-get state :dead) t :false)))))))
 
-(defun romacs-agent-browser--snapshot-answer (page result)
-  "Return PAGE's RESULT with any late events since the last answer."
+(defun romacs-agent-browser--snapshot-answer (page result wanted)
+  "Return PAGE's RESULT with late events only if still WANTED."
   (let ((answer (romacs-agent-browser--read-object page (romacs-agent-browser--state page) result))
-        (earlier (romacs-agent-browser--take-late page)))
+        (earlier (and (funcall wanted) (romacs-agent-browser--take-late page))))
     (when earlier (puthash "earlier" (string-join earlier "\n") answer))
     answer))
 
 (defun romacs-agent-browser--await-match (page read ms)
-  "Defer PAGE's READ until it matches or MS milliseconds elapse."
-  (let* ((next (float-time)) (end (+ next (/ ms 1000.0))) last)
+  "Defer PAGE's READ, retrying a find for up to MS milliseconds."
+  (let* ((next (float-time)) (end (+ next (/ ms 1000.0)))
+         (wanted (romacs-mcp-call-wanted-function)) last)
     (romacs-mcp-defer
      (lambda ()
-       (let* ((now (float-time))
-              (state (romacs-agent-browser--state page)))
-         (when (or (>= now next) (romacs-agent-browser--terminal nil state))
-           (let* ((result (and (< now end) (not (romacs-agent-browser--terminal nil state))
-                               (romacs-agent-browser--attempt #'romacs-browser-read page read
-                                                              (min (- end now) romacs-agent-browser--read-seconds))))
-                  (gone (romacs-agent-browser--terminal nil (romacs-agent-browser--state page))))
-             (when (and (consp result) (keywordp (car result))) (setq last result))
-             (pcase (romacs-agent-browser--match-step result last gone end (float-time))
-               (`(finish ,value) (list (romacs-agent-browser--snapshot-answer page value)))
-               (`(failed ,type . ,args) (signal type args))
-               (`(retry ,at) (setq next at) (romacs-mcp-deferred-retime at) nil))))))
+       (condition-case nil
+           (if (zerop ms)
+               (list (romacs-agent-browser--snapshot-answer page (romacs-browser-read page read) wanted))
+             (let* ((now (float-time)) (gone (romacs-agent-browser--terminal nil (romacs-agent-browser--state page))))
+               (when (or gone (>= now next))
+                 (let ((result (and (< now end) (not gone)
+                                    (romacs-agent-browser--attempt #'romacs-browser-read page read
+                                                                   (min (- end now) romacs-agent-browser--read-seconds)))))
+                   (setq gone (romacs-agent-browser--terminal nil (romacs-agent-browser--state page)))
+                   (when (and (consp result) (keywordp (car result))) (setq last result))
+                   (pcase (romacs-agent-browser--match-step result last gone end (float-time))
+                     (`(finish ,value) (list (romacs-agent-browser--snapshot-answer page value wanted)))
+                     (`(failed ,type . ,args) (signal type args))
+                     (`(retry ,at) (setq next at) (romacs-mcp-deferred-retime at) nil))))))
+         (quit (user-error "Browser snapshot interrupted"))))
      next)))
 
 (defun romacs-agent-browser--snapshot (arguments)
@@ -462,9 +466,8 @@ is in; the refs it gave stay."
          (ms (or (romacs-mcp-arg arguments "waitMs") 0)))
     (when (eq read 'none) (user-error "include is what to read: none reads nothing"))
     (unless (and (natnump ms) (<= ms 10000)) (user-error "waitMs must be between 0 and 10000"))
-    (cond ((zerop ms) (romacs-agent-browser--snapshot-answer page (romacs-browser-read page read)))
-          ((not (plist-get read :find)) (user-error "waitMs needs find"))
-          (t (romacs-agent-browser--await-match page read ms)))))
+    (when (and (> ms 0) (not (plist-get read :find))) (user-error "waitMs needs find"))
+    (romacs-agent-browser--await-match page read ms)))
 
 (defun romacs-agent-browser--fill-one (page ref value)
   "Set PAGE's field REF to VALUE as typing or choosing would, and return

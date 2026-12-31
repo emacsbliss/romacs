@@ -18,6 +18,10 @@ class Page(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(b'<title>Local</title><h1>Local page</h1>')
 
+        if self.path == '/settling':
+            self.wfile.write(b'''<main aria-busy="true">Reading</main>
+                <script>setTimeout(()=>document.querySelector('main').removeAttribute('aria-busy'),650)</script>''')
+
     def log_message(self, *_):
         pass
 
@@ -107,6 +111,40 @@ def exercise(meta, url, a, b):
         print('cancel', elapsed(began), flush=True)
         assert elapsed(began) < 2000
 
+        busy = 'setTimeout(()=>{let until=Date.now()+3500;while(Date.now()<until){}},120);7'
+        for minibuffer in (False, True):
+            if minibuffer:
+                prompt()
+            a.call('browser_eval', dict(page=p, expression=busy))
+            time.sleep(0.25)
+            held = start(a, 'browser_snapshot', page=p)
+            time.sleep(0.2)
+            typed = time.time()
+            if minibuffer:
+                keys('a b c')
+            ident_ms, _ = finish(b, start(b, 'romacs_identity'))
+            nav_ms, answer = finish(b, start(b, 'browser_navigate', page=q, url=url + 'other'))
+            assert json.loads(answer)['title'] == 'Local'
+            key_ms = leave(typed) if minibuffer else 0
+            held_ms, answer = finish(a, held)
+            assert 'Local page' in answer
+            print('snapshot', minibuffer, ident_ms, nav_ms, key_ms, held_ms, flush=True)
+            assert held_ms > 2000 and (minibuffer or max(ident_ms, nav_ms) < 2000)
+
+        a.call('browser_eval', dict(page=p, expression=busy))
+        time.sleep(0.25)
+        nav = start(b, 'browser_navigate', page=q, url=url + 'settling')
+        check = f'(and (plist-get (cdr (assq {q} romacs-agent-browser--watches)) :look-at) t)'
+        while a.call('romacs_eval', dict(code=check)) != 't':
+            assert elapsed(nav) < 1500, 'Navigation never reached settling'
+            time.sleep(0.03)
+        held = start(a, 'browser_snapshot', page=p)
+        nav_ms, answer = finish(b, nav)
+        assert json.loads(answer)['title'] == 'Local'
+        held_ms, answer = finish(a, held)
+        assert 'Local page' in answer
+        print('settling', nav_ms, held_ms, flush=True)
+        assert nav_ms < 2000 < held_ms
     finally:
         b.call('browser_close', dict(pages=[p, q]))
 
