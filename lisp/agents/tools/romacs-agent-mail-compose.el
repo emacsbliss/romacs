@@ -23,6 +23,8 @@
 (declare-function romacs-mail-send-spool-buffer "romacs-mail-send" (buf))
 (declare-function romacs-mail-send-forget-failed "romacs-mail-send" (&optional buffer))
 (declare-function romacs-mail-send-context "romacs-mail-send" (&optional buf))
+(declare-function romacs-mail-address-sender "romacs-mail-address" (buffer))
+(declare-function message-call-here "message" (function &rest arguments))
 (declare-function message-run-hook "message" (hook))
 (declare-function message-buffer-name "message" (type &optional to group))
 (declare-function message-send-mail "message" (&optional _))
@@ -330,13 +332,14 @@ With DECODE they are encoded there."
   (unless (cl-some (lambda (header) (not (string-blank-p (or (romacs-agent-mail--header-field header) "")))) '("to" "cc" "bcc"))
     (user-error "Message has no recipients (set To, Cc, or Bcc)")))
 
-(defun romacs-agent-mail--validate-before-send (buf)
-  "Verify compose buffer BUF has at least one recipient and a valid sender account."
+(defun romacs-agent-mail--validate-before-send (buf &optional final)
+  "Verify compose buffer BUF has at least one recipient and a valid sender account.
+With FINAL it is the mail as it goes out, and must say itself whom it is from."
   (require 'romacs-mail-send)
   (require 'romacs-mail-bridge)
   (with-current-buffer buf
     (romacs-agent-mail--check-recipients)
-    (let ((from (romacs-mail-send-extract-from buf)))
+    (let ((from (if final (romacs-mail-address-sender buf) (romacs-mail-send-extract-from buf))))
       (when (or (null from) (string-empty-p from))
         (user-error "Message has no From address and no mail accounts are configured"))
       (when romacs-mail-accounts
@@ -354,11 +357,11 @@ and recipient :policy that its headers say once every hook had them.
 It is what `message-send' does up to where a mail is sent, and none of what
 sends one or is done for one that went.  A question is refused as an error."
   (require 'mml-sec)
-  (let* ((sent nil) (inhibit-message t) (message-generate-new-buffers 'unsent)
+  (let* ((work (current-buffer)) (sent nil) (inhibit-message t) (message-generate-new-buffers 'unsent)
          (refuse (lambda (prompt &rest _) (user-error "%s" (string-trim prompt)))))
     (cl-letf (((symbol-function 'y-or-n-p) refuse) ((symbol-function 'yes-or-no-p) refuse)
               ((symbol-function 'read-multiple-choice) refuse))
-      (save-current-buffer (message-mode))
+      (message-call-here #'message-mode)
       (message-fix-before-sending)
       (message-run-hook 'message-send-hook)
       (when (and (mml-secure-is-encrypted-p 'anywhere) (not (mml-secure-is-encrypted-p)))
@@ -367,11 +370,12 @@ sends one or is done for one that went.  A question is refused as an error."
       (setq-local message-send-mail-partially-limit nil
                   message-send-mail-real-function
                   (lambda ()
+                    (unless (buffer-live-p work) (error "The mail was killed as it was encoded"))
                     ;; `message-header-hook' ran since.
                     (save-restriction
                       (message-narrow-to-headers)
                       (message-remove-header "X-Message-SMTP-Method"))
-                    (setq sent (list :from (romacs-agent-mail--validate-before-send (current-buffer))
+                    (setq sent (list :from (romacs-agent-mail--validate-before-send (current-buffer) t)
                                      :headers (romacs-agent-mail--summary-headers t)
                                      :policy (romacs-agent-mail--recipient-policy (current-buffer))
                                      :spool (romacs-mail-send-spool-buffer (current-buffer))))))

@@ -283,6 +283,159 @@ it makes a header, changes nothing there and leaves nothing undone here."
       (should (equal before (romacs-agent-mail-safety-tests--state mine)))
       (should-not (get-buffer " *message resend*")))))
 
+(defun romacs-agent-mail-safety-tests--killer (mine &optional name)
+  "A function that once kills the current buffer, and goes to MINE.
+With the regexp NAME it kills the one of that name, when there is one."
+  (let ((done nil))
+    (lambda (&rest _)
+      (when-let* ((buffer (and (not done)
+                               (if name (cl-find name (buffer-list) :key #'buffer-name :test #'string-match-p) (current-buffer))))
+                  (kill-buffer-query-functions '(always)))
+        (setq done t)
+        (with-current-buffer buffer (set-buffer-modified-p nil))
+        (kill-buffer buffer)
+        (set-buffer mine)
+        nil))))
+
+(defun romacs-agent-mail-safety-tests--saved-mail ()
+  "A saved mail of the user's that could be sent, and a function for all of it."
+  (let ((mine (save-window-excursion (save-current-buffer (romacs-mail-compose "b@example.org" "Mine") (current-buffer)))))
+    (with-current-buffer mine
+      (message-replace-header "Fcc" "~/sent")
+      (setq message-encoded-mail-cache "Mine")
+      (set-buffer-modified-p nil))
+    (cons mine (lambda ()
+                 (list (romacs-agent-mail-safety-tests--state mine) (with-current-buffer mine (without-restriction (buffer-string)))
+                       (mapcar (lambda (local) (buffer-local-value local mine))
+                               '(major-mode message-encoded-mail-cache message-sent-message-via message-send-mail-real-function
+                                 enable-multibyte-characters)))))))
+
+(ert-deftest romacs-agent-mail-safety-a-mail-ends-with-its-buffer ()
+  "Where a hook kills what is sent and goes to a saved mail, nothing goes, and
+that one is as it was."
+  (pcase-dolist (`(,from ,name . ,ways)
+                 '((message-mode-hook "\\` \\*romacs-agent-mail-encode" live dry) (message-send-hook nil live dry hand)
+                   (message-header-hook nil live dry hand) (sign "\\` message temp" live dry hand)
+                   (sign "\\` \\*romacs-agent-mail-encode" live dry)))
+    (dolist (how ways)
+      (ert-info ((format "%s, %s" from how) :prefix "Killed by: ")
+        (romacs-agent-mail-safety-tests--with
+          (pcase-let* ((`(,mine . ,state) (romacs-agent-mail-safety-tests--saved-mail)) (before (funcall state)) (next nil)
+                       (killer (romacs-agent-mail-safety-tests--killer mine name)) (signs (eq from 'sign))
+                       ;; That one writes where it is called.
+                       (mml-sign-alist `(("pgpmime" ,(lambda (&rest _) (save-current-buffer (funcall killer))) list)))
+                       (draft (and (eq how 'hand) (progn (romacs-mail-compose "a@example.org" "Plans") (current-buffer)))))
+            (when (and draft signs) (mml-secure-message-sign-pgpmime))
+            ;; Any mode runs the rest of its own hook wherever one function of it goes.
+            (cl-progv (and (not signs) (list from))
+                (list (cons killer (and (not (eq from 'message-mode-hook)) (list (lambda () (push (current-buffer) next))))))
+              (let ((answer (if draft (condition-case failure (message-send) (error (list 'error (cadr failure))))
+                              (romacs-agent-mail-safety-tests--call "mail_send" "to" "a@example.org" "body" "Text." "sign" (if signs t :false)
+                                                                    "dry_run" (if (eq how 'dry) t :false)))))
+                (should (equal '(error "Selecting deleted buffer") answer))))
+            (should-not next)
+            (should-not romacs-agent-mail-safety-tests--asked)
+            (should-not (directory-files-recursively dir "\\.eml\\'"))
+            (should (equal before (funcall state)))))))))
+
+(ert-deftest romacs-agent-mail-safety-a-new-draft-that-is-killed-is-none ()
+  "What a function of the user's kills as it is made is not made of another."
+  (pcase-dolist (`(,from . ,ways) '((message-mode-hook drafted failed) (mml-mode-hook drafted failed) (auto-fill-mode-hook drafted)
+                                    (abbrev-mode-hook drafted) (auto-save-mode-hook drafted) (message-default-headers drafted)
+                                    (romacs-mail-send--transport-mode-hook drafted failed restored)
+                                    (romacs-mail-compose-minor-mode-hook drafted failed restored)
+                                    (message-header-setup-hook drafted) (message-setup-hook drafted) (message-signature drafted)
+                                    (X-Note drafted) (message-citation-line-function cited)))
+    (dolist (how ways)
+      (ert-info ((format "%s, %s" from how) :prefix "Killed by: ")
+        (romacs-agent-mail-safety-tests--with
+          (pcase-let* ((`(,mine . ,state) (romacs-agent-mail-safety-tests--saved-mail))
+                       (before (progn (with-current-buffer mine (set-buffer-modified-p t)) (funcall state)))
+                       (killer (romacs-agent-mail-safety-tests--killer mine)) (message-generate-headers-first t)
+                       (message-fill-column 72) (message-auto-save-directory (file-name-as-directory dir))
+                       (message-required-mail-headers `(,@(and (eq from 'X-Note) '((optional . X-Note))) ,@message-required-mail-headers)))
+            (when (eq how 'cited)
+              (romacs-mail-compose "a@example.org" "Plans")
+              (message-goto-body)
+              (save-excursion (insert "From: a@example.org\n\nText.\n") (push-mark (point) t)))
+            (cl-progv (and (not (eq from 'X-Note)) (list from)) (list (if (string-suffix-p "-hook" (symbol-name from)) (list killer) killer))
+              (cl-letf (((symbol-function 'X-Note) killer))
+                (should (equal "Selecting deleted buffer"
+                               (condition-case failure
+                                   (pcase how
+                                     ('drafted (cadr (romacs-agent-mail-safety-tests--call
+                                                      "mail_draft" "to" "a@example.org" "body" "Text." "show" :false)))
+                                     ((or 'failed 'restored) (romacs-agent-mail-safety-tests--new-draft how))
+                                     ('cited (message-cite-original)))
+                                 (error (cadr failure)))))))
+            (should (equal before (funcall state)))
+            (should-not (cl-some #'buffer-live-p (remq mine romacs-agent-mail-safety-tests--made)))))))))
+
+(ert-deftest romacs-agent-mail-safety-a-mail-sent-again-ends-no-other-buffer ()
+  "Also where `message-sent-hook' killed its buffer first, or fails."
+  (dolist (how '(kills fails))
+    (ert-info ((symbol-name how) :prefix "The hook: ")
+      (romacs-agent-mail-safety-tests--with
+        (pcase-let* ((`(,mine . ,state) (romacs-agent-mail-safety-tests--saved-mail)) (before (funcall state)) (next nil)
+                     (message-send-mail-function #'ignore)
+                     (message-sent-hook (list (if (eq how 'kills) (romacs-agent-mail-safety-tests--killer mine)
+                                                (lambda () (set-buffer mine) (error "Mine")))
+                                              (lambda () (push (current-buffer) next)))))
+          (with-temp-buffer
+            (insert "From: b@example.org\nTo: me@example.org\nSubject: Plans\n\nText.\n")
+            (should (equal (if (eq how 'kills) "Selecting deleted buffer" "Mine")
+                           (cadr (should-error (message-resend "a@example.org"))))))
+          (should-not next)
+          (should (buffer-live-p mine))
+          (should (equal before (funcall state)))
+          (should-not (get-buffer " *message resend*")))))))
+
+(ert-deftest romacs-agent-mail-safety-a-mail-that-says-no-sender-is-not-sent ()
+  "Where `message-header-hook' takes or spoils its From, no other account sends it."
+  (dolist (from '(nil "Home" "<>" "other@example.org"))
+    (dolist (how '(live dry hand))
+      (ert-info ((format "%S, %s" from how) :prefix "From: ")
+        (romacs-agent-mail-safety-tests--with
+          (let* ((romacs-mail-accounts (append romacs-mail-accounts '(("Home" :address "home@example.org" :smtp "smtp.example.org:587"))))
+                 (message-header-hook (list (lambda () (romacs-agent-mail-safety-tests--put "From" from))))
+                 (answer (if (eq how 'hand)
+                             (progn (romacs-mail-compose "a@example.org" "Plans" '(("From" . "home@example.org")))
+                                    (condition-case failure (message-send) (user-error (list 'error (cadr failure)))))
+                           (romacs-agent-mail-safety-tests--call "mail_send" "from" "Home" "to" "a@example.org" "body" "Text."
+                                                                 "dry_run" (if (eq how 'dry) t :false)))))
+            (should (eq 'error (car-safe answer)))
+            (should (string-match-p "From address\\|Sender" (cadr answer)))
+            (when (eq how 'hand) (should-not message-sent-message-via))
+            (should-not romacs-agent-mail-safety-tests--asked)
+            (should-not (directory-files-recursively dir "\\.eml\\'"))))))))
+
+(ert-deftest romacs-agent-mail-safety-a-draft-is-not-encoded-in-its-own-buffer ()
+  "Even where `message-header-hook' kills what Message encodes mail in."
+  (dolist (how '(tool hand))
+    (ert-info ((symbol-name how) :prefix "Sent by: ")
+      (romacs-agent-mail-safety-tests--with
+        (let* ((sent nil) (draft nil)
+               (message-header-hook (list (lambda ()
+                                            (setq draft (current-buffer))
+                                            (dolist (buffer (buffer-list))
+                                              (when (string-prefix-p " message temp" (buffer-name buffer)) (kill-buffer buffer)))))))
+          (romacs-mail-compose "a@example.org" "Plans")
+          (message-goto-body)
+          (insert "Καλημέρα.\n")
+          (if (eq how 'tool)
+              (progn (romacs-agent-mail-safety-tests--call "mail_send" "draft" (buffer-name))
+                     (should (equal '("send") (mapcar #'car romacs-agent-mail-safety-tests--asked)))
+                     (with-temp-buffer
+                       (insert-file-contents (gethash "path" (nth 1 (car romacs-agent-mail-safety-tests--asked))))
+                       (push (buffer-string) sent)))
+            (setq-local message-send-mail-function (lambda () (should-not (eq draft (current-buffer))) (push (buffer-string) sent)))
+            (should (message-send)))
+          (should (length= sent 1))
+          (should (string-match-p "^Content-Type: text/plain; charset=utf-8" (car sent)))
+          (should enable-multibyte-characters)
+          (should (string-search "Καλημέρα." (buffer-string)))
+          (should-not (string-search "MIME-Version" (buffer-string))))))))
+
 (ert-deftest romacs-agent-mail-safety-a-mail-is-encrypted-to-whom-it-goes ()
   "The keys are of the sender and recipients that `message-header-hook' leaves.
 A Bcc that would show is asked about, once, whether the hook adds it or has
