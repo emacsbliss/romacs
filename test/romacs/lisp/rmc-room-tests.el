@@ -18,8 +18,8 @@
   '((?y "yes" "Load the newer text") (?n "no" "Keep the copy in memory") (?v "view" "Compare the revisions")))
 
 (defconst rmc-room-tests--before
-  '((top (200 . 6) (215 . 5) (610 . 2) (665 . 1))
-    (center (200 . 6) (215 . 5) (595 . 3) (620 . 2) (720 . 1)))
+  '((top (200 . 6) (212 . 5) (609 . 2) (665 . 1))
+    (center (200 . 6) (212 . 5) (593 . 3) (620 . 2) (720 . 1)))
   "The pages of the help from each height on, when over a list it had two rows.")
 
 (defun rmc-room-tests--size (&rest _)
@@ -31,10 +31,12 @@
   "Show a list as high as completion has it AT the frame's `top' or `center'."
   (pcase-let* ((`(,width . ,height) rmc-room-tests--frame)
                (high (if (< height 400) 54 (max 67 (round (* 0.11 height)))))
-               (rows (min 13 (/ (- height (if (eq at 'top) (+ high 26) 20)) 25)))
-               (list (romacs-layer-show (get-buffer-create " *list*") :position '(pixel 0 0) :columns 8 :lines 2)))
-    (set-frame-size list 600 (+ (* 25 rows) 6) t)
-    (set-frame-position list (/ (- width 620) 2) (if (eq at 'top) high (/ (- height 20 (* 25 rows)) 2)))
+               (edges (if (eq at 'top) 26 20)) (rows (min 13 (/ (- height edges (if (eq at 'top) high 0)) 25))) (tall (+ edges (* 25 rows)))
+               (list (romacs-layer-show (get-buffer-create " *list*") :position '(pixel 0 0) :columns 8 :lines 2))
+               (border (- (frame-pixel-width list) (frame-text-width list))) (left (/ (- width 620) 2)) (top (if (eq at 'top) high (/ (- height tall) 2))))
+    (set-frame-size list (- 620 border) (- tall border) t)
+    (set-frame-position list left top)
+    (should (equal (romacs-layer--box list) (list left top (+ left 620) (+ top tall))))
     (setq rmc-room-tests--list list)))
 
 (defun rmc-room-tests--pages (at)
@@ -76,6 +78,7 @@
          (when (get-buffer " *list*") (kill-buffer " *list*"))))))
 
 ;; Red when help over a list is cut into pages though the frame has room for more of it.
+;; This holds for frames 800 and 960 wide: one of 310 can have a page more at some heights.
 (ert-deftest rmc-help-has-no-more-pages-in-a-higher-frame ()
   (rmc-room-tests--with-frame
     (dolist (width '(800 960))

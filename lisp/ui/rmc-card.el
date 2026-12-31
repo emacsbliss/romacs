@@ -276,7 +276,7 @@ over PROMPT, where there is more room."
     (cond ((<= rows clear-under) `(t ,clear-under . ,edge))
           ((<= rows clear-over) `(nil ,clear-over . ,top))
           ((< (max most-under most-over) 1) nil)
-          ((>= most-under most-over) `(t ,most-under . ,bottom))
+          ((>= (floor most-under) (floor most-over)) `(t ,most-under . ,bottom))
           (`(nil ,most-over . ,top)))))
 
 (defun rmc--says-p (question prompt)

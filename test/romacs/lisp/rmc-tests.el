@@ -679,7 +679,10 @@ The card is back as its own question is read on, however the other ended."
                    (55 125 nil 192 9 (t 1 . 125))
                    (55 125 nil 160 9 (nil 1 . 55))
                    (35 105 nil 140 9 nil)))
-    (should (equal (rmc--card-place (list 200 top 624 bottom) prompt (cons 43 floor) 24 25 rows) place))))
+    (should (equal (rmc--card-place (list 200 top 624 bottom) prompt (cons 43 floor) 24 25 rows) place)))
+  ;; Part of a row more is no reason to go over the header.
+  (dolist (floor '(156 164))
+    (should (pcase (rmc--card-place '(514 54 934 99) nil (cons 42 floor) 30 25.0 6) (`(t ,most . 99) (<= 1 most 2))))))
 
 (ert-deftest rmc-help-that-cannot-show-leaves-nothing ()
   "The question is still answered, and no buffer or hook stays."
