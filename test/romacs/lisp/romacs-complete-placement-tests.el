@@ -451,7 +451,8 @@ each is from the next one's top: (TOP HEIGHT STEP), or nil without lines.")
 
 (ert-deftest romacs-complete-short-frame-leaves-half-a-line-below-the-header ()
   (romacs-complete-placement-tests--in-prompt
-    (let ((romacs-complete-position 'top) (height 340))
+    (let ((romacs-complete-position 'top) (height 340)
+          (romacs-complete-placement-tests--lines '(41 25 27)))
       (cl-letf (((symbol-function 'frame-native-height) (lambda (_) height))
                 ((symbol-function 'frame-text-height) (lambda (_) (- height 12)))
                 ((symbol-function 'frame-internal-border-width) (lambda (_) 6))

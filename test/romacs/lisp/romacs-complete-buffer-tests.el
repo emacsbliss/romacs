@@ -432,6 +432,9 @@
   (with-temp-buffer
     (let ((completion-styles '(fzf)) (buffer-name-history '("abc" "aax")))
       (should (equal (alist-get 'romacs-complete--candidates
+                                (romacs-complete--compute '("ab" . 2) '("a_b" "abcd" "able") nil nil t nil 'buffer-name-history))
+                     ["abcd" "able" "a_b"]))
+      (should (equal (alist-get 'romacs-complete--candidates
                                 (romacs-complete--compute '("a" . 1) '("aaz" "aay" "aax" "abc" "a") nil nil t
                                                           nil 'buffer-name-history))
                      ["a" "abc" "aax" "aay" "aaz"])))))
