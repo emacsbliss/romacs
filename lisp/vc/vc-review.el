@@ -148,10 +148,10 @@ nothing is in flight."
 
 (defun vc-review--hints (width)
   "The hint line, WIDTH wide, of the list's commands."
-  (concat "\n" (romacs-key-hints '((vc-review-show . "changes") (vc-review-show-uncommitted . "uncommitted")
-                                   (vc-review-log . "log") (vc-review-dired . "files")
+  (concat "\n" (romacs-key-hints '((vc-review-show . "change") (vc-review-show-uncommitted . "uncommitted")
+                                   (vc-review-log . "log") (vc-review-dired . "directory")
                                    (vc-review-copy-branch . "copy branch") (vc-review-work-map-popup . "land or drop")
-                                   (vc-review-toggle-settled . "settled") (vc-review-describe . "where") (vc-review-refresh . "refresh"))
+                                   (vc-review-toggle-settled . "settled") (vc-review-describe . "location") (vc-review-refresh . "refresh"))
                                  'vc-review-hint width)))
 
 (defun vc-review--header ()

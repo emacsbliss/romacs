@@ -424,6 +424,7 @@
 
 (ert-deftest romacs-mode-menu-written-menus-are-whole ()
   "A written menu names each available command in the words its header uses."
+  (require 'vc-reflog)
   (pcase-dolist (`(,mode ,feature . ,unnamed)
                  '((package-menu-mode package) (romacs-remote-mode romacs-remote-ui)
                    (recentf-dialog-mode recentf 0 2 3 4 5 6 7 8 9) ; The list shows these.
@@ -431,10 +432,8 @@
                    (vc-change-mode vc-change) (debugger-mode debug) (backtrace-mode backtrace)
                    (romacs-agent-limits-mode romacs-agent-limits-view)
                    (romacs-term-attention-mode romacs-term-attention)
-                   (romacs-services-mode romacs-services-ui)
-                   (romacs-pass-menu-mode romacs-pass-menu)
-                   (romacs-authenticator-mode romacs-authenticator)
-                   (romacs-agent-history-mode romacs-agent-history)))
+                   (romacs-services-mode romacs-services-ui) (romacs-pass-menu-mode romacs-pass-menu)
+                   (romacs-authenticator-mode romacs-authenticator) (romacs-agent-history-mode romacs-agent-history)))
     (require feature)
     (with-temp-buffer
       (delay-mode-hooks (funcall mode))
@@ -447,7 +446,9 @@
           (when (and (eq mode 'backtrace-mode) (zerop (recursion-depth)))
             (setq bound (remq 'abort-recursive-edit bound)))
           ;; A short hint such as "eval" can stand for "Evaluate expression".
-          (pcase-dolist (`(,command . ,hint) (romacs-view-keys--current))
+          (pcase-dolist (`(,command . ,hint) (pcase mode
+                                               ('vc-log-graph-mode vc-log-graph--hints) ('vc-reflog-mode vc-reflog--hints)
+                                               (_ (romacs-view-keys--current))))
             (when-let* ((label (keymap-popup-command-description menu command))
                         (word (car (split-string hint "[ /]"))))
               (ert-info ((symbol-name command))

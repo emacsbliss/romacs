@@ -555,7 +555,7 @@ dirty, an even one clean."
 (ert-deftest vc-review-list-hints-name-commands-only ()
   (vc-review-tests--with-list
     (let ((hint (vc-review--hints 200)))
-      (should (string-match-p "changes" hint))
+      (should (string-match-p "RET change ·" hint))
       (should (eq (get-text-property (string-match "RET" hint) 'face hint) 'help-key-binding)))))
 
 (ert-deftest vc-review-next-row-wraps-and-skips-settled-work ()
