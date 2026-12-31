@@ -187,6 +187,32 @@ Nil is for no card.  Fail if one shows while a question waits."
         (should shown)
         (should (= searched 0))))))
 
+;; Red when a draft's list that comes back lacks the rows that came while the question waited, so
+;; that Return is held by "Indexing" for good, or when with them another row is chosen.
+(ert-deftest completion-question-gives-a-draft-its-late-rows ()
+  (completion-question-tests--with-source
+    (let* (rows (romacs-agent-complete-sources (list (cons ?@ (lambda (_session _query) rows))))
+           (late '(("@bet-a" "file") ("@bet-b" "file") ("@bet-c" "file"))))
+      (setq-local romacs-agent-log--session (romacs-agent--make :id "sample" :harness 'codex :state 'idle)
+                  romacs-agent-composer--chat (current-buffer))
+      (romacs-agent-complete-ui-setup)
+      (pcase-dolist (`(,early ,choose ,row) '(((("@bet" "Indexing files…" ignore)) [] "@bet-a")
+                                             ((("@bet-b" "file") ("@bet-c" "file")) [down] "@bet-c")))
+        (dolist (key '(?\r ?\C-g))
+          (romacs-capf-cancel)
+          (erase-buffer)
+          (setq rows early)
+          (execute-kbd-macro (vconcat "@bet" choose))
+          (should shown)
+          (let ((completion-question-tests--waiting
+                 (lambda () (setq rows late) (romacs-agent-complete-refresh) (should-not shown))))
+            (condition-case nil (execute-kbd-macro (vector 'f9 key)) (quit nil)))
+          (should shown)
+          (should (= (buffer-local-value 'romacs-complete--total romacs-capf--card) 3))
+          (should (equal (car (romacs-capf--candidate)) row))
+          (execute-kbd-macro (kbd "RET"))
+          (should (equal (buffer-string) (concat row " "))))))))
+
 ;; Red when a list that has no room after the question still has the user's Return.
 (ert-deftest completion-question-gives-no-list-back-without-room ()
   (completion-question-tests--with-source
