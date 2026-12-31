@@ -6,6 +6,7 @@ use crate::coordinates::{ByteOffset, CharOffset};
 use crate::data::Object;
 use crate::{Value, Vm};
 use super::binding::SavedView;
+use romacs_display_protocol::px;
 
 /// The first byte of the row that shows CURSOR on the last of ROWS rows
 /// when the grid from SCREEN is taller than ROWS, else SCREEN.
@@ -254,6 +255,19 @@ impl Vm {
             self.set_marker_object(point_marker, wanted_point, buffer)?;
         }
         Ok(())
+    }
+
+    /// Whether WINDOW, at byte POINT of BUFFER, shows a live terminal's lines
+    /// from their left edge. It does while POINT, `LINE_X` pixels into its
+    /// line, fits WIDTH, and until lines wider than the grid are replaced.
+    pub(crate) fn shows_grid_edge(&self, window: Value, buffer: Value, point: usize, line_x: f32, width: u32) -> crate::Result<bool> {
+        let Some(b) = self.terminal_binding_for_buffer(buffer) else { return Ok(false) };
+        if !b.was_running || b.away.contains(&window) { return Ok(false); }
+        if line_x <= px::of(width) { return Ok(true); }
+        let Object::Buffer(text) = self.object(buffer)? else { return Ok(false) };
+        let line = text.newline_before(point, 0).map_or(0, |i| i + 1);
+        let column = text.char_of_byte(ByteOffset(point))?.0 - text.char_of_byte(ByteOffset(line))?.0;
+        Ok(column > usize::from(b.size.columns))
     }
 
     pub(crate) fn window_place(&mut self, window: Value, buffer: Value, selected: bool) -> Result<Option<(usize, usize)>, String> {

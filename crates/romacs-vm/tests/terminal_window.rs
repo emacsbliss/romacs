@@ -1,0 +1,82 @@
+//! What a terminal's window tells its program, and where it shows the grid.
+#[path = "support/cells.rs"]
+mod cells;
+use romacs_vm::{TerminalBatch, TerminalHost, TerminalInputState, TerminalPublication, TerminalSize, Vm};
+use std::cell::RefCell;
+use std::rc::Rc;
+
+include!("support/eval_ok.rs");
+
+#[derive(Default)]
+struct State {
+    batch: Option<TerminalBatch>,
+    revision: u64,
+}
+
+#[derive(Clone, Default)]
+struct Host(Rc<RefCell<State>>);
+
+impl TerminalHost for Host {
+    fn create(&mut self, _: &str, _: &str, _: TerminalSize) -> Result<u64, String> { Ok(1) }
+    fn send(&mut self, _: u64, _: &[u8]) -> Result<(), String> { Ok(()) }
+    fn resize(&mut self, _: u64, _: TerminalSize) -> Result<(), String> { Ok(()) }
+    fn input_state(&mut self, _: u64) -> Result<TerminalInputState, String> {
+        Ok(TerminalInputState { running: true, ..Default::default() })
+    }
+    fn changed_sessions(&mut self) -> Vec<u64> { if self.0.borrow().batch.is_some() { vec![1] } else { vec![] } }
+    fn publication(&mut self, _: u64) -> Result<TerminalPublication, String> {
+        Ok(TerminalPublication::Delta(Box::new(self.0.borrow_mut().batch.take().ok_or("nothing new")?)))
+    }
+    fn close(&mut self, _: u64) -> Result<(), String> { Ok(()) }
+}
+
+fn terminal() -> (Vm, Host) {
+    let mut vm = Vm::new();
+    let host = Host::default();
+    vm.set_frame_geometry(800, 600, 20, 10).unwrap();
+    cells::attach(&mut vm);
+    vm.set_terminal_host(Some(Box::new(host.clone()))).unwrap();
+    vm.eval_source(r#"(set-buffer (get-buffer-create "t")) (setq truncate-lines t)
+        (romacs--term-create "/bin/sh" "/" 80 24) (set-window-buffer (selected-window) (current-buffer))"#).unwrap();
+    (vm, host)
+}
+
+/// The program prints TEXT, its cursor at the end.
+fn print(vm: &mut Vm, host: &Host, text: &str) {
+    let mut state = host.0.borrow_mut();
+    state.revision += 1;
+    state.batch = Some(TerminalBatch::full(state.revision, text, text.len(), 0));
+    drop(state);
+    assert!(vm.poll_terminal_output().unwrap());
+}
+
+fn show(vm: &mut Vm, width: u32) -> String {
+    vm.set_frame_geometry(width, 600, 20, 10).unwrap();
+    vm.frame_snapshot(width, 600).unwrap();
+    eval(vm, "(window-hscroll)")
+}
+
+/// A program that draws up to the right edge leaves its cursor there. Until
+/// it has drawn again in a narrower window, its old lines are too wide.
+#[test]
+fn a_narrower_window_shows_the_grid_from_its_left_edge() {
+    let (mut vm, host) = terminal();
+    print(&mut vm, &host, &format!("top\n{}", "x".repeat(79)));
+    assert_eq!(show(&mut vm, 800), "0");
+    assert_eq!(show(&mut vm, 500), "0", "THE_OLD_LINES_ARE_NOT_FOLLOWED");
+    for width in [47, 50] {
+        print(&mut vm, &host, &format!("top\n{}", "y".repeat(width)));
+        assert_eq!(show(&mut vm, 500), "0", "THE_NEW_GRID_SHOWS_WHOLE");
+    }
+}
+
+/// Characters wider than their cells push the cursor out of the window. It
+/// is followed, and the left edge comes back once the cursor fits.
+#[test]
+fn a_cursor_pushed_out_by_wide_characters_is_followed_and_let_go() {
+    let (mut vm, host) = terminal();
+    print(&mut vm, &host, &format!("top\n{}", "漢".repeat(60)));
+    assert_ne!(show(&mut vm, 800), "0", "THE_CURSOR_STAYS_IN_VIEW");
+    print(&mut vm, &host, &format!("top\n{}", "y".repeat(78)));
+    assert_eq!(show(&mut vm, 800), "0", "THE_LEFT_EDGE_COMES_BACK");
+}
