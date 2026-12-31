@@ -23,6 +23,7 @@
 (require 'romacs-agent-browser-wait)
 (require 'romacs-agent-browser-call)
 
+(declare-function romacs-browser-reopen "romacs-browser-mode" (&optional url))
 (declare-function romacs-browser-open-page "romacs-browser" (url &optional buffer width height scale))
 (declare-function romacs-browser-own-page "romacs-browser" (page buffer))
 (declare-function romacs-browser-close-page "romacs-browser" (page))
@@ -42,6 +43,7 @@
 (declare-function romacs-browser-downloads-destination "romacs-browser-downloads" (plist))
 (declare-function romacs-browser-downloads-quietly "romacs-browser-downloads" (id))
 (declare-function romacs-browser-downloads-release "romacs-browser-downloads" (id))
+(defvar romacs-browser-opened-functions)
 (defvar romacs-browser-page)
 (defvar romacs-browser-popup-p)
 (defvar romacs-browser-download-prompt)
@@ -171,8 +173,7 @@ only when DEAD."
     page))
 
 (defun romacs-agent-browser--keep (page buffer owner)
-  "Keep PAGE, owned by the hidden BUFFER, as OWNER's agent page: its
-buffer's end closes it, and it closes once unused for a while."
+  "Keep OWNER's hidden PAGE until BUFFER dies or the idle limit passes."
   (with-current-buffer buffer
     (add-hook 'kill-buffer-hook (lambda () (ignore-errors (romacs-browser-close-page page))) nil t))
   (romacs-agent-browser--set-hidden page buffer)
@@ -308,8 +309,7 @@ and answer their questions."
   (add-hook 'romacs-browser-dialogs-claim-functions #'romacs-agent-browser--claim-question))
 
 (defun romacs-agent-browser--show (page)
-  "Make PAGE's buffer a browser buffer and show it beside what the user
-is in; the refs it gave stay."
+  "Show PAGE in a browser buffer beside the user's window, keeping its refs."
   (require 'romacs-browser-show)
   (when (romacs-browser-show-page-in-buffer (romacs-agent-browser--buffer page))
     (romacs-agent-browser--set-hidden page nil)))
@@ -317,48 +317,57 @@ is in; the refs it gave stay."
 ;;;; The tools' work
 
 (defun romacs-agent-browser--preview (name owner)
-  "Find OWNER's live preview NAME."
+  "Find OWNER's preview NAME while its buffer still owns it."
   (when name
     (unless (and (stringp name) (string-match-p "[^[:space:]]" name))
       (user-error "Give preview a nonempty name"))
-    (cl-loop for page being the hash-keys of romacs-agent-browser--previews
-             when (and (equal name (gethash page romacs-agent-browser--previews))
-                       (equal owner (gethash page romacs-agent-browser--owners))
-                       (romacs-agent-browser--buffer page)
-                       (let ((state (romacs-agent-browser--state page)))
-                         (and state (not (plist-get state :dead)))))
+    (cl-loop for page being the hash-keys of romacs-agent-browser--previews using (hash-values label)
+             when (and (equal name label) (equal owner (gethash page romacs-agent-browser--owners))
+                       (when-let* ((buffer (romacs-agent-browser--buffer page)))
+                         (eq page (buffer-local-value 'romacs-browser-page buffer))))
              return page)))
 
 (defun romacs-agent-browser--open (arguments)
   "Open or update the page ARGUMENTS name."
   (require 'romacs-browser-read)
+  (require 'romacs-browser-url)
   (let* ((name (romacs-mcp-arg arguments "preview"))
          (owner (romacs-agent-browser--caller))
-         (show (eq (romacs-mcp-arg arguments "show") t)))
-    (if-let* ((page (romacs-agent-browser--preview name owner))
-              (move (copy-hash-table arguments)))
-        (progn
+         (show (eq (romacs-mcp-arg arguments "show") t))
+         (page (romacs-agent-browser--preview name owner))
+         (state (and page (romacs-agent-browser--state page))))
+    (if (and state (not (plist-get state :dead)))
+        (let ((move (copy-hash-table arguments)))
           (puthash "page" page move)
           (romacs-agent-browser--navigate move show))
-      (romacs-agent-browser--create arguments name owner show))))
+      (romacs-agent-browser--create arguments name owner show (and state page)))))
 
-(defun romacs-agent-browser--create (arguments name owner show)
-  "Open ARGUMENTS for OWNER with preview NAME and visibility SHOW."
-  (require 'romacs-browser-url)
+(defun romacs-agent-browser--create (arguments name owner show dead)
+  "Open ARGUMENTS for OWNER, replacing DEAD in place if shown."
   (let* ((url (romacs-browser-url-from-input (romacs-mcp-arg arguments "url")))
          (read (romacs-agent-browser--read-options arguments nil))
-         (buffer (generate-new-buffer " *agent web*"))
-         (page (condition-case err (romacs-browser-open-page url buffer)
-                 (error (kill-buffer buffer) (signal (car err) (cdr err))))))
-    (when name (puthash page name romacs-agent-browser--previews))
-    (romacs-agent-browser--keep page buffer owner)
+         (reuse (and dead (not (gethash dead romacs-agent-browser--opened)) (romacs-agent-browser--buffer dead)))
+         (buffer (or reuse (generate-new-buffer " *agent web*")))
+         (inhibit-quit t) watch page)
     (romacs-agent-browser--listen)
-    (let ((inhibit-quit t))
-      (romacs-agent-browser--wait
-       (romacs-agent-browser--watch page 'session nil :read read
-                                    :new-document (romacs-agent-browser--new-document-p url nil)
-                                    :label "browser_open")
-       (and show (lambda () (romacs-agent-browser--show page)))))))
+    ;; Record the first open before another setup hook can park or open a page.
+    (unwind-protect
+        (let ((romacs-browser-opened-functions romacs-browser-opened-functions))
+          (push (lambda (id)
+                  (unless watch
+                    (setq watch (romacs-agent-browser--watch id 'session nil :read read :label "browser_open"
+                                                             :new-document (romacs-agent-browser--new-document-p url nil)))
+                    (when name (puthash id name romacs-agent-browser--previews))
+                    (if reuse (puthash id owner romacs-agent-browser--owners)
+                      (romacs-agent-browser--keep id buffer owner))
+                    (when dead (romacs-agent-browser--forget dead))))
+                romacs-browser-opened-functions)
+          (setq page (if reuse (with-current-buffer buffer (romacs-browser-reopen url))
+                       (romacs-browser-open-page url buffer))))
+      (unless page
+        (when watch (romacs-agent-browser--unwatch watch))
+        (unless reuse (kill-buffer buffer))))
+    (romacs-agent-browser--wait watch (and show (lambda () (romacs-agent-browser--show page))))))
 
 (defun romacs-agent-browser--pages (_arguments)
   "The pages there are: the user's browser buffers' and agents'."
