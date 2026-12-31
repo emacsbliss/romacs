@@ -2,10 +2,11 @@
 //!
 //! [`Scanner`] finds each complete `ESC ] CODE ; ... (BEL | ESC \)` whose CODE
 //! Romacs reads, across chunk boundaries, and [`Decoder`] turns its payload
-//! into an [`Osc`]. DCS, SOS, PM and non-graphics APC strings (`ESC P`, `ESC X`, `ESC ^`,
-//! `ESC _`) are skipped to their `ESC \`, an escaped ESC (`ESC ESC`) inside
-//! them included, so an OSC that tmux passes through for the outer terminal
-//! is never read as this one's:
+//! into an [`Osc`]. A DCS (`ESC P`) is skipped to its `ESC \`, an escaped ESC
+//! (`ESC ESC`) inside it included, so an OSC that tmux passes through for the
+//! outer terminal is never read as this one's. Any ESC ends every other string,
+//! as it does for the terminal's own parser, so a program that is interrupted
+//! inside one hides nothing of what follows:
 //!
 //! - `7;file://HOST/PATH` (also `kitty-shell-cwd://`): the working directory,
 //!   PATH percent-decoded; an empty or relative PATH is refused.
@@ -59,7 +60,7 @@ enum State {
     Graphics,
     GraphicsEscape,
     Csi(u8),
-    /// Inside a DCS, SOS, PM or APC string.
+    /// Inside a DCS.
     Ignore,
     IgnoreEscape,
 }
@@ -125,25 +126,26 @@ impl Scanner {
 
     fn step(&mut self, byte: u8, bytes: &[u8], at: &mut usize) -> Option<Sequence> {
         match (self.state, byte) {
-            (State::Escape, 0x1b) => {}
             (State::Escape, b']') => self.open(),
             (State::Escape, b'[') => return self.scan_csi(0, bytes, at),
             (State::Escape, b'_') => self.state = State::Apc,
-            (State::Escape, b'P' | b'X' | b'^') => self.state = State::Ignore,
+            (State::Escape, b'P') => self.state = State::Ignore,
             (State::Apc, b'G') => {
                 self.payload.clear();
                 self.state = State::Graphics;
             }
             (State::Apc, _) => {
-                self.state = State::Ignore;
+                self.state = State::Ground;
                 *at -= 1;
             }
             (State::Graphics | State::GraphicsEscape, _) => return self.graphics(byte, at),
             (State::Ignore, 0x1b) => self.state = State::IgnoreEscape,
-            (State::Ground | State::Escape | State::Csi(_), _)
+            (State::Ground | State::Csi(_), _)
+            | (State::Escape, 0x18 | 0x1a | 0x20..=0x7e)
             | (State::Ignore | State::IgnoreEscape, 0x18 | 0x1a)
             | (State::IgnoreEscape, b'\\') => self.state = State::Ground,
-            (State::Ignore, _) => {}
+            // Any other control leaves an escape open.
+            (State::Escape | State::Ignore, _) => {}
             // ESC ESC is an escaped ESC: the string goes on.
             (State::IgnoreEscape, _) => self.state = State::Ignore,
             (State::Osc | State::OscEscape, _) => return self.osc(byte, at).map(Sequence::Osc),
@@ -538,6 +540,10 @@ fn parse_resume(rest: &str) -> Option<Osc> {
 }
 
 #[cfg(test)]
+#[path = "osc_random.rs"]
+mod random;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -579,15 +585,15 @@ mod tests {
     }
 
     #[test]
-    fn scanner_skips_device_control_and_application_strings_in_any_split() {
+    fn scanner_skips_what_tmux_passes_on_and_ends_other_strings_at_any_escape() {
         // tmux passthrough: the inner OSC (ESCs doubled) is for the outer
         // terminal; a 133 after the string is this terminal's.
-        let stream = b"\x1bPtmux;\x1b\x1b]7;file:///other\x07\x1b\x1b]133;A\x07\x1b\\\x1b_K;\x1b]7501;state=done\x07\x1b\\\x1b^pm\x1b\\\x1bXsos\x1b\\\x1b]133;A\x07";
+        let stream = b"\x1bPtmux;\x1b\x1b]7;file:///other\x07\x1b\x1b]133;A\x07\x1b\\\x1b_K;\x1b]133;A\x07\x1b\\\x1b^pm\x1b]133;B\x07\x1bXsos\x1b\\\x1b]133;C\x07";
         for split in 0..stream.len() {
             let mut scanner = Scanner::default();
             let mut found = all(&mut scanner, &stream[..split]);
             found.extend(all(&mut scanner, &stream[split..]));
-            assert_eq!(found, ["133;A"], "split at {split}");
+            assert_eq!(found, ["133;A", "133;B", "133;C"], "split at {split}");
         }
         assert_eq!(all(&mut Scanner::default(), b"\x1bPq\x18\x1b]133;B\x07"), ["133;B"], "CAN ends the string");
     }

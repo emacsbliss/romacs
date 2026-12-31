@@ -568,17 +568,31 @@ fn an_upload_ends_with_its_screen_or_a_reset() {
 fn a_program_interrupted_inside_a_command_leaves_nothing_behind() {
     let pixels = plain(20, 20, 7);
     let keys = "a=T,i=3,f=32,s=20,v=20,m=1";
-    let whole = sent(keys, &pixels[..600]) + &sent("m=0", &pixels[600..]);
-    // The prompt, a directory and the same command again.
-    let next = format!("^C\r\n\x1b[32m$ \x1b[0m\x1b]7;file:///tmp\x07{whole}");
-    let first = sent(keys, &pixels[..600]);
-    for cut in [&first[..40], &(first.clone() + &sent("m=1", &pixels[600..900])[..40])] {
-        let mut h = terminal();
-        h.send(&format!("{cut}{next}"));
-        assert_eq!(Seen::of(&mut h).extent(), Some([2, 0, 2, 1]), "{} bytes", cut.len());
-        assert_eq!(lock(&h.tap.shared).reported_cwd, Some(("/tmp".into(), None)));
-        // Nobody reads an answer to what was cut off, but the shell.
-        assert_eq!(h.replies.try_iter().collect::<Vec<_>>(), ["\x1b_Gi=3;OK\x1b\\"]);
+    let (first, second) = (sent(keys, &pixels[..600]), sent("m=1", &pixels[600..900]));
+    let cuts = (1..first.len()).map(|cut| first[..cut].to_owned());
+    let cuts = cuts.chain((1..second.len()).map(|cut| first.clone() + &second[..cut]));
+    let whole = first.clone() + &sent("m=0", &pixels[600..]);
+    // The echo of the key and the colours of a prompt, or at once what the
+    // shell has to say, and then the same command again.
+    let (directory, prompt) = ("\x1b]7;file:///tmp\x07", "\x1b]133;A\x07");
+    let nexts = [
+        (format!("^C\r\n\x1b[32m$ \x1b[0m{directory}{prompt}"), 2),
+        (format!("{directory}{prompt}"), 0),
+        (format!("{prompt}{directory}"), 0),
+        (format!("^C{prompt}{directory}"), 0),
+    ];
+    for cut in cuts {
+        for (next, column) in &nexts {
+            let mut h = terminal();
+            h.send(&format!("{cut}{next}{whole}"));
+            let place = format!("{} bytes, then {next:?}", cut.len());
+            let side = lock(&h.tap.shared);
+            assert_eq!((side.commands.len(), &side.reported_cwd), (1, &Some(("/tmp".into(), None))), "{place}");
+            drop(side);
+            assert_eq!(Seen::of(&mut h).extent(), Some([*column, 0, 2, 1]), "{place}");
+            // Nobody reads an answer to what was cut off, but the shell.
+            assert_eq!(h.replies.try_iter().collect::<Vec<_>>(), ["\x1b_Gi=3;OK\x1b\\"], "{place}");
+        }
     }
 }
 
