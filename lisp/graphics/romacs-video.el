@@ -53,7 +53,7 @@
             (plist-get job :done) nil)
       (romacs-video--cleanup job)
       (cond (failure (message "%s failed: %s" (plist-get job :program) failure))
-            ((stringp result) (message "Saved %s" result)))
+            ((and (not done) (stringp result)) (message "Saved %s" result)))
       (when done
         (condition-case err
             (funcall done job)
