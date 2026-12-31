@@ -87,6 +87,9 @@
            "exited abnormally with code 2\n{\"ok\":false,\"message\":\"expected nonempty range within [0,72)\"}\n")
           (let ((err (plist-get (romacs-bloodshot-review-context buf) :error)))
             (should (string-match-p "Frame 9999 is outside 0\\.\\.71" err))
+            (with-current-buffer buf
+              (should (string-search "Frame 15 · 0.625 s" (buffer-string))))
+            (should-not (string-search "retry" err))
             (should-not (string-match-p "\n" err)))
           ;; Unbuilt .blood fails cleanly without implicit build; kill cleans temp dir.
           (setq bbuf (romacs-bloodshot-review blood 0))
