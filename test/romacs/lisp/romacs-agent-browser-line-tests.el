@@ -272,5 +272,45 @@
         (funcall (nth 3 click))
         (should-not romacs-agent-browser--watches)))))
 
+(ert-deftest romacs-agent-browser-line-a-late-download-belongs-to-its-click ()
+  "The accepted file keeps its click's budget and never becomes the next act's."
+  (romacs-agent-browser-line--with-page
+    (puthash 1 (cons (current-buffer) now) romacs-agent-browser--opened)
+    (let ((a (romacs-agent-browser-line--click 3)))
+      (require 'romacs-browser-downloads)
+      (cl-letf (((symbol-function 'romacs-browser-downloads-quietly) #'ignore)
+                ((symbol-function 'romacs-browser-downloads-destination) (lambda (_) "/d/a"))
+                ((symbol-function 'romacs-browser-answer) #'ignore))
+        (romacs-agent-browser--claim-question 1 '(:prompt 3 :type download :download 7)))
+      (romacs-agent-browser--hear 1 'download '(:download 7 :status progress :path ""))
+      (setq now 10.85)
+      (should-not (funcall (nth 1 a)))
+      (setq now 12.0)
+      (let ((answer (car (funcall (nth 1 a)))))
+        (should (string-match-p "Still downloading to /d/a" (gethash "note" answer)))
+        (should-not (equal (gethash "changed" answer) "nothing")))
+      (funcall (nth 3 a)))
+    (let ((b (romacs-agent-browser-line--click 4)))
+      (romacs-agent-browser--hear 1 'download '(:download 7 :status progress :path "/d/a"))
+      (romacs-agent-browser--hear 1 'download '(:download 7 :status complete :path "/d/a"))
+      (setq now 14.1)
+      (let ((answer (car (funcall (nth 1 b)))))
+        (should-not (gethash "downloads" answer))
+        (should (equal (gethash "earlier" answer) "after browser_act click 3: download complete: /d/a")))
+      (should (hash-table-empty-p romacs-agent-browser--downloads))
+      (funcall (nth 3 b)))))
+
+(ert-deftest romacs-agent-browser-line-a-download-ends-between-calls ()
+  "A hidden page without a named caller still owes its late result."
+  (romacs-agent-browser-line--with-page
+    (puthash 1 (cons (current-buffer) now) romacs-agent-browser--opened)
+    (let ((watch (romacs-agent-browser--watch 1 'session nil :label "browser_open" :saving '((8 . "/d/b")))))
+      (setq now 41.0)
+      (should (gethash "note" (car (romacs-agent-browser--answer watch))))
+      (romacs-agent-browser--unwatch watch))
+    (romacs-agent-browser--hear 1 'download '(:download 8 :status interrupted :path ""))
+    (should (equal (romacs-agent-browser--take-late 1) '("after browser_open: download interrupted: /d/b")))
+    (should (hash-table-empty-p romacs-agent-browser--downloads))))
+
 (provide 'romacs-agent-browser-line-tests)
 ;;; romacs-agent-browser-line-tests.el ends here

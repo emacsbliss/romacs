@@ -80,9 +80,6 @@ of elements or outline and characters of text one call gives at most.")
   "The pages agents opened, shown or not, and the pages those opened:
 page id to the agent that opened it (`romacs-agent-browser--caller').")
 
-(defvar romacs-agent-browser--downloads (make-hash-table)
-  "The running downloads agents' answers told: download id to t.")
-
 (defvar romacs-agent-browser--timer nil
   "The timer that closes agents' unused pages, while there are any.")
 
@@ -251,15 +248,17 @@ page does, a download's where it goes too."
        (memq (plist-get plist :type) romacs-agent-browser--hidden-questions)
        t))
 
-(defun romacs-agent-browser--save (page plist)
-  "Save PAGE's download PLIST quietly or tell the agent why it was refused."
+(defun romacs-agent-browser--save (page plist watch)
+  "Save PAGE's download PLIST and give WATCH its accepted destination."
   (require 'romacs-browser-downloads)
   (let ((id (plist-get plist :download))
         (prompt (plist-get plist :prompt)))
     (romacs-browser-downloads-quietly id)
     (condition-case err
         (let ((file (let ((romacs-browser-download-prompt nil)) (romacs-browser-downloads-destination plist))))
-          (romacs-browser-answer prompt t (list file)))
+          (romacs-browser-answer prompt t (list file))
+          (when watch
+            (romacs-agent-browser--put watch :saving (cons (cons id file) (plist-get (cdr watch) :saving)))))
       ((error quit)
        (condition-case nil
            (romacs-browser-answer prompt nil)
@@ -269,11 +268,11 @@ page does, a download's where it goes too."
 (defun romacs-agent-browser--claim-question (page plist)
   "Answer PAGE's question PLIST when PAGE answers it itself, as the act
 waiting on PAGE says, and tell it in PAGE's next answer; else nil.  An
-act waiting on PAGE then waits a moment for a load to start, not more."
+answered dialog shortens an act's wait for a load.  A download does not."
   (when (romacs-agent-browser--answers-p page plist)
     (let ((watch (romacs-agent-browser--owner page)))
       (if (eq (plist-get plist :type) 'download)
-          (romacs-agent-browser--save page plist)
+          (romacs-agent-browser--save page plist watch)
         (let ((ok (romacs-agent-browser--question-answer plist (plist-get (cdr watch) :question)))
               (text (or (plist-get (cdr watch) :answer-text) (plist-get plist :default) "")))
           (ignore-errors
@@ -281,7 +280,7 @@ act waiting on PAGE then waits a moment for a load to start, not more."
                                    (and ok (eq (plist-get plist :type) 'prompt) (list text))))
           (romacs-agent-browser--tell page :questions (romacs-agent-browser--question-line plist ok text))))
       (when watch
-        (when (eq (plist-get (cdr watch) :kind) 'act)
+        (when (and (not (eq (plist-get plist :type) 'download)) (eq (plist-get (cdr watch) :kind) 'act))
           (romacs-agent-browser--put
            watch :until-start (min (or (plist-get (cdr watch) :until-start) most-positive-fixnum)
                                    (+ (float-time) romacs-agent-browser--answered-start))))
@@ -291,28 +290,19 @@ act waiting on PAGE then waits a moment for a load to start, not more."
 (defun romacs-agent-browser--hear (page type plist)
   "Tell the current owner of PAGE its event TYPE with PLIST; forget it once closed.
 A page an agent opened, or one a tool waits on, tells the pages it opens
-and the downloads it starts; a download's later changes tell nothing,
-and its id is forgotten once it ends."
+and the downloads it starts.  A download that outlasts the wait for
+its path reports its end as an earlier call's."
   (when (eq type 'closed) (romacs-agent-browser--forget page))
-  (let* ((told (or (gethash page romacs-agent-browser--owners) (romacs-agent-browser--owner page)))
-         (id (plist-get plist :download))
-         (started (and (eq type 'download) (not (member (plist-get plist :path) '(nil "")))
-                       (not (gethash id romacs-agent-browser--downloads)))))
+  (let ((told (or (gethash page romacs-agent-browser--owners) (romacs-agent-browser--owner page))))
     (when told
       (pcase type
         ('popup (let ((opened (cons (plist-get plist :popup-page) (plist-get plist :url))))
                   (romacs-agent-browser--tell page :opened opened (format "opened page %s %s" (car opened)
                                                                           (romacs-agent-browser--clip-url (cdr opened))))))
         ('mailto (let ((url (romacs-agent-browser--clip-url (plist-get plist :url))))
-                   (romacs-agent-browser--tell page :mailto url (concat "mail link: " url))))
-        ('download (when started
-                     (puthash id t romacs-agent-browser--downloads)
-                     (let ((file (plist-get plist :path)))
-                       (romacs-agent-browser--tell page :downloads file (format "download: %s" file)))))))
-    (when (and (eq type 'download) (memq (plist-get plist :status) '(complete canceled interrupted)))
-      (remhash id romacs-agent-browser--downloads))
+                   (romacs-agent-browser--tell page :mailto url (concat "mail link: " url))))))
     (unless (or (and (eq type 'prompt) (romacs-agent-browser--answers-p page plist))
-                (and (eq type 'download) (not started)))
+                (and (eq type 'download) (not (romacs-agent-browser--download page plist told))))
       (when-let* ((watch (romacs-agent-browser--owner page)))
         (setcdr watch (romacs-agent-browser--heard (cdr watch) type plist)))
       (when (assq page romacs-agent-browser--watches) (romacs-mcp-deferred-wake)))))

@@ -210,5 +210,19 @@
     (should (equal (romacs-agent-browser--decision watch '(:navigations 1) nil 'timeout read 3) '(reset)))
     (should (equal (romacs-agent-browser--decision watch '(:navigations 2) nil 'timeout nil 3) '(reset)))))
 
+(ert-deftest romacs-agent-browser-waits-for-an-accepted-download ()
+  "No load event or empty progress can stand in for the accepted file."
+  (dolist (call '((:kind act :until-start 2) (:kind session)))
+    (let* ((watch (append call '(:until 30 :saving ((7 . "/d/a")))))
+           (end (or (plist-get call :until-start) 30))
+           (state '(:url "u" :navigations 1)))
+      (should (equal (romacs-agent-browser--decision watch state t nil nil 1) (list 'load end)))
+      (dolist (event '((:download 7 :path "/d/a" :status progress)
+                       (:download 7 :path "" :status interrupted)))
+        (let ((done (romacs-agent-browser--heard watch 'download event)))
+          (should (eq (car (romacs-agent-browser--decision done state nil nil nil 1)) 'begin))))
+      (should (equal (romacs-agent-browser--decision watch state t nil nil end)
+                     '(finish nil nil "Download started. Still downloading to /d/a"))))))
+
 (provide 'romacs-agent-browser-wait-tests)
 ;;; romacs-agent-browser-wait-tests.el ends here

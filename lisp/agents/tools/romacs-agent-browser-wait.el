@@ -93,6 +93,11 @@ meanwhile.")
 (defvar romacs-agent-browser--opened (make-hash-table)
   "The pages agents opened and have not shown: page id to (BUFFER . LAST-USED).")
 
+(defvar romacs-agent-browser--downloads (make-hash-table)
+  "Running downloads already reported, by id.
+The value is t for a known path, or (LABEL . DESTINATION) when the
+call answered before the path arrived and still owes the outcome.")
+
 (defvar romacs-agent-browser--late (make-hash-table)
   "What pages did while no tool waited on them, for their next answer:
 page id to its lines, oldest first.")
@@ -235,7 +240,10 @@ section it took by its words and of matches with only some of them."
                                            (if (and message (not (string-empty-p message))) message
                                              (format "%s" (plist-get plist :type)))))))
       ((or 'popup 'mailto) (plist-put watch :popped t))
-      ('download (plist-put (plist-put watch :downloaded t) :look-at nil))
+      ('download
+       (let ((id (plist-get plist :download)))
+         (setq watch (plist-put watch :saving (cl-remove id (plist-get watch :saving) :key #'car)))
+         (plist-put (plist-put watch :downloaded t) :look-at nil)))
       (_ watch))))
 
 (defun romacs-agent-browser--began-p (watch count)
@@ -243,14 +251,18 @@ section it took by its words and of matches with only some of them."
   (> (or count 0) (or (plist-get watch :navigations) 0)))
 
 (defun romacs-agent-browser--load (watch state ended now)
-  "Return a future deadline, `late', or nil if WATCH can settle now.
+  "Return a future deadline, an expiry reason, or nil to settle WATCH.
 ENDED is the session's load result.  An act owns only a new navigation,
 even if the page STATE still says loading at NOW."
   (let* ((session (eq (plist-get watch :kind) 'session))
          (began (romacs-agent-browser--began-p watch (plist-get state :navigations)))
          (before (plist-get watch :from))
          (until (plist-get watch :until)))
-    (cond ((or (plist-get watch :gone) (plist-get watch :asked) (plist-get watch :downloaded)) nil)
+    (cond ((or (plist-get watch :gone) (plist-get watch :asked)) nil)
+          ((plist-get watch :saving)
+           (let ((by (if session until (plist-get watch :until-start))))
+             (if (< now by) by 'downloading)))
+          ((plist-get watch :downloaded) nil)
           ((or (and session (not ended)) (and (or session began) (plist-get state :loading)))
            (if (< now until) until 'late))
           ((or session began (plist-get watch :popped)
@@ -267,6 +279,8 @@ even if the page STATE still says loading at NOW."
           (gone "The page crashed, or its browser ended: open it again")
           ((plist-get watch :asked)
            (concat romacs-agent-browser--asking ": " (plist-get watch :asked)))
+          ((eq verdict 'downloading)
+           (concat "Download started. Still downloading to " (mapconcat #'cdr (plist-get watch :saving) ", ")))
           ((eq verdict 'late) (format "Still loading after %d s" romacs-agent-browser--load-seconds)))))
 
 (defun romacs-agent-browser--question-line (plist ok &optional text)
@@ -387,10 +401,37 @@ answer tells LINE (VALUE when nil) as what came after its last."
   (let ((watch (romacs-agent-browser--owner page)))
     (if watch
         (setcdr watch (plist-put (cdr watch) key (append (plist-get (cdr watch) key) (list value))))
-      (let ((late (append (gethash page romacs-agent-browser--late)
-                          (list (romacs-agent-browser--late-line (gethash page romacs-agent-browser--last)
-                                                                 (or line value))))))
-        (puthash page (last late romacs-agent-browser--late-limit) romacs-agent-browser--late)))))
+      (romacs-agent-browser--later page (gethash page romacs-agent-browser--last) (or line value)))))
+
+(defun romacs-agent-browser--later (page label line)
+  "Keep LINE from PAGE for the answer after LABEL."
+  (let ((late (append (gethash page romacs-agent-browser--late) (list (romacs-agent-browser--late-line label line)))))
+    (puthash page (last late romacs-agent-browser--late-limit) romacs-agent-browser--late)))
+
+(defun romacs-agent-browser--download (page plist told)
+  "Report PAGE's download PLIST once if its events are TOLD.
+A first path or a pathless end of an accepted download resolves a wait."
+  (let* ((id (plist-get plist :download))
+         (known (gethash id romacs-agent-browser--downloads))
+         (status (plist-get plist :status))
+         (ended (memq status '(complete canceled interrupted)))
+         (path (plist-get plist :path))
+         (file (unless (member path '(nil "")) path)))
+    (when ended (remhash id romacs-agent-browser--downloads))
+    (cond
+     ((and (consp known) ended (or told (gethash page romacs-agent-browser--opened)))
+      (romacs-agent-browser--later page (car known) (format "download %s: %s" status (or file (cdr known))))
+      nil)
+     ((or known (not told)) nil)
+     (file
+      (unless ended (puthash id t romacs-agent-browser--downloads))
+      (romacs-agent-browser--tell page :downloads file (concat "download: " file))
+      t)
+     (ended
+      (when-let* ((watch (romacs-agent-browser--owner page))
+                  (saving (assq id (plist-get (cdr watch) :saving))))
+        (romacs-agent-browser--tell page :download-notes (format "Download %s: %s" status (cdr saving)))
+        t)))))
 
 (defun romacs-agent-browser--take-late (page)
   "The lines PAGE's next answer tells as `earlier', now told."
@@ -510,8 +551,9 @@ Reconsider both after each HEAD and inline READ, begun at BEGAN, which can park.
          (state (unless (eq (plist-get w :gone) 'closed) state))
          (failure (and (not (plist-get w :downloaded)) (not (romacs-agent-browser--terminal w state))
                        (plist-get state :error)))
-         (notes (delq nil (list (and failure (format "The load failed (net error %d)" (plist-get failure :code)))
-                                note (plist-get w :note))))
+         (notes (delq nil (append (list (and failure (format "The load failed (net error %d)" (plist-get failure :code)))
+                                        note (plist-get w :note))
+                                  (plist-get w :download-notes))))
          (answer (romacs-agent-browser--answer-object
                   page state head (and notes (string-join notes ". ")) nil
                   (plist-get w :before) (romacs-agent-browser--mark-focus (plist-get w :fields) (plist-get head :focus)))))
@@ -525,6 +567,8 @@ Reconsider both after each HEAD and inline READ, begun at BEGAN, which can park.
       (when-let* ((earlier (romacs-agent-browser--take-late page)))
         (puthash "earlier" (string-join earlier "\n") answer))
       (unless (romacs-agent-browser--terminal w state)
+        (dolist (saving (plist-get w :saving))
+          (puthash (car saving) (cons (plist-get w :label) (cdr saving)) romacs-agent-browser--downloads))
         (puthash page (plist-get w :label) romacs-agent-browser--last)))
     answer))
 

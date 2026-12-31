@@ -225,7 +225,7 @@
             (should (plist-get (gethash 5 romacs-browser-downloads--live) :quiet))
             (romacs-browser--deliver 3 'download '(:download 5 :status canceled :path ""))
             (should-not (gethash 5 romacs-browser-downloads--live))
-            (let ((answer (romacs-agent-browser--reply watch nil nil)))
+            (let ((answer (romacs-agent-browser--reply watch nil nil nil nil)))
               (should-not (gethash "downloads" answer))
               (should (string-search romacs-browser-download-directory (gethash "dialogs" answer)))))
         (delete-file romacs-browser-download-directory)))))
