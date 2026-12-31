@@ -12,7 +12,8 @@
 (require 'ert)
 (require 'cl-lib)
 (let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
-  (require 'romacs-agent-test-state))
+  (require 'romacs-agent-test-state)
+  (require 'romacs-mail-buffer-test-support "mail/romacs-mail-buffer-test-support"))
 (require 'romacs-agent)
 (require 'romacs-mail)
 (require 'romacs-mail-bridge)
@@ -46,17 +47,18 @@ An ARGUMENT that is no string has its type or choices after a colon.")
 
 (defmacro romacs-agent-mail-core-tests--with-daemon (daemon &rest body)
   "Run BODY with DAEMON, a function of METHOD, PARAMS and REPLY, asked for mail.
-The requests, the timers and the mail on screen of the session that runs
-this stay out of it."
+A session in use is refused: its own requests would come here, and those of
+the test to what it has on a failed call."
   (declare (indent 1) (debug t))
-  `(let ((romacs-mail-accounts '(("Work" :address "me@example.org" :smtp "smtp.example.org:587")))
-         (romacs-mail-saved-searches nil) (romacs-mail--conn nil)
-         (romacs-mcp--active nil) (romacs-mcp--deferred nil)
-         (timer-list nil) (timer-idle-list nil))
-     (cl-letf (((symbol-function 'romacs-mail-request)
-                (lambda (method params &optional reply _admit) (funcall ,daemon method params reply)))
-               ((symbol-function 'romacs-mail-view-context) #'ignore))
-       ,@body)))
+  `(romacs-mail-test-buffers--excursion
+     (let ((romacs-mail-accounts '(("Work" :address "me@example.org" :smtp "smtp.example.org:587")))
+           (romacs-mail-saved-searches nil) (romacs-mail--conn nil)
+           (romacs-mcp--active nil) (romacs-mcp--deferred nil)
+           (timer-list nil) (timer-idle-list nil))
+       (cl-letf (((symbol-function 'romacs-mail-request)
+                  (lambda (method params &optional reply _admit) (funcall ,daemon method params reply)))
+                 ((symbol-function 'romacs-mail-view-context) #'ignore))
+         ,@body))))
 
 (defun romacs-agent-mail-core-tests--dispatch (name &rest arguments)
   "What MCP's dispatch makes of the tool NAME with ARGUMENTS, for a new client."
