@@ -588,22 +588,28 @@ it is the newest, and keeps its own AFTER; else the one journaled
     (when-let* ((forked (plist-get (romacs-agent-options session) :forked)))
       (list (car forked) (cadr forked) (cadr forked)))))
 
-(defun romacs-agent--refork (session)
+(defun romacs-agent--refork (session &optional validate)
   "SESSION's next run forks its source again: when the source went on since
 SESSION's newest fork note (`romacs-agent--fork-reach'), a new one says
 how far the fork now goes.  What its last supervisor journaled is folded
 first (`romacs-agent--fold-unseen'): a fork note it wrote is SESSION's
 last, never one to write again, and a first message it wrote ends the
-forking; one still held was never written and the new one takes its place."
+forking; one still held was never written and the new one takes its place.
+Call VALIDATE on the source after launch checks, as it may have started work."
   (when-let* ((forking (romacs-agent--harness-get session :forks))
               ((plist-get (romacs-agent-options session) :fork))
               ((progn (romacs-agent--fold-unseen session) t))
               ((funcall forking session))
               (reach (romacs-agent--fork-reach session))
-              (source (romacs-agent-get (car reach)))
-              ((> (romacs-agent-seq source) (cadr reach))))
-    (romacs-agent--drop-held-forks session)
-    (romacs-agent--note session (romacs-agent--fork-note source (nth 2 reach)))))
+              (source (or (romacs-agent-get (car reach))
+                          (and validate (user-error "The fork source is no longer available")))))
+    (when validate
+      (funcall validate source)
+      (unless (equal (romacs-agent--native-id source) (plist-get (romacs-agent-options session) :fork))
+        (user-error "The fork source changed conversations during login")))
+    (when (> (romacs-agent-seq source) (cadr reach))
+      (romacs-agent--drop-held-forks session)
+      (romacs-agent--note session (romacs-agent--fork-note source (nth 2 reach))))))
 
 (defun romacs-agent--continuation (session)
   "Choose how SESSION can continue, without starting or attaching it."

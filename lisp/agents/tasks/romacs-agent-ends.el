@@ -377,6 +377,23 @@ hands them on again.")
 pruned again only once more of them are delivered.  An end answered goes
 as it is (`romacs-agent-tools--answer').")
 
+(defun romacs-agent-tools--reuse-launch-seq (child seq)
+  "Forget only CHILD's previous failed check at SEQ.
+A check never writes a journal record, so consecutive failures can
+share a number.  Keep every receipt for actual turns."
+  (when (eql seq (romacs-agent-tools--woken child))
+    (puthash child (1- seq) romacs-agent-tools--woken-seqs)
+    (romacs-agent-tools--write-woken child))
+  (let ((answered (romacs-agent-tools--answered-table child)))
+    (when (gethash seq answered)
+      (remhash seq answered)
+      (romacs-mcp-write-private
+       (expand-file-name "answered" (romacs-agent-dir child))
+       (lambda ()
+         (maphash (lambda (n _) (when (integerp n) (insert (number-to-string n) "\n"))) answered)))))
+  (when (eql seq (gethash child romacs-agent-tools--handed))
+    (puthash child (1- seq) romacs-agent-tools--handed)))
+
 (defvar romacs-agent-tools--wake-seqs (make-hash-table :test #'eq :weakness 'key)
   "Wake message to carried end sequence, private to the queue item.")
 

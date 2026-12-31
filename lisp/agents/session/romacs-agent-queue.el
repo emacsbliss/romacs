@@ -542,9 +542,7 @@ first prompt without opening the session its caller is launching."
     (setf (romacs-agent-item-turn item) (romacs-agent-turns session)))
   ;; Enqueue links ITEM before saving it.  Replay takes over a pending write.
   (let* ((romacs-agent--admitting-item (unless keep item))
-         ;; Only a user send begun after the failure can release it.
-         (retry (and romacs-agent--admitting-item (romacs-agent-item-user item)
-                     (romacs-agent--check-error session) (romacs-agent--claim-restart session))))
+         (claim (and romacs-agent--admitting-item (romacs-agent--admission-intent session item))))
     (condition-case err
         (let ((kept (if first (romacs-agent--enqueue-first session item) (romacs-agent--enqueue session item))))
           (when (eq (car-safe kept) 'error)
@@ -555,11 +553,11 @@ first prompt without opening the session its caller is launching."
               (error "%s" (cadr kept))))
           (unless (eq keep 'pending)
             (cond (keep (romacs-agent--open-kept session))
-                  ((and (romacs-agent--release-restart session retry) (not (romacs-agent-cancelled session)))
-                   (romacs-agent-resume session t))
-                  ((not retry) (romacs-agent--opened session)))))
+                  ((and claim (not (romacs-agent--release-restart session claim))) nil)
+                  ((eq (car claim) 'retry) (unless (romacs-agent-cancelled session) (romacs-agent-resume session t)))
+                  (t (romacs-agent--opened session)))))
       ((error quit)
-       (romacs-agent--release-restart session retry)
+       (romacs-agent--release-restart session claim)
        (when romacs-agent--admitting-item (romacs-agent--dequeue session item))
        (signal (car err) (cdr err)))))
   ;; A message to a settled session, from its user or another session,

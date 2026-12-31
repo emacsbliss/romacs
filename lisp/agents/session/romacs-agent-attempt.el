@@ -153,12 +153,18 @@ sent through another host, unless its supervisor is RUNNING."
           (setcdr token nil)
           (lambda () (romacs-agent--attempted session token 'dispatch next)))))))
 
+(defvar romacs-agent--refresh-fork-function nil
+  "Function to validate a new fork against its source after login.")
+
 (defun romacs-agent--checks-passed (session lease token launch)
   "Complete SESSION's checks under LEASE for TOKEN before LAUNCH.
 A per-turn launch must reselect its prompt inside queue dispatch."
   (let ((go (lambda ()
               (when (romacs-agent--check-current-p session lease token)
-                (romacs-agent--save-check session nil)
+                (when (plist-get (romacs-agent-options session) :fork)
+                  (funcall romacs-agent--refresh-fork-function session))
+                (when (romacs-agent--check-current-p session lease token)
+                  (romacs-agent--save-check session nil))
                 (when (romacs-agent--check-current-p session lease token)
                   (setf (romacs-agent-lease-phase lease) 'preparing)
                   (funcall launch))))))

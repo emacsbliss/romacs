@@ -409,11 +409,17 @@ its queue (`romacs-agent-tools--pending')."
              romacs-agent-tools--pending)))
 
 (defun romacs-agent-tools--on-event (session event)
-  ;; Its first launch failed: its end is new, whatever an earlier
-  ;; failure's was.  A relaunch's (a renewal's, a switch's) keeps its ends.
-  (when (and (eq (romacs-agent--own-type session event) 'unstarted) (not (romacs-agent-renewing session))
-             (not (plist-get (romacs-agent-driver-state session) :run)))
-    (romacs-agent-tools--forget-ends session))
+  ;; Checks can fail again at the same sequence even after a renewal.
+  (when (eq (romacs-agent--own-type session event) 'unstarted)
+    (cond ((romacs-agent--check-error session)
+           (when-let* ((parent (plist-get (romacs-agent-options session) :parent))
+                       (seq (plist-get event :seq)))
+             (romacs-agent-tools--reuse-launch-seq session seq)
+             (puthash parent (cl-remove-if (lambda (entry) (and (eq (car entry) session) (eql (cadr entry) seq)))
+                                          (gethash parent romacs-agent-tools--pending))
+                      romacs-agent-tools--pending)))
+          ((not (or (romacs-agent-renewing session) (plist-get (romacs-agent-driver-state session) :run)))
+           (romacs-agent-tools--forget-ends session))))
   ;; A parent brought back: its ends kept meanwhile go (one at work has them queued).
   (when (and (eq (plist-get event :type) 'settled) (romacs-agent--goes-on-p session))
     (when (gethash (romacs-agent-id session) romacs-agent-tools--pending)

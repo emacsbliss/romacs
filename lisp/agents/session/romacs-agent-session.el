@@ -259,6 +259,9 @@ Romacs is resuming THREAD.  Once started, the supervisor owns it."
       (user-error "Session %s's instance %s no longer keeps its conversations where it did"
                   (romacs-agent-title session) (romacs-agent-provider session)))))
 
+(setq romacs-agent--refresh-fork-function
+      (lambda (session) (romacs-agent--refork session #'romacs-agent--check-fork)))
+
 (defun romacs-agent-fork (session)
   "Start a session going on from SESSION's conversation as it stands, in
 its directory, with its instance, model, effort and explicit permissions,
@@ -362,7 +365,8 @@ reads idle, and its next message resumes it."
    ((romacs-agent--check-error session)
     (romacs-agent--revoke session)
     (romacs-agent-watch-stop session))
-   ((romacs-agent--checking-p session)
+   ((or (romacs-agent--checking-p session)
+        (eq (car-safe (gethash session romacs-agent--relaunching)) 'turn))
     (let ((lease (romacs-agent--lease session)))
       (romacs-agent--attempt-over session)
       (unwind-protect

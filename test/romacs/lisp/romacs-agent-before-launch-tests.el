@@ -584,5 +584,69 @@
           (romacs-agent-resume session))
         (should (equal models '("new" nil)))
         (should (equal started (list session)))))))
+(ert-deftest romacs-agent-before-launch-turn-stop-at-first-enqueue ()
+  (romacs-agent-before-launch-tests--with
+    (let* (stopped checked
+           (session (romacs-agent-before-launch-tests--turn root))
+           (romacs-agent-before-launch-functions (list (lambda (_) (setq checked t))))
+           (romacs-agent-event-functions
+            (cons (lambda (s e)
+                    (when (and (not stopped) (eq s session) (eq (plist-get e :type) 'changed)
+                               (romacs-agent-queue s))
+                      (setq stopped t)
+                      (romacs-agent-stop s)))
+                  romacs-agent-event-functions)))
+      ;; SMELL(test-stub): This per-turn fixture has no host to signal.
+      (cl-letf (((symbol-function 'romacs-agent--stop-harness) #'ignore))
+        (romacs-agent-send session "first"))
+      (should stopped)
+      (romacs-agent--dispatch session)
+      (should-not checked)
+      (should-not started)
+      (should (equal (mapcar #'romacs-agent-item-text (romacs-agent-queue session)) '("first")))
+      (romacs-agent-resume session)
+      (should (equal started (list session))))))
+
+(ert-deftest romacs-agent-before-launch-veto-preserves-earlier-receipts ()
+  (romacs-agent-before-launch-tests--with
+    (let* ((parent (romacs-agent-before-launch-tests--turn root))
+           (child (romacs-agent--create :id (romacs-agent--uuid) :harness 'claude :provider "claude"
+                                        :cwd root :title "Work" :state 'ended :seq 4 :turns 2
+                                        :options (list :parent (romacs-agent-id parent))))
+           (romacs-agent-before-launch-functions (list (lambda (_) (user-error "Expired login")))))
+      (romacs-agent--manifest child nil)
+      (romacs-agent-tools--mark-woken child 2)
+      (romacs-agent-tools--mark-answered child 4)
+      (dotimes (_ 2)
+        (should-error (romacs-agent-resume child) :type 'user-error)
+        (should (romacs-agent--check-error child))
+        (remhash child romacs-agent-tools--woken-seqs)
+        (remhash (romacs-agent-id child) romacs-agent-tools--answered)
+        (should-not (romacs-agent--unacknowledged-p child 2))
+        (should-not (romacs-agent--unacknowledged-p child 4))
+        (should (romacs-agent--unacknowledged-p child 5))
+        (romacs-agent-tools--mark-answered child 5))
+      (should-not started))))
+
+(ert-deftest romacs-agent-before-launch-fork-rechecks-source-after-login ()
+  (romacs-agent-before-launch-tests--with
+    (let* ((romacs-agent--held-notes (make-hash-table :test #'equal))
+           (romacs-agent--notes-host #'ignore)
+           (source (romacs-agent--create :id (romacs-agent--uuid) :harness 'claude :provider "claude"
+                                         :cwd root :title "Source" :state 'idle :turns 1 :seq 1))
+           (romacs-agent-before-launch-functions
+            (list (lambda (_) (setq login (make-process :name "login" :command '("cat")
+                                                        :connection-type 'pipe :noquery t)))))
+           (fork (romacs-agent-fork source)))
+      (setf (romacs-agent-seq source) 2)
+      (romacs-agent-before-launch-tests--finish login)
+      (should (equal started (list fork)))
+      (should (= (cadr (romacs-agent--fork-reach fork)) 2))
+      (romacs-agent-resume fork)
+      (romacs-agent--set-run-state source 'running)
+      (romacs-agent-before-launch-tests--finish login)
+      (should (romacs-agent--check-error fork))
+      (should (equal started (list fork))))))
+
 (provide 'romacs-agent-before-launch-tests)
 ;;; romacs-agent-before-launch-tests.el ends here
