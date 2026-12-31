@@ -26,6 +26,7 @@
            (played nil)
            (play (lambda (path) (push path played))))
       (cl-letf (((symbol-function 'romacs-media-play) play)
+                ;; SMELL(test-stub): Cancel inside publication after staging, independent of FilmCraft timing.
                 ((symbol-function 'romacs-video--run)
                  (lambda (job args success)
                    (let ((stage (nth 3 args)))

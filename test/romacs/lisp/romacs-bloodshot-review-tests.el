@@ -215,6 +215,7 @@
               (should (eq 'cancelled (plist-get (romacs-bloodshot-review-context buf) :status)))
               (let ((redraw (symbol-function 'romacs-bloodshot-review--redraw))
                     (first t))
+                ;; SMELL(test-stub): Interrupt the first redraw after reservation, before the export job exists.
                 (cl-letf (((symbol-function 'romacs-bloodshot-review--redraw)
                            (lambda ()
                              (if first (progn (setq first nil) (signal 'quit nil))
