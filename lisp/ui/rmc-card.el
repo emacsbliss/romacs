@@ -271,12 +271,12 @@ over PROMPT, where there is more room."
                (clear-under (funcall under edge))
                (clear-over (funcall over (if (< top start) ceiling (max ceiling end))))
                (most-under (funcall under bottom))
-               ;; Over the chrome for two rows at most.
-               (most-over (max (funcall over ceiling) (min least (funcall over 0)))))
+               ;; Over the chrome for whole rows, two at most.
+               (most-over (max (funcall over ceiling) (min least (floor (funcall over 0))))))
     (cond ((<= rows clear-under) `(t ,clear-under . ,edge))
           ((<= rows clear-over) `(nil ,clear-over . ,top))
           ((< (max most-under most-over) 1) nil)
-          ((>= (floor most-under) (floor most-over)) `(t ,most-under . ,bottom))
+          ((>= most-under most-over) `(t ,most-under . ,bottom))
           (`(nil ,most-over . ,top)))))
 
 (defun rmc--says-p (question prompt)
