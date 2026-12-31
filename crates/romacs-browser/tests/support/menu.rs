@@ -50,14 +50,25 @@ const IMAGE: &str = "<svg xmlns='http://www.w3.org/2000/svg' width='300' height=
 const GUARD_PAGE: &str = r#"<!doctype html><style>
 * { margin:0; border:0; padding:0; font:18px/40px monospace }
 body>* { display:block; width:350px; height:40px }
-</style><input id=a value=fresh><input id=b value=keep><input id=nofocus value=nof><input id=ctx value=ctx><input id=late value=late><div id=model contenteditable>model</div><iframe id=blank></iframe>
+</style><input id=a value=fresh><input id=b value=keep><input id=nofocus value=nof><input id=ctx value=ctx><input id=late value=late><div id=model contenteditable>model</div><iframe id=blank></iframe><input id=slow value=keep><div id=ec tabindex=0>ec</div>
 <script>
-window.steal = false;
+window.steal = false; window.spin = { on: '', ms: 0 }; window.leaked = [];
 a.addEventListener('contextmenu', () => { if (steal) Promise.resolve().then(() => { b.focus(); b.select(); }); });
 nofocus.addEventListener('mousedown', e => e.preventDefault());
 ctx.addEventListener('contextmenu', () => { ctx.blur(); ctx.focus(); const t = performance.now(); while (performance.now() - t < 20) {} });
 late.addEventListener('contextmenu', () => setTimeout(() => { late.blur(); late.focus(); }, 20));
 model.addEventListener('beforeinput', e => { e.preventDefault(); model.textContent = 'handled:' + (e.data || ''); });
+for (const k of ['beforeinput', 'input']) slow.addEventListener(k, function probe() {
+  if (k === 'beforeinput' && window.probeLeak) {
+    try { if (probe.caller) window.leaked.push('caller'); } catch {}
+    const prev = Error.prepareStackTrace;
+    Error.prepareStackTrace = (_, s) => s.slice(1).filter(f => { try { return typeof f.getFunction() === 'function' && f.getFunction() !== probe; } catch { return false; } }).length;
+    if (Number(new Error().stack) > 0) window.leaked.push('prepareStackTrace');
+    Error.prepareStackTrace = prev;
+  }
+  if (spin.on === k && spin.ms > 0) { const t = Date.now(); while (Date.now() - t < spin.ms) {} }
+});
+if (typeof EditContext !== 'undefined') ec.editContext = new EditContext({ text: 'ec' });
 blank.contentDocument.open();
 blank.contentDocument.write("<style>*{margin:0;border:0;font:18px/40px monospace}</style><input id=f value=blank style='height:40px'>");
 blank.contentDocument.close();
@@ -286,6 +297,42 @@ fn renderer_guard_checks_element_and_deadlines() {
     std::thread::sleep(std::time::Duration::from_millis(30));
     act(&mut s, &json!({"serial": stuck, "delete": true}), false);
     assert_eq!(script(&mut s, "a.value"), "fresh");
+    stop.store(true, Ordering::Release);
+    shut(child, s);
+}
+
+#[test]
+fn renderer_guard_answers_before_slow_handlers_stays_strict_and_refuses_edit_context() {
+    let Some(runtime) = cef() else { return };
+    let dir = scratch("menu-guard-repair6");
+    let (url, stop) = http_serve(site);
+    let (child, mut s) = spawn(&staged(&runtime, &dir.join("stage")), &dir.join("profile"));
+    open(&mut s, &format!("{url}guard"), false);
+    // 1. Cut and Paste with 1 s and 2 s beforeinput/input handlers: answer and page agree.
+    for (ev, ms, params, want) in [
+        ("beforeinput", 1000, json!({"delete": true}), ""),
+        ("input", 2000, json!({"delete": true}), ""),
+        ("beforeinput", 1000, json!({"paste": "Q"}), "Q"),
+        ("input", 2000, json!({"paste": "Q"}), "Q"),
+    ] {
+        assert_eq!(script(&mut s, &format!("spin={{on:'{ev}',ms:{ms}}};probeLeak=false;slow.value='keep';slow.focus();slow.select();true")), true);
+        let mut p = params;
+        p["serial"] = json!(menu(&mut s, 300).serial);
+        act(&mut s, &p, true);
+        assert_eq!(script(&mut s, "slow.value"), want, "{ev} {ms}ms");
+    }
+    // 2. Neither Function.caller nor Error.prepareStackTrace may reach the closure.
+    assert_eq!(script(&mut s, "spin={on:'',ms:0};probeLeak=true;leaked=[];slow.value='keep';slow.focus();slow.select();true"), true);
+    let serial = menu(&mut s, 300).serial;
+    act(&mut s, &json!({"serial": serial, "paste": "Q"}), true);
+    assert_eq!(script(&mut s, "leaked.join(',')"), "");
+    // 3. An EditContext ignores execCommand('insertText') and must be refused.
+    if script(&mut s, "typeof EditContext !== 'undefined'") == true {
+        assert_eq!(script(&mut s, "ec.focus();true"), true);
+        let serial = menu(&mut s, 340).serial;
+        act(&mut s, &json!({"serial": serial, "paste": "Q"}), false);
+        assert_eq!(script(&mut s, "ec.editContext.text"), "ec");
+    }
     stop.store(true, Ordering::Release);
     shut(child, s);
 }

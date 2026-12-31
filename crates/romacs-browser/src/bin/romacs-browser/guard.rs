@@ -2,17 +2,25 @@
 //! element and performs Cut, Paste, or Replace in the same renderer task.
 //!
 //! Security against untrusted page script:
-//! - `WATCH` runs in `on_context_created` before any page script executes and
-//!   returns its closure directly to Rust without binding any property on
-//!   `window`, `globalThis`, or any prototype, so page script cannot call it.
+//! - `WATCH` runs in strict mode (`'use strict'`) in `on_context_created`
+//!   before any page script executes and returns its closure directly to Rust
+//!   without binding any property on `window`, `globalThis`, or any prototype,
+//!   so page script cannot call it or reach it from a `beforeinput` handler
+//!   via `Function.caller` or `Error.prepareStackTrace`.
 //! - Every prototype getter, DOM method, `InputEvent` constructor, and
 //!   `Function.prototype.call.bind` is captured up front; internal records and
 //!   event-init dictionaries use null prototypes (`__proto__: null`) so
 //!   `Object.prototype` pollution cannot steer checks; untrusted or
 //!   re-dispatched `contextmenu` events are ignored via `e.isTrusted`.
 //! - Clipboard and replacement text is passed to the `insert` branch only
-//!   after the frame focus, element identity, and misspelling checks succeed,
-//!   so untrusted script never sees text for a refused edit.
+//!   after the frame focus, element identity, `queryCommandEnabled`, and
+//!   misspelling checks succeed, so untrusted script never sees text for a
+//!   refused edit.
+//! - The renderer answers the browser before running the edit so a page's
+//!   slow `beforeinput` or `input` handler cannot trigger a browser timeout
+//!   after Cut deletes text; as a trade-off, a page whose `beforeinput`
+//!   handler moves the focus gets nothing pasted though the paste is reported
+//!   as done.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -37,6 +45,7 @@ pub fn monotonic_ms() -> f64 {
 }
 
 const WATCH: &str = r"(() => {
+    'use strict';
     const bind = f => Function.call.bind(f);
     const getter = (proto, name) => bind(Object.getOwnPropertyDescriptor(proto, name).get);
     const activeIn = getter(Document.prototype, 'activeElement');
@@ -50,6 +59,7 @@ const WATCH: &str = r"(() => {
     const listen = bind(EventTarget.prototype.addEventListener);
     const dispatch = bind(EventTarget.prototype.dispatchEvent);
     const exec = bind(Document.prototype.execCommand);
+    const enabled = bind(Document.prototype.queryCommandEnabled);
     const Input = InputEvent;
     const field = el => { try { const n = name(el); return n === 'input' || n === 'textarea'; } catch { return false; } };
     const rich = el => { try { return editable(el); } catch { return false; } };
@@ -97,7 +107,8 @@ const WATCH: &str = r"(() => {
             if (moved && !(exact(held) && exact(at) && held.el === at.el)) return 'focus moved';
             // A click on one field while another (or non-editable body) kept focus.
             if ((field(target) || rich(target)) && !(was.el === target || (rich(was.el) && contains(was.el, target)))) return 'other field';
-            return '';
+            // An EditContext takes no command.
+            return enabled(document, b) ? '' : 'refused';
         }
         if (op === 'insert') {
             const el = active();
@@ -177,7 +188,9 @@ impl Guard {
         let Some(args) = message.argument_list() else { return true };
         let (kind, value) = (CefString::from(&args.string(1)).to_string(), CefString::from(&args.string(2)).to_string());
         let word = CefString::from(&args.string(3)).to_string();
-        let why = if monotonic_ms() > args.double(4) { "too late".into() } else { self.edit(frame, &kind, &value, &word) };
+        let why = if monotonic_ms() > args.double(4) { "too late".into() } else { self.verdict(frame, &kind, &word) };
+        // Answer before editing: the edit runs the page's own handlers, which
+        // may outlast the browser's wait, and a Cut reported as refused loses its text.
         if let Some(mut answer) = process_message_create(Some(&CefString::from(EDIT))) {
             if let Some(out) = answer.argument_list() {
                 out.set_int(0, args.int(0));
@@ -185,30 +198,31 @@ impl Guard {
             }
             frame.send_process_message(ProcessId::BROWSER, Some(&mut answer));
         }
+        if why.is_empty() { self.edit(frame, &kind, &value); }
         true
     }
 
-    fn edit(&self, frame: &Frame, kind: &str, value: &str, word: &str) -> String {
+    /// Why this edit may not touch the focused element, or nothing.
+    fn verdict(&self, frame: &Frame, kind: &str, word: &str) -> String {
         if frame.is_focused() == 0 { return "other frame".into() }
         let seen = look(frame);
         if !seen.editable { return "not editable".into() }
-        let verdict = self.call(frame, "check", flag(seen.light), "").unwrap_or_else(|| "no watcher".into());
-        if !verdict.is_empty() { return verdict }
-        match kind {
-            "delete" => { frame.del(); String::new() }
-            "paste" => self.insert(frame, value, "insertText"),
+        let command = match kind {
+            "delete" => "delete",
+            "paste" => "insertText",
             // Chromium selects the misspelled word at the click.
-            "replace" if !word.is_empty() && seen.selection == word => self.insert(frame, value, "insertReplacementText"),
-            "replace" => "no such word".into(),
-            _ => "unknown page menu action".into(),
-        }
+            "replace" if !word.is_empty() && seen.selection == word => "insertText",
+            "replace" => return "no such word".into(),
+            _ => return "unknown page menu action".into(),
+        };
+        self.call(frame, "check", flag(seen.light), command).unwrap_or_else(|| "no watcher".into())
     }
 
-    fn insert(&self, frame: &Frame, value: &str, input_type: &str) -> String {
-        match self.call(frame, "insert", text(value), input_type) {
-            Some(s) if s == "handled" => String::new(),
-            Some(s) => s,
-            None => "insert threw".into(),
+    fn edit(&self, frame: &Frame, kind: &str, value: &str) {
+        match kind {
+            "delete" => frame.del(),
+            "paste" => { self.call(frame, "insert", text(value), "insertText"); }
+            _ => { self.call(frame, "insert", text(value), "insertReplacementText"); }
         }
     }
 }
