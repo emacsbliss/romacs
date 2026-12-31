@@ -201,6 +201,13 @@ The harness gets envelopes, SKILLS and any renewal brief under the same id."
 attached IMAGES; MESSAGES as `romacs-agent--input' says.  The supervisor
 journals the prompt and gives it to the harness itself, so the turn goes
 on whatever becomes of this server."
+  (if (eq session (car romacs-agent--approved-turn))
+      (romacs-agent--write-turn session (cdr romacs-agent--approved-turn) text images messages)
+    (romacs-agent--checked-turn session (lambda (s) (romacs-agent--turn s text images messages)))))
+
+(defun romacs-agent--write-turn (session lease text images messages)
+  "Write TEXT, IMAGES and MESSAGES for SESSION under LEASE."
+  (romacs-agent--check-launch session lease)
   (when messages
     ;; Its prompt's record is the supervisor's: the messages' go before
     ;; it, read with it (`romacs-agent--record').
@@ -217,11 +224,8 @@ on whatever becomes of this server."
     (let ((coding-system-for-write 'utf-8-unix))
       (write-region text nil input nil 'silent))
     (set-file-modes input #o600)
-    (if (eq session (car romacs-agent--approved-turn))
-        (progn
-          (romacs-agent--check-launch session (cdr romacs-agent--approved-turn))
-          (romacs-agent--launch-turn session input images))
-      (romacs-agent--begin-run session (lambda () (romacs-agent--launch-turn session input images))))))
+    (romacs-agent--check-launch session lease)
+    (romacs-agent--launch-turn session input images)))
 
 (defun romacs-agent--launch-turn (session input images)
   "Launch SESSION's per-turn harness on the file INPUT and its IMAGES.
@@ -731,8 +735,7 @@ that turn, or a /compact waits, which goes with no word before it."
 (defun romacs-agent--resume-now (session message)
   "Resume SESSION for MESSAGE (`romacs-agent-resume'), its launch once it
 is moved."
-  (romacs-agent--check-other-editor session)
-  (romacs-agent--begin-run session (lambda () (romacs-agent--resume-run session message))))
+  (romacs-agent--begin-existing-run session (lambda () (romacs-agent--resume-run session message))))
 
 (defun romacs-agent--resume-run (session message)
   "Make SESSION ready to run again for MESSAGE, and launch it."

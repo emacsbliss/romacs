@@ -111,6 +111,8 @@ sent through another host, unless its supervisor is RUNNING."
     (format "checking:%d:%s:%s" pid (or (romacs-agent-tools--start-time pid) 0)
             (romacs-agent-lease-host-run lease))))
 
+(define-error 'romacs-agent-busy-peer "Another editor is checking this session" 'user-error)
+
 (defun romacs-agent--check-available (status)
   "Refuse to take over a live editor's check recorded in STATUS."
   (when (and status (string-prefix-p "checking:" status))
@@ -121,21 +123,30 @@ sent through another host, unless its supervisor is RUNNING."
                          thereis (equal run (romacs-agent-lease-host-run (romacs-agent--lease other))))
               (and (> pid 0) (eql (signal-process pid 0) 0)
                    (or (equal start "0") (eql (string-to-number start) (romacs-agent-tools--start-time pid)))))
-        (user-error "Romacs process %s is checking this session before launch. Try again when it finishes" owner)))))
+        (signal 'romacs-agent-busy-peer
+                (list (format "Romacs process %s is checking this session before launch. Try again when it finishes" owner)))))))
 
-(defun romacs-agent--check-other-editor (session)
-  "A session already loaded here may now be starting in another editor."
-  (when-let* ((manifest (romacs-agent--manifest-of session)))
-    (romacs-agent--check-available (gethash "beforeLaunch" manifest))))
+(defun romacs-agent--begin-existing-run (session launch)
+  "Claim SESSION before checking for another editor, then call LAUNCH.
+Stop or replacement during the manifest read revokes the same lease."
+  (romacs-agent--begin-run
+   session
+   (lambda ()
+     (let ((lease (romacs-agent--lease session)))
+       (when-let* ((manifest (romacs-agent--manifest-of session)))
+         (romacs-agent--check-available (gethash "beforeLaunch" manifest)))
+       (romacs-agent--check-launch session lease)
+       (funcall launch)))))
 
 (put 'romacs-agent--save-check 'romacs-lint-cost '(wait . "writes the session manifest"))
 (defun romacs-agent--save-check (session status &optional seq expected)
-  "Keep SESSION's check STATUS and failure SEQ, replacing only EXPECTED when given."
+  "Keep SESSION's check STATUS and failure SEQ.
+Replace only EXPECTED, a string or list of acceptable old values."
   (romacs-agent--change-manifest
    session (lambda (manifest)
              (let ((old (gethash "beforeLaunch" manifest)))
                (when (and (not expected) (stringp old)) (romacs-agent--check-available old))
-               (when (and expected (not (equal expected old)))
+               (when (and expected (not (member old (ensure-list expected))))
                  (user-error "Another launch replaced the before-launch check"))
                (list "beforeLaunch" (or status :null) "beforeLaunchSeq" (or seq :null)))))
   (let ((manifest (romacs-agent--manifest-of session)))
@@ -285,29 +296,32 @@ handles any error there too."
 (defvar romacs-agent--approved-turn nil
   "Session and lease whose checks approved one per-turn dispatch.")
 
+(defun romacs-agent--dispatch-under (session lease dispatch)
+  "DISPATCH under SESSION's LEASE, retiring it if no turn could start."
+  (let ((romacs-agent--approved-turn (cons session lease)))
+    (unwind-protect (funcall dispatch session)
+      ;; A pending prompt can be dropped, held or edited before dispatch.
+      (when (and (romacs-agent--leased-p session lease) (romacs-agent--preparing-p session))
+        (romacs-agent--attempt-over session)
+        (romacs-agent--void-run session)
+        (when (and (romacs-agent-pending-selection session) romacs-agent--settle-function)
+          (funcall romacs-agent--settle-function session))))))
+
 (defun romacs-agent--checked-turn (session dispatch)
-  "Check SESSION before its next turn, then DISPATCH once from the queue."
-  (romacs-agent--check-other-editor session)
-  (let ((previous (romacs-agent-state session)))
-    (romacs-agent--begin-run
-     session
-     (lambda ()
-       (let ((lease (romacs-agent--lease session)))
+  "Claim SESSION before DISPATCH even when only a peer has login checks."
+  (romacs-agent--begin-existing-run
+   session
+   (lambda ()
+     (let ((previous (romacs-agent-state session)) (lease (romacs-agent--lease session)))
+       (if (not romacs-agent-before-launch-functions)
+           (romacs-agent--dispatch-under session lease dispatch)
          (romacs-agent--set-run-state session 'starting)
          (romacs-agent--launch-attempt
           session
           (lambda ()
-            (let ((romacs-agent--approved-turn (cons session lease)))
-              (romacs-agent--set-run-state session previous)
-              (unwind-protect (funcall dispatch session)
-                ;; Its head can be gone, held or invalid.  Only a real
-                ;; launch takes over this attempt and changes its phase.
-                (when (and (romacs-agent--leased-p session lease)
-                           (romacs-agent--preparing-p session))
-                  (romacs-agent--attempt-over session)
-                  (romacs-agent--void-run session)
-                  (when (and (romacs-agent-pending-selection session) romacs-agent--settle-function)
-                    (funcall romacs-agent--settle-function session))))))))))))
+            (romacs-agent--set-run-state session previous)
+            (romacs-agent--dispatch-under session lease dispatch)))
+         nil)))))
 
 (defun romacs-agent--release-held-launch (session)
   "Return t if SESSION can restart after a failed check.
@@ -322,7 +336,9 @@ Stop can withdraw the restart from a selection observer or a file wait."
             (funcall romacs-agent--settle-function session))
           (when (and (eq restart (gethash session romacs-agent--relaunching))
                      (romacs-agent--leased-p session lease))
-            (romacs-agent--save-check session nil nil (concat "held:" (romacs-agent-lease-check-error lease)))
+            ;; A failed write of the hold can leave the same run's own marker.
+            (romacs-agent--save-check session nil nil (list (concat "held:" (romacs-agent-lease-check-error lease))
+                                                            (romacs-agent--owner-key lease)))
             (when (romacs-agent--leased-p session lease)
               (if (romacs-agent--release-restart session restart)
                   (progn (setf (romacs-agent-lease-check-error lease) nil) t)

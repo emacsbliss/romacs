@@ -309,10 +309,10 @@ wait (its validator), so nothing takes it out of the queue or changes it
 meanwhile; unwritten, it is let go again."
   (let* ((romacs-agent--dispatch-connection (romacs-agent-connection session))
          (next (romacs-agent--next-item session)))
-    (if (and next romacs-agent-before-launch-functions (romacs-agent--per-turn-p session)
+    (if (and next (romacs-agent--per-turn-p session)
              (not (eq session (car romacs-agent--approved-turn))))
         (condition-case err
-            (progn (romacs-agent--checked-turn session #'romacs-agent--dispatch-next) nil)
+            (romacs-agent--checked-turn session #'romacs-agent--dispatch-next)
           (error (when (eq next romacs-agent--admitting-item) (signal (car err) (cdr err)))))
       (when next
         (when (memq next (romacs-agent-queue session))

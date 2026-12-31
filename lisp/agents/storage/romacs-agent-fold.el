@@ -447,7 +447,10 @@ ended, is no longer looked at; with none left, the timer stops."
 (defun romacs-agent--restore-load (dir)
   "Load the session recorded in DIR as a restore does: its directory was
 chosen to (`romacs-agent--to-load')."
-  (romacs-agent--load dir))
+  (condition-case nil (romacs-agent--load dir)
+    ;; Reconsider the skipped directory on the next look, even if its row
+    ;; does not change while the other editor finishes checking it.
+    (romacs-agent-busy-peer (setq romacs-agent--rows-seen nil))))
 
 (defun romacs-agent--load-new (&optional strict)
   "Load each session recorded since this process knew the others: a
@@ -462,7 +465,7 @@ view asks again; STRICT, `romacs-agent-store-unread' says so."
                        (and dirs (romacs-agent--to-load dirs few)))
                    (romacs-agent-store-unread (when strict (signal (car err) (cdr err))))))
       ;; One removed since is said too.
-      (when (file-directory-p dir) (romacs-agent--load dir))
+      (when (file-directory-p dir) (romacs-agent--restore-load dir))
       (when (gethash (file-name-nondirectory dir) romacs-agent--sessions) (setq loaded t)))
     loaded))
 

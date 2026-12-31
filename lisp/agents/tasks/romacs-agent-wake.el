@@ -125,7 +125,9 @@ on once; none while CHILD may move on at its usage limit
   (unless (or (romacs-agent--ends-unknown-p child)
               (romacs-agent-tools--wake-held-p (romacs-agent-limited child)
                                                (and (process-live-p (romacs-agent-connection child)) (not (romacs-agent-caught-up child)))))
-    (romacs-agent-tools--hand-on child)))
+    (condition-case nil (romacs-agent-tools--hand-on child)
+      (romacs-agent-busy-peer
+       (when (romacs-agent-tools--unhanded child) (romacs-agent-tools--schedule-wake child))))))
 
 (defun romacs-agent-tools--prune-ends (child &optional summary)
   "Let go of CHILD's ends its parent has, once more of them are delivered
@@ -201,11 +203,9 @@ end is its task's."
     (push (cons coordinator end) (gethash (romacs-agent-id parent) romacs-agent-tools--pending))
     (romacs-agent-tools--wake-soon parent)))
 
-(defvar romacs-agent-tools--waking (make-hash-table :test #'equal)
-  "Parents whose wake is scheduled.")
+(defvar romacs-agent-tools--waking (make-hash-table :test #'equal) "Parents whose wake is scheduled.")
 
-(defvar romacs-agent-tools--batch-delay 0.5
-  "Seconds a parent's wake waits to batch ends that arrive together.")
+(defvar romacs-agent-tools--batch-delay 0.5 "Seconds a parent's wake waits to batch ends that arrive together.")
 
 (defun romacs-agent-tools--wake-soon (parent)
   "Wake PARENT a moment from now with what waits for it: ends that come
@@ -385,11 +385,9 @@ asked first: nil drops the message.  MESSAGES say whose it is
     (romacs-agent--admit session item nil t)
     item))
 
-(defvar romacs-agent-tools--scheduled (make-hash-table :test #'equal)
-  "Children whose wake is scheduled.")
+(defvar romacs-agent-tools--scheduled (make-hash-table :test #'equal) "Children whose wake is scheduled.")
 
-(defvar romacs-agent-tools--wake-delay 0.5
-  "Seconds before a child's turn end is handed on to its parent's wake.")
+(defvar romacs-agent-tools--wake-delay 0.5 "Seconds before a child's turn end is handed on to its parent's wake.")
 
 (defun romacs-agent-tools--forget-ends (child)
   "Forget what was delivered or answered of CHILD's ends, and its ends
@@ -440,17 +438,19 @@ its queue (`romacs-agent-tools--pending')."
                  ;; while it replayed (`romacs-agent-tools--wake-held-p') go now.
                  (and (eq (plist-get event :type) 'status) (romacs-agent-limited session)
                       (romacs-agent-tools--unhanded session))))
-    ;; A moment later, never mid-replay (`romacs-agent-tools--limit-caught-up' then): a `wait'
-    ;; answering with this end (its poll runs every 0.05 s) marks it answered first.
-    ;; One timer per child: the ends that come meanwhile go with it.
-    (unless (gethash (romacs-agent-id session) romacs-agent-tools--scheduled)
-      (puthash (romacs-agent-id session) t romacs-agent-tools--scheduled)
+    ;; Wait for an answering poll to claim this end first.
+    (romacs-agent-tools--schedule-wake session)))
+
+(defun romacs-agent-tools--schedule-wake (session)
+  "Collect SESSION's unhanded ends under one timer."
+  (let ((id (romacs-agent-id session)))
+    (unless (gethash id romacs-agent-tools--scheduled)
+      (puthash id t romacs-agent-tools--scheduled)
       (when-let* ((timer (run-at-time romacs-agent-tools--wake-delay nil
-                                      (lambda ()
-                                        (remhash (romacs-agent-id session) romacs-agent-tools--scheduled)
+                                      (lambda () (remhash id romacs-agent-tools--scheduled)
                                         (romacs-agent-tools--wake session))))
-                  ((gethash (romacs-agent-id session) romacs-agent-tools--scheduled)))
-        (puthash (romacs-agent-id session) timer romacs-agent-tools--scheduled)))))
+                  ((gethash id romacs-agent-tools--scheduled)))
+        (puthash id timer romacs-agent-tools--scheduled)))))
 
 (add-hook 'romacs-agent-event-functions #'romacs-agent-tools--on-event)
 
@@ -623,7 +623,7 @@ While reading or after a failure, keep the mark and hold delivery."
 (add-hook 'romacs-agent-replay-aborted-functions #'romacs-agent-tools--wake-replayed)
 
 (defun romacs-agent-tools--wake-missed ()
-  "After a restart: wake the parents of children that ended meanwhile."
+  "After a restart, wake the parents of children that ended meanwhile."
   (dolist (session (romacs-agent-sessions))
     (when (plist-get (romacs-agent-options session) :parent) (romacs-agent-tools--wake session))))
 
