@@ -24,7 +24,10 @@
                (plist-get (cdr video) :width)))
     (should (numberp rows))
     (should (= (truncate (* rows (frame-char-height))) (plist-get (cdr video) :height)))
-    (should (equal (plist-get (cdr reserved) :ascent) 100))))
+    ;; The cue uses 21 pixels above the baseline and six below it.
+    (let* ((height (plist-get (cdr video) :height))
+           (rise (/ (* height (plist-get (cdr reserved) :ascent)) 100)))
+      (should (= (+ (max rise 21) (max (- height rise) 6)) height)))))
 
 (defun romacs-media-inline-test--loading (overlay)
   (let ((cue (overlay-get overlay 'before-string)))
@@ -77,7 +80,10 @@
               (funcall report '((width . 1280) (height . 720)))
               (romacs-media-inline-test--same-box reserved cue (romacs-media-inline-test--loaded overlay)))
             (romacs-media-inline t)
+            (save-excursion (end-of-line) (insert " with a caption"))
             (romacs-media-inline)
+            (let ((box (overlay-get romacs-media-inline--overlay 'display)))
+              (should (= (plist-get (cdr box) :ascent) 100)))
             (funcall report '((audio . "1") (time . 0) (pause . t)))
             (romacs-media-inline-test--loading romacs-media-inline--overlay)
             (romacs-media-inline)

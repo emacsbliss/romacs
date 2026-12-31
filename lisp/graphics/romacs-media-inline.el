@@ -141,9 +141,11 @@ Leave DESCRIPTION blank to show the file path."
          (cue (and loading (< 0 loading width) romacs-media-inline--cue))
          (display (cond (video surface)
                         ;; Stretch height counts rows and truncates to pixels.
-                        ;; Aim inside the target pixel and match the surface baseline.
+                        ;; A lone cue needs room for its descent inside the box.
+                        ;; Beside text, keep the same baseline as the movie.
                         (surface
-                         `(space :width (,(if cue (- width loading) width)) :ascent 100
+                         `(space :width (,(if cue (- width loading) width))
+                                 :ascent ,(if (and cue (overlay-get overlay 'romacs-media-own-line)) 50 100)
                                  :height ,(/ (+ 0.5 (plist-get (cdr surface) :height))
                                              (frame-char-height (window-frame window)))))
                         (t label))))
@@ -195,6 +197,9 @@ Leave DESCRIPTION blank to show the file path."
     (overlay-put overlay 'modification-hooks '(romacs-media-inline--edited))
     (when (and (not centered) (derived-mode-p 'org-mode) (file-name-absolute-p source)
                (string-suffix-p ".mp4" source t))
+      (overlay-put overlay 'romacs-media-own-line
+                   (and (memq (char-before beg) '(nil ?\n))
+                        (memq (char-after end) '(nil ?\n))))
       (overlay-put overlay 'romacs-media-loading-width
                    (string-pixel-width romacs-media-inline--cue (current-buffer)))
       (overlay-put overlay 'face '(:underline nil)))
