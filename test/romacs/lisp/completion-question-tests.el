@@ -145,6 +145,11 @@ Nil is for no card.  Fail if one shows while a question waits."
     ;; Whose completion it was is gone.
     (let ((completion-at-point-functions completion-at-point-functions))
       (should-not (completion-question-tests--asks [?\r] (lambda () (setq completion-at-point-functions nil)))))
+    (let ((completion-at-point-functions (copy-sequence completion-at-point-functions)))
+      (setq-local completion-at-point-functions (list t))
+      (should-not (completion-question-tests--asks
+                   [?\r] (lambda () (setcar (default-value 'completion-at-point-functions) #'ignore))))
+      (kill-local-variable 'completion-at-point-functions))
     (let ((map (current-local-map)))
       (should-not (completion-question-tests--asks [?\r] #'fundamental-mode))
       (use-local-map map))
