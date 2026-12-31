@@ -229,22 +229,23 @@
         (plist-put st :job-kind job-kind)
         (plist-put st :export-error nil)
         (when (eq job-kind 'preview) (plist-put st :error nil))
-        (romacs-bloodshot-review--redraw)
-        (when (romacs-bloodshot-review--live-p buf gen nil)
-          (condition-case err
-              (romacs-bloodshot-review--track buf gen job-kind (funcall start gen))
-            (quit
-             (when (romacs-bloodshot-review--live-p buf gen nil)
-               (romacs-bloodshot-review-cancel buf))
-             (signal (car err) (cdr err)))
-            (error
-             (when (romacs-bloodshot-review--live-p buf gen nil)
-               (plist-put st :job-kind nil)
-               (plist-put st :status 'error)
-               (plist-put st (if (eq job-kind 'preview) :error :export-error)
-                          (romacs-bloodshot-review--compact-error (error-message-string err) frame))
-               (romacs-bloodshot-review--redraw))
-             nil)))))))
+        (condition-case err
+            (progn
+              (romacs-bloodshot-review--redraw)
+              (when (romacs-bloodshot-review--live-p buf gen nil)
+                (romacs-bloodshot-review--track buf gen job-kind (funcall start gen))))
+          (quit
+           (when (romacs-bloodshot-review--live-p buf gen nil)
+             (romacs-bloodshot-review-cancel buf))
+           (signal (car err) (cdr err)))
+          (error
+           (when (romacs-bloodshot-review--live-p buf gen nil)
+             (plist-put st :job-kind nil)
+             (plist-put st :status 'error)
+             (plist-put st (if (eq job-kind 'preview) :error :export-error)
+                        (romacs-bloodshot-review--compact-error (error-message-string err) frame))
+             (romacs-bloodshot-review--redraw))
+           nil))))))
 
 (defun romacs-bloodshot-review--apply (buf gen frame settings out job)
   (if (not (romacs-bloodshot-review--live-p buf gen job))

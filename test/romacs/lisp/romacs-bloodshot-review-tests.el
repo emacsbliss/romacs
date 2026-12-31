@@ -203,6 +203,16 @@
             (let ((dest (expand-file-name "movie.mp4" dir)))
               (romacs-video-cancel (romacs-bloodshot-review-export-mp4 dest nil nil buf))
               (should (eq 'cancelled (plist-get (romacs-bloodshot-review-context buf) :status)))
+              (let ((redraw (symbol-function 'romacs-bloodshot-review--redraw))
+                    (first t))
+                (cl-letf (((symbol-function 'romacs-bloodshot-review--redraw)
+                           (lambda ()
+                             (if first (progn (setq first nil) (signal 'quit nil))
+                               (funcall redraw)))))
+                  (should (condition-case nil
+                              (progn (romacs-bloodshot-review-export-mp4 dest nil nil buf) nil)
+                            (quit t)))))
+              (should (eq 'cancelled (plist-get (romacs-bloodshot-review-context buf) :status)))
               (setq interrupted t)
               (should (condition-case nil
                           (progn (romacs-bloodshot-review-export-mp4 dest nil nil buf) nil)
