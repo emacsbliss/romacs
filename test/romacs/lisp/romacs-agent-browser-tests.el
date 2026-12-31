@@ -359,6 +359,7 @@ tell none."
     (romacs-agent-browser--hear 6 'popup '(:popup-page 10 :url "https://x"))
     (romacs-agent-browser--hear 6 'download '(:download 4 :path "/d/a"))
     (romacs-agent-browser--hear 6 'download '(:download 4 :path "/d/a" :status complete))
+    (should (hash-table-empty-p romacs-agent-browser--downloads))
     (should (equal (gethash 6 romacs-agent-browser--late)
                    '("after browser_act click 3: opened page 10 https://x" "after browser_act click 3: download: /d/a")))
     (romacs-agent-browser--hear 6 'mailto '(:url "mailto:a@example.org"))
@@ -447,10 +448,10 @@ meanwhile."
   (gethash "value" (romacs-agent-browser-tests--call #'romacs-agent-browser--eval "page" page "expression" expression)))
 
 (defmacro romacs-agent-browser-tests--on-cef (files &rest body)
-  "Run BODY with `url', a function of a file's name, over FILES, an
-alist (NAME . HTML), on the system's CEF; skip without it."
+  "Run BODY with `url', a function from a file's name, over FILES, (NAME . HTML)...,
+on the system's CEF.  Skip without it, and in a live session, whose pages it would close."
   (declare (indent 1))
-  `(let* ((romacs-browser-helper-program (romacs-test-cef-required))
+  `(let* ((romacs-browser-helper-program (progn (skip-unless noninteractive) (romacs-test-cef-required)))
           (dir (make-temp-file "romacs-agent-browser" t))
           (url (lambda (name) (concat "file://" (expand-file-name name dir))))
           (romacs-browser-cef-path (list (romacs-test-cef-directory)))
@@ -1014,26 +1015,6 @@ the test records each that would be asked."
       (romacs-agent-browser-tests--call #'romacs-agent-browser--act "page" page "action" "type"
                                         "ref" (romacs-agent-browser-tests--ref lines "text Q") "text" "kept")
       (should (equal (romacs-agent-browser-tests--value page "document.querySelector('input').value") "kept")))))
-
-(defconst romacs-agent-browser-tests--cut-emoji
-  '(("cut.html" . "<meta charset=utf-8><p></p>
-<script>document.querySelector('p').textContent = 'cut 😀'.slice(0, -1)</script>")))
-
-(ert-deftest romacs-agent-browser-snapshot-cut-emoji-on-cef ()
-  (romacs-agent-browser-tests--on-cef romacs-agent-browser-tests--cut-emoji
-    (let* ((open (romacs-agent-browser-tests--call #'romacs-agent-browser--open
-                                                  "url" (funcall url "cut.html") "include" "none"))
-           (read (romacs-agent-browser-tests--call #'romacs-agent-browser--snapshot
-                                                  "page" (gethash "page" open) "include" "text")))
-      (should (equal (gethash "text" read) "cut �")))))
-
-(ert-deftest romacs-agent-browser-eval-cut-emoji-on-cef ()
-  (romacs-agent-browser-tests--on-cef romacs-agent-browser-tests--cut-emoji
-    (let ((open (romacs-agent-browser-tests--call #'romacs-agent-browser--open
-                                                 "url" (funcall url "cut.html") "include" "none")))
-      (should (equal (romacs-agent-browser-tests--value (gethash "page" open)
-                                                       "document.querySelector('p').textContent")
-                     "cut �")))))
 
 (provide 'romacs-agent-browser-tests)
 ;;; romacs-agent-browser-tests.el ends here

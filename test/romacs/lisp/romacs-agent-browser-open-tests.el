@@ -1,4 +1,4 @@
-;;; romacs-agent-browser-open-tests.el --- Page events during display -*- lexical-binding: t; -*-
+;;; romacs-agent-browser-open-tests.el --- Pages as they open: events and their text -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (require 'ert)
@@ -66,6 +66,26 @@
                     (should (equal (window-list) (list original))))
                   (should (eq (buffer-live-p popup) (not (eq romacs-browser-popup-close-action 'kill)))))
               (when (buffer-live-p popup) (kill-buffer popup)))))))))
+
+(defconst romacs-agent-browser-open-tests--cut-emoji
+  '(("cut.html" . "<meta charset=utf-8><p></p>
+<script>document.querySelector('p').textContent = 'cut 😀'.slice(0, -1)</script>")))
+
+(ert-deftest romacs-agent-browser-snapshot-cut-emoji-on-cef ()
+  (romacs-agent-browser-tests--on-cef romacs-agent-browser-open-tests--cut-emoji
+    (let* ((open (romacs-agent-browser-tests--call #'romacs-agent-browser--open
+                                                  "url" (funcall url "cut.html") "include" "none"))
+           (read (romacs-agent-browser-tests--call #'romacs-agent-browser--snapshot
+                                                  "page" (gethash "page" open) "include" "text")))
+      (should (equal (gethash "text" read) "cut �")))))
+
+(ert-deftest romacs-agent-browser-eval-cut-emoji-on-cef ()
+  (romacs-agent-browser-tests--on-cef romacs-agent-browser-open-tests--cut-emoji
+    (let ((open (romacs-agent-browser-tests--call #'romacs-agent-browser--open
+                                                 "url" (funcall url "cut.html") "include" "none")))
+      (should (equal (romacs-agent-browser-tests--value (gethash "page" open)
+                                                       "document.querySelector('p').textContent")
+                     "cut �")))))
 
 (provide 'romacs-agent-browser-open-tests)
 ;;; romacs-agent-browser-open-tests.el ends here
