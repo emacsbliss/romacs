@@ -3699,7 +3699,7 @@ are null."
 		   force)
 	      t)
 	     ((functionp message-signature)
-	      (funcall message-signature))
+	      (save-current-buffer (funcall message-signature)))
 	     ((listp message-signature)
 	      (eval message-signature t))
 	     (t message-signature)))
@@ -3994,7 +3994,7 @@ To use this automatically, you may add this function to
 			       (point)))
 		  (unless arg
 		    (let ((message--yank-quoting t))
-		      (funcall message-cite-function))
+		      (save-current-buffer (funcall message-cite-function)))
 		    (unless (eq (char-before (mark t)) ?\n)
 		      (let ((pt (point)))
 			(goto-char (mark t))
@@ -4399,7 +4399,7 @@ It should typically alter the sending method in some way or other."
     (put-text-property (point-min) (point-max) 'read-only nil))
   (message-update-smtp-method-header)
   (message-fix-before-sending)
-  (run-hooks 'message-send-hook)
+  (save-current-buffer (run-hooks 'message-send-hook))
   (mml-secure-bcc-is-safe)
   (when message-confirm-send
     (or (y-or-n-p "Send message? ")
@@ -5378,7 +5378,7 @@ In posting styles use `(\"Expires\" (make-expires-date 30))'."
   (let* ((organization
 	  (when message-user-organization
 	    (if (functionp message-user-organization)
-		(funcall message-user-organization)
+		(save-current-buffer (funcall message-user-organization))
 	      message-user-organization))))
     (with-temp-buffer
       (mm-enable-multibyte)
@@ -5785,7 +5785,7 @@ Headers already prepared in the buffer are not modified."
 		  (or (and (stringp (cdr elem))
 			   (cdr elem))
 		      (and (functionp (cdr elem))
-			   (funcall (cdr elem)))))
+			   (save-current-buffer (funcall (cdr elem))))))
 		 ((and (symbolp header)
 		       (plist-member header-values header))
 		  ;; The element is a symbol.  We insert the value of
@@ -6190,7 +6190,7 @@ moved to the beginning."
 	       name)
       (set-buffer name))
     (erase-buffer)
-    (message-mode)))
+    (save-current-buffer (message-mode))))
 
 (defun message-do-send-housekeeping ()
   "Kill old message buffers."
@@ -6329,7 +6329,7 @@ are not included."
   (when message-default-headers
     (insert
      (if (functionp message-default-headers)
-         (funcall message-default-headers)
+         (save-current-buffer (funcall message-default-headers))
        message-default-headers))
     (or (bolp) (insert ?\n)))
   (insert (concat mail-header-separator "\n"))
@@ -6362,15 +6362,15 @@ are not included."
                 message-required-headers)
         message-generate-headers-first
         '(Lines Subject)))))
-  (run-hooks 'message-signature-setup-hook)
+  (save-current-buffer (run-hooks 'message-signature-setup-hook))
   (message-insert-signature)
   (save-restriction
     (message-narrow-to-headers)
-    (run-hooks 'message-header-setup-hook))
+    (save-current-buffer (run-hooks 'message-header-setup-hook)))
   (setq buffer-undo-list nil)
   ;; Gnus posting styles are applied via buffer-local `message-setup-hook'
   ;; values.
-  (run-hooks 'message-setup-hook)
+  (save-current-buffer (run-hooks 'message-setup-hook))
   ;; Do this last to give it precedence over posting styles, etc.
   (when (message-mail-p)
     (save-restriction
@@ -7955,7 +7955,7 @@ From headers in the original article."
 	     ","))))
 	 (email
           (cond ((functionp message-alternative-emails)
-                 (car (cl-remove-if-not message-alternative-emails emails)))
+                 (car (save-current-buffer (cl-remove-if-not message-alternative-emails emails))))
                 (t (cl-loop for email in emails
                             if (string-match-p message-alternative-emails email)
                             return email)))))

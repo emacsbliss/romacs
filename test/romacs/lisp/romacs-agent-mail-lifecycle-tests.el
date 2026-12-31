@@ -347,6 +347,51 @@ that `message' would go on in for it."
             (should (equal '(("Not saved." t t)) (romacs-agent-mail-lifecycle-tests--live "side@example.org")))
             (romacs-agent-mail-lifecycle-tests--end-drafts)))))))
 
+(defun romacs-agent-mail-lifecycle-tests--saved (dir)
+  "A saved draft in DIR that `message' goes on in where it goes on in any.
+It is not current: a hook with a value of its own there could not be bound."
+  (let ((message-generate-new-buffers (lambda (&rest _) (generate-new-buffer-name "*mail message*<9>"))))
+    (save-window-excursion (romacs-agent-mail-lifecycle-tests--draft (expand-file-name "plan.txt" dir)))))
+
+(defun romacs-agent-mail-lifecycle-tests--stray (to value)
+  "A function that goes to the buffer TO, does not come back, and says VALUE."
+  (lambda (&rest _) (set-buffer to) value))
+
+(ert-deftest romacs-agent-mail-lifecycle-a-draft-of-an-option-is-another ()
+  "What a user has `message' call for a text can go elsewhere, as a hook can."
+  (pcase-dolist (`(,option ,value . ,modes) '((message-default-headers "X-Note: 1\n" "compose" "reply") (message-signature "Me." "compose" "forward")
+                                              (message-alternative-emails nil "reply" "reply_all") (message-cite-function nil "reply" "reply_all")
+                                              (message-citation-line-function nil "reply") (message-user-organization "Us" "compose")
+                                              (x-note "1" "compose") (message-signature-setup-hook nil "compose")))
+    (dolist (mode modes)
+      (ert-info ((format "%s %s" option mode))
+        (romacs-agent-mail-lifecycle-tests--with romacs-agent-mail-lifecycle-tests--work
+          (let* ((saved (romacs-agent-mail-lifecycle-tests--saved dir)) (before (romacs-agent-mail-lifecycle-tests--state saved))
+                 (file (expand-file-name "mail" dir))
+                 (mail (romacs-mcp--object "mail" "a@example.org" "path" file "body" "As agreed." "tags" [] "attachments" []))
+                 (stray (romacs-agent-mail-lifecycle-tests--stray saved value)) (message-generate-headers-first t)
+                 (message-required-mail-headers `(Organization ,@(when (eq option 'x-note) `((X-Note . ,stray))) ,@message-required-mail-headers)))
+            (write-region "From: original@example.org\nTo: me@example.org\nSubject: Plans\n\nAs agreed.\n" nil file nil 'silent)
+            (cl-progv (list option) (list stray)
+              (let ((said (romacs-agent-mail--compose-summary
+                           (romacs-agent-mail--build-compose
+                            mode (if (equal mode "compose") (romacs-mcp--object "to" "original@example.org") (romacs-mcp--object)) mail))))
+                (should (equal (if (equal mode "forward") :null "original@example.org") (gethash "to" said)))))
+            (should (equal before (romacs-agent-mail-lifecycle-tests--state saved)))))))))
+
+(ert-deftest romacs-agent-mail-lifecycle-a-draft-sent-by-hand-is-that-one ()
+  "Also where a hook goes to another as it is sent."
+  (romacs-agent-mail-lifecycle-tests--with romacs-agent-mail-lifecycle-tests--work
+    (let* ((saved (romacs-agent-mail-lifecycle-tests--saved dir)) (before (romacs-agent-mail-lifecycle-tests--state saved))
+           (draft (romacs-agent-mail--build-compose "compose" (romacs-mcp--object "to" "original@example.org" "body" "My words."))) (sent nil))
+      (with-current-buffer draft
+        (add-hook 'message-send-hook (romacs-agent-mail-lifecycle-tests--stray saved nil) nil t)
+        (setq-local message-send-mail-function (lambda () (push (buffer-string) sent)))
+        (message-send))
+      (should (length= sent 1))
+      (should (string-search "\nMy words.\n" (car sent)))
+      (should (equal before (romacs-agent-mail-lifecycle-tests--state saved))))))
+
 (ert-deftest romacs-agent-mail-lifecycle-an-edit-that-fails-changes-nothing ()
   "A draft is updated whole or left as the user has it."
   (romacs-agent-mail-lifecycle-tests--with romacs-agent-mail-lifecycle-tests--work
