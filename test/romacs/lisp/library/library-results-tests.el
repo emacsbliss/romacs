@@ -23,7 +23,11 @@
          (line (library-ui-results-line item (library-ui-results--layout nil 84))))
     (should (string-search title line))
     (should (string-search "study" line))
-    (should (<= (string-width line) 84))))
+    (should (<= (string-width line) 84))
+    (let ((narrow (library-ui-results-line item (library-ui-results--layout nil 74))))
+      (should (string-search title narrow))
+      (should (string-search "kidney" narrow))
+      (should-not (string-search "study" narrow)))))
 
 (ert-deftest library-results-combining-mark-word-is-unknown-and-does-not-hang ()
   "A standalone combining mark folds to nothing and must not enter `:words'."
