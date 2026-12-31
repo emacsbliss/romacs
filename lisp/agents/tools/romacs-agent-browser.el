@@ -50,6 +50,7 @@
 (declare-function romacs-browser-downloads-quietly "romacs-browser-downloads" (id))
 (declare-function romacs-browser-downloads-release "romacs-browser-downloads" (id))
 (defvar romacs-browser-page)
+(defvar romacs-browser-popup-p)
 (defvar romacs-browser-download-prompt)
 
 (defcustom romacs-agent-browser-idle-close 1800
@@ -273,6 +274,7 @@ one is an agent's too, for browser_pages to say so."
          (state (romacs-agent-browser--state page)))
     (when (and state (gethash opener romacs-agent-browser--opened))
       (let ((buffer (generate-new-buffer " *agent web*")))
+        (with-current-buffer buffer (setq-local romacs-browser-popup-p t))
         (romacs-browser-own-page page buffer)
         (romacs-agent-browser--keep page buffer (gethash opener romacs-agent-browser--owners))
         (unless (plist-get state :dead) (romacs-browser--hidden page nil))
@@ -285,16 +287,20 @@ page does, a download's where it goes too."
        (memq (plist-get plist :type) romacs-agent-browser--hidden-questions)
        t))
 
-(defun romacs-agent-browser--save (plist)
-  "Save the download a page's question PLIST asks about where the user's
-downloads go, without asking or telling the user: its start tells it
-\(`romacs-agent-browser--hear')."
+(defun romacs-agent-browser--save (page plist)
+  "Save PAGE's download PLIST quietly or tell the agent why it was refused."
   (require 'romacs-browser-downloads)
-  (let* ((id (plist-get plist :download))
-         (file (let ((romacs-browser-download-prompt nil)) (romacs-browser-downloads-destination plist))))
+  (let ((id (plist-get plist :download))
+        (prompt (plist-get plist :prompt)))
     (romacs-browser-downloads-quietly id)
-    (unless (ignore-errors (romacs-browser-answer (plist-get plist :prompt) t (list file)) t)
-      (romacs-browser-downloads-release id))))
+    (condition-case err
+        (let ((file (let ((romacs-browser-download-prompt nil)) (romacs-browser-downloads-destination plist))))
+          (romacs-browser-answer prompt t (list file)))
+      ((error quit)
+       (condition-case nil
+           (romacs-browser-answer prompt nil)
+         ((error quit) (romacs-browser-downloads-release id)))
+       (romacs-agent-browser--tell page :questions (concat "Download refused: " (error-message-string err)))))))
 
 (defun romacs-agent-browser--claim-question (page plist)
   "Answer PAGE's question PLIST when PAGE answers it itself, as the act
@@ -303,7 +309,7 @@ act waiting on PAGE then waits a moment for a load to start, not more."
   (when (romacs-agent-browser--answers-p page plist)
     (let ((watch (cl-find page romacs-agent-browser--watches :key #'car)))
       (if (eq (plist-get plist :type) 'download)
-          (romacs-agent-browser--save plist)
+          (romacs-agent-browser--save page plist)
         (let ((ok (romacs-agent-browser--question-answer plist (plist-get (cdr watch) :question)))
               (text (or (plist-get (cdr watch) :answer-text) (plist-get plist :default) "")))
           (ignore-errors
@@ -322,10 +328,8 @@ act waiting on PAGE then waits a moment for a load to start, not more."
   "Tell the waits on PAGE its event TYPE with PLIST; forget it once closed.
 A page an agent opened, or one a tool waits on, tells the pages it opens
 and the downloads it starts; a download's later changes tell nothing,
-and its id is forgotten once it ends, or once a page dies, as a new
-browser counts ids from 1 again."
+and its id is forgotten once it ends."
   (when (eq type 'closed) (romacs-agent-browser--forget page))
-  (when (eq type 'dead) (clrhash romacs-agent-browser--downloads))
   (let* ((told (or (gethash page romacs-agent-browser--owners) (cl-find page romacs-agent-browser--watches :key #'car)))
          (id (plist-get plist :download))
          (started (and (eq type 'download) (not (member (plist-get plist :path) '(nil "")))
@@ -736,8 +740,8 @@ color; an option's value or text for a select; true or false for a checkbox or r
 the element ref focuses, else to the one that has the focus); select (the option whose value or text is text); \
 upload (ref of a file input, including a hidden one, and files: absolute local file paths, no directories; \
 selection can start sending immediately). \
-dialog: accept or dismiss a confirm or prompt the act brings up on a hidden page (default: alerts accepted, the \
-rest dismissed); a click's text is what an accepted prompt answers. " romacs-agent-browser--inline
+dialog: accept or dismiss a confirm or prompt the act brings up on a hidden page (dismiss by default). Alerts are \
+always accepted and leaving a page is accepted unless dialog is dismiss; a click's text is what an accepted prompt answers. " romacs-agent-browser--inline
           romacs-agent-browser--which)
   (append `(("page" . "integer") ("ref" . "integer") ("action" . "string") ("text" . "string")
             ("files" . ,(romacs-mcp--object "type" "array" "minItems" 1 "items" (romacs-mcp--object "type" "string")))
