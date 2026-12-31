@@ -225,6 +225,11 @@ completion went to its parent: not news to the user."
           ((eq state 'ended) 'ended)
           (t 'idle))))
 
+(defun romacs-agent-ui--shown-doing (session doing)
+  "What SESSION is DOING (`romacs-agent-doing') as every view shows it: one
+whose stopped turn goes on elsewhere is at work, as its state key says."
+  (if (and (memq doing '(failed idle)) (romacs-agent--going-on-p session)) 'working doing))
+
 (defun romacs-agent-ui--shown-key (key parent done failed)
   "A session's state KEY (`romacs-agent-ui--state-key') as every view shows
 it: a delegated one whose PARENT is known and whose turn ended well
