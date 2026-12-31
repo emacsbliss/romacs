@@ -371,7 +371,7 @@ The digits stand beside the files in the list; the first is here for all."
   (romacs-menus-views--map
    "Review"
    '(:group "Open"
-     vc-review-show "Show change"
+     vc-review-show "Open change"
      vc-review-show-uncommitted "Show uncommitted change"
      vc-review-log "Show log"
      vc-review-dired "Open directory"
