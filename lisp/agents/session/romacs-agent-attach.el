@@ -162,10 +162,9 @@ answer not handled leaves its session starting)."
 
 (defun romacs-agent--own-attachment-p (session process)
   "Whether PROCESS, one of SESSION's connections, has not been replaced.
-One to a notes-only host holds no lease: it is SESSION's while its table
-has it, or t, which it has until the connection is made."
+One to a notes-only host holds no lease: it is SESSION's while its table has it."
   (if (process-get process 'notes-only)
-      (memq (gethash (romacs-agent-id session) romacs-agent--note-hosts) (list process t))
+      (eq (gethash (romacs-agent-id session) romacs-agent--note-hosts) process)
     (let ((lease (process-get process 'lease)))
       (or (null lease) (romacs-agent--leased-p session lease)))))
 
@@ -655,17 +654,24 @@ last seq and ends when this server lets go."
 (defun romacs-agent--notes-connect (session tries)
   "Connect to SESSION's notes-only host, TRIES more times 0.1 s apart
 while it does not yet listen; given up, its notes stay held."
-  (let ((id (romacs-agent-id session)))
+  (let ((id (romacs-agent-id session)) (process nil))
     (when (eq (gethash id romacs-agent--note-hosts) t)
       (condition-case nil
-          (puthash id (romacs-agent--ask-host
-                       (romacs-agent--dial session "romacs-agent-notes" #'romacs-agent--notes-sentinel 'notes-only t)
-                       "from" (max 1 (romacs-agent-seq session)) "storageWarnings" t "steal" :false)
-                   romacs-agent--note-hosts)
+          (progn
+            (setq process (romacs-agent--dial session "romacs-agent-notes" #'ignore 'notes-only t))
+            ;; SESSION's before it is asked: its answer can come as the ask waits.
+            (puthash id process romacs-agent--note-hosts)
+            (romacs-agent--ask-host process "from" (max 1 (romacs-agent-seq session)) "storageWarnings" t "steal" :false)
+            ;; Its end counts once it is asked, one seen by then too.
+            (set-process-sentinel process #'romacs-agent--notes-sentinel)
+            (romacs-agent--notes-sentinel process nil))
         (file-error
-         (if (> tries 0) (run-at-time 0.1 nil #'romacs-agent--notes-connect session (1- tries))
-           (remhash id romacs-agent--note-hosts)
-           (romacs-agent--notes-again session)))))))
+         (when (eq (gethash id romacs-agent--note-hosts) (or process t))
+           (if (> tries 0)
+               (progn (puthash id t romacs-agent--note-hosts)
+                      (run-at-time 0.1 nil #'romacs-agent--notes-connect session (1- tries)))
+             (remhash id romacs-agent--note-hosts)
+             (romacs-agent--notes-again session))))))))
 
 (defun romacs-agent--notes-sentinel (process _event)
   "A connection to a notes-only host ended: that host ends with it; notes
