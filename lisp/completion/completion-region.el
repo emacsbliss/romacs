@@ -9,7 +9,8 @@
 
 (require 'romacs-complete-at-point)
 (declare-function rmc--asking-toast "rmc-card" (root))
-(declare-function romacs-layer--question-reads-p "romacs-layer-text" ())
+(defvar rmc--asking)
+(declare-function romacs-layer-question-reads-p "romacs-layer-text" ())
 
 ;; Ordinary text always falls through to the source.  C-g and Escape
 ;; cancel in every phase.  A typed trigger can also choose the first row.
@@ -101,7 +102,7 @@ for a retry, or whether the user caused a failure or opened a search."
       ((pred numberp) (if value '(expand running) '(draw shown)))
       ('accept (when (eq phase 'shown) (cl-list* 'take 'running choice)))
       ('replace '(replace running))
-      ('open '(match running)))))
+      ('open (cl-list* 'match 'running choice)))))
 
 (defun completion-region--keymap (state requested)
   (when state
@@ -451,7 +452,7 @@ Only roll back our own change, even if a later change hook signals."
 
 (defun romacs-capf--hooks (on)
   (let ((change (if on #'add-hook #'remove-hook)))
-    (funcall change 'minibuffer-setup-hook #'romacs-capf-cancel)
+    (funcall change 'minibuffer-setup-hook #'romacs-capf--make-way)
     (funcall change 'pre-command-hook #'romacs-capf--before)
     (funcall change 'window-selection-change-functions #'romacs-capf--selection)
     (funcall change 'window-buffer-change-functions #'romacs-capf--selection)
@@ -477,12 +478,42 @@ Only roll back our own change, even if a later change hook signals."
 
 (defun romacs-capf--asked-p (window)
   "Whether a question on the root frame of WINDOW has the next key."
-  (and (romacs-layer--question-reads-p) (fboundp 'rmc--asking-toast)
+  (and (romacs-layer-question-reads-p) (fboundp 'rmc--asking-toast)
        (rmc--asking-toast (romacs-chrome-root-frame window))))
 
-(defun romacs-capf-make-way ()
-  "Close the card if a question on its root frame has the next key."
-  (when (and romacs-capf--source (romacs-capf--asked-p romacs-capf--window)) (romacs-capf-cancel)))
+(defvar romacs-capf--away nil
+  "The card that a question by key closed or kept from opening, or nil.
+\(PLACE ARGS CONTEXT CHOICE ASIDE): `romacs-capf--place' and the arguments of
+`romacs-capf--open' as they were, what `completion-in-region' binds, the row
+that was chosen, and whether its keys were put aside, as by a search.")
+
+(defun romacs-capf--place (window)
+  "WINDOW, its buffer, its point and the state of the text."
+  (list window (window-buffer window) (window-point window) (buffer-chars-modified-tick (window-buffer window))))
+
+(defun romacs-capf--make-way ()
+  "Close the card, as something else asks.  One closed by a question can come back.
+One dismissed, or in the middle of its own work, does not."
+  (when romacs-capf--source
+    (when (and (bound-and-true-p rmc--asking) (window-live-p romacs-capf--window) (not (memq (car completion-region--state) '(lost running))))
+      (pcase-let ((`(,start ,end . ,more) completion-in-region--data))
+        (setq romacs-capf--away
+              `(,(romacs-capf--place romacs-capf--window) (,(marker-position start) ,(marker-position end) . ,more)
+                (,romacs-capf--properties ,completion-in-region-mode--predicate ,completion-region--provider)
+                ,(cdr completion-region--state) ,(not (memq romacs-capf--map overriding-terminal-local-map))))))
+    (romacs-capf-cancel)))
+
+(defun romacs-capf--question ()
+  "Close the card if a question on its root frame has the next key.
+Once no question waits, open it again where nothing has changed since."
+  (cond ((and romacs-capf--source (romacs-capf--asked-p romacs-capf--window)) (romacs-capf--make-way))
+        ((and romacs-capf--away (not rmc--asking))
+         (pcase-let ((`(,place ,args (,completion-extra-properties ,completion-in-region-mode-predicate ,completion--provider) . ,back)
+                      romacs-capf--away))
+           (setq romacs-capf--away nil)
+           (when (and (not romacs-capf--source) (equal place (romacs-capf--place (selected-window))))
+             (with-current-buffer (window-buffer) (apply #'romacs-capf--open `(,@args ,back))))))))
+(add-hook 'romacs-layer-question-hook #'romacs-capf--question)
 
 (defun romacs-capf--close ()
   (with-current-buffer (if (buffer-live-p romacs-capf--source) romacs-capf--source (current-buffer))
@@ -619,11 +650,30 @@ Only roll back our own change, even if a later change hook signals."
                               #'romacs-capf-mouse-wheel))
 
 (defun romacs-capf--begin (start end table pred)
-  "Open a card for START to END, unless a question has the next key."
-  (unless (romacs-capf--asked-p (selected-window))
+  "Open a card for START to END, once no question has the next key."
+  (if (romacs-capf--asked-p (selected-window))
+      (let ((place (romacs-capf--place (selected-window))))
+        (setq romacs-capf--away
+              `(,place (,start ,end ,table ,pred)
+                (,completion-extra-properties ,completion-in-region-mode-predicate ,completion--provider)
+                ;; New rows for one that the question closed leave its choice.
+                . ,(if (equal place (car romacs-capf--away)) (nthcdr 3 romacs-capf--away) '(nil nil)))))
     (romacs-capf--open start end table pred)))
 
-(defun romacs-capf--open (start end table pred)
+(defun romacs-capf--back (choice aside)
+  "Have the card that opens be as before a question, with CHOICE.
+ASIDE is as in `romacs-capf--away'."
+  (setq completion-region--opening nil completion-region--state (cons nil choice))
+  (when (consp choice)
+    (setf (plist-get romacs-capf--properties :romacs-seen) t)
+    (with-current-buffer romacs-capf--card (setq romacs-complete--candidates (vector choice) romacs-complete--index 0)))
+  ;; What put the keys aside puts them back: not in force again before.
+  (when aside (setcdr romacs-capf--map (make-sparse-keymap))))
+
+(defun romacs-capf--open (start end table pred &optional back)
+  "Open a card for START to END with TABLE and PRED.
+BACK, the end of `romacs-capf--away', is of one that a question closed."
+  (setq romacs-capf--away nil)
   (if romacs-capf--source (romacs-capf-cancel)
     (when completion-in-region-mode (completion-in-region-mode -1)))
   (when (minibuffer--completions-visible)
@@ -637,6 +687,7 @@ Only roll back our own change, even if a later change hook signals."
     (setq completion-region--command this-command
           completion-region--opening t completion-region--field (romacs-capf--input)
           completion-region--provider (and (eq completion--provider completion-in-region-mode-predicate) completion--provider))
+    (when back (apply #'romacs-capf--back back))
     (completion-region-step 'open)))
 
 (defun romacs-capf--setup (data field)

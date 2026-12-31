@@ -241,10 +241,14 @@ Asked again, that very string is still of the depth it was first asked at."
     (puthash text (recursion-depth) romacs-layer--question-depths))
   (prog1 romacs-layer--question (setq romacs-layer--question text)))
 
-(defun romacs-layer--question-reads-p ()
+(defun romacs-layer-question-reads-p ()
   "Whether the next key is the question's, not of a prompt or edit begun since."
   (and romacs-layer--question
        (eql (gethash romacs-layer--question romacs-layer--question-depths) (recursion-depth))))
+
+(defvar romacs-layer-question-hook nil
+  "Run when a question by key shows, again or anew, and when it has ended.
+`romacs-layer-question-reads-p' then says whether one has the next key.")
 
 (defun romacs-layer--question-p (toast)
   "Whether TOAST shows the question the next key answers."

@@ -34,7 +34,7 @@
                   (lambda (&rest args) (funcall completion-question-tests--waiting) (apply read args))))
          ,@body))))
 
-;; Red when skills found late open a card over the question that Return answers.
+;; Red when skills found late open a card over the question that Return answers, or stay away after.
 (ert-deftest completion-question-late-discovery-opens-no-card ()
   (let* ((root (make-temp-file "completion-question-" t))
          (program (expand-file-name "codex" root))
@@ -65,13 +65,17 @@
           (should (equal during '(nil)))
           (should (equal answer "go"))
           (should (equal (buffer-string) "$"))
-          (should-not shown)
-          (execute-kbd-macro "r")
           (should shown)
-          (should (equal (car (romacs-capf--candidate)) "$review")))
+          (should (equal (car (romacs-capf--candidate)) "$review"))
+          ;; Closed by a question it is back with the row that was chosen.
+          (execute-kbd-macro (kbd "<down>"))
+          (should (equal (car (romacs-capf--candidate)) "$rewrite"))
+          (execute-kbd-macro [f9 ?\r])
+          (should shown)
+          (should (equal (car (romacs-capf--candidate)) "$rewrite")))
       (delete-directory root t))))
 
-;; Red when an open card stays under the question and has its answer.
+;; Red when an open card stays under the question and has its answer, or does not come back after.
 (ert-deftest completion-question-closes-an-open-card ()
   (completion-question-tests--with-source
     (insert "a")
@@ -92,33 +96,92 @@
       (should (equal during '((nil nil)))))
     (should (equal answer "go"))
     (should (equal (buffer-string) "a"))
-    (should-not shown)
-    (completion-at-point)
     (should shown)))
 
+(defun completion-question-tests--asks (keys &optional waiting)
+  "Choose \"alpha\" and ask with KEYS after <f9>, calling WAITING.
+Return what is chosen after.
+Nil is for no card.  Fail if one shows while a question waits."
+  (romacs-capf-cancel)
+  (erase-buffer)
+  (insert "a")
+  (completion-at-point)
+  (execute-kbd-macro (kbd "C-n C-n"))
+  (should (equal (romacs-capf--candidate) "alpha"))
+  (let* ((source (current-buffer))
+         (completion-question-tests--waiting
+          (lambda () (should-not romacs-capf--source) (when waiting (funcall waiting)))))
+    (condition-case nil (execute-kbd-macro (vconcat [f9] keys)) (quit nil))
+    (and (buffer-live-p source) romacs-capf--source (romacs-capf--chosen-p) (romacs-capf--candidate))))
+
+;; Red when the list and its row are gone after a question, so that Return breaks the line,
+;; or when they come back though the user has something else before them.
+(ert-deftest completion-question-gives-the-card-back ()
+  (completion-question-tests--with-source
+    (local-set-key [f8] (lambda () (interactive)))
+    (should (equal (completion-question-tests--asks [?\r]) "alpha"))
+    (execute-kbd-macro (kbd "RET"))
+    (should (equal (buffer-string) "alpha"))
+    (should-not romacs-capf--source)
+    (should (equal (completion-question-tests--asks [?\C-g]) "alpha"))
+    ;; Another asked over it: none between the two.
+    (let ((asked 0))
+      (should (equal (completion-question-tests--asks
+                      [?n ?\r]
+                      (lambda ()
+                        (when (= (setq asked (1+ asked)) 1)
+                          (read-multiple-choice "Sure?" '((?n "no") (?y "yes")))
+                          (should-not romacs-capf--source))))
+                     "alpha"))
+      (should (= asked 2)))
+    ;; One in the minibuffer.
+    (let ((read-char-choice-use-read-key nil))
+      (should (equal (completion-question-tests--asks [?n]) "alpha")))
+    (dolist (change (list (lambda () (save-excursion (goto-char (point-max)) (insert "\nmore")))
+                          (lambda () (goto-char (point-min)))))
+      (should-not (completion-question-tests--asks [?\r] change)))
+    ;; Dismissed before, it stays so.
+    (completion-question-tests--asks [?\r])
+    (romacs-capf-cancel)
+    (execute-kbd-macro [f9 ?\r])
+    (should-not romacs-capf--source)
+    ;; Asked by a timer, and the buffer is gone.
+    (should (equal (completion-question-tests--asks [?\r]) "alpha"))
+    (let ((unread-command-events (list ?\r)))
+      (with-temp-buffer (read-multiple-choice "Go on?" '((?\r "go") (?n "no")))))
+    (should (equal (romacs-capf--candidate) "alpha"))
+    (should-not (completion-question-tests--asks [?\r] (lambda () (kill-buffer (window-buffer)))))))
+
 ;; Red when a search puts back the keys of a card that closed meanwhile: they do nothing.
+;; Or when a card that is back takes the keys of the search.
 (ert-deftest completion-question-in-a-search-leaves-no-keys ()
   (completion-question-tests--with-source
-    (let ((overriding-terminal-local-map nil) (indented 0))
+    ;; A batch host counts as a slow terminal, for which a search splits the window.
+    (let ((overriding-terminal-local-map nil) (search-slow-speed -1) (indented 0))
       (local-set-key "\r" #'newline)
       (local-set-key "\C-n" #'next-line)
       (local-set-key "\t" (lambda () (interactive) (setq indented (1+ indented))))
-      (insert "a\nb")
-      (goto-char 2)
-      (completion-at-point)
-      (execute-kbd-macro (kbd "C-n"))
-      (should (romacs-capf--chosen-p))
-      (isearch-forward nil t)
-      (should isearch-mode)
-      ;; As a timer asks.
-      (let ((unread-command-events (list ?\r)))
-        (should (equal (cadr (read-multiple-choice "Go on?" '((?\r "go") (?n "no")))) "go")))
-      (should-not romacs-capf--source)
-      (should isearch-mode)
-      (condition-case nil (execute-kbd-macro (kbd "C-g")) (quit nil))
-      (should-not isearch-mode)
-      (execute-kbd-macro (kbd "RET"))
-      (should (equal (buffer-string) "a\n\nb"))
+      (dolist (more '("" "c"))
+        (erase-buffer)
+        (insert "a\nb")
+        (goto-char 2)
+        (completion-at-point)
+        (execute-kbd-macro (kbd "C-n"))
+        (should (romacs-capf--chosen-p))
+        (isearch-forward nil t)
+        ;; As a timer asks.
+        (let ((unread-command-events (list ?\r))
+              (completion-question-tests--waiting (lambda () (save-excursion (goto-char (point-max)) (insert more)))))
+          (should (equal (cadr (read-multiple-choice "Go on?" '((?\r "go") (?n "no")))) "go")))
+        (should (eq (and romacs-capf--source t) (equal more "")))
+        (should isearch-mode)
+        (should (eq (key-binding "\r") #'isearch-exit))
+        (condition-case nil (execute-kbd-macro (kbd "C-g")) (quit nil))
+        (should-not isearch-mode)
+        ;; The search left the card its keys; without one they are the text's.
+        (execute-kbd-macro (kbd "RET"))
+        (should (equal (buffer-string) (if (equal more "") "atom\nb" "a\n\nbc")))
+        (should-not romacs-capf--source))
       (execute-kbd-macro (kbd "C-n TAB"))
       (should (eq (char-after) ?b))
       (should (= indented 1))

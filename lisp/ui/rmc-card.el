@@ -727,6 +727,11 @@ A menu under it is dim meanwhile.  Return a function that ends that."
         (remove-hook 'minibuffer-setup-hook #'rmc--make-way)
         (remove-variable-watcher 'cursor-in-echo-area #'rmc--make-way)))))
 
+(defun rmc--tell-question ()
+  "Have what else is on the screen know whether a question has the next key.
+No error of it is one of the question."
+  (with-demoted-errors "Question: %S" (run-hooks 'romacs-layer-question-hook)))
+
 (defun rmc--while-asking (draw hide ask done)
   "Call ASK while DRAW and HIDE follow its question, and DONE after.
 However ASK ends, or the drawing of the question under it, nothing of it stays."
@@ -743,7 +748,8 @@ However ASK ends, or the drawing of the question under it, nothing of it stays."
         (funcall end)
         (unwind-protect (funcall done)
           (when layers (rmc--look-again rmc--asking))
-          (when (and layers edit) (message "%s" edit)))))))
+          (when (and layers edit) (message "%s" edit))))
+      (when layers (with-local-quit (rmc--tell-question))))))
 
 (defun rmc--show-card (buffer help key say turn)
   "Show HELP in BUFFER's card by the question, and return its frame if it stands.
