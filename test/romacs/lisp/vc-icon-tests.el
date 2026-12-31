@@ -16,27 +16,30 @@
     (should (funcall done))))
 
 (defun vc-icon-tests--glyphs ()
-  "The glyphs of Romacs Icons this buffer's text and header line show."
+  "The glyphs of Romacs Icons this buffer's text, as drawn, and header line show."
   (run-hook-with-args 'pre-redisplay-functions (get-buffer-window))
-  (seq-filter (lambda (c) (or (<= #xe000 c #xf8ff) (>= c #xf0000)))
-              (concat (buffer-string) (format "%s" header-line-format))))
+  (when jit-lock-functions (jit-lock-fontify-now))
+  (let ((drawn (cl-loop for at from (point-min) below (point-max)
+                        for display = (get-text-property at 'display)
+                        concat (if (stringp display) display (string (char-after at))))))
+    (seq-filter (lambda (c) (or (<= #xe000 c #xf8ff) (>= c #xf0000))) (concat drawn (format "%s" header-line-format)))))
 
 (defun vc-icon-tests--follows (name)
   "Turn icons off and on: the view NAME, this buffer, has none, then all again.
 Its folds, patches and the row at point stay, and no process is started."
-  (font-lock-ensure)
-  (let ((text (buffer-substring-no-properties (point-min) (point-max)))
-        (row (lambda () (list (line-number-at-pos) (romacs-sections-at))))
-        (hidden (lambda () (mapcar #'romacs-section-hidden (romacs-sections-roots)))) before)
-    (should (cons name (vc-icon-tests--glyphs)))
-    (setq before (list (funcall row) (funcall hidden)))
+  (let ((glyphs (vc-icon-tests--glyphs)) (text (buffer-substring-no-properties (point-min) (point-max)))
+        (kept (lambda () (list name (line-number-at-pos) (romacs-sections-at) (mapcar #'romacs-section-hidden (romacs-sections-roots)))))
+        before)
+    (should (equal (list name (null glyphs)) (list name nil)))
+    (setq before (funcall kept))
     (cl-letf (((symbol-function 'make-process) (lambda (&rest _) (error "%s started a process" name))))
       (romacs-icons-mode -1)
       (should (equal (list name (vc-icon-tests--glyphs)) (list name nil)))
-      (should (equal (list (funcall row) (funcall hidden)) before))
+      (should (equal (funcall kept) before))
       (romacs-icons-mode 1)
+      (should (equal (list name (vc-icon-tests--glyphs)) (list name glyphs)))
       (should (equal (buffer-substring-no-properties (point-min) (point-max)) text))
-      (should (equal (list (funcall row) (funcall hidden)) before)))))
+      (should (equal (funcall kept) before)))))
 
 (ert-deftest vc-icon-open-views-follow-the-options ()
   "Each view open is drawn again from what it has read."
@@ -62,14 +65,41 @@ Its folds, patches and the row at point stay, and no process is started."
       (vc-icon-tests--wait (lambda () (and (not (vc-change-busy-p)) (romacs-sections-roots))))
       (goto-char (romacs-section-start (car (romacs-sections-roots))))
       (vc-change-toggle-reviewed)
+      (should (= (cl-count (string-to-char (vc-icon 'check)) (vc-icon-tests--glyphs)) 2)) ; Its header's and the row's.
       (vc-icon-tests--follows "Change")
+      ;; In no window, it is drawn again once one shows it.
+      (let ((buffer (current-buffer)) (text (buffer-string)))
+        (switch-to-buffer "*scratch*")
+        (romacs-icons-mode -1)
+        (should (equal-including-properties (with-current-buffer buffer (buffer-string)) text))
+        (switch-to-buffer buffer)
+        (romacs--run-window-change-functions)
+        (should-not (vc-icon-tests--glyphs))
+        (romacs-icons-mode 1))
       (let ((default-directory root)) (vc-review))
       (vc-icon-tests--wait (lambda () (and vc-review--work (not vc-review--loading) (null (process-list)))))
       (vc-review--draw)
       (vc-icon-tests--follows "Review")
+      (goto-char (point-min))
+      (search-forward "topic work")
+      (narrow-to-region (pos-bol) (pos-bol 2))
+      (let ((lines (count-lines (point-min) (point-max))))
+        (vc-icon-tests--follows "Review, narrowed")
+        (should (equal (list lines (string-search "topic work" (buffer-string)) (buffer-narrowed-p)) (list 1 (string-search "topic work" (buffer-string)) t))))
       (set-buffer (vc-region-history-show root 'Git "a.txt" '(:lines 1 . 1)))
       (vc-icon-tests--wait (lambda () vc-region-history--done))
+      (goto-char (point-min))
+      (forward-line 1)
       (vc-icon-tests--follows "Region history"))))
+
+(ert-deftest vc-icon-a-status-never-read-keeps-what-it-says ()
+  "One restored whose repository is gone has nothing to draw again from."
+  (with-temp-buffer
+    (vc-status-mode)
+    (let ((inhibit-read-only t) (romacs-icons-mode t)) (insert "The repository is gone")
+      (switch-to-buffer (current-buffer))
+      (romacs-icons-mode -1))
+    (should (equal (buffer-string) "The repository is gone"))))
 
 (ert-deftest vc-icon-counts-keep-their-direction ()
   "Ahead and behind are told apart by a mark where no icon does."

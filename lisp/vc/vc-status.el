@@ -28,7 +28,6 @@
 (declare-function vc-log-graph-range "vc-log-graph" (base target))
 (declare-function vc-log-graph-search "vc-log-filter" (pattern &optional all))
 (declare-function vc-reflog "vc-reflog" ())
-(defvar vc-review-owner-functions)
 
 (defcustom vc-status-slow-after 5
   "Seconds a status read may take before the buffer says what it waits on."
@@ -93,11 +92,6 @@ Recent commits exclude commits already listed in Unpushed."
                (seq-remove (lambda (c) (member (plist-get c :id) unpushed))
                            (plist-get vc-status--data :recent))))))
 
-(defun vc-status--owner ()
-  "Return the live agent owning this worktree, or nil."
-  (when (and vc-status--data (boundp 'vc-review-owner-functions))
-    (run-hook-with-args-until-success 'vc-review-owner-functions (vc-status--root))))
-
 (defun vc-status--cache-tree-summary (data)
   "Compute and cache the working-tree header summary for DATA."
   (setq vc-status--tree-summary
@@ -147,7 +141,7 @@ the pane's header chooses among its forms only then."
 (defun vc-status--header (width)
   "Render the header block above the sections, within WIDTH columns."
   (vc-status-render-header vc-status--data vc-status--error
-                           vc-status--slow vc-status--waiting (vc-status--owner)
+                           vc-status--slow vc-status--waiting (and vc-status--data (vc-status-worktrees-owner (vc-status--root)))
                            (float-time) width))
 
 (defun vc-status--insert-commits (spec kind commits now width)
@@ -731,8 +725,7 @@ a file's line, the full review dashboard, or toggle a section."
         vc-ops-stash-function #'vc-status--stash-at-point
         vc-ops-shows-function #'vc-status--shows-p)
   (romacs-fit-watch #'vc-status--fit)
-  (setq vc-icon-redraw-function (lambda () (vc-change-redraw-headings (romacs-sections-roots))
-                                  (romacs-fit-draw #'vc-status--fit)))
+  (vc-icon-watch (lambda () (vc-change-redraw-icons (lambda () (romacs-fit-draw #'vc-status--fit)))))
   (add-hook 'pre-redisplay-functions #'vc-status--freshen-header nil t)
   (push (current-buffer) vc-status--buffers)
   (add-hook 'after-save-hook #'vc-status--saved)

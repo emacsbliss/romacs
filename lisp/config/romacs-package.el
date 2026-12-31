@@ -366,28 +366,15 @@ those a narrowing leaves out too."
       (if-let* ((mark (gethash (tabulated-list-get-id) marks))) (package-menu--put-mark mark)
         (forward-line)))))
 
-(defun romacs-package--narrowed-to ()
-  "The IDs of the first and last rows the package menu is narrowed to, or nil."
-  (when (buffer-narrowed-p)
-    (save-excursion
-      (list (progn (goto-char (point-min)) (tabulated-list-get-id))
-            (progn (goto-char (point-max)) (when (bolp) (forward-line -1)) (tabulated-list-get-id))))))
-
-(defun romacs-package--narrow-to (rows)
-  "Narrow the package menu to ROWS (`romacs-package--narrowed-to')."
-  (let ((ends (mapcar (lambda (id) (and id (text-property-any (point-min) (point-max) 'tabulated-list-id id))) rows)))
-    (unless (memq nil ends)
-      (narrow-to-region (car ends) (save-excursion (goto-char (cadr ends)) (pos-bol 2))))))
-
 (defun romacs-package--redraw ()
   "Draw the package menu again, its header too, and keep its marks and the
 rows it is narrowed to."
-  (let ((marks (romacs-package--marks)) (rows (romacs-package--narrowed-to)))
+  (let ((marks (romacs-package--marks)))
     (tabulated-list-init-header)
-    (tabulated-list-print t)
-    (unless (hash-table-empty-p marks)
-      (romacs-package--mark-again marks))
-    (when rows (romacs-package--narrow-to rows))
+    (romacs-list-keep-narrowing
+     (lambda ()
+       (tabulated-list-print t)
+       (unless (hash-table-empty-p marks) (romacs-package--mark-again marks))))
     (romacs-list-highlight)))
 
 (defun romacs-package--fit ()

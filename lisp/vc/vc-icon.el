@@ -7,8 +7,8 @@
 ;; and as what, by the same options: a glyph, the role's Unicode symbol
 ;; where the font is missing or unwanted, or its ASCII character; none
 ;; with `romacs-icons-mode' off or without `vc' in `romacs-icons-surfaces'.
-;; A view that keeps its text says in `vc-icon-redraw-function' how to draw it
-;; again when those options change.
+;; A view that keeps its text says with `vc-icon-watch' how to draw it again
+;; when those options change.
 
 ;;; Code:
 
@@ -31,16 +31,30 @@ An icon among glyphs, wider than its column, takes a space after it."
 
 ;;;; Views open while the options change
 
-(defvar-local vc-icon-redraw-function nil
-  "Draws this view again from what it has read, as icons show now, or nil.
-Called without arguments; what is folded and where point is stay.")
+(defvar-local vc-icon--redraw nil "The function drawing this view again as icons show now, or nil.")
+(defvar-local vc-icon--stale nil "Whether icons changed since this view, in no window, was drawn.")
+
+(defun vc-icon-watch (redraw)
+  "Have REDRAW, called without arguments, draw this view again once icons change.
+It draws from what the view has read, and keeps folds, point and a narrowing.
+A view in no window is drawn when one shows it."
+  (setq vc-icon--redraw redraw)
+  (add-hook 'window-buffer-change-functions #'vc-icon--shown nil t))
+
+(defun vc-icon--shown (window)
+  "WINDOW shows another buffer: draw it again if icons changed meanwhile."
+  (with-current-buffer (window-buffer window)
+    (when vc-icon--stale
+      (setq vc-icon--stale nil)
+      (funcall vc-icon--redraw))))
 
 (defun vc-icon--changed ()
-  "Draw every view that has `vc-icon-redraw-function' again."
+  "Have every view that follows icons drawn again, those in a window now."
   (dolist (buffer (buffer-list))
-    (when-let* ((redraw (buffer-local-value 'vc-icon-redraw-function buffer)))
+    (when (buffer-local-value 'vc-icon--redraw buffer)
       (with-current-buffer buffer
-        (save-restriction (widen) (funcall redraw))))))
+        (setq vc-icon--stale t)
+        (when-let* ((window (get-buffer-window buffer t))) (vc-icon--shown window))))))
 
 (add-hook 'romacs-icons-refresh-hook #'vc-icon--changed)
 

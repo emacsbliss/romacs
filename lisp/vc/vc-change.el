@@ -877,9 +877,9 @@ and status buffers.
 \\{vc-change-mode-map}"
   (setq-local desktop-save-buffer #'romacs-desktop-view-save
               revert-buffer-function (lambda (&rest _) (vc-change-refresh)))
-  (setq vc-change--reviewed (make-hash-table :test #'equal))
+  (setq vc-change--reviewed (make-hash-table :test #'equal) header-line-format '(:eval (vc-change--hints)))
   (romacs-fit-watch (lambda (columns) (vc-change-fit-files (romacs-sections-roots) columns)))
-  (setq header-line-format '(:eval (vc-change--hints)) vc-icon-redraw-function #'vc-change--redraw-icons))
+  (vc-icon-watch (lambda () (vc-change-redraw-icons #'vc-change--replace-header))))
 
 ;; Across a restart: the change, then the files unfolded and the one at point.
 (romacs-desktop-view-define 'vc-change-mode

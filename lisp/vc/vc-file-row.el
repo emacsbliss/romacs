@@ -78,19 +78,24 @@ nil without counts.  PART is as in `vc-file-row'."
           (added (concat (vc-file-row-counts added deleted) " "
                          (funcall part 'bar (vc-file-row-bar added deleted (vc-file-row--bar-length added deleted largest))))))))
 
+(defun vc-file-row-icon (entry)
+  "The icon of ENTRY's file or directory, or nil while the vc views show no glyphs."
+  (when (romacs-icons-p 'vc)
+    (let ((file (plist-get entry :file)))
+      (if (string-suffix-p "/" file) (romacs-icons-for-directory file) (romacs-icons-for-file file)))))
+
 (defun vc-file-row (entry width largest &optional fits)
   "ENTRY's row: its icon, status, and path padded to WIDTH, then its counts
 and bar, scaled against LARGEST; a file without counts ends with its path.
 With FITS the `vc-file-part' of its text is `path', `pad' or `bar' where
-`vc-file-row-cuts' can shorten it."
+`vc-file-row-cuts' can shorten it, and `status' where its icon, left out then,
+is to be drawn."
   (let* ((status (assq (plist-get entry :status) vc-change-status-glyphs))
          (part (if fits (lambda (name text) (propertize text 'vc-file-part name)) (lambda (_name text) text)))
-         (file (plist-get entry :file)) (path (vc-file-row-path entry))
-         (icon (and (romacs-icons-p 'vc)
-                    (if (string-suffix-p "/" file) (romacs-icons-for-directory file) (romacs-icons-for-file file))))
+         (path (vc-file-row-path entry)) (icon (and (not fits) (vc-file-row-icon entry)))
          (stats (vc-file-row--stats entry largest part)))
     (concat (and icon (concat icon " "))
-            (propertize (or (nth 1 status) " ") 'face (nth 2 status)) " "
+            (funcall part 'status (propertize (or (nth 1 status) " ") 'face (nth 2 status))) " "
             (funcall part 'path path)
             (and stats (funcall part 'pad (make-string (max 1 (- width (string-width path))) ?\s)))
             stats)))
