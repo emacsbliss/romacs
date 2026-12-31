@@ -228,7 +228,11 @@ or the last: a status can name an end past the records read."
              (romacs-agent--work-turn-p (romacs-agent-own-turn session)))
     (let* ((at (or at (romacs-agent-done-seq session)))
            (ends (romacs-agent-ends session))
-           (newer (or (cl-position-if (lambda (end) (<= (car end) at)) ends) (length ends))))
+           (newer (or (cl-position-if (lambda (end) (<= (car end) at)) ends) (length ends)))
+           (older (nthcdr newer ends)))
+      ;; A veto can reuse the previous check's unjournaled sequence.
+      (when (and (romacs-agent--check-error session) (eql (caar older) at))
+        (setq older (cdr older)))
       (setf (romacs-agent-ends session)
             (append (take newer ends)
                     (list (cl-list* at (unless told (romacs-agent-reply session))
@@ -236,7 +240,7 @@ or the last: a status can name an end past the records read."
                                     (and (not (romacs-agent-failed session))
                                          (romacs-agent-live-subagent-p session t (romacs-agent-last-time session))
                                          '(subagent))))
-                    (nthcdr newer ends))))))
+                    older)))))
 
 (defun romacs-agent--superseded-p (session end)
   "Whether SESSION finished a turn after its interim worker result END."

@@ -585,27 +585,29 @@
         (should (equal models '("new" nil)))
         (should (equal started (list session)))))))
 (ert-deftest romacs-agent-before-launch-turn-stop-at-first-enqueue ()
-  (romacs-agent-before-launch-tests--with
-    (let* (stopped checked
-           (session (romacs-agent-before-launch-tests--turn root))
-           (romacs-agent-before-launch-functions (list (lambda (_) (setq checked t))))
-           (romacs-agent-event-functions
-            (cons (lambda (s e)
-                    (when (and (not stopped) (eq s session) (eq (plist-get e :type) 'changed)
-                               (romacs-agent-queue s))
-                      (setq stopped t)
-                      (romacs-agent-stop s)))
-                  romacs-agent-event-functions)))
-      ;; SMELL(test-stub): This per-turn fixture has no host to signal.
-      (cl-letf (((symbol-function 'romacs-agent--stop-harness) #'ignore))
-        (romacs-agent-send session "first"))
-      (should stopped)
-      (romacs-agent--dispatch session)
-      (should-not checked)
-      (should-not started)
-      (should (equal (mapcar #'romacs-agent-item-text (romacs-agent-queue session)) '("first")))
-      (romacs-agent-resume session)
-      (should (equal started (list session))))))
+  (dolist (kept '(nil t))
+    (romacs-agent-before-launch-tests--with
+      (let* (stopped checked
+             (session (romacs-agent-before-launch-tests--turn root))
+             (romacs-agent-before-launch-functions (list (lambda (_) (setq checked t))))
+             (romacs-agent-event-functions
+              (cons (lambda (s e)
+                      (when (and (not stopped) (eq s session) (eq (plist-get e :type) 'changed)
+                                 (romacs-agent-queue s))
+                        (setq stopped t)
+                        (romacs-agent-stop s)))
+                    romacs-agent-event-functions)))
+        ;; SMELL(test-stub): This per-turn fixture has no host to signal.
+        (cl-letf (((symbol-function 'romacs-agent--stop-harness) #'ignore))
+          (if kept (romacs-agent-tools--deliver session "first" #'ignore)
+            (romacs-agent-send session "first")))
+        (should stopped)
+        (romacs-agent--dispatch session)
+        (should-not checked)
+        (should-not started)
+        (should (equal (mapcar #'romacs-agent-item-text (romacs-agent-queue session)) '("first")))
+        (romacs-agent-resume session)
+        (should (equal started (list session)))))))
 
 (ert-deftest romacs-agent-before-launch-veto-preserves-earlier-receipts ()
   (romacs-agent-before-launch-tests--with
@@ -646,7 +648,46 @@
       (romacs-agent--set-run-state source 'running)
       (romacs-agent-before-launch-tests--finish login)
       (should (romacs-agent--check-error fork))
+      (romacs-agent--set-run-state source 'idle)
+      (romacs-agent-resume fork)
+      (let ((romacs-agent-providers (cons (list "claude2" :harness 'claude :config-dir root)
+                                          romacs-agent-providers)))
+        (setf (romacs-agent-provider source) "claude2" (romacs-agent-config-dir source) root
+              (romacs-agent-seq source) 3)
+        (romacs-agent-before-launch-tests--finish login)
+        (should (romacs-agent--check-error fork)))
+      (should (= (cadr (romacs-agent--fork-reach fork)) 2))
       (should (equal started (list fork))))))
+
+(ert-deftest romacs-agent-before-launch-repeated-veto-wakes-once ()
+  (romacs-agent-before-launch-tests--with
+    (let* ((romacs-agent-tools--pending (make-hash-table :test #'equal))
+           (parent (romacs-agent-before-launch-tests--turn root))
+           (id (romacs-agent-id parent)) child (reason "Stale")
+           (romacs-agent-before-launch-functions (list (lambda (_) (user-error "%s" reason)))))
+      (should-error (romacs-agent-start root "work" nil "codex" (list :parent id) (lambda (s) (setq child s))))
+      (romacs-agent-tools--wake child)
+      (should (equal (mapcar #'caddr (gethash id romacs-agent-tools--pending)) '("Stale")))
+      (remhash id romacs-agent-tools--pending)
+      (romacs-agent-tools--mark-woken child (romacs-agent-done-seq child))
+      (setq reason "Denied")
+      (should-error (romacs-agent-resume child))
+      (romacs-agent-tools--wake child)
+      (should (equal (mapcar #'caddr (gethash id romacs-agent-tools--pending)) '("Denied"))))))
+
+(ert-deftest romacs-agent-before-launch-resume-uses-refreshed-environment ()
+  (romacs-agent-before-launch-tests--with
+    (let* (seen (session (romacs-agent--create :id (romacs-agent--uuid) :harness 'codex :provider "codex"
+                                               :cwd root :title "Work" :state 'ended))
+           (romacs-agent-before-launch-functions
+            (list (lambda (_) (setenv "ROMACS_TEST_BEFORE_LAUNCH" "fresh")))))
+      (should-not (getenv "ROMACS_TEST_BEFORE_LAUNCH"))
+      (romacs-agent--manifest session nil)
+      ;; SMELL(test-stub): Read the environment at the supervisor boundary without invoking it.
+      (cl-letf (((symbol-function 'romacs-agent--launch)
+                 (lambda (&rest _) (setq seen (getenv "ROMACS_TEST_BEFORE_LAUNCH")))))
+        (romacs-agent-resume session))
+      (should (equal seen "fresh")))))
 
 (provide 'romacs-agent-before-launch-tests)
 ;;; romacs-agent-before-launch-tests.el ends here

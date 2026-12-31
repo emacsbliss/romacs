@@ -542,7 +542,8 @@ first prompt without opening the session its caller is launching."
     (setf (romacs-agent-item-turn item) (romacs-agent-turns session)))
   ;; Enqueue links ITEM before saving it.  Replay takes over a pending write.
   (let* ((romacs-agent--admitting-item (unless keep item))
-         (claim (and romacs-agent--admitting-item (romacs-agent--admission-intent session item))))
+         (claim (unless (eq keep 'pending)
+                  (romacs-agent--admission-intent session (and (not keep) (romacs-agent-item-user item))))))
     (condition-case err
         (let ((kept (if first (romacs-agent--enqueue-first session item) (romacs-agent--enqueue session item))))
           (when (eq (car-safe kept) 'error)
@@ -552,8 +553,8 @@ first prompt without opening the session its caller is launching."
                 (signal (caadr kept) (cdadr kept))
               (error "%s" (cadr kept))))
           (unless (eq keep 'pending)
-            (cond (keep (romacs-agent--open-kept session))
-                  ((and claim (not (romacs-agent--release-restart session claim))) nil)
+            (cond ((and claim (not (romacs-agent--release-restart session claim))) nil)
+                  (keep (romacs-agent--open-kept session))
                   ((eq (car claim) 'retry) (unless (romacs-agent-cancelled session) (romacs-agent-resume session t)))
                   (t (romacs-agent--opened session)))))
       ((error quit)

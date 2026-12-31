@@ -88,11 +88,11 @@ or writing the stop marker failed."
               ;; Its mark is a file: asked last.
               (not (romacs-agent-stopped session))))))
 
-(defun romacs-agent--admission-intent (session item)
-  "Claim a revocable launch for ITEM before enqueue can let Stop run.
-Only an explicit user message begun after a failed check may retry it."
+(defun romacs-agent--admission-intent (session user)
+  "Claim a revocable launch before enqueue can let Stop run.
+Only USER input begun after a failed check may retry it."
   (cond ((romacs-agent--check-error session)
-         (when (romacs-agent-item-user item) (romacs-agent--claim-restart session 'retry)))
+         (when user (romacs-agent--claim-restart session 'retry)))
         ((and romacs-agent-before-launch-functions (romacs-agent--per-turn-p session)
               (not (gethash session romacs-agent--relaunching)) (romacs-agent--open-p session nil))
          (romacs-agent--claim-restart session 'turn))))

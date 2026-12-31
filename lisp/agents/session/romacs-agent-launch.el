@@ -605,7 +605,9 @@ Call VALIDATE on the source after launch checks, as it may have started work."
                           (and validate (user-error "The fork source is no longer available")))))
     (when validate
       (funcall validate source)
-      (unless (equal (romacs-agent--native-id source) (plist-get (romacs-agent-options session) :fork))
+      (unless (and (eq (romacs-agent-harness source) (romacs-agent-harness session))
+                   (equal (romacs-agent-config-dir source) (romacs-agent-config-dir session))
+                   (equal (romacs-agent--native-id source) (plist-get (romacs-agent-options session) :fork)))
         (user-error "The fork source changed conversations during login")))
     (when (> (romacs-agent-seq source) (cadr reach))
       (romacs-agent--drop-held-forks session)
@@ -767,26 +769,25 @@ is moved."
 
 (defun romacs-agent--resume-launch (session lease message)
   "Launch SESSION, resumed under LEASE for MESSAGE, once it is moved."
-  ;; A turn the harness's end cut short goes on (Claude Code's own switch).
-  (let ((environment (append (unless message (romacs-agent--harness-get session :resume-environment))
-                             process-environment)))
-    ;; A launch that fails, is quit or never runs ends it failed
-    ;; (`romacs-agent--launch-attempt').
-    (romacs-agent--set-resuming session t)
-    (romacs-agent--launch-attempt
-     session
-     (lambda ()
-       (romacs-agent--set-resuming session nil)
-       (when romacs-agent-before-launch-functions (romacs-agent--check-resume session))
-       (romacs-agent--read-on-from-seen session)
-       (let ((process-environment environment))
-         ;; A conversation that never began (its first run never started) is
-         ;; begun, under its own id: there is none to resume.
-         (romacs-agent--launch-under
-          session lease (romacs-agent--argv session (romacs-agent--conversation-p session))))
-       ;; What waited goes once it is ready: after a turn its harness's end
-       ;; cut, when it takes that up (`romacs-agent--may-write-p').
-       (when (romacs-agent--leased-p session lease) (romacs-agent--attach session romacs-agent--launch-tries))))))
+  ;; A launch that fails, is quit or never runs ends it failed
+  ;; (`romacs-agent--launch-attempt').
+  (romacs-agent--set-resuming session t)
+  (romacs-agent--launch-attempt
+   session
+   (lambda ()
+     (romacs-agent--set-resuming session nil)
+     (when romacs-agent-before-launch-functions (romacs-agent--check-resume session))
+     (romacs-agent--read-on-from-seen session)
+     ;; The checks may have set credentials in the environment.
+     (let ((process-environment (append (unless message (romacs-agent--harness-get session :resume-environment))
+                                        process-environment)))
+       ;; A conversation that never began (its first run never started) is
+       ;; begun, under its own id: there is none to resume.
+       (romacs-agent--launch-under
+        session lease (romacs-agent--argv session (romacs-agent--conversation-p session))))
+     ;; What waited goes once it is ready: after a turn its harness's end
+     ;; cut, when it takes that up (`romacs-agent--may-write-p').
+     (when (romacs-agent--leased-p session lease) (romacs-agent--attach session romacs-agent--launch-tries)))))
 
 (setq romacs-agent--resume-function #'romacs-agent-resume)
 
