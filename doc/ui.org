@@ -122,8 +122,9 @@ A module says what it has.  The shared parts show it.
 - Say what an answer does to the user's work, in a few words.
 - A menu under a question is dim until the question ends, however it does.
 - The completion card by the text closes when a question by key starts, and
-  none opens while one has the next key.  After the answer it is there with the
-  same row chosen, unless the text, point, buffer or window has changed.
+  none opens while one has the next key.  After the answer the closed one is
+  there as it was, with the same row chosen, unless the text, point, buffer or
+  window has changed.  One kept from opening comes with the next character.
 - What waits under a question by key has no caret, takes no new rows and names
   no key: a list in the minibuffer, an agent's draft.
 - Prose wraps to the card's width.  A page never ends inside a choice.

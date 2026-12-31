@@ -59,6 +59,7 @@
 
 (require 'romacs-complete-panel)
 (require 'completion-region)
+(declare-function rmc-after-question "rmc-card" (function))
 
 (defvar-keymap romacs-complete-map
   :doc "Minibuffer keymap of `romacs-complete-mode'.
@@ -201,17 +202,23 @@ When the message overlay goes away, restore the count at once."
   "The `cursor-type' of this reader, in a list, while a question hides it.")
 
 (defun romacs-complete--question ()
-  "Hide the caret of the reader that waits under a question that has the next key.
-Once that has ended, the reader has its caret and what came for it meanwhile."
-  (when-let* ((window (active-minibuffer-window)))
+  "Hide the caret of the reader that waits under a question that has the next key."
+  (when-let* (((romacs-layer-question-reads-p)) (window (active-minibuffer-window)))
     (with-current-buffer (window-buffer window)
-      (cond ((not romacs-complete--count-ov))
-            ((romacs-layer-question-reads-p)
-             (unless romacs-complete--caret (setq romacs-complete--caret (list cursor-type)))
-             (setq-local cursor-type nil))
-            (romacs-complete--caret
-             (setq-local cursor-type (pop romacs-complete--caret))
-             (with-selected-window window (romacs-complete--exhibit)))))))
+      (when (and romacs-complete--count-ov (not romacs-complete--caret))
+        (let ((reader (current-buffer)) (caret (list cursor-type)))
+          (when (rmc-after-question (lambda () (romacs-complete--go-on reader caret)))
+            (setq romacs-complete--caret caret)
+            (setq-local cursor-type nil)))))))
+
+(defun romacs-complete--go-on (reader caret)
+  "Give READER its CARET back after a question, and show what came meanwhile.
+Its caret is its own even if the mode is off by now."
+  (when (and (buffer-live-p reader) (eq caret (buffer-local-value 'romacs-complete--caret reader)))
+    (with-current-buffer reader
+      (setq-local romacs-complete--caret nil cursor-type (car caret))
+      (when-let* (((overlayp romacs-complete--count-ov)) (window (get-buffer-window reader t)))
+        (with-selected-window window (romacs-complete--exhibit))))))
 (add-hook 'romacs-layer-question-hook #'romacs-complete--question)
 
 (defun romacs-complete--exhibit-now ()

@@ -34,7 +34,7 @@
                   (lambda (&rest args) (funcall completion-question-tests--waiting) (apply read args))))
          ,@body))))
 
-;; Red when skills found late open a card over the question that Return answers, or stay away after.
+;; Red when skills found late open a card over the question that Return answers.
 (ert-deftest completion-question-late-discovery-opens-no-card ()
   (let* ((root (make-temp-file "completion-question-" t))
          (program (expand-file-name "codex" root))
@@ -65,6 +65,8 @@
           (should (equal during '(nil)))
           (should (equal answer "go"))
           (should (equal (buffer-string) "$"))
+          (should-not shown)
+          (execute-kbd-macro "r")
           (should shown)
           (should (equal (car (romacs-capf--candidate)) "$review"))
           ;; Closed by a question it is back with the row that was chosen.
@@ -152,6 +154,50 @@ Nil is for no card.  Fail if one shows while a question waits."
     (should (equal (romacs-capf--candidate) "alpha"))
     (should-not (completion-question-tests--asks [?\r] (lambda () (kill-buffer (window-buffer)))))))
 
+;; Red when the list after a question is that of another provider, or is searched for anew.
+(ert-deftest completion-question-gives-back-the-very-list ()
+  (completion-question-tests--with-source
+    (let* ((rows (list (list "one" nil) (list "two" nil))) (searched 0) (took nil)
+           (offer (lambda (name) (let ((choose (lambda (row) (push (cons name (car row)) took))))
+                                   (lambda () (completion-region-offer 1 rows choose nil)))))
+           (completion-question-tests--waiting (funcall offer 'other)))
+      (insert "a")
+      (funcall (funcall offer 'mine))
+      (execute-kbd-macro (kbd "C-n"))
+      (execute-kbd-macro [f9 ?\r])
+      (execute-kbd-macro (kbd "RET"))
+      (should (equal took '((mine . "two"))))
+      (setq completion-question-tests--waiting #'ignore)
+      (let ((completion-at-point-functions
+             (list (lambda () (list 1 (point) (completion-table-dynamic (lambda (_) (setq searched (1+ searched)) '("alpha" "atom"))))))))
+        (completion-at-point)
+        (setq searched 0)
+        (execute-kbd-macro [f9 ?\r])
+        (should shown)
+        (should (= searched 0))))))
+
+;; Red when a list that no question closed comes after one, and has the user's Return.
+(ert-deftest completion-question-gives-back-no-other-list ()
+  (completion-question-tests--with-source
+    (let ((search-slow-speed -1))
+      (insert "a")
+      ;; Kept from opening by a search.
+      (isearch-forward nil t)
+      (romacs--echo-sync)
+      (completion-at-point)
+      (should-not romacs-capf--source)
+      (condition-case nil (execute-kbd-macro (kbd "C-g")) (quit nil))
+      (should-not isearch-mode)
+      (execute-kbd-macro [f9 ?\r])
+      (should-not romacs-capf--source)
+      ;; Closed by a prompt in an edit under the question.
+      (local-set-key [f7] (lambda () (interactive) (completion-at-point) (should romacs-capf--source) (read-from-minibuffer "Name? ")))
+      (let ((completion-question-tests--waiting #'recursive-edit))
+        (execute-kbd-macro [f9 f7 ?\r ?\C-\M-c ?\r]))
+      (should (equal answer "go"))
+      (should-not romacs-capf--source)
+      (should-not rmc--after))))
+
 ;; Red when a search puts back the keys of a card that closed meanwhile: they do nothing.
 ;; Or when a card that is back takes the keys of the search.
 (ert-deftest completion-question-in-a-search-leaves-no-keys ()
@@ -194,7 +240,8 @@ Nil is for no card.  Fail if one shows while a question waits."
       (should-not (string-prefix-p "a\n" (buffer-string)))
       (should-not overriding-terminal-local-map))))
 
-;; Red when a prompt over a question that waits has no completion of its own.
+;; Red when a prompt over a question that waits has no completion of its own, or that takes the
+;; place of the list which the question closed.
 (ert-deftest completion-question-gives-a-later-prompt-its-card ()
   (completion-question-tests--with-source
     (let* ((width (frame-width)) during name
@@ -214,10 +261,14 @@ Nil is for no card.  Fail if one shows while a question waits."
                       (lambda () (setq-local completion-at-point-functions
                                              (list (lambda () (list (minibuffer-prompt-end) (point) '("alpha" "atom"))))))
                     (setq name (read-from-minibuffer "Name? " nil map))))))))
+      (insert "a")
+      (completion-at-point)
+      (execute-kbd-macro (kbd "C-n C-n"))
       (unwind-protect (execute-kbd-macro [f9 ?a ?\t f8 ?\C-g ?\r ?\r])
         (set-frame-width nil width))
       (should (equal during '(t t)))
       (should (equal name "a"))
+      (should (equal (romacs-capf--candidate) "alpha"))
       (should (equal answer "go")))))
 
 ;; Red when the card's keys count as a rebinding: every pane then makes its key hints anew at each letter.
@@ -293,7 +344,17 @@ Nil is for no card.  Fail if one shows while a question waits."
             (condition-case nil (execute-kbd-macro [f7 f8 f9 ?\r f8 ?\C-g]) (quit nil)))
         (unless on (romacs-complete-mode -1)))
       (should (equal answer "go"))
-      (should (equal (nreverse during) '((t 1) (nil 1) (t 3)))))))
+      (should (equal (nreverse during) '((t 1) (nil 1) (t 3))))
+      ;; The caret is the reader's though the mode ends meanwhile, and what else is told fails.
+      (setq during nil)
+      (let ((romacs-layer-question-hook (cons (lambda () (error "No")) romacs-layer-question-hook))
+            (completion-question-tests--waiting (lambda () (romacs-complete-mode -1) (funcall state))))
+        (unwind-protect
+            (progn
+              (romacs-complete-mode 1)
+              (condition-case nil (execute-kbd-macro [f7 f9 ?\r f8 ?\C-g]) (quit nil)))
+          (romacs-complete-mode (if on 1 -1))))
+      (should (equal (mapcar #'car during) '(t nil))))))
 
 (provide 'completion-question-tests)
 ;;; completion-question-tests.el ends here
