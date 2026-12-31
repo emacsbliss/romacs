@@ -253,7 +253,7 @@
         (< (* 2 (abs (- (aref new 5) (aref old 5)))) height))))
 
 (defun vc-log-track--continuation-p (view style tick)
-  "Whether STYLE still fits VIEW, including a page appended at TICK."
+  "Whether STYLE still fits VIEW, including rows added at either end at TICK."
   (and view (equal style (vc-log-track--view-style view))
        (or (eq tick (vc-log-track--view-tick view))
            (let ((at (vc-log-track--view-start view)))
@@ -264,9 +264,9 @@
   "Keep ENTRY's projection, drawing only rows entering at START or below."
   (pcase-let* ((`(,_ ,view . ,strips) entry)
                (from (vc-log-track--view-start view))
-               (end (vc-log-track--view-end view))
+               (end (marker-position (vc-log-track--view-end view)))
                (slots (vc-log-track--view-slots view)))
-    (unless (and (eq start from) (eq tick (vc-log-track--view-tick view)))
+    (unless (and (= start from) (eq tick (vc-log-track--view-tick view)))
       (save-excursion
         (let* ((rows (vc-log-track--rows start (1+ height)))
                (next (point)))
@@ -279,9 +279,9 @@
             (let ((new (cl-remove-if (lambda (row) (<= from (car row) (1- end))) rows)))
               (when new
                 (vc-log-track--show entry new slots nil nil))))
-          (setf (vc-log-track--view-start view) start
-                (vc-log-track--view-end view) next
-                (vc-log-track--view-first view) (cadar rows)
+          (set-marker from start)
+          (set-marker (vc-log-track--view-end view) next)
+          (setf (vc-log-track--view-first view) (cadar rows)
                 (vc-log-track--view-tick view) tick
                 (vc-log-track--view-chosen view) nil))))))
 
@@ -298,7 +298,7 @@
          (reuse (and near (vc-log-track--continuation-p old style tick))))
     (cond
      ((and reuse (eq chosen (vc-log-track--view-chosen old))
-           (eq start (vc-log-track--view-start old)) (eq tick (vc-log-track--view-tick old))) nil)
+           (= start (vc-log-track--view-start old)) (eq tick (vc-log-track--view-tick old))) nil)
      ((and reuse moving)
       (vc-log-track--extend entry start height tick))
      (t
@@ -313,7 +313,8 @@
           (let* ((rows (vc-log-track--rows start (1+ height)))
                  (width (and rows (vc-log-track-width (aref (cadar rows) 7))))
                  (slots (and rows (not sparse) (vc-log-track--columns rows chosen width (and reuse old))))
-                 (view (vc-log-track--view :start start :end (point) :tick tick :first (cadar rows)
+                 (view (vc-log-track--view :start (copy-marker start t) :end (point-marker)
+                                           :tick tick :first (cadar rows)
                                            :style style :chosen chosen :slots slots)))
             (setq entry (list window view))
             (push entry vc-log-track--shown)

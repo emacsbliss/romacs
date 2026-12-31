@@ -386,6 +386,32 @@
     (vc-log-graph--feed-end feed nil)
     feed))
 
+(ert-deftest vc-log-lanes-burst-keeps-columns-when-rows-arrive-above ()
+  (save-window-excursion
+    (delete-other-windows)
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (vc-log-graph-mode)
+      (let* ((size (romacs-list-rows--page-size))
+             (tail (cl-loop for i from 12 downto 1 collect (list (number-to-string i))))
+             (feed (vc-log-lanes-tests--wide-feed (* 3 size) tail)))
+        (setq vc-log-graph--feed feed vc-log-graph--preview nil)
+        (romacs-list-rows-show (vc-log-graph-source feed))
+        (romacs-list-rows-show-last)
+        (set-window-start nil (save-excursion (forward-line (- 1 (window-body-height))) (point)))
+        (cancel-timer vc-log-graph--follow-timer)
+        (vc-log-graph--follow-update (current-buffer) feed)
+        ;; Move up to branch twelve in overflow.  Only settling may bring it in.
+        (forward-line -11)
+        (vc-log-graph--schedule-follow)
+        (vc-log-track--update)
+        (let ((columns (vc-log-lanes-tests--node-columns (selected-window)))
+              (start (window-start)))
+          (should (romacs-list-rows--grow-once 'less size))
+          (vc-log-track--update)
+          (should (> (window-start) start))
+          (should (equal columns (vc-log-lanes-tests--node-columns (selected-window)))))))))
+
 (ert-deftest vc-log-lanes-page-down-fits-the-new-branches ()
   (require 'vc-log-graph)
   (save-window-excursion
