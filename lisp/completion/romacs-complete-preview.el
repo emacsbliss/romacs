@@ -120,12 +120,18 @@ callback for its snapshot.  It runs in the reader, after a short idle.")
   (setq romacs-complete--preview-limit
         (and wide (min 20 (floor (* 0.55 (/ (frame-native-height root) (frame-char-height root))))))))
 
+(defconst romacs-complete--list-inset 1
+  "Columns before a row's icon and between the selection and the preview.")
+
 (defun romacs-complete--list-width (columns)
   "Measure one page once.  Keep room for code when COLUMNS permit."
   (or romacs-complete--list-columns
       (let* ((category (romacs-complete--metadata-get 'category))
              (library (memq category '(library-item romacs-link)))
-             (extra (pcase category ('command 14) ((or 'library-item 'romacs-link) 26) (_ 6)))
+             (extra (pcase category
+                      ('command (+ 14 (* 2 romacs-complete--list-inset)))
+                      ((or 'library-item 'romacs-link) 26)
+                      (_ 6)))
              (longest (cl-loop for i below (min romacs-complete--preview-limit romacs-complete--total)
                                maximize (string-width (aref romacs-complete--candidates i)))))
         (setq romacs-complete--list-columns
@@ -148,7 +154,7 @@ callback for its snapshot.  It runs in the reader, after a short idle.")
         (erase-buffer))
       (set-window-buffer side buffer)
       ;; The layer's rounded selection extends four pixels beyond the text.
-      (set-window-margins window 0 1)
+      (set-window-margins window 0 romacs-complete--list-inset)
       (set-window-margins side 1 1))))
 
 (defun romacs-complete--image (file type root columns lines)

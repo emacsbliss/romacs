@@ -258,6 +258,19 @@
             (should (string-search (file-name-nondirectory name) text)))
         (romacs-complete--preview-stop)))))
 
+(ert-deftest romacs-complete-command-preview-leaves-room-for-the-key ()
+  (with-temp-buffer
+    (let ((romacs-complete--candidates ["add-change-log-entry-other-window"])
+          (romacs-complete--metadata '(metadata (category . command)
+                                               (affixation-function . read-extended-command--affixation)))
+          (romacs-complete--preview-limit 18) (romacs-complete--total 1) (romacs-complete--index 0)
+          (romacs-icons-mode t) (romacs-icons--font t) (romacs-icons-ascii nil)
+          (romacs-icons-source 'romacs) (romacs-icons-surfaces '(completion)))
+      ;; One column for the right margin, one for the end of the line.
+      (let ((row (car (romacs-complete--panel-lines (- (romacs-complete--list-width 140) 2)))))
+        (should (string-search "add-change-log-entry-other-window" row))
+        (should (string-search "C-x 4 a" row))))))
+
 (ert-deftest romacs-complete-preview-pages-follow-the-selection ()
   "Scrolling in both directions and replacing the names must agree with a fresh page."
   (with-temp-buffer

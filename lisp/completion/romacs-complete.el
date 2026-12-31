@@ -604,7 +604,7 @@ Restore the outer panel before its minibuffer becomes current again."
            (when (romacs-complete--prompt-only-p mini)
              (romacs-complete--prompt-record romacs-complete--layer mini))
            (romacs-complete--show candidates (min (length romacs-complete--lines) (romacs-complete--rows))
-                                  (unless romacs-complete--preview-limit (romacs-complete--marked-line)))
+                                  (romacs-complete--marked-line))
            (when romacs-complete--preview-limit
              (romacs-complete--preview-open romacs-complete--layer))
            (romacs-complete--preview romacs-complete--layer)))

@@ -160,7 +160,7 @@ is a field, where such text would look marked."
   (let* ((held (romacs-gesture-shows-p (list romacs-complete--candidates)))
          (start (if held romacs-complete--scroll (romacs-complete--compute-scroll romacs-complete-count)))
          ;; An icon can paint beyond its cell.  A field supplies its own inset.
-         (inset (and (not (romacs-complete--given)) (romacs-complete--icon-column-p) 1))
+         (inset (and (not (romacs-complete--given)) (romacs-complete--icon-column-p) romacs-complete--list-inset))
          (layout (or (and romacs-complete--preview-limit
                           (romacs-complete--preview-page start romacs-complete-count width inset))
                      (romacs-complete--panel-layout start held width inset))))
