@@ -5,7 +5,8 @@
 ;; its end.  Searching for the closing quote costs about 10 instructions a
 ;; character.  Backtracking over the word grew with the fourth power of its
 ;; length past what the matcher remembers: 36 G at 8,192, 184 G at 12,288.
-(scaling-probe agent-shell-title :n 8192 :k 7 :slope 40
+;; Both commands must fit the 65,536-character limit for unwrapping.
+(scaling-probe agent-shell-title :n 30720 :k 2 :slope 40
   :setup (progn
            (require 'romacs-agent-shell)
            (let ((input (make-hash-table :test #'equal)))
