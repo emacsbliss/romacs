@@ -129,6 +129,9 @@
          (cells (if slots (vc-log-lanes-project graph slots) graph))
          (gap (/= 0 (logand 64 (aref graph node))))
          (end (length cells)) pieces)
+    ;; A new row can require overflow where all slots used to fit.
+    (when (> end width)
+      (setq slots (butlast slots) cells (vc-log-lanes-project graph slots) end (length cells)))
     (dotimes (i end)
       (let ((mask (aref cells i)))
         (push (propertize (vc-log-graph--glyph mask) 'face
@@ -141,7 +144,11 @@
 (defvar-local vc-log-track-caps nil "Lanes and last child indices for excluded parents.")
 (defvar-local vc-log-track-sparse nil "Whether the backend omits commits.")
 (defvar-local vc-log-track--moving nil "Window using the feed projection during rapid motion.")
-(defvar-local vc-log-track--shown nil "One (WINDOW (CHOICE VIEW SLOTS) . STRIPS) per window displaying the log.")
+(defvar-local vc-log-track--shown nil "One (WINDOW VIEW . STRIPS) per window displaying the log.")
+
+(cl-defstruct (vc-log-track--view (:constructor vc-log-track--view) (:copier nil))
+  "The projection of a window's rows from START to END."
+  start end tick first style chosen slots)
 
 (defun vc-log-track-width (width)
   "Lane columns in a subject cell of WIDTH."
@@ -163,12 +170,28 @@
   (when-let* ((row (get-text-property (pos-bol) 'romacs-list-row)))
     (aref row 6)))
 
-(defun vc-log-track--strip (start text window)
-  "Show TEXT across the graph at START in WINDOW, preserving copy text."
-  (let ((strip (make-overlay start (+ start (length text)))))
-    (overlay-put strip 'window window)
-    (overlay-put strip 'display text)
-    (push strip (cddr (assq window vc-log-track--shown)))))
+(defun vc-log-track--strip (entry at end property value)
+  "Show PROPERTY VALUE from AT to END only in ENTRY's window."
+  (let ((strip (make-overlay at end)))
+    (overlay-put strip 'window (car entry))
+    (overlay-put strip property value)
+    (push strip (cddr entry))))
+
+(defun vc-log-track--show (entry rows slots chosen sparse)
+  "Draw ROWS for ENTRY.  Only the lit spans need overlays on native rows."
+  (let ((natural (not (or sparse slots vc-log-track-caps))))
+    (vc-log-track--draw
+     rows slots chosen
+     (lambda (at text)
+       (if natural
+           (let ((i 0))
+             (while (< i (length text))
+               (let ((face (get-text-property i 'face text))
+                     (end (next-single-property-change i 'face text (length text))))
+                 (when (seq-contains-p vc-log-track--bright face)
+                   (vc-log-track--strip entry (+ at i) (+ at end) 'face face))
+                 (setq i end))))
+         (vc-log-track--strip entry at (+ at (length text)) 'display text))))))
 
 (defun vc-log-track--rows (start count)
   "Collect COUNT rows at START.  Leave point at the next row for sparse links."
@@ -182,13 +205,15 @@
     (nreverse rows)))
 
 (defun vc-log-track--columns (rows chosen width previous)
-  "Fit the chosen commit's branch when ROWS exceed WIDTH."
-  (when (seq-some (lambda (item) (> (length (nth 2 item)) width)) rows)
-    (let ((item (assq chosen rows)))
-      (vc-log-lanes-columns (mapcar #'caddr rows) width
-                            (and item (vc-log-graph--node (nth 2 item)))
-                            (and item (plist-get (aref (cadr item) 6) :first-lane))
-                            previous))))
+  "Keep PREVIOUS until the chosen branch needs a hidden lane in WIDTH."
+  (let ((slots (and previous (vc-log-track--view-slots previous))))
+    (when (or slots (seq-some (lambda (item) (> (length (nth 2 item)) width)) rows))
+      (let* ((item (assq chosen rows))
+             (node (and item (vc-log-graph--node (nth 2 item))))
+             (first (and item (plist-get (aref (cadr item) 6) :first-lane))))
+        ;; Without a projection the last column collects overflow.
+        (unless (and previous (null slots) (< (max (or node 0) (or first 0)) (1- width)))
+          (vc-log-lanes-columns (mapcar #'caddr rows) width node first slots))))))
 
 (defun vc-log-track--draw (rows slots chosen emit)
   "Send the projected graph cells in ROWS to EMIT, lighting CHOSEN."
@@ -219,35 +244,73 @@
         (when (eq lane node) (setq lane first))
         (setq previous record)))))
 
+(defun vc-log-track--continuation-p (view style tick)
+  "Whether STYLE still fits VIEW, including a page appended at TICK."
+  (and view (equal style (vc-log-track--view-style view))
+       (or (eq tick (vc-log-track--view-tick view))
+           (let ((at (vc-log-track--view-start view)))
+             (and (< at (point-max))
+                  (eq (vc-log-track--view-first view) (get-text-property at 'romacs-list-row)))))))
+
+(defun vc-log-track--extend (entry start height tick)
+  "Keep ENTRY's projection, drawing only rows entering at START or below."
+  (pcase-let* ((`(,_ ,view . ,strips) entry)
+               (from (vc-log-track--view-start view))
+               (end (vc-log-track--view-end view))
+               (slots (vc-log-track--view-slots view)))
+    (unless (and (eq start from) (eq tick (vc-log-track--view-tick view)))
+      (save-excursion
+        (let* ((rows (vc-log-track--rows start (1+ height)))
+               (next (point)))
+          (setf (cddr entry)
+                (cl-delete-if (lambda (strip)
+                                (unless (<= start (overlay-start strip) (1- next))
+                                  (delete-overlay strip) t))
+                              strips))
+          (when (or slots vc-log-track-caps)
+            (let ((new (cl-remove-if (lambda (row) (<= from (car row) (1- end))) rows)))
+              (when new
+                (vc-log-track--show entry new slots nil nil))))
+          (setf (vc-log-track--view-start view) start
+                (vc-log-track--view-end view) next
+                (vc-log-track--view-first view) (cadar rows)
+                (vc-log-track--view-tick view) tick
+                (vc-log-track--view-chosen view) nil))))))
+
 (defun vc-log-track--paint (window start sparse)
-  "Replace WINDOW's strips for a changed view from START, SPARSE if filtered."
+  "Keep WINDOW's projection while moving and fit the chosen branch on idle."
   (let* ((height (window-body-height window))
-         (view (list start height (buffer-chars-modified-tick) sparse vc-log-track-caps vc-log-track--bright))
+         (style (list height sparse vc-log-track-caps vc-log-track--bright))
+         (tick (buffer-chars-modified-tick))
          (chosen (save-excursion (goto-char (window-point window)) (pos-bol)))
-         (old (assq window vc-log-track--shown))
-         (key (cadr old))
-         (same (equal view (cadr key))))
-    (unless (and same (eq chosen (car key)))
-      (when old
-        (mapc #'delete-overlay (cddr old))
-        (setq vc-log-track--shown (delq old vc-log-track--shown)))
+         (entry (assq window vc-log-track--shown))
+         (old (cadr entry))
+         (reuse (vc-log-track--continuation-p old style tick)))
+    (cond
+     ((and reuse (eq chosen (vc-log-track--view-chosen old))
+           (eq start (vc-log-track--view-start old)) (eq tick (vc-log-track--view-tick old))) nil)
+     ((and reuse (not sparse) (eq window vc-log-track--moving))
+      (vc-log-track--extend entry start height tick))
+     (t
+      (when entry
+        (mapc #'delete-overlay (cddr entry))
+        (setq vc-log-track--shown (delq entry vc-log-track--shown)))
       (save-excursion
         (let* ((rows (vc-log-track--rows start (1+ height)))
                (width (and rows (vc-log-track-width (aref (cadar rows) 7))))
-               (previous (and same (nth 2 key)))
-               (slots (unless sparse (vc-log-track--columns rows chosen width previous))))
-          (push (list window (list chosen view slots)) vc-log-track--shown)
-          (when rows
-            (vc-log-track--draw rows slots chosen (lambda (at text) (vc-log-track--strip at text window)))))))))
+               (previous (and reuse (< start (vc-log-track--view-end old))
+                              (< (vc-log-track--view-start old) (point)) old))
+               (slots (and rows (not sparse) (vc-log-track--columns rows chosen width previous)))
+               (view (vc-log-track--view :start start :end (point) :tick tick :first (cadar rows)
+                                         :style style :chosen chosen :slots slots)))
+          (setq entry (list window view))
+          (push entry vc-log-track--shown)
+          (when rows (vc-log-track--show entry rows slots chosen sparse))))))))
 
 (defun vc-log-track--update (&optional window start)
   "Refresh each window independently.  WINDOW may be scrolling to START."
-  ;; During a burst, the connected rows already carry one consistent
-  ;; projection.  Keep explicit links for filters and excluded parents.
-  (let* ((sparse (or vc-log-track-sparse (romacs-list-rows-filter-text)))
-         (windows (get-buffer-window-list (current-buffer) nil t)))
-    (unless (or sparse vc-log-track-caps)
-      (setq windows (remq vc-log-track--moving windows)))
+  (let ((windows (get-buffer-window-list (current-buffer) nil t))
+        (sparse (or vc-log-track-sparse (romacs-list-rows-filter-text))))
     (dolist (entry vc-log-track--shown)
       (unless (memq (car entry) windows)
         (mapc #'delete-overlay (cddr entry))
@@ -256,10 +319,9 @@
       (vc-log-track--paint w (or (and (eq w window) start) (window-start w)) sparse))))
 
 (defun vc-log-track-motion (window)
-  "Use the feed's own projection while WINDOW moves.  Pass nil to settle."
-  (unless (and window (eq vc-log-track--moving window))
-    (setq vc-log-track--moving window)
-    (vc-log-track--update)))
+  "Hold the projection in WINDOW until called with nil on idle."
+  (setq vc-log-track--moving window)
+  (unless window (vc-log-track--update)))
 
 (defun vc-log-track--copy-cells (text from at glyph)
   "Copy the part of GLYPH at AT included in TEXT starting at FROM."
@@ -268,7 +330,7 @@
 
 (defun vc-log-track--copy-columns (rows key)
   "Keep KEY's slots unless ROWS need room for an additional overflow lane."
-  (let ((slots (nth 2 key)) (width (vc-log-track-width (aref (cadar rows) 7))))
+  (let ((slots (and key (vc-log-track--view-slots key))) (width (vc-log-track-width (aref (cadar rows) 7))))
     (cond
      ((aref (cadar rows) 10) nil)
      ((and slots (or (< (length slots) width)
@@ -276,7 +338,7 @@
                               always (cl-loop for mask across graph for i from 0
                                               always (or (memq mask '(0 12)) (memq i slots))))))
       slots)
-     (t (vc-log-track--columns rows (car key) width nil)))))
+     (t (vc-log-track--columns rows (and key (vc-log-track--view-chosen key)) width nil)))))
 
 (defun vc-log-track--copy-region (original beg end &optional delete)
   "Use one lane set from BEG to END, even across a window edge."

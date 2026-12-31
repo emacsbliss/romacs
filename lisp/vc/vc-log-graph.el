@@ -592,10 +592,10 @@ or nil with no commit marked."
 
 (defun vc-log-graph--schedule-follow ()
   "Let one idle timer follow the latest choice across repeated keys."
-  (cond (vc-log-graph--follow-timer (vc-log-track-motion (selected-window)))
-        (vc-log-graph--feed
-         (setq vc-log-graph--follow-timer
-               (run-with-idle-timer 0.2 nil #'vc-log-graph--follow-update (current-buffer) vc-log-graph--feed)))))
+  (when vc-log-graph--feed (vc-log-track-motion (selected-window)))
+  (when (and vc-log-graph--feed (not vc-log-graph--follow-timer))
+    (setq vc-log-graph--follow-timer
+          (run-with-idle-timer 0.2 nil #'vc-log-graph--follow-update (current-buffer) vc-log-graph--feed))))
 
 (defun vc-log-graph-describe ()
   "Inspect the commit at point's full message, trailers and diffstat.
