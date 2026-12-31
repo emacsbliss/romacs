@@ -1,0 +1,153 @@
+"""Run against the start JSON of a disposable tools/romacs-headless with CEF."""
+import json
+import sys
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import Event, Thread
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'tools/lib'))
+from headless_mcp import UnixMcpClient
+
+
+def start(peer, name, **args):
+    peer.next_id += 1
+    if name != 'romacs_identity':
+        args['instance'] = peer.identity()
+    peer._write(dict(jsonrpc='2.0', id=peer.next_id, method='tools/call',
+                     params=dict(name=name, arguments=args)))
+    return time.monotonic()
+
+
+def finish(peer, began, error=False):
+    peer.sock.settimeout(16)
+    reply = json.loads(peer.stream.readline())
+    assert reply['id'] == peer.next_id, reply
+    result = reply['result']
+    assert bool(result.get('isError')) == error, result
+    return elapsed(began), result['content'][0]['text']
+
+
+def elapsed(began):
+    return round((time.monotonic() - began) * 1000, 1)
+
+
+class Page(BaseHTTPRequestHandler):
+    filling = Event()
+    delayed = Event()
+    release = Event()
+
+    def do_GET(self):
+        if self.path == '/filling':
+            self.filling.set()
+        if self.path == '/wait':
+            self.delayed.set()
+            self.release.wait(5)
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/html')
+        self.end_headers()
+        self.wfile.write(b'''<title>Start</title>
+            <button onclick="document.body.ariaBusy='true';fetch('/wait').then(()=>{
+            document.title='delayed '+confirm('delayed?'); document.body.ariaBusy='false'})">Delay</button>
+            <button onclick="document.title='changed'">Change</button>
+            <input type=checkbox aria-label="Slow" oninput="fetch('/filling');let end=Date.now()+1400;while(Date.now()<end){}">
+''')
+
+    def log_message(self, *_):
+        pass
+
+
+def ref(page, label):
+    return int(next(line.split()[0] for line in page['elements'].splitlines() if label in line))
+
+
+def click(page, label, **options):
+    return dict(page=page['page'], action='click', ref=ref(page, label), **options)
+
+
+def line(a, b, control, p, q):
+    Page.delayed.clear()
+    Page.release.clear()
+    first = start(a, 'browser_act', **click(p, 'Delay', dialog='dismiss'))
+    assert Page.delayed.wait(4)
+    second = start(b, 'browser_act', **click(p, 'Change', dialog='accept'))
+    other = start(control, 'browser_act', **click(q, 'Change'))
+    ms, response = finish(control, other)
+    assert ms < 1500 and json.loads(response)['title'] == 'changed', (ms, response)
+    Page.release.set()
+    _, answer = finish(a, first)
+    resume, follow = finish(b, time.monotonic())
+    print('independent and handoff (ms)', ms, resume, answer, follow, flush=True)
+    assert 'dismissed' in json.loads(answer)['dialogs']
+    assert json.loads(follow)['title'] == 'changed' and 'dialogs' not in json.loads(follow)
+    assert resume < 1500
+
+
+def withdraw(meta, a, control, p, lost, performing):
+    """Withdraw a queued act, or interrupt its fill after it was promoted."""
+    Page.delayed.clear()
+    Page.release.clear()
+    Page.filling.clear()
+    first = start(a, 'browser_act', **click(p, 'Delay'))
+    assert Page.delayed.wait(4)
+    page = p['page']
+    with UnixMcpClient(meta['socket']) as peer:
+        peer.schemas()
+        start(peer, 'browser_act', **click(p, 'Change', fill=[[ref(p, 'Slow'), True]]))
+
+        def watches(count):
+            deadline = time.monotonic() + 3
+            query = f"(cl-count {page} romacs-agent-browser--watches :key #'car)"
+            while control.call('romacs_eval', dict(code=query)) != str(count):
+                assert time.monotonic() < deadline, count
+                time.sleep(0.03)
+
+        watches(2)
+        assert not Page.filling.is_set()
+        if performing:
+            Page.release.set()
+            finish(a, first)
+            assert Page.filling.wait(4)
+        if lost:
+            peer.close()
+        else:
+            peer._write(dict(jsonrpc='2.0', method='notifications/cancelled', params=dict(requestId=peer.next_id)))
+        if not performing:
+            watches(1)
+            Page.release.set()
+            finish(a, first)
+        watches(0)
+        assert Page.filling.is_set() == performing
+        title = control.call('browser_eval', dict(page=page, expression='document.title'))['value']
+        assert title == 'delayed false', title
+        print('lost' if lost else 'cancel', 'performing' if performing else 'queued', title, flush=True)
+
+
+def main():
+    meta = json.loads(Path(sys.argv[1]).read_text())
+    runtime = Path(meta['runtimeDir'])
+    assert not meta['initErrors'] and runtime.name == 'rh-' + meta['id']
+    assert Path(meta['socket']) == runtime / 'romacs/h/server.sock'
+    with ThreadingHTTPServer(('127.0.0.1', 0), Page) as server:
+        Thread(target=server.serve_forever, daemon=True).start()
+        url = f'http://127.0.0.1:{server.server_port}/'
+        with UnixMcpClient(meta['socket']) as a, UnixMcpClient(meta['socket']) as b, UnixMcpClient(meta['socket']) as c:
+            for peer in (a, b, c):
+                peer.schemas()
+                assert peer.identity() == meta['instance']
+            p, q = [a.call('browser_open', dict(url=url, include='elements')) for _ in range(2)]
+            try:
+                line(a, b, c, p, q)
+                for performing in (False, True):
+                    for lost in (False, True):
+                        withdraw(meta, a, c, p, lost, performing)
+                        if performing:
+                            a.call('browser_eval', dict(page=p['page'], expression="document.querySelector('input').checked=false"))
+            finally:
+                Page.release.set()
+                c.call('browser_close', dict(pages=[p['page'], q['page']]))
+        server.shutdown()
+
+
+if __name__ == '__main__':
+    main()

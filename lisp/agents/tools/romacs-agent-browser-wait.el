@@ -100,7 +100,8 @@ page id to its lines, oldest first.")
   "The last answer each page gave: page id to what it answered.")
 
 (defvar romacs-agent-browser--watches nil
-  "The waits on pages' events: each (PAGE . WATCH), WATCH a plist the
+  "Oldest first.  Only the running head of each page receives events.
+Each entry is (PAGE . WATCH), WATCH a plist the
 events update (`romacs-agent-browser--heard').")
 
 ;;;; Deciding (pure)
@@ -279,6 +280,34 @@ else once a load had time to end."
            (format "The page asks the user, who answers in Romacs: %s" (plist-get watch :asked)))
           ((eq verdict 'late) (format "Still loading after %d s" romacs-agent-browser--load-seconds)))))
 
+(defun romacs-agent-browser--question-line (plist ok &optional text)
+  "The line that tells a page's question PLIST, answered OK or not, a
+prompt accepted with TEXT."
+  (format "%s: %s (%s)" (plist-get plist :type)
+          (or (plist-get plist :message) (plist-get plist :url) (plist-get plist :origin) "")
+          (cond ((not ok) "dismissed")
+                ((eq (plist-get plist :type) 'prompt) (format "accepted: %S" (or text "")))
+                (t "accepted"))))
+
+(defun romacs-agent-browser--question-answer (plist policy)
+  "Whether a hidden page answers its question PLIST yes, by POLICY, an
+act's dialog argument or nil: an alert and leaving a page yes, a confirm
+and a prompt as POLICY says, no by default, the rest no (a download is
+not asked)."
+  (pcase (plist-get plist :type)
+    ('alert t)
+    ('before-unload (not (equal policy "dismiss")))
+    ((or 'confirm 'prompt) (equal policy "accept"))))
+
+(defun romacs-agent-browser--stopped-note (left action acted &optional quit)
+  "What a note says of an act a dialog stopped, with the fill steps LEFT,
+and ACTION, not ACTED, still to do; nil when it stopped nothing.
+With QUIT the user interrupted the current input."
+  (let ((steps (append (mapcar (lambda (step) (format "fill %d" (car step))) left)
+                       (and action (not acted) (list action)))))
+    (and steps (format "%s interrupted %s%s" (if quit "C-g" "A dialog") (car steps)
+                       (if (cdr steps) (format "; not done: %s" (string-join (cdr steps) ", ")) "")))))
+
 (defun romacs-agent-browser--act-start (action did asked)
   "How long the answer to ACTION, which DID (`romacs-browser-read-act''s
 plist), waits for a load to start; ASKED when a question stopped it."
@@ -364,7 +393,7 @@ the one before."
   "Have the answer a tool waits on PAGE for tell VALUE among its KEY
 \(:questions, :opened, :downloads, :mailto); when none waits, the page's next
 answer tells LINE (VALUE when nil) as what came after its last."
-  (let ((watch (cl-find page romacs-agent-browser--watches :key #'car)))
+  (let ((watch (romacs-agent-browser--owner page)))
     (if watch
         (setcdr watch (plist-put (cdr watch) key (append (plist-get (cdr watch) key) (list value))))
       (let ((late (append (gethash page romacs-agent-browser--late)
@@ -495,7 +524,7 @@ Reconsider both after each HEAD and inline READ, begun at BEGAN, which can park.
                   :mailto (plist-get w :mailto)
                   :opened (mapcar #'romacs-agent-browser--opened-object (plist-get w :opened))
                   :focus (and (plist-get w :press) (plist-get head :focus))))
-    (when (memq watch romacs-agent-browser--watches)
+    (when (and (memq watch romacs-agent-browser--watches) (romacs-agent-browser--wanted watch))
       (when-let* ((earlier (romacs-agent-browser--take-late page)))
         (puthash "earlier" (string-join earlier "\n") answer))
       (unless (romacs-agent-browser--terminal w state)
@@ -545,50 +574,146 @@ does not need."
             (`(finish ,final ,result ,note)
              (throw 'answer (list (romacs-agent-browser--reply watch state final result note))))))))))
 
+(defconst romacs-agent-browser--moves '("back" "forward" "reload") "Where browser_navigate goes but a URL.")
+
+(defun romacs-agent-browser--check-move (url go state)
+  "Refuse a move to URL, or GO in history, which a page's STATE cannot make."
+  (cond ((and url go) (user-error "Give url or go, not both"))
+        ((and (not url) (not (member go romacs-agent-browser--moves)))
+         (user-error "Give url, or go: %s" (string-join romacs-agent-browser--moves ", ")))
+        ((and state (equal go "back") (not (plist-get state :can-go-back))) (user-error "There is no page to go back to"))
+        ((and state (equal go "forward") (not (plist-get state :can-go-forward))) (user-error "There is no page to go forward to"))))
+
+(defun romacs-agent-browser--owner (page)
+  "The oldest watch on PAGE, once its turn has begun."
+  (let ((watch (assq page romacs-agent-browser--watches)))
+    (unless (functionp (plist-get (cdr watch) :run)) watch)))
+
+(defun romacs-agent-browser--put (watch &rest pairs)
+  "Update WATCH with PAIRS, keeping events received across waits."
+  (while pairs (setcdr watch (plist-put (cdr watch) (pop pairs) (pop pairs)))))
+
 (defun romacs-agent-browser--watch (page kind start &rest more)
-  "Wait on PAGE's events, with MORE, a plist, in the watch: for a load,
-KIND `session' (one the session asked for) or `act' (one an act starts,
-which has START seconds to), then for the page to settle.  Its :since,
-when MORE has none, is now."
+  "Join PAGE's line as KIND with START seconds to start a load.
+MORE holds the request and its events.  A queued :run is a function,
+then performing or withdrawn while on the stack, then nil."
   (let* ((now (float-time))
          (watch (cons page (append (list :kind kind :until (+ now romacs-agent-browser--load-seconds)
                                          :until-start (+ now (or start romacs-agent-browser--load-seconds)))
                                    more (list :since now)))))
-    (push watch romacs-agent-browser--watches)
+    (when-let* ((first (assq page romacs-agent-browser--watches)))
+      (romacs-agent-browser--put watch :queue-by (+ now 30) :behind (plist-get (cdr first) :label)))
+    (setq romacs-agent-browser--watches (nconc romacs-agent-browser--watches (list watch)))
     watch))
 
 (defun romacs-agent-browser--unwatch (watch)
-  "Stop WATCH's wait."
-  (setq romacs-agent-browser--watches (delq watch romacs-agent-browser--watches)))
+  "Release WATCH and wake the next turn.  A performer releases itself."
+  (if (memq (plist-get (cdr watch) :run) '(performing withdrawn))
+      (romacs-agent-browser--put watch :run 'withdrawn)
+    (let ((first (eq watch (assq (car watch) romacs-agent-browser--watches))))
+      (setq romacs-agent-browser--watches (delq watch romacs-agent-browser--watches))
+      (when (and first (assq (car watch) romacs-agent-browser--watches))
+        (romacs-mcp-deferred-wake)))))
 
-(defun romacs-agent-browser--wait (watch)
-  "WATCH's answer: at once when it is in, else a deferred one.  C-g
-while the editor waits on the page ends the wait: a deferred one
-answers what it has."
-  (let ((now (condition-case err (romacs-agent-browser--answer watch)
-               ((error quit) (romacs-agent-browser--unwatch watch) (signal (car err) (cdr err))))))
-    (if now
-        (progn (romacs-agent-browser--unwatch watch) (car now))
-      (romacs-mcp-defer (lambda ()
-                          (condition-case nil (romacs-agent-browser--answer watch)
-                            (quit (list (romacs-agent-browser--reply watch (romacs-agent-browser--state (car watch)) nil nil "The user quit the wait (C-g)")))))
-                        (plist-get (cdr watch) :deadline)
-                        (lambda () (romacs-agent-browser--unwatch watch))))))
+(defun romacs-agent-browser--wanted (watch)
+  "Whether WATCH can still act for its original caller."
+  (let ((wanted (plist-get (cdr watch) :wanted)))
+    (and (not (eq (plist-get (cdr watch) :run) 'withdrawn))
+         (or (not wanted) (funcall wanted)))))
 
-(defun romacs-agent-browser--move (page previous target go read)
-  "Watch PAGE moving from PREVIOUS to TARGET or via GO, then READ it."
-  (let ((watch (romacs-agent-browser--watch
-                page 'session nil :before (romacs-agent-browser--head page) :read read
-                :target (romacs-agent-browser--clip-url (or target (and (equal go "reload") previous)))
-                :new-document (or (equal go "reload")
-                                  (romacs-agent-browser--new-document-p target previous))
-                :label (format "browser_navigate %s" (or (romacs-agent-browser--clip-url target) go)))))
-    (condition-case err
-        (if target
-            (romacs-browser-navigate page target)
-          (romacs-browser--go page (intern go)))
-      ((error quit) (romacs-agent-browser--unwatch watch) (signal (car err) (cdr err))))
-    (romacs-agent-browser--wait watch)))
+(defun romacs-agent-browser--step-page (watch)
+  "Page of WATCH, stopping before another input if it lost its caller or page."
+  (let ((page (car watch)))
+    (unless (romacs-agent-browser--wanted watch) (throw 'stopped 'withdrawn))
+    (when (romacs-agent-browser--terminal (cdr watch) (romacs-agent-browser--state page))
+      (throw 'stopped 'gone))
+    page))
+
+(defun romacs-agent-browser--start (watch run)
+  "Give WATCH its turn.  Only the turn running RUN may release it now."
+  (let ((inhibit-quit t))
+    (romacs-agent-browser--put watch :run 'performing :until-start nil :note "No input was sent")
+    (unwind-protect
+        (catch 'stopped
+          (let ((inhibit-quit nil))
+            (romacs-agent-browser--step-page watch)
+            (funcall run watch))
+          (romacs-agent-browser--put watch :until (+ (float-time) romacs-agent-browser--load-seconds)))
+      (let ((wanted (romacs-agent-browser--wanted watch)))
+        (romacs-agent-browser--put watch :run nil)
+        (unless wanted (romacs-agent-browser--unwatch watch))))))
+
+(defun romacs-agent-browser--refused (page state note)
+  "Answer a request refused on PAGE with STATE and NOTE, taking no events."
+  (list (romacs-agent-browser--answer-object page state nil (concat note "; nothing was done") nil nil nil)))
+
+(defun romacs-agent-browser--advance (watch)
+  "Start WATCH once at the front of its page's line, then await its answer."
+  (let* ((page (car watch))
+         (w (cdr watch))
+         (by (plist-get w :queue-by))
+         (run (plist-get w :run))
+         (state (and run (romacs-agent-browser--state page)))
+         (first (and run (assq page romacs-agent-browser--watches))))
+    (cond
+     ((and run (romacs-agent-browser--terminal nil state))
+      (romacs-agent-browser--refused page state (if state "The page died" "The page closed")))
+     ((and run by (>= (float-time) by))
+      (romacs-agent-browser--refused page state
+                                    (format "Page %s is busy with %s" page
+                                            (if (eq watch first) (plist-get w :behind)
+                                              (plist-get (cdr first) :label)))))
+     ((and run (not (eq watch first)))
+      (romacs-agent-browser--next-check watch by))
+     (t
+      (when run (romacs-agent-browser--start watch run))
+      (when (memq watch romacs-agent-browser--watches) (romacs-agent-browser--answer watch))))))
+
+(defun romacs-agent-browser--poll (watch)
+  "Advance WATCH, answering even if the user quits the wait."
+  (condition-case nil (romacs-agent-browser--advance watch)
+    (quit
+     (let ((state (romacs-agent-browser--state (car watch))))
+       (if (functionp (plist-get (cdr watch) :run))
+           (romacs-agent-browser--refused (car watch) state "The user quit the wait (C-g)")
+         (list (romacs-agent-browser--reply watch state nil nil "The user quit the wait (C-g)")))))))
+
+(defun romacs-agent-browser--wait (watch &optional display)
+  "Run DISPLAY for a new page under WATCH, then defer only what remains."
+  (let (deferred)
+    (unwind-protect
+        (let ((now (let ((inhibit-quit nil))
+                     (when display (funcall display))
+                     (romacs-agent-browser--poll watch))))
+          (if now (car now)
+            (setq deferred (romacs-mcp-defer
+                            (lambda () (romacs-agent-browser--poll watch))
+                            (plist-get (cdr watch) :deadline)
+                            (lambda () (romacs-agent-browser--unwatch watch))))))
+      (unless deferred (romacs-agent-browser--unwatch watch)))))
+
+(defun romacs-agent-browser--admit (page kind run &rest more)
+  "Register PAGE's KIND and MORE before RUN can wait or receive an event."
+  (let ((inhibit-quit t))
+    (romacs-agent-browser--wait
+     (apply #'romacs-agent-browser--watch page kind nil
+            :run run :wanted (romacs-mcp-call-wanted-function) more))))
+
+(defun romacs-agent-browser--move (watch target go preview)
+  "Move WATCH's page to TARGET or by GO, reloading an unchanged PREVIEW."
+  (let* ((page (car watch))
+         (before (romacs-agent-browser--head page))
+         (state (romacs-agent-browser--state (romacs-agent-browser--step-page watch)))
+         (previous (plist-get state :url))
+         (reload (and preview (equal target previous))))
+    (romacs-agent-browser--check-move target go state)
+    (romacs-agent-browser--put watch :since (float-time) :before before :note nil
+                               :target (romacs-agent-browser--clip-url (or target (and (equal go "reload") previous)))
+                               :new-document (or reload (equal go "reload")
+                                                 (romacs-agent-browser--new-document-p target previous)))
+    (if (and target (not reload))
+        (romacs-browser-navigate page target)
+      (romacs-browser--go page (if reload 'reload (intern go))))))
 
 (provide 'romacs-agent-browser-wait)
 ;;; romacs-agent-browser-wait.el ends here
