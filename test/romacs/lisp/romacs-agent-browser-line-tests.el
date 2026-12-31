@@ -230,5 +230,45 @@
         (romacs-browser--deliver 1 'mailto link)
         (should (equal composed (list (plist-get link :url))))))))
 
+(defun romacs-agent-browser-line--loading-open ()
+  "Start a browser_open on the test page, without launching a helper."
+  (let ((romacs-agent-browser--timer nil) buffer)
+    (cl-letf (((symbol-function 'romacs-browser-open-page) (lambda (_url b) (setq buffer b) 1))
+              ((symbol-function 'romacs-browser-close-page) #'ignore))
+      (unwind-protect
+          (romacs-agent-browser--open (romacs-mcp--object "url" "http://127.0.0.1/" "include" "none"))
+        (when (timerp romacs-agent-browser--timer) (cancel-timer romacs-agent-browser--timer))
+        (when (buffer-live-p buffer) (kill-buffer buffer))))))
+
+(ert-deftest romacs-agent-browser-line-waits-for-the-initial-open ()
+  "Opening owns the page until its answer or cancellation, and names itself on expiry."
+  (dolist (outcome '(finish cancel expire))
+    (romacs-agent-browser-line--with-page
+      (setq state '(:url "u" :loading t))
+      (let* ((open (romacs-agent-browser-line--loading-open))
+             (click (romacs-agent-browser-line--click 3))
+             (woke nil))
+        (should-not (funcall (nth 1 click)))
+        (should-not sent)
+        (pcase outcome
+          ('finish
+           (setq now 11.0 state '(:url "u" :loading nil))
+           (romacs-agent-browser--hear 1 'load-finished '(:status 200))
+           (should (funcall (nth 1 open)))
+           (should-not sent))
+          ('expire
+           (setq now 40.1)
+           (should (string-match-p "busy with browser_open.*nothing was done"
+                                   (gethash "note" (car (funcall (nth 1 click))))))
+           (should-not sent)))
+        (cl-letf (((symbol-function 'romacs-mcp-deferred-wake) (lambda () (setq woke t))))
+          (funcall (nth 3 open)))
+        (unless (eq outcome 'expire)
+          (should woke)
+          (funcall (nth 1 click))
+          (should (equal sent '((1 . 3)))))
+        (funcall (nth 3 click))
+        (should-not romacs-agent-browser--watches)))))
+
 (provide 'romacs-agent-browser-line-tests)
 ;;; romacs-agent-browser-line-tests.el ends here
