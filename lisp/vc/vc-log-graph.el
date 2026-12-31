@@ -87,8 +87,9 @@ would leave a subject no room.")
   "Align SUBJECT after GRAPH, with REFS grouped at the far edge of WIDTH."
   (let* ((body (vc-log-graph--subject subject))
          (room (and width (- width (length graph) 2)))
-         (tags (vc-ref-tag-fit refs (and room (- room (min (string-width body) vc-log-graph--subject-room)))
-                               vc-log-graph--trunk)))
+         (tags (if (null refs) ""
+                 (vc-ref-tag-fit refs (and room (- room (min (string-width body) vc-log-graph--subject-room)))
+                                 vc-log-graph--trunk))))
     (concat graph "  "
             (if (string-empty-p tags) body
               (concat (if room (romacs-truncate body (max 1 (- room (string-width tags))) ?\s) body)
@@ -124,7 +125,7 @@ text does."
 (cl-defstruct (vc-log-graph--feed (:constructor vc-log-graph--feed-make) (:copier nil))
   "The lines of one log, as they stream in; each made a row once asked for."
   (lines (make-vector 1024 nil)) (count 0) done error parse (now (float-time)) pending
-  (lanes []) filtered (width #'ignore) (positions (make-hash-table :test 'equal)))
+  (lanes []) filtered origins (width #'ignore) (positions (make-hash-table :test 'equal)))
 
 (defun vc-log-graph--feed-add (feed lines)
   "Route each of LINES once, leaving the display fields for page reads.
@@ -140,7 +141,14 @@ the same as reading the first page."
       (let ((step (vc-log-lanes-step (vc-log-graph--feed-lanes feed) (car line) (cadr line)
                                      (vc-log-graph--feed-filtered feed))))
         (setf (vc-log-graph--feed-lanes feed) (car step))
-        (let ((first (and (cadr line) (cl-position (caadr line) (car step) :test #'equal))))
+        (let* ((next (car step))
+               (first (and (cadr line) (if (= (length next) 1) 0
+                                         (cl-position (caadr line) next :test #'equal)))))
+          (when-let* ((origins (vc-log-graph--feed-origins feed)))
+            (when first (aset origins first count))
+            (dolist (parent (cdadr line))
+              (when-let* ((i (cl-position parent next :test #'equal)))
+                (aset origins i count))))
           (aset vector count (cons (cdr step) (cons first line))))
         (setq count (1+ count))))
     (setf (vc-log-graph--feed-count feed) count)))
@@ -371,6 +379,12 @@ then pages land.  A log printed before that commit came is drawn again."
   "FEED, the log's, has all its lines, or failed with ERROR: a log asked
 to go to its end goes."
   (vc-log-graph--feed-end feed error)
+  ;; A range cannot know which parents are missing until Git reaches EOF.
+  ;; Cap just the unresolved lanes, even on an already painted page.
+  (when-let* ((origins (vc-log-graph--feed-origins feed)))
+    (setq vc-log-track-caps
+          (cl-loop for id across (vc-log-graph--feed-lanes feed) for i from 0
+                   when id collect (cons i (aref origins i)))))
   (vc-log-track--update)
   (when error (message "Log: %s" error))
   (when vc-log-graph--to-end
@@ -399,12 +413,15 @@ The row filter stays."
   (vc-log-graph--stay)
   (let* ((buffer (current-buffer))
          (feed (vc-log-graph--feed-make
+                :origins (when (cl-some (lambda (k) (plist-get vc-log-graph--scope k))
+                                        '(:since :until :exclude :exclude-branch :revisions))
+                           (make-vector vc-log-lanes-limit nil))
                 :filtered (cl-some (lambda (key) (plist-get vc-log-graph--scope key))
                                    '(:file :author :grep :pickaxe :diff-regexp :no-merges))
                 :parse (vc-log-graph--bisect-parse (vc-find-backend-function vc-log-graph--backend 'log-graph-parse)
                                                    (vc-log-graph-bisect-refs (ignore-errors (vc-ops-bisect-state vc-log-graph--root))))
                 :width (lambda () (and (buffer-live-p buffer) (with-current-buffer buffer (vc-log-graph--fill-width)))))))
-    (setq vc-log-track-sparse (vc-log-graph--feed-filtered feed)
+    (setq vc-log-track-caps nil vc-log-track-sparse (vc-log-graph--feed-filtered feed)
           vc-log-graph--feed feed vc-log-graph--fitted nil vc-ops-stale nil
           vc-log-graph--trunk (vc-review-named-trunk vc-log-graph--root))
     (vc-log-graph--fit-columns 9)

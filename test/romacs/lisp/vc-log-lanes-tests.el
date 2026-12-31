@@ -99,5 +99,14 @@
       (should (equal (vc-log-graph--graph [42 6] 2) "o+"))
       (should (equal (vc-log-graph--graph [3 19] 2) "|*")))))
 
+(ert-deftest vc-log-range-caps-a-shared-parent-at-its-last-child ()
+  (require 'vc-log-graph)
+  (with-temp-buffer
+    (let ((feed (vc-log-graph--feed-make :origins (make-vector vc-log-lanes-limit nil))))
+      (vc-log-graph--feed-add feed '((m (missing side)) (side (tip missing))))
+      (vc-log-graph--feed-add feed '((tip (old)) (old ())))
+      (vc-log-graph--ended feed nil)
+      (should (equal vc-log-track-caps '((0 . 1)))))))
+
 (provide 'vc-log-lanes-tests)
 ;;; vc-log-lanes-tests.el ends here

@@ -44,7 +44,8 @@
 
 (defun vc-log-graph--node (graph)
   "The lane that owns the commit in GRAPH."
-  (cl-position-if (lambda (mask) (/= 0 (logand mask 48))) graph))
+  (if (= (length graph) 1) 0
+    (cl-position-if (lambda (mask) (/= 0 (logand mask 48))) graph)))
 
 (defconst vc-log-graph--strokes
   [" " "╵" "╷" "│" "╴" "╯" "╮" "┤" "╶" "╰" "╭" "├" "─" "┴" "┬" "┼"]
@@ -95,6 +96,7 @@
               (propertize (vc-log-track--gap) 'face 'vc-log-graph-hint)) pieces))
     (concat (apply #'concat (nreverse pieces)) (make-string (if fold 0 (- width end)) ?\s))))
 
+(defvar-local vc-log-track-caps nil "Lanes and last child indices for excluded parents.")
 (defvar-local vc-log-track-sparse nil "Whether the backend omits commits.")
 (defvar-local vc-log-track--shown nil "The visible lane strips.")
 (defvar-local vc-log-track--last nil "The last visible span and selection.")
@@ -133,6 +135,14 @@
              do (let ((glyph (pcase (unless romacs-icons-ascii mask) (3 "┃") (12 "━") (_ (vc-log-graph--glyph mask)))))
                   (vc-log-track--strip (+ at i) (propertize glyph 'face (list face 'bold)) window)))))
 
+(defun vc-log-track--cap (row at width window)
+  "Cover rails past the last child of an excluded parent in ROW."
+  (let* ((graph (plist-get (aref row 6) :graph))
+         (end (if (> (length graph) width) (1- width) (length graph))))
+    (pcase-dolist (`(,i . ,last) vc-log-track-caps)
+      (when (and (> (aref row 5) last) (< i end) (= 3 (aref graph i)))
+        (vc-log-track--strip (+ at i) " " window)))))
+
 (defun vc-log-track--trace (window start sparse)
   "Trace the chosen commit through WINDOW's visible rows from START."
   (let* ((chosen (save-excursion (goto-char (window-point window)) (pos-bol)))
@@ -149,6 +159,10 @@
                (node (vc-log-graph--node graph))
                (next (progn (forward-line 1) (vc-log-track--record))))
           (when (= at chosen) (setq lane node))
+          (when (and vc-log-track-caps (not sparse))
+            (vc-log-track--cap row (+ at offset) width window)
+            (when-let* ((last (alist-get lane vc-log-track-caps)))
+              (when (> (aref row 5) last) (setq lane nil))))
           (cond
            (sparse
             (let* ((mask (vc-log-track--sparse previous record next))
@@ -169,7 +183,7 @@
     (let* ((start (or start (window-start window)))
            (sparse (or vc-log-track-sparse (romacs-list-rows-filter-text)))
            (key (list window start (window-point window) (window-body-height window)
-                      (buffer-chars-modified-tick) sparse)))
+                      (buffer-chars-modified-tick) sparse vc-log-track-caps)))
       (unless (equal key vc-log-track--last)
         (setq vc-log-track--last key)
         (mapc #'delete-overlay vc-log-track--shown)

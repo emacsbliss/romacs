@@ -69,7 +69,9 @@
   "Stream SCOPE's commits in ROOT in topological order.  Return a stopper.
 LINES receives batches of (ID PARENTS . DISPLAY) from `vc-git--log-entry'.
 DONE receives nil when complete or the error."
-  (let ((rest ""))
+  ;; make-process records the byte limit at creation. Even short Git
+  ;; records thus yield after about 80 commits, including on wide histories.
+  (let ((rest "") (read-process-output-max (min read-process-output-max 8192)))
     (vc-git--async root (vc-git--log-args scope)
                    (lambda (_out error)
                      (unless (or error (string-empty-p rest))
