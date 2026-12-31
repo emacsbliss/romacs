@@ -131,6 +131,46 @@
                 (should-not romacs-media-inline--overlay))
             (kill-buffer review)))))))
 
+(ert-deftest gnosis-review-media-local-basic-submission ()
+  (require 'gnosis-agent-review)
+  (gnosis-test-with-db
+    (let ((gnosis-review-buffer-name (generate-new-buffer-name "*Recall movie*"))
+          (file (expand-file-name "layers.mp4" gnosis-dir))
+          (validator (symbol-function 'gnosis-agent-review--validator)))
+      (write-region "" nil file nil 'silent)
+      (cl-letf (((symbol-function 'gnosis-agent--schedule) #'ignore)
+                ((symbol-function 'display-graphic-p) #'always)
+                ((symbol-function 'romacs-media-client-open) #'ignore)
+                ((symbol-function 'gnosis-agent-review--validator)
+                 (lambda (&rest args)
+                   (let ((validate (apply validator args)))
+                     (lambda ()
+                       (should-not romacs-media-inline--overlay)
+                       (funcall validate)))))
+                ((symbol-function 'romacs-input-read-string)
+                 (lambda (prompt &rest _)
+                   (with-temp-buffer
+                     (romacs-input-mode)
+                     (let ((key (where-is-internal 'gnosis-review-play-media nil t)))
+                       (should (string-search (key-description key) prompt))
+                       (call-interactively (key-binding key))))
+                   (should romacs-media-inline--overlay)
+                   "Cubes"))
+                ((symbol-function 'gnosis-review--read-action) (lambda (_) ?n)))
+        (gnosis-agent-start-review-session
+         :goal "Recognize shapes" :source "Test"
+         :questions (vector (list :id "q" :type "basic" :answer ["Cubes"] :choices [] :rubric nil
+                                  :question (org-link-make-string (concat "media:" file) "Watch")
+                                  :hints [] :parathema nil :tags [] :source "Test")))
+        (let ((review (gnosis-review--setup-buffer nil 'practice)))
+          (unwind-protect
+              (with-current-buffer review
+                (setq gnosis-review--state (gnosis-review--read-session))
+                (gnosis-review-session gnosis-review--state)
+                (let ((data (gnosis-agent-review--data gnosis-review--state)))
+                  (should (equal "success" (plist-get (aref (plist-get data :encounters) 0) :outcome)))))
+            (kill-buffer review)))))))
+
 (ert-deftest gnosis-review-media-typed-prompt-advertises-its-key ()
   (gnosis-test-with-db
     (gnosis-test--add-basic-thema "Q [[media:/missing.mp4][Look]]" "circle" nil "" 222)
