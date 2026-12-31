@@ -11,15 +11,22 @@ include!("support/eval_ok.rs");
 struct State {
     batch: Option<TerminalBatch>,
     revision: u64,
+    sizes: Vec<TerminalSize>,
 }
 
 #[derive(Clone, Default)]
 struct Host(Rc<RefCell<State>>);
 
 impl TerminalHost for Host {
-    fn create(&mut self, _: &str, _: &str, _: TerminalSize) -> Result<u64, String> { Ok(1) }
+    fn create(&mut self, _: &str, _: &str, size: TerminalSize) -> Result<u64, String> {
+        self.0.borrow_mut().sizes.push(size);
+        Ok(1)
+    }
     fn send(&mut self, _: u64, _: &[u8]) -> Result<(), String> { Ok(()) }
-    fn resize(&mut self, _: u64, _: TerminalSize) -> Result<(), String> { Ok(()) }
+    fn resize(&mut self, _: u64, size: TerminalSize) -> Result<(), String> {
+        self.0.borrow_mut().sizes.push(size);
+        Ok(())
+    }
     fn input_state(&mut self, _: u64) -> Result<TerminalInputState, String> {
         Ok(TerminalInputState { running: true, ..Default::default() })
     }
@@ -36,6 +43,7 @@ fn terminal() -> (Vm, Host) {
     vm.set_frame_geometry(800, 600, 20, 10).unwrap();
     cells::attach(&mut vm);
     vm.set_terminal_host(Some(Box::new(host.clone()))).unwrap();
+    vm.set_device_scale(1.5);
     vm.eval_source(r#"(set-buffer (get-buffer-create "t")) (setq truncate-lines t)
         (romacs--term-create "/bin/sh" "/" 80 24) (set-window-buffer (selected-window) (current-buffer))"#).unwrap();
     (vm, host)
@@ -79,4 +87,19 @@ fn a_cursor_pushed_out_by_wide_characters_is_followed_and_let_go() {
     assert_ne!(show(&mut vm, 800), "0", "THE_CURSOR_STAYS_IN_VIEW");
     print(&mut vm, &host, &format!("top\n{}", "y".repeat(78)));
     assert_eq!(show(&mut vm, 800), "0", "THE_LEFT_EDGE_COMES_BACK");
+}
+
+#[test]
+fn a_program_hears_the_cells_of_the_screen_its_window_is_on() {
+    let (mut vm, host) = terminal();
+    let cell = |host: &Host| host.0.borrow().sizes.last().map(|s| (s.cell_width, s.cell_height)).unwrap();
+    assert_eq!(cell(&host), (15, 30), "AT_THE_START");
+    show(&mut vm, 800);
+    assert_eq!(cell(&host), (15, 30));
+    vm.set_device_scale(2.0);
+    show(&mut vm, 800);
+    assert_eq!(cell(&host), (20, 40), "ON_ANOTHER_SCREEN");
+    let told = host.0.borrow().sizes.len();
+    show(&mut vm, 800);
+    assert_eq!(host.0.borrow().sizes.len(), told, "TOLD_ONCE");
 }

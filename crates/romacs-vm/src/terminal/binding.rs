@@ -6,6 +6,7 @@ mod poll;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use romacs_display_protocol::px;
 use crate::coordinates::ByteOffset;
 use crate::data::Object;
 use crate::{HashMap, Value, Vm};
@@ -409,21 +410,22 @@ impl Vm {
         self.ui.with_terminal(|host| host.send_on_screen(session, alternate, screen_gen, bytes))?
     }
 
-    /// COLUMNS by ROWS of the frame's character cells. A cell too large for
-    /// the wire is sent as none.
-    pub(crate) fn terminal_size(&self, columns: u16, rows: u16) -> super::TerminalSize {
+    /// COLUMNS by ROWS of character cells, in the pixels of the screen that
+    /// top-level FRAME is on: programs draw their images for those. A cell
+    /// too large for the wire is sent as none.
+    pub(crate) fn terminal_size(&self, frame: Value, columns: u16, rows: u16) -> crate::Result<super::TerminalSize> {
         let (height, width) = self.canonical_cell();
-        let pixels = |length: u32| u16::try_from(length).unwrap_or(0);
-        super::TerminalSize { columns, rows, cell_width: pixels(width), cell_height: pixels(height) }
+        let scale = self.top_geometry(frame)?.device_scale;
+        let pixels = |length: u32| u16::try_from(px::extent((px::of(length) * scale).round())).unwrap_or(0);
+        Ok(super::TerminalSize { columns, rows, cell_width: pixels(width), cell_height: pixels(height) })
     }
 
     /// Resize the terminal grid and PTY as one native operation.
     ///
     /// # Errors
     /// Returns an error if dimensions are invalid or the host rejects the resize.
-    pub fn terminal_resize(&mut self, session: u64, columns: u16, rows: u16) -> Result<(), String> {
-        super::check_terminal_size(columns, rows)?;
-        let size = self.terminal_size(columns, rows);
+    pub fn terminal_resize(&mut self, session: u64, size: super::TerminalSize) -> Result<(), String> {
+        super::check_terminal_size(size.columns, size.rows)?;
         self.ui.with_terminal(|host| host.resize(session, size))?
     }
 
@@ -745,7 +747,7 @@ mod tests {
     fn a_full_batch_only_invalidates_the_screen_it_omits() -> crate::Result<()> {
         let mut vm = Vm::new();
         let buffer = vm.create_named_buffer("terminal", false)?;
-        vm.terminal_bindings.push(TerminalBinding::new(buffer, 1, vm.terminal_size(80, 24)));
+        vm.terminal_bindings.push(TerminalBinding::new(buffer, 1, crate::TerminalSize::default()));
         let mut both = TerminalBatch::full(1, "main", 4, 0);
         both.alternate_screen = true;
         let mut alt = TerminalBatch::full(1, "alt", 3, 0).grids.remove(0);
