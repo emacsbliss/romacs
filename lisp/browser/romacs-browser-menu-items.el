@@ -10,18 +10,20 @@
 
 (defun romacs-browser--menu-step (click page input)
   "Next CLICK for PAGE given INPUT, a release or Chromium's targets.
-A different page or place, another input or a duplicate ends the click."
-  (when (eq page (plist-get click :page))
-    (cond
-     ((eq input 'release)
-      (unless (plist-get click :released) (cons :released (cons t click))))
-     ((and (consp input) (not (plist-get click :targets))
-           ;; At fractional scale Chromium can round a subframe's
-           ;; origin and its local point separately, a pixel apart.
-           (let ((xy (plist-get click :xy)))
-             (and (<= (abs (- (car xy) (plist-get input :x))) 1)
-                  (<= (abs (- (cdr xy) (plist-get input :y))) 1))))
-      (cons :targets (cons input click))))))
+A busy page can answer earlier presses first.  Keep the latest matching
+record and leave unrelated replies alone."
+  (cond
+   ((not (eq page (plist-get click :page))) click)
+   ((eq input 'release)
+    (unless (plist-get click :released) (cons :released (cons t click))))
+   ((consp input)
+    ;; Chromium can round a point in any frame a pixel away.
+    (let ((xy (plist-get click :xy)) (old (plist-get click :targets)))
+      (if (and (<= (abs (- (car xy) (plist-get input :x))) 1)
+               (<= (abs (- (cdr xy) (plist-get input :y))) 1)
+               (or (not old) (> (plist-get input :serial) (plist-get old :serial))))
+          (plist-put (copy-sequence click) :targets input)
+        click)))))
 
 (defun romacs-browser--menu-word-p (word)
   "Whether WORD is short, printable and safe as a literal menu label."
@@ -60,10 +62,10 @@ are authoritative for Cut (4), Copy (8) and Paste (16)."
                               '(romacs-browser-menu-open-link "Open Link in New Buffer" t))
                             (unless (string-empty-p raw)
                               '(romacs-browser-menu-copy-link "Copy Link URL" t)))))
-         (images (unless (string-empty-p image)
+         (images (when (or (not (string-empty-p image)) (member "image" (plist-get target :omitted)))
                    (list (list 'romacs-browser-menu-save-image "Save Image…"
                                (or (funcall web image) (string-prefix-p "data:" image) (string-prefix-p "blob:" image)))
-                         '(romacs-browser-menu-copy-image "Copy Image URL" t)))))
+                         (list 'romacs-browser-menu-copy-image "Copy Image URL" (not (string-empty-p image)))))))
     (or (delq nil (append (romacs-browser--menu-edits target paste) (list links images)))
         (list (list (list 'romacs-browser-back "Back" (plist-get state :can-go-back))
                     (list 'romacs-browser-forward "Forward" (plist-get state :can-go-forward))

@@ -14,6 +14,7 @@
 
 (declare-function romacs-browser--live-p "romacs-browser-mode" ())
 (declare-function romacs-browser-open-new-buffer "romacs-browser-mode" (&optional url))
+(declare-function romacs--clipboard-offers "crates/romacs-vm/src/prims/clipboard.rs" ())
 (declare-function romacs-popup-dismiss "romacs-popup" (&optional buffer))
 (defvar romacs-floater--keys-buffer)
 (defvar romacs-click-menu--origin)
@@ -49,17 +50,31 @@
     (romacs-browser--cancel-click)))
 
 (defun romacs-browser-menu-handle (page targets)
-  "Match PAGE's context menu TARGETS to a pending click."
-  (when (eq page (plist-get romacs-browser--click :page))
-    (romacs-browser--join-click page targets)))
+  "Match PAGE's TARGETS to a pending click or the menu already shown."
+  (if (eq page (plist-get romacs-browser--click :page))
+      (romacs-browser--join-click page targets)
+    (when-let* ((owner (romacs-browser-page-buffer page)))
+      (with-current-buffer owner
+        (when (eq page (plist-get romacs-browser-clicked :page))
+          (romacs-browser--refresh-menu targets))))))
+
+(defun romacs-browser--refresh-menu (targets)
+  "Renew the open menu's edit token if TARGETS still describe its actions."
+  (let ((serial (plist-get targets :serial))
+        (clicked (copy-sequence romacs-browser-clicked)))
+    (when (> serial (plist-get clicked :serial))
+      (setq clicked (plist-put clicked :serial serial))
+      (if (equal clicked (append (list :page romacs-browser-page) targets))
+          (setq romacs-browser-clicked clicked)
+        (romacs-browser--close-menu)))))
 
 (defun romacs-browser--join-click (page input)
   "Record INPUT for PAGE and open at most once, outside event dispatch."
-  (let ((click (romacs-browser--menu-step romacs-browser--click page input)))
+  (let* ((old romacs-browser--click) (click (romacs-browser--menu-step old page input)))
     (setq romacs-browser--click click)
     (cond
      ((null click) (romacs-browser--cancel-click))
-     ((and (plist-get click :released) (plist-get click :targets))
+     ((and (not (eq old click)) (plist-get click :released) (plist-get click :targets))
       (if (eq input 'release) (romacs-browser--show-menu click)
         (run-at-time 0 nil #'romacs-browser--show-menu click))))))
 
@@ -80,7 +95,7 @@
           (setq romacs-browser-clicked (append (list :page page) (plist-get click :targets)))
           (unwind-protect
               (let* ((map (context-menu-map event))
-                     (choice (x-popup-menu event map)))
+                     (choice (and romacs-browser-clicked (x-popup-menu event map))))
                 ;; The menu reader and the command can each change buffers.
                 (when (and choice (buffer-live-p owner))
                   (with-current-buffer owner
@@ -94,11 +109,14 @@
   "Drop the waiting or open menu when PAGE ends with event TYPE."
   (when (memq type '(closed dead crashed))
     (when (eq page (plist-get romacs-browser--click :page)) (romacs-browser--cancel-click))
-    (when (eq page (plist-get romacs-browser-clicked :page))
-      (setq romacs-browser-clicked nil)
-      (when-let* ((menu (bound-and-true-p romacs-floater--keys-buffer))
-                  ((eq (current-buffer) (cdr (buffer-local-value 'romacs-click-menu--origin menu)))))
-        (romacs-popup-dismiss menu)))))
+    (when (eq page (plist-get romacs-browser-clicked :page)) (romacs-browser--close-menu))))
+
+(defun romacs-browser--close-menu ()
+  "Withdraw the menu of this buffer and invalidate any pending choice."
+  (setq romacs-browser-clicked nil)
+  (when-let* ((menu (bound-and-true-p romacs-floater--keys-buffer))
+              ((eq (current-buffer) (cdr (buffer-local-value 'romacs-click-menu--origin menu)))))
+    (romacs-popup-dismiss menu)))
 
 (defun romacs-browser-menu-setup ()
   "Let the page have first refusal even with `context-menu-mode' on."
@@ -106,12 +124,22 @@
   (setq-local minor-mode-overriding-map-alist (cons '(context-menu-mode) minor-mode-overriding-map-alist))
   (add-hook 'romacs-browser-page-functions #'romacs-browser--menu-end -90 t))
 
+(defun romacs-browser--menu-paste-p ()
+  "Whether the clicked field can receive a kill or text offered by the desktop.
+Ask only for formats.  The selection backend's existence check reads text."
+  (and (plist-get romacs-browser-clicked :editable)
+       (or (> (length (car kill-ring)) 0)
+           (ignore-errors
+             (seq-some (lambda (type) (or (string-equal-ignore-case type "text/plain")
+                                          (string-prefix-p "text/plain;" type t)))
+                       (romacs--clipboard-offers))))))
+
 (defun romacs-browser-context-menu (menu _click)
   "Add this page's commands to MENU for the current click."
   (when romacs-browser-clicked
     (let ((n 0))
       (dolist (group (romacs-browser--menu-items romacs-browser-clicked romacs-browser-state
-                                                (> (length (car kill-ring)) 0)))
+                                                (romacs-browser--menu-paste-p)))
         (when (> n 0)
           (define-key-after menu (vector (intern (format "separator-%d" n))) menu-bar-separator))
         (pcase-dolist (`(,command ,label ,enabled) group)

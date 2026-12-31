@@ -57,16 +57,6 @@ fn targets(params: &ContextMenuParams) -> ContextMenu {
     }
 }
 
-pub fn loading(page: u64, frame: &Frame) {
-    let id = client::identifier(frame);
-    state::with(|helper| {
-        if let Some(entry) = helper.pages.get_mut(&page)
-            && entry.pointer.menu.as_ref().is_some_and(|(_, held)| held == &id) {
-            entry.pointer.menu = None;
-        }
-    });
-}
-
 pub fn reply(page: u64, request: u64, params: &str) {
     let action = serde_json::from_str(params).map_err(|_| "invalid menu parameters")
         .and_then(|params| act(page, &params));
@@ -86,8 +76,6 @@ fn act(page: u64, params: &Value) -> Result<(), &'static str> {
         return Ok(());
     }
 
-    // A renderer swap can give the new load a different frame identifier.
-    // Checking focus also rejects that case, where loading() saw no match.
     let serial = params["serial"].as_u64().ok_or("missing click")?;
     let frame = browser.focused_frame().filter(|f| f.is_valid() != 0).ok_or("the page moved on")?;
     let clicked = (serial, client::identifier(&frame));

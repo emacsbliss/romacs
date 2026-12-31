@@ -16,7 +16,7 @@ and drives its pages over one control socket; Chromium runs it again as each sub
 - A reply over a record's size is sent as a failed call saying so.
 - A `mailto:` navigation never loads: a followed one is a `Push::Mailto`.
 - `menu.rs` clears Chromium's menu and pushes the targets. Only edits need the
-  last click's serial and focused frame. A load in that frame invalidates it.
+  last click's serial and focused frame.
 - A page's pending state is pushed before each of its events, changed
   state at most once per loop turn. Requests wait in one queue (`loads.rs`): a start
   (not `chrome-error:`) serves the oldest, a failure the one of its URL

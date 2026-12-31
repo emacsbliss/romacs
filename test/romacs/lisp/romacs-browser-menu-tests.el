@@ -3,6 +3,7 @@
 
 (require 'ert)
 (require 'romacs-browser-mode)
+(require 'romacs-click-menu)
 
 (ert-deftest romacs-browser-menu-targets ()
   "Keep both targets, protect password text and never run a script URL."
@@ -13,6 +14,9 @@
                              (romacs-browser-menu-copy-link "Copy Link URL" t))
                             ((romacs-browser-menu-save-image "Save Image…" t)
                              (romacs-browser-menu-copy-image "Copy Image URL" t))))))
+  (should (equal (romacs-browser--menu-items '(:image "" :omitted ("image")) nil nil)
+                 '(((romacs-browser-menu-save-image "Save Image…" nil)
+                    (romacs-browser-menu-copy-image "Copy Image URL" nil)))))
   (should (equal (romacs-browser--menu-items '(:link "javascript:x()" :raw-link "javascript:x()") nil nil)
                  '(((romacs-browser-menu-copy-link "Copy Link URL" t)))))
   (should (equal (romacs-browser--menu-items '(:editable t :selection "••" :edit-flags 16) nil t)
@@ -24,6 +28,42 @@
                  '(((romacs-browser-menu-replace "hello" t))
                    ((romacs-browser-kill-region "Cut" t) (romacs-browser-kill-ring-save "Copy" t)
                     (romacs-browser-yank "Paste" nil))))))
+
+(ert-deftest romacs-browser-menu-paste-from-desktop ()
+  "An empty kill ring need not mean an empty clipboard.  Ask only for types."
+  (with-temp-buffer
+    (romacs-browser-mode)
+    (let ((kill-ring nil) (romacs-browser-clicked '(:editable t :edit-flags 16))
+          (offers '("text/plain;charset=utf-8")) read)
+      (cl-letf (((symbol-function 'romacs--clipboard-offers) (lambda () offers))
+                ((symbol-function 'romacs--clipboard-text) (lambda (&rest _) (setq read t))))
+        (cl-flet ((paste ()
+                    (let ((map (romacs-browser-context-menu (make-sparse-keymap) nil)))
+                      (romacs-click-menu-row-enabled (car (last (romacs-click-menu--rows map)))))))
+          (should (paste))
+          (setq offers '("image/png"))
+          (should-not (paste))
+          (should-not read))))))
+
+(ert-deftest romacs-browser-menu-busy-page ()
+  "A late record for the previous press cannot steal this click."
+  (let* ((click '(:page 7 :xy (24 . 32) :released t))
+         (first '(:serial 1 :x 24 :y 32 :selection "old"))
+         (new '(:serial 2 :x 24 :y 32 :selection "new"))
+         (waiting (romacs-browser--menu-step click 7 first)))
+    (should (equal (plist-get (romacs-browser--menu-step waiting 7 new) :targets) new))
+    (let ((other (romacs-browser--menu-step click 7 '(:serial 1 :x 160 :y 160))))
+      (should (equal (plist-get (romacs-browser--menu-step other 7 new) :targets) new)))
+    ;; A second record during the popup can renew the token, but the
+    ;; command must never act on text the menu did not describe.
+    (with-temp-buffer
+      (let ((romacs-browser-page 7) (romacs-browser--buffers (make-hash-table)) (romacs-browser--click nil)
+            (romacs-browser-clicked (append '(:page 7) first)))
+        (puthash 7 (current-buffer) romacs-browser--buffers)
+        (romacs-browser-menu-handle 7 '(:serial 2 :x 24 :y 32 :selection "old"))
+        (should (equal (plist-get romacs-browser-clicked :serial) 2))
+        (romacs-browser-menu-handle 7 '(:serial 3 :x 24 :y 32 :selection "changed"))
+        (should-not romacs-browser-clicked)))))
 
 (ert-deftest romacs-browser-menu-waits-for-up ()
   "One matching click and reply make one menu after up, in either order."
