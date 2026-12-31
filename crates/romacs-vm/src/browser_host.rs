@@ -189,13 +189,15 @@ pub enum BrowserCallError {
     /// The page waits for the answer to a question it asks the user, and
     /// the call may wait on that: `romacs-browser-asking` in Lisp.
     Asking(u64),
+    /// A pending question prevented dispatch of the call.
+    NotSent(u64),
     Failed(String),
 }
 
 impl std::fmt::Display for BrowserCallError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Asking(page) => write!(f, "browser page {page} waits for an answer to its question"),
+            Self::Asking(page) | Self::NotSent(page) => write!(f, "browser page {page} waits for an answer to its question"),
             Self::Failed(why) => f.write_str(why),
         }
     }

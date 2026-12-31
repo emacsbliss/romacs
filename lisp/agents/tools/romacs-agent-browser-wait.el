@@ -299,14 +299,16 @@ not asked)."
     ('before-unload (not (equal policy "dismiss")))
     ((or 'confirm 'prompt) (equal policy "accept"))))
 
-(defun romacs-agent-browser--stopped-note (left action acted &optional quit)
-  "What a note says of an act a dialog stopped, with the fill steps LEFT,
-and ACTION, not ACTED, still to do; nil when it stopped nothing.
-With QUIT the user interrupted the current input."
+(defun romacs-agent-browser--stopped-note (left action acted &optional reason)
+  "Report interrupted fills LEFT and ACTION, attempted when ACTED.
+REASON distinguishes a quit and a refused call from an open dialog."
   (let ((steps (append (mapcar (lambda (step) (format "fill %d" (car step))) left)
-                       (and action (not acted) (list action)))))
-    (and steps (format "%s interrupted %s%s" (if quit "C-g" "A dialog") (car steps)
-                       (if (cdr steps) (format "; not done: %s" (string-join (cdr steps) ", ")) "")))))
+                       (and action (or (not acted) (eq reason 'not-sent)) (list action)))))
+    (cond ((null steps) nil)
+          ((eq reason 'not-sent)
+           (format "Not done: %s. The page waits for an answer to its question" (string-join steps ", ")))
+          (t (format "%s interrupted %s%s" (if (eq reason 'quit) "C-g" "A dialog") (car steps)
+                     (if (cdr steps) (format "; not done: %s" (string-join (cdr steps) ", ")) ""))))))
 
 (defun romacs-agent-browser--act-start (action did asked)
   "How long the answer to ACTION, which DID (`romacs-browser-read-act''s
@@ -495,7 +497,7 @@ Reconsider both after each HEAD and inline READ, begun at BEGAN, which can park.
     (cond ((and (eq gone 'dead) (not (plist-get watch :gone)) (eq (plist-get watch :kind) 'session)
                 (not (plist-get watch :loaded)) (< now (plist-get watch :until)))
            (list 'load (plist-get watch :until)))
-          (note (list 'finish nil nil note))
+          ((or note (plist-get watch :not-sent)) (list 'finish nil nil note))
           ((memq verdict '(wait extend)) (list 'load (romacs-agent-browser--wake-at watch verdict now)))
           ((romacs-agent-browser--early-p watch now) '(early))
           ((not (plist-get watch :settle-by))

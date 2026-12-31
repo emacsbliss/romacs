@@ -356,7 +356,7 @@ impl Mirror {
         // The submitting poll checks for an immediate refusal itself.
         let ready = ready.into();
         if asking.is_some() && let Some(fd) = &ready { signal(fd); }
-        self.replies.insert(id, Reply { page, ready, answer: asking.map(|id| Err(BrowserCallError::Asking(id))) });
+        self.replies.insert(id, Reply { page, ready, answer: asking.map(|id| Err(BrowserCallError::NotSent(id))) });
         Ok(asking.is_none())
     }
 
@@ -574,7 +574,7 @@ mod tests {
         let refused = eventfd();
         assert_eq!(mirror.expect_reply(7, Some(1), refused.try_clone().unwrap()), Ok(false), "a call made while the dialog is up is never sent");
         assert!(readable(&refused));
-        assert_eq!(mirror.take_reply(7), Some(Err(BrowserCallError::Asking(1))));
+        assert_eq!(mirror.take_reply(7), Some(Err(BrowserCallError::NotSent(1))));
         assert_eq!(mirror.answered(1), Ok(9), "the answer goes to the helper's prompt");
         assert!(mirror.answered(1).is_err(), "answered once");
         assert_eq!(mirror.settled(1), Ok(false));

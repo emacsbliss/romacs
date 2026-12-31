@@ -7,6 +7,7 @@ from pathlib import Path
 from threading import Event, Thread
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'tools/lib'))
+from headless import send_wtype, wtype_groups
 from headless_mcp import UnixMcpClient
 
 
@@ -49,6 +50,7 @@ class Page(BaseHTTPRequestHandler):
         self.wfile.write(b'''<title>Start</title>
             <button onclick="document.body.ariaBusy='true';fetch('/wait').then(()=>{
             document.title='delayed '+confirm('delayed?'); document.body.ariaBusy='false'})">Delay</button>
+            <button onclick="document.title='asked '+confirm('immediate?')">Ask</button>
             <button onclick="document.title='changed'">Change</button>
             <input type=checkbox aria-label="Slow" oninput="fetch('/filling');let end=Date.now()+1400;while(Date.now()<end){}">
 ''')
@@ -123,6 +125,25 @@ def withdraw(meta, a, control, p, lost, performing):
         print('lost' if lost else 'cancel', 'performing' if performing else 'queued', title, flush=True)
 
 
+def question(a, p, keys, lisp):
+    a.call('browser_show', dict(page=p['page']))
+    ask = a.call('browser_act', click(p, 'Ask'))
+    blocked = a.call('browser_act', click(p, 'Change'))
+    press = a.call('browser_act', dict(page=p['page'], action='press', text='a'))
+    print('question', ask, blocked, press, flush=True)
+    keys('n')
+    until = time.monotonic() + 4
+    while lisp('romacs-browser-dialogs--asking') != 'nil':
+        assert time.monotonic() < until
+        time.sleep(0.05)
+    assert 'Not done: press' in press['note']
+    assert 'Not done' not in ask.get('note', '')
+    assert blocked['title'] != 'changed'
+    assert a.call('browser_eval', dict(page=p['page'], expression='document.title'))['value'] == 'asked false'
+    assert a.call('browser_act', click(p, 'Change'))['title'] == 'changed'
+    assert 'Not done: click. The page waits for an answer to its question' in blocked['note']
+
+
 def main():
     meta = json.loads(Path(sys.argv[1]).read_text())
     runtime = Path(meta['runtimeDir'])
@@ -135,6 +156,12 @@ def main():
             for peer in (a, b, c):
                 peer.schemas()
                 assert peer.identity() == meta['instance']
+            def lisp(code):
+                return c.call('romacs_eval', dict(code=code))
+
+            def keys(names):
+                send_wtype(Path(meta['toolsDir']), runtime, wtype_groups(names))
+
             p, q = [a.call('browser_open', dict(url=url, include='elements')) for _ in range(2)]
             try:
                 line(a, b, c, p, q)
@@ -143,6 +170,7 @@ def main():
                         withdraw(meta, a, c, p, lost, performing)
                         if performing:
                             a.call('browser_eval', dict(page=p['page'], expression="document.querySelector('input').checked=false"))
+                question(a, p, keys, lisp)
             finally:
                 Page.release.set()
                 c.call('browser_close', dict(pages=[p['page'], q['page']]))

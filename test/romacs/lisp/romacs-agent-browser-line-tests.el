@@ -192,5 +192,21 @@
         (should (equal sent '((1 . back) (1 . 1)))))
       (funcall (nth 3 b)))))
 
+(ert-deftest romacs-agent-browser-line-fill-blocks-click ()
+  "A question after a fill can block the click. Keep the fill and events."
+  (romacs-agent-browser-line--with-page
+    (setq effect
+          (lambda ()
+            (romacs-agent-browser--hear 1 'popup '(:popup-page 8 :url "p"))
+            (setq effect (lambda ()
+                           (romacs-agent-browser--hear 1 'prompt '(:type confirm :message "Continue?"))
+                           (signal 'romacs-browser-asking '(1 not-sent))))))
+    (let ((answer (romacs-agent-browser--act (romacs-mcp--object "page" 1 "fill" [[2 "a"]]
+                                                                 "action" "click" "ref" 4))))
+      (should (string-match-p "Not done: click" (gethash "note" answer)))
+      (should (equal (gethash "fields" answer) "set"))
+      (should (= (gethash "page" (aref (gethash "opened" answer) 0)) 8))
+      (should-not romacs-agent-browser--watches))))
+
 (provide 'romacs-agent-browser-line-tests)
 ;;; romacs-agent-browser-line-tests.el ends here

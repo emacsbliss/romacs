@@ -78,6 +78,11 @@ impl Leaf<'_> {
                 let page = self.browser_int(i128::from(page));
                 Fault::Signal(self.intern("romacs-browser-asking"), self.list(&[page]))
             }
+            BrowserCallError::NotSent(page) => {
+                let page = self.browser_int(i128::from(page));
+                let refused = self.intern("not-sent");
+                Fault::Signal(self.intern("romacs-browser-asking"), self.list(&[page, refused]))
+            }
             BrowserCallError::Failed(why) => Fault::Error(why),
         }
     }

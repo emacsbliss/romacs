@@ -278,7 +278,8 @@ PARAMS is a plist with keyword keys, or nil; the result is one too.
 Waits at most TIMEOUT seconds when non-nil; C-g quits the wait.  Signals
 an error with the browser's message when the call fails, and
 `romacs-browser-asking' while the page waits for the answer to a question
-it asks the user (a `prompt' event's)."
+it asks the user (a `prompt' event's).  The signal carries PAGE, followed
+by `not-sent' when a pending question prevented dispatch."
   (let ((json (romacs-browser--call page method
                                     (if params (romacs-browser-json params) "{}")
                                     timeout)))

@@ -501,7 +501,7 @@ lines of the fields it set, and :note."
 (defun romacs-agent-browser--input (watch left action ref text presses files)
   "Fill LEFT then perform ACTION on REF with TEXT, PRESSES and FILES for WATCH."
   (let ((page (car watch)) fields did acted asked)
-    (condition-case nil
+    (condition-case problem
         (progn
           (romacs-agent-browser--put watch :before (romacs-agent-browser--head page 1) :note nil)
           (while left
@@ -512,15 +512,16 @@ lines of the fields it set, and :note."
           (when action
             (romacs-agent-browser--step-page watch)
             (setq acted t did (romacs-agent-browser--perform page action ref text presses files))))
-      (romacs-browser-asking (setq asked t))
+      (romacs-browser-asking (setq asked (or (nth 2 problem) 'interrupted)))
       (quit
        (unless (plist-get (cdr watch) :note)
-         (romacs-agent-browser--put watch :note (romacs-agent-browser--stopped-note left action nil t)))
+         (romacs-agent-browser--put watch :note (romacs-agent-browser--stopped-note left action nil 'quit)))
        (signal 'quit nil)))
     (romacs-agent-browser--put
      watch :routes (plist-get did :routes) :new-document (plist-get did :loads)
      :fields (append (nreverse fields) (plist-get did :fields))
-     :note (or (plist-get did :note) (and asked (romacs-agent-browser--stopped-note left action acted)))
+     :not-sent (eq asked 'not-sent)
+     :note (or (plist-get did :note) (and asked (romacs-agent-browser--stopped-note left action acted asked)))
      :until-start (min (+ (float-time) (romacs-agent-browser--act-start action did asked))
                        (or (plist-get (cdr watch) :until-start) most-positive-fixnum)))))
 
