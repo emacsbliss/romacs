@@ -2,6 +2,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (require 'ert)
+(require 'ert-x)
 (require 'cl-lib)
 (require 'romacs-bloodshot-review)
 
@@ -186,6 +187,30 @@
           (should (file-exists-p png)))
       (when (buffer-live-p buf) (kill-buffer buf))
       (when (file-directory-p dir) (delete-directory dir t)))))
+
+(ert-deftest romacs-bloodshot-review-external-cancel ()
+  (let (buf interrupted)
+    (unwind-protect
+        (cl-letf (((symbol-function 'romacs-bloodshot-film-still)
+                   (lambda (_film _frame out _settings done)
+                     (romacs-video--job out "preview" done)))
+                  ((symbol-function 'romacs-bloodshot-film-render)
+                   (lambda (_film out _settings done)
+                     (if interrupted (signal 'quit nil)
+                       (romacs-video--job out "export" done)))))
+          (setq buf (romacs-bloodshot-review 'celadon 1))
+          (ert-with-temp-directory dir
+            (let ((dest (expand-file-name "movie.mp4" dir)))
+              (romacs-video-cancel (romacs-bloodshot-review-export-mp4 dest nil nil buf))
+              (should (eq 'cancelled (plist-get (romacs-bloodshot-review-context buf) :status)))
+              (setq interrupted t)
+              (should (condition-case nil
+                          (progn (romacs-bloodshot-review-export-mp4 dest nil nil buf) nil)
+                        (quit t)))
+              (should (eq 'cancelled (plist-get (romacs-bloodshot-review-context buf) :status)))
+              (romacs-bloodshot-review-seek 2 buf)
+              (should (eq 'loading (plist-get (romacs-bloodshot-review-context buf) :status))))))
+      (when (buffer-live-p buf) (kill-buffer buf)))))
 
 (ert-deftest romacs-bloodshot-review-exclusive-end ()
   (dolist (start '(nil 12))

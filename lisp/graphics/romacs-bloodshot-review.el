@@ -206,7 +206,11 @@
   (if (romacs-bloodshot-review--live-p buf gen job)
       (progn
         (when (eq (plist-get job :status) 'running)
-          (setf (plist-get job :quiet) t)
+          (setf (plist-get job :quiet) t
+                (plist-get job :on-cancel)
+                (lambda (cancelled)
+                  (when (romacs-bloodshot-review--live-p buf gen cancelled)
+                    (romacs-bloodshot-review-cancel buf))))
           (with-current-buffer buf
             (plist-put romacs-bloodshot-review--state :job job)))
         job)
@@ -229,6 +233,10 @@
         (when (romacs-bloodshot-review--live-p buf gen nil)
           (condition-case err
               (romacs-bloodshot-review--track buf gen job-kind (funcall start gen))
+            (quit
+             (when (romacs-bloodshot-review--live-p buf gen nil)
+               (romacs-bloodshot-review-cancel buf))
+             (signal (car err) (cdr err)))
             (error
              (when (romacs-bloodshot-review--live-p buf gen nil)
                (plist-put st :job-kind nil)
