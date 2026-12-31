@@ -647,3 +647,20 @@ fn shared_screen_uploads_deduplicate_and_last_removal_still_retires() {
     assert_eq!(h.capture().unwrap().pixels.retired, [key]);
     assert!(h.capture().is_none());
 }
+
+#[test]
+fn resize_before_first_publication_sends_no_reflow_and_later_resize_still_does() {
+    let mut h = seen::terminal();
+    h.send(&"a line of ordinary output of a program\r\n".repeat(12_000));
+    h.capture();
+    h.publisher = Publisher::default();
+    h.dimensions(100, 24);
+    let first = h.capture_wanted(false).unwrap();
+    assert!(first.grids[0].reflow.is_empty());
+    let mut projection = Projection::default();
+    projection.apply(roundtrip(first)).unwrap();
+    h.dimensions(60, 24);
+    let second = h.capture_wanted(true).unwrap();
+    assert!(!second.grids[0].reflow.is_empty());
+    projection.apply(roundtrip(second)).unwrap();
+}
