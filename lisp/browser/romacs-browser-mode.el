@@ -592,8 +592,8 @@ secondary browser when no CEF runtime is available)."
   (interactive nil romacs-browser-mode)
   (romacs-browser--go (romacs-browser--page) 'stop))
 
-(defun romacs-browser-reopen (&optional url)
-  "Replace this buffer's dead page at URL or its last address.  Return the new id."
+(defun romacs-browser-reopen (&optional url on-open)
+  "Replace this buffer's dead page at URL or its last address, calling ON-OPEN."
   (let* ((dead romacs-browser-page) (state (and dead (romacs-browser-page-state dead))))
     (unless (plist-get state :dead) (user-error "This buffer has no dead page"))
     (when (member (or url (plist-get state :url)) '(nil "")) (user-error "This buffer's page had no URL"))
@@ -601,7 +601,7 @@ secondary browser when no CEF runtime is available)."
     (setq romacs-browser--editable-focus nil)
     (romacs-browser--forget-page-zoom)
     (unwind-protect
-        (romacs-browser-view-open (or url (plist-get state :url)) (romacs-browser--view-window (current-buffer)))
+        (romacs-browser-view-open (or url (plist-get state :url)) (romacs-browser--view-window (current-buffer)) on-open)
       (if (eq dead romacs-browser-page) (romacs-browser-own-page dead (current-buffer))
         (ignore-errors (romacs-browser-close-page dead))))))
 

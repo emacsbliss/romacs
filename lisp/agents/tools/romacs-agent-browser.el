@@ -23,8 +23,8 @@
 (require 'romacs-agent-browser-wait)
 (require 'romacs-agent-browser-call)
 
-(declare-function romacs-browser-reopen "romacs-browser-mode" (&optional url))
-(declare-function romacs-browser-open-page "romacs-browser" (url &optional buffer width height scale))
+(declare-function romacs-browser-reopen "romacs-browser-mode" (&optional url on-open))
+(declare-function romacs-browser-open-page "romacs-browser" (url &optional buffer width height scale on-open))
 (declare-function romacs-browser-own-page "romacs-browser" (page buffer))
 (declare-function romacs-browser-close-page "romacs-browser" (page))
 (declare-function romacs-browser-call "romacs-browser" (page method &optional params timeout))
@@ -43,7 +43,6 @@
 (declare-function romacs-browser-downloads-destination "romacs-browser-downloads" (plist))
 (declare-function romacs-browser-downloads-quietly "romacs-browser-downloads" (id))
 (declare-function romacs-browser-downloads-release "romacs-browser-downloads" (id))
-(defvar romacs-browser-opened-functions)
 (defvar romacs-browser-page)
 (defvar romacs-browser-popup-p)
 (defvar romacs-browser-download-prompt)
@@ -346,24 +345,21 @@ and answer their questions."
   "Open ARGUMENTS for OWNER, replacing DEAD in place if shown."
   (let* ((url (romacs-browser-url-from-input (romacs-mcp-arg arguments "url")))
          (read (romacs-agent-browser--read-options arguments nil))
+         ;; A reopened preview no window shows stays outside hidden pages and asks the user, like a buried live one.
          (reuse (and dead (not (gethash dead romacs-agent-browser--opened)) (romacs-agent-browser--buffer dead)))
          (buffer (or reuse (generate-new-buffer " *agent web*")))
          (inhibit-quit t) watch page)
     (romacs-agent-browser--listen)
-    ;; Record the first open before another setup hook can park or open a page.
     (unwind-protect
-        (let ((romacs-browser-opened-functions romacs-browser-opened-functions))
-          (push (lambda (id)
-                  (unless watch
-                    (setq watch (romacs-agent-browser--watch id 'session nil :read read :label "browser_open"
-                                                             :new-document (romacs-agent-browser--new-document-p url nil)))
-                    (when name (puthash id name romacs-agent-browser--previews))
-                    (if reuse (puthash id owner romacs-agent-browser--owners)
-                      (romacs-agent-browser--keep id buffer owner))
-                    (when dead (romacs-agent-browser--forget dead))))
-                romacs-browser-opened-functions)
-          (setq page (if reuse (with-current-buffer buffer (romacs-browser-reopen url))
-                       (romacs-browser-open-page url buffer))))
+        (let ((setup (lambda (id)
+                       (setq watch (romacs-agent-browser--watch id 'session nil :read read :label "browser_open"
+                                                                :new-document (romacs-agent-browser--new-document-p url nil)))
+                       (when name (puthash id name romacs-agent-browser--previews))
+                       (if reuse (puthash id owner romacs-agent-browser--owners)
+                         (romacs-agent-browser--keep id buffer owner))
+                       (when dead (romacs-agent-browser--forget dead)))))
+          (setq page (if reuse (with-current-buffer buffer (romacs-browser-reopen url setup))
+                       (romacs-browser-open-page url buffer nil nil nil setup))))
       (unless page
         (when watch (romacs-agent-browser--unwatch watch))
         (unless reuse (kill-buffer buffer))))
