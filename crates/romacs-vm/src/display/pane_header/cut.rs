@@ -85,7 +85,7 @@ pub(super) fn segment_cut(text: &str, room: usize, rule: Option<&WidthRule>) -> 
     // Measure the prefix once. A separator can extend past its end
     // because none of the trailing blanks or dots will be painted.
     let last = text.len() - text[fit..].trim_start_matches([' ', '·']).len();
-    if let Some(at) = ["  ", " · "].into_iter().filter_map(|gap| text[..last].rfind(gap)).max() {
+    if let Some(at) = SEGMENT_GAPS.into_iter().filter_map(|gap| text[..last].rfind(gap)).max() {
         let whole = text[..at].trim_end_matches([' ', '·']);
         if !whole.trim_start().is_empty() { return (whole.len(), false); }
     }
@@ -115,6 +115,7 @@ fn drop_ranked(pieces: &[PieceOut], ranked: &mut [(i64, usize)], mut width: usiz
 }
 
 const GAP: &str = " · ";
+const SEGMENT_GAPS: [&str; 2] = ["  ", GAP];
 pub(super) const MAX_STATUS: usize = 40;
 
 pub(super) fn needs_fit(pieces: &[PieceOut], columns: usize) -> bool {
@@ -389,11 +390,12 @@ pub(super) fn fit(pieces: &mut [PieceOut], columns: usize, rule: Option<&WidthRu
 fn fit_hints(p: &mut PieceOut, room: usize, menu: usize, rule: Option<&WidthRule>) {
     if room < menu { p.cut((0, false), None); return; }
     if p.width <= room { return; }
-    let text = p.text.trim_start();
-    let mut start = p.text.len() - text.len();
+    let mut start = p.text.len() - p.text.trim_start().len();
     let mut free = room - menu;
-    for (at, _) in text.match_indices(GAP) {
-        let end = p.text.len() - text.len() + at + GAP.len();
+    for (at, _) in p.text.match_indices(' ') {
+        if at < start { continue; }
+        let Some(gap) = SEGMENT_GAPS.into_iter().find(|&gap| p.text[at..].starts_with(gap)) else { continue };
+        let end = p.text.len() - p.text[at + gap.len()..].trim_start_matches(' ').len();
         let width = text_columns(&p.text[start..end], rule);
         if width > free { break; }
         start = end;
@@ -432,6 +434,31 @@ mod tests {
         p.reserve = mark.map(|m| text.find(m).unwrap());
         p.width = text.chars().count();
         p
+    }
+
+    #[test]
+    fn repository_state_yields_one_part_at_a_time_before_the_menu_key() {
+        let path = " ▣ ~/Worktrees/romacs/ui-lang-b3/";
+        let trunk = format!("{path}  against ⎇ beta");
+        let trees = format!("{trunk}  60 worktrees");
+        let branches = format!("{trees}  12 branches");
+        let review = format!("{branches}  3 dirty  ? keys");
+        let review = review.as_str();
+        let log = " ● ui-lang-b3-menus  RET change · i message · ? keys";
+        for (text, room, expected) in [
+            (review, 85, format!("{branches}  ? keys")),
+            (review, 75, format!("{trees}  ? keys")),
+            (review, 60, format!("{trunk}  ? keys")),
+            (review, 46, format!("{path}  ? keys")),
+            (review, 38, " ? keys".into()),
+            (log, 46, " ● ui-lang-b3-menus  RET change · ? keys".into()),
+            (log, 38, " ● ui-lang-b3-menus  ? keys".into()),
+        ] {
+            let mut line = piece("header-line", text, Some(85), Some("? keys"));
+            super::fit_hints(&mut line, room, 7, None);
+            assert_eq!(line.text, expected, "{room}");
+            assert_eq!(line.reserve, Some(expected.len() - "? keys".len()));
+        }
     }
 
     #[test]

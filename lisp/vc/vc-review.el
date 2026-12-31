@@ -165,7 +165,7 @@ without room for all leaves out whole parts, the last first."
              (propertize (abbreviate-file-name (or vc-review--root "")) 'face 'vc-review-path)
              (propertize "  against " 'face 'vc-review-hint)
              (vc-icon-space 'vc-branch 'vc-review-chip)
-             (propertize (format " %s" (or vc-review--trunk "...")) 'face 'vc-review-chip)
+             (propertize (format "%s" (or vc-review--trunk "...")) 'face 'vc-review-chip)
              (when worktrees
                (propertize (concat (format "  %s  %s" (romacs-counted worktrees "worktree") (romacs-counted branches "branch" "branches"))
                                    (and dirty (format "  %d dirty" dirty)))
