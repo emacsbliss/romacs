@@ -326,7 +326,7 @@ that holds the git whose command line has the word `hold' names, until
         (hold "status")
         (vc-status-refresh)
         (wait (lambda () (and vc-status--slow (equal (held) "status") (not (vc-status-worktrees-busy-p)))))
-        (should (string-suffix-p "... · RET visit · ? keys" header-line-format))
+        (should (string-suffix-p "...  RET visit · ? keys" header-line-format))
         (rename-file (directory-file-name root) moved)
         (unwind-protect (should-error (vc-status-refresh))
           (rename-file moved (directory-file-name root)))
@@ -1921,8 +1921,8 @@ rows of the old width: the next resize fits them."
               vc-status-worktrees--loading t)
         (let ((live (substring-no-properties (vc-status--header-line))))
           (should (= calls 1))
-          (should (string-match-p "1 agent · 3 worktrees" live))
-          (should (string-suffix-p "... · RET visit · s stage · ? keys" live)))))))
+          (should (string-match-p "1 agent  3 worktrees" live))
+          (should (string-suffix-p "...  RET visit · s stage · ? keys" live)))))))
 
 (ert-deftest vc-status-every-view-shows-icons-as-the-options-say ()
   "A glyph, else the role's symbol or ASCII character; nothing with them off."

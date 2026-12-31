@@ -160,7 +160,7 @@
       (cl-letf (((symbol-function 'window-width) (lambda (&rest _) 20)))
         (let ((line (funcall (nth 2 view))))
           (ert-info ((symbol-name (car view)))
-            (should (string-suffix-p " · ? keys" line))
+            (should (string-suffix-p "  ? keys" line))
             (should (get-text-property (- (length line) 6) 'romacs-pane-reserve line))))))))
 
 (ert-deftest romacs-view-keys-status-keeps-repository-before-actions ()
@@ -171,7 +171,7 @@
       (let* ((parent "/tmp/other/worktrees/")
              (root (concat parent name "/"))
              (data (list :branch name :ahead 4 :files '((:file "x" :section unstaged :added 120 :deleted 34))))
-             (before (vc-status-render-header-line root data nil nil nil (romacs-view-keys-after " · " nil))))
+             (before (vc-status-render-header-line root data nil nil nil (romacs-view-keys-after "  " nil))))
         (setq vc-change--change (vc-change--make :root root :backend-name 'Git) vc-status--data data)
         (let ((after (vc-status--header-line)))
           (cl-flet ((fit (line width)
@@ -183,7 +183,7 @@
             (cl-loop for width from 20 to 120 do
                      (let ((was (essential (fit before width))) (now (fit after width)))
                        (ert-info ((format "%s at %d" name width))
-                         (should (string-prefix-p (string-remove-suffix " · ? keys" was) (essential now)))
+                         (should (string-prefix-p (string-remove-suffix "  ? keys" was) (essential now)))
                          (when (= width 80) (should (string-search "RET visit" now)))
                          (should (string-suffix-p "? keys" now))
                          (when (string-search "  1 file" now) (should (string-search parent now)))

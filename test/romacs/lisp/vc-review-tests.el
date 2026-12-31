@@ -623,13 +623,13 @@ dirty, an even one clean."
 (ert-deftest vc-review-header-tallies-and-point-lands-on-a-row ()
   (vc-review-tests--with-list
     (should (equal vc-review--tally '(60 1 nil)))
-    (should (string-match-p "60 worktrees · 1 branch" (vc-review--header)))
+    (should (string-match-p "60 worktrees  1 branch" (vc-review--header)))
     (should (eq (get-text-property (string-match " beta " (vc-review--header)) 'face (vc-review--header))
                 'vc-review-chip))
     (should (romacs-list-row))
     (vc-review--probe-shown (current-buffer))
     (vc-review--draw)
-    (should (string-match-p "· [0-9]+ dirty" (vc-review--header)))))
+    (should (string-match-p "  [0-9]+ dirty" (vc-review--header)))))
 
 (ert-deftest vc-review-trunk-from-dir-locals ()
   (vc-review-tests--with-repo

@@ -340,7 +340,7 @@ The pane's name tells the root."
          (title (concat " " (vc-icon-space 'commit)
                         (propertize (string-replace "%" "%%" (or vc-log-graph--title "")) 'face 'vc-change-title)
                         (if badges (concat "  " badges) "")
-                        (vc-log-graph--status) (propertize " · " 'face 'vc-log-graph-hint))))
+                        (vc-log-graph--status) "  ")))
     (romacs-view-keys-after title vc-log-graph--hints)))
 
 (defun vc-log-graph--empty ()

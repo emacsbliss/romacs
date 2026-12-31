@@ -117,10 +117,9 @@ Recent commits exclude commits already listed in Unpushed."
 
 (defun vc-status--hint-forms (stageable)
   "Header suffixes from the menu alone up to Stage when STAGEABLE."
-  (let ((gap (propertize " · " 'face 'romacs-ui-muted))
-        (keys `((vc-status-visit . "visit") ,@(when stageable '((vc-status-stage . "stage"))))))
+  (let ((keys `((vc-status-visit . "visit") ,@(when stageable '((vc-status-stage . "stage"))))))
     (cl-loop for n from 0 to (length keys)
-             collect (romacs-view-keys-after gap (take n keys) t))))
+             collect (romacs-view-keys-after "  " (take n keys) t))))
 
 (defun vc-status--header-line ()
   "Compute the persistent status header line, the menu's key its end."
