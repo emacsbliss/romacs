@@ -346,23 +346,26 @@
     (should (equal (buffer-string) "output\n$ al\n"))))
 
 (ert-deftest completion-region-failed-refresh ()
-  (romacs-capf-tests--with-source
-    (let (fail)
-      (setq completion-at-point-functions
-            (list (lambda ()
-                    (list (1- (point)) (point)
-                          (completion-table-dynamic
-                           (lambda (_) (if fail (error "Server gone") '("alpha" "atom"))))))))
-      (insert "$ a")
-      (execute-kbd-macro (kbd "C-M-i C-n"))
-      (should (equal (romacs-capf--candidate) "atom"))
-      (save-excursion (goto-char 1) (insert "output\n"))
-      (setq fail t)
-      (should-error (completion-region-step 'timer))
-      (execute-kbd-macro (kbd "RET"))
-      (should (equal (buffer-string) "output\n$ a"))
-      (execute-kbd-macro (kbd "RET"))
-      (should (equal (buffer-string) "output\n$ a\n")))))
+  (dolist (typed '(nil t))
+    (romacs-capf-tests--with-source
+      (let (fail)
+        (setq completion-at-point-functions
+              (list (lambda ()
+                      (list (1- (point)) (point)
+                            (completion-table-dynamic
+                             (lambda (_) (if fail (error "Server gone") '("alpha" "atom"))))))))
+        (insert "$ a")
+        (execute-kbd-macro (kbd "C-M-i C-n"))
+        (should (equal (romacs-capf--candidate) "atom"))
+        (save-excursion (goto-char 1) (insert "output\n"))
+        (setq fail t)
+        (should-error (completion-region-step 'timer))
+        (if typed
+            (execute-kbd-macro (kbd "b c"))
+          (execute-kbd-macro (kbd "RET"))
+          (should (equal (buffer-string) "output\n$ a")))
+        (execute-kbd-macro (kbd "RET"))
+        (should (equal (buffer-string) (if typed "output\n$ abc\n" "output\n$ a\n")))))))
 
 (ert-deftest completion-region-quit-during-refresh ()
   (romacs-capf-tests--with-source
