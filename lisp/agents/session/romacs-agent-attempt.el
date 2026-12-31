@@ -134,6 +134,9 @@ sent through another host, unless its supervisor is RUNNING."
 (defvar romacs-agent--refresh-fork-function nil
   "Function to validate a new fork against its source after login.")
 
+(defvar romacs-agent--apply-armed-function nil
+  "Function to commit an unstarted session's armed selection in place.")
+
 (defun romacs-agent--check-resume (session)
   "Check SESSION's worktree, configuration directory and launch companions."
   (romacs-agent--check-worktree-cwd session)
@@ -175,8 +178,8 @@ A per-turn launch must reselect its prompt inside queue dispatch."
     (setcdr token 'checking)
     ;; A restart mid-check resumes queued prompts via `romacs-agent--resume-promised'
     ;; without reaping children or dropping watches (unlike a plain stop).
-    (unless (romacs-agent--per-turn-p session)
-      (romacs-agent--set-stopped session 'reaped))
+    ;; Clear any earlier stop marker on per-turn sessions before checks approve.
+    (romacs-agent--set-stopped session (if (romacs-agent--per-turn-p session) nil 'reaped))
     (when (romacs-agent--check-current-p session lease token)
       (romacs-agent--owe-input session nil))
     (when (and prepare (romacs-agent--check-current-p session lease token))

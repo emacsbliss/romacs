@@ -191,5 +191,76 @@
         (should (eq (car-safe svc) 'error))
         (should (equal (nth 2 svc) "not-live"))))))
 
+(ert-deftest romacs-agent-before-launch-per-turn-stop-does-not-block-later-send ()
+  ;; An ordinary Stop outside checking leaves a stopped marker; a later
+  ;; checked per-turn send must clear it and succeed (G45-05).
+  (romacs-agent-before-launch-tests--with
+    (let ((session (romacs-agent-before-launch-tests--turn root))
+          (romacs-agent-before-launch-functions '(ignore)))
+      ;; SMELL(test-stub): This per-turn fixture has no host to signal.
+      (cl-letf (((symbol-function 'romacs-agent--stop-harness) #'ignore))
+        (romacs-agent-stop session))
+      (should (romacs-agent-stopped session))
+      (romacs-agent-send session "after stop" nil nil nil nil t)
+      (should (equal started (list session)))
+      (should-not (romacs-agent-queue session)))))
+
+(ert-deftest romacs-agent-before-launch-hold-predicate-not-entered-while-checking ()
+  ;; Sending a user message while checks wait must not run hold predicates
+  ;; or launch a second login even if a predicate would stop the session.
+  (dolist (turn '(nil t))
+    (romacs-agent-before-launch-tests--with
+      (let* ((logins 0) (predicates 0)
+             (romacs-agent-before-launch-functions
+              (list (lambda (_)
+                      (cl-incf logins)
+                      (setq login (make-process :name "login" :command '("cat")
+                                                :connection-type 'pipe :noquery t)))))
+             (session (if turn (romacs-agent-before-launch-tests--turn root)
+                        (romacs-agent-start root "first" nil "codex"))))
+        (when turn (romacs-agent-send session "first"))
+        (let ((romacs-agent-hold-functions
+               (list (lambda (s)
+                       (when (eq s session) (cl-incf predicates) (romacs-agent-stop s))
+                       nil))))
+          (romacs-agent-send session "second" nil nil nil nil t))
+        (should (= logins 1))
+        (should (= predicates 0))
+        (should (romacs-agent--checking-p session))
+        (should (equal (mapcar #'romacs-agent-item-text (romacs-agent-queue session)) '("first" "second")))
+        (romacs-agent-stop session)
+        (should (eq (romacs-agent-state session) 'unstarted))))))
+
+(ert-deftest romacs-agent-before-launch-armed-selection-retry-runs-once ()
+  ;; Retrying with an armed selection must invoke the hook once on per-turn
+  ;; and must not trigger a nested resume error on stopped persistent sessions.
+  (romacs-agent-before-launch-tests--with
+    (let* ((calls 0)
+           (romacs-agent-before-launch-functions
+            (list (lambda (_) (setq login (make-process :name "login" :command '("cat")
+                                                        :connection-type 'pipe :noquery t)))))
+           (turn (romacs-agent-before-launch-tests--turn root))
+           (persistent (romacs-agent--create :id (romacs-agent--uuid) :harness 'codex :provider "codex"
+                                             :cwd root :title "Work" :state 'unstarted)))
+      ;; SMELL(test-stub): No host exists to journal the test selection.
+      (cl-letf (((symbol-function 'romacs-agent--note) #'ignore))
+        (romacs-agent-send turn "work")
+        (romacs-agent-select turn "new" nil)
+        (romacs-agent-stop turn)
+        (let ((romacs-agent-before-launch-functions
+               (list (lambda (_) (when (= (cl-incf calls) 1) (user-error "Denied"))))))
+          (romacs-agent-resume turn))
+        (should (= calls 1))
+        (should-not started)
+        (romacs-agent--manifest persistent nil)
+        (romacs-agent--enqueue persistent (romacs-agent-item "keep" :user t))
+        (romacs-agent--set-stopped persistent t)
+        (setf (romacs-agent-pending-selection persistent)
+              '(:state armed :model "new" :effort nil :provider "codex"))
+        (let ((romacs-agent-before-launch-functions nil))
+          (romacs-agent-resume persistent))
+        (should (equal started (list persistent)))
+        (should (equal (plist-get (romacs-agent-options persistent) :model) "new"))))))
+
 (provide 'romacs-agent-launch-owner-tests)
 ;;; romacs-agent-launch-owner-tests.el ends here

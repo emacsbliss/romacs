@@ -69,11 +69,11 @@ goes on the current attachment only, once it has replayed its records
 back, never to a harness stopped or ended.
 Cancellation blocks both kinds of harness even if clearing the queue
 or writing the stop marker failed."
-  (and (if token (eq token (romacs-agent--held-p session)) (not (romacs-agent--held-p session)))
+  (and (not (romacs-agent--checking-p session))
+       (if token (eq token (romacs-agent--held-p session)) (not (romacs-agent--held-p session)))
        (not (plist-get (romacs-agent-limited session) :moving))
        (not (romacs-agent-pending-selection session))
        (not (romacs-agent-cancelled session))
-       (not (romacs-agent--checking-p session))
        (if (romacs-agent--per-turn-p session)
            ;; Its last run retired: its supervisor gone.
            (not (or (process-live-p (romacs-agent-connection session))

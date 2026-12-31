@@ -544,7 +544,7 @@ first prompt without opening the session its caller is launching."
     (setf (romacs-agent-item-turn item) (romacs-agent-turns session)))
   ;; Enqueue links ITEM before saving it.  Replay takes over a pending write.
   (let ((romacs-agent--admitting-item (unless keep item))
-        (checking (romacs-agent--checking-p session)))
+        (preparing (romacs-agent--preparing-p session)))
     (condition-case err
         (let ((kept (if first (romacs-agent--enqueue-first session item) (romacs-agent--enqueue session item))))
           (when (eq (car-safe kept) 'error)
@@ -553,7 +553,7 @@ first prompt without opening the session its caller is launching."
             (if (consp (cadr kept))
                 (signal (caadr kept) (cdadr kept))
               (error "%s" (cadr kept))))
-          (unless (or (eq keep 'pending) (and checking (eq (romacs-agent-state session) 'unstarted)))
+          (unless (or (eq keep 'pending) (and preparing (eq (romacs-agent-state session) 'unstarted)))
             (if keep (romacs-agent--open-kept session) (romacs-agent--opened session))))
       ((error quit)
        (when romacs-agent--admitting-item (romacs-agent--dequeue session item))
@@ -567,13 +567,13 @@ first prompt without opening the session its caller is launching."
 
 (defun romacs-agent--opened (session)
   "Dispatch SESSION, opening it first unless its selection or hold will."
-  (when (and (eq (romacs-agent-state session) 'unstarted)
-             (eq (plist-get (romacs-agent-pending-selection session) :state) 'armed)
-             romacs-agent--settle-function)
-    (funcall romacs-agent--settle-function session))
-  (unless (or (romacs-agent-pending-selection session) (romacs-agent--held-p session t))
-    (romacs-agent--open session))
-  (romacs-agent--dispatch session))
+  (unless (romacs-agent--checking-p session)
+    (when romacs-agent--apply-armed-function (funcall romacs-agent--apply-armed-function session))
+    (let* ((preparing (romacs-agent--preparing-p session))
+           (held (or (romacs-agent-pending-selection session) (romacs-agent--held-p session t))))
+      (unless (and preparing (eq (romacs-agent-state session) 'unstarted))
+        (unless held (romacs-agent--open session))
+        (romacs-agent--dispatch session)))))
 
 (defun romacs-agent-send (session text &optional delivered valid images messages user)
   "Send TEXT to SESSION's harness as the user's next message, then call

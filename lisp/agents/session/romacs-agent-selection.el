@@ -259,6 +259,16 @@ return whether ID was one.  A refusal restarts SESSION on the selection."
              (setq to (plist-put to :provider (romacs-agent-provider session))))))
   to)
 
+(defun romacs-agent--apply-armed-selection (session)
+  "Commit SESSION's armed selection in place without dispatching or resuming."
+  (when (and (eq (romacs-agent-state session) 'unstarted)
+             (eq (plist-get (romacs-agent-pending-selection session) :state) 'armed))
+    (let (committed)
+      (unwind-protect (progn (romacs-agent--install-selection session) (setq committed t))
+        (unless committed (romacs-agent--release-limit-end session))))))
+
+(setq romacs-agent--apply-armed-function #'romacs-agent--apply-armed-selection)
+
 (defun romacs-agent--commit-switch (session)
   "SESSION's selection is in effect: recorded, noted, and its messages go.
 Asked to another account while at its limit, it goes on there first

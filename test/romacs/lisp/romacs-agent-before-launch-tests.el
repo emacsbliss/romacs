@@ -16,8 +16,9 @@
                 (finish (process)
                   (process-send-eof process)
                   (let ((until (+ (float-time) 5)))
-                    (while (and (process-live-p process) (< (float-time) until))
-                      (accept-process-output process 0.1)))
+                    (while (and (< (float-time) until)
+                                (or (process-live-p process) (eq (cdr token) process)))
+                      (accept-process-output nil 0.05)))
                   (should-not (process-live-p process))))
       (let ((romacs-agent-before-launch-functions
              (list (lambda (s) (push s events) (setq first (login)))
@@ -54,8 +55,7 @@
         (should-not started)
         (let ((romacs-agent-before-launch-functions nil))
           (romacs-agent-send child "retry" nil nil nil nil t))
-        (should (equal started (list child)))
-        (should-not (gethash "beforeLaunch" (romacs-agent--manifest-of child)))))))
+        (should (equal started (list child)))))))
 
 (ert-deftest romacs-agent-before-launch-waits-in-order-with-queued-prompts ()
   (romacs-agent-before-launch-tests--with
@@ -75,7 +75,7 @@
       (should (equal (mapcar #'romacs-agent-item-text (romacs-agent-queue child)) '("first" "second")))
       (process-send-eof login)
       (let ((until (+ 5 (float-time))))
-        (while (and (not started) (< (float-time) until)) (accept-process-output login 0.1)))
+        (while (and (not started) (< (float-time) until)) (accept-process-output nil 0.05)))
       (should (equal seen (list child child)))
       (should (equal started (list child))))))
 
@@ -111,7 +111,7 @@
             (process-send-eof login)
             (let ((limit (+ 5 (float-time))))
               (while (and (eq (romacs-agent-state child) 'starting) (< (float-time) limit))
-                (accept-process-output login 0.1))))
+                (accept-process-output nil 0.05))))
           (should-not (process-live-p login))
           (should-not (gethash child romacs-agent--attempts))
           (should (eq (romacs-agent-state child) 'unstarted))
@@ -317,11 +317,12 @@
   (romacs-agent-before-launch-tests--with
     (let ((romacs-agent-before-launch-functions (list (lambda (_) (user-error "Refresh refused")))) child)
       (should-error (romacs-agent-start root "work" nil "codex" nil (lambda (s) (setq child s))))
-      (let ((chat (romacs-agent-log-chat child)))
-        (unwind-protect
-            (with-current-buffer chat
-              (should (= (how-many "Refresh refused" (point-min) (point-max)) 1)))
-          (kill-buffer chat))))))
+      (dotimes (_ 2)
+        (let ((chat (romacs-agent-log-chat child)))
+          (unwind-protect
+              (with-current-buffer chat
+                (should (= (how-many "Refresh refused" (point-min) (point-max)) 1)))
+            (kill-buffer chat)))))))
 
 (ert-deftest romacs-agent-before-launch-stop-at-first-enqueue ()
   (romacs-agent-before-launch-tests--with

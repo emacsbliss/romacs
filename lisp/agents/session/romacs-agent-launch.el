@@ -690,9 +690,7 @@ first it reads.  Else it takes that turn up again, where it can."
     (cond ((not (romacs-agent--per-turn-p session))
            (romacs-agent--resume-now session (or message (romacs-agent--message-resume-p session))))
           ((and (eq (romacs-agent-state session) 'unstarted) (romacs-agent-queue session))
-           (when (and (eq (plist-get (romacs-agent-pending-selection session) :state) 'armed)
-                      romacs-agent--settle-function)
-             (funcall romacs-agent--settle-function session))
+           (when romacs-agent--apply-armed-function (funcall romacs-agent--apply-armed-function session))
            (funcall romacs-agent--dispatch-turn-function session))
           (t (user-error "Session %s continues with its next message" (romacs-agent-title session))))))
 
@@ -738,10 +736,7 @@ is moved."
 (defun romacs-agent--resume-run (session message)
   "Make SESSION ready to run again for MESSAGE, and launch it."
   (let ((lease (romacs-agent--lease session)))
-    (when (and (eq (romacs-agent-state session) 'unstarted)
-               (eq (plist-get (romacs-agent-pending-selection session) :state) 'armed)
-               romacs-agent--settle-function)
-      (funcall romacs-agent--settle-function session))
+    (when romacs-agent--apply-armed-function (funcall romacs-agent--apply-armed-function session))
     (when (and (romacs-agent-renewing session) romacs-agent--resume-target-function)
       (funcall romacs-agent--resume-target-function session))
     (romacs-agent--check-resume session)

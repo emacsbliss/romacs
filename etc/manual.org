@@ -73,11 +73,13 @@ the reason in the chat. A separate agent service needs the hook in its
 own init and access to a display for browser login.
 
 The wait counts toward ~romacs-agent-start-deadline~. Messages stay in
-order in the queue while the check runs. Stop cancels the subprocess.
-If a check fails, Romacs shows the reason in the chat and leaves queued
-messages intact; resuming or a later automatic retry runs the checks
-again. If Romacs restarts during the wait, queued prompts resume and
-run the checks again.
+order in the queue while the check runs, and model or account changes
+made during the wait apply when the check finishes or on retry. Stop
+cancels the subprocess. If a check fails, Romacs shows the reason in the
+chat and leaves queued messages intact; resuming or a later automatic
+retry runs the checks again. If Romacs restarts during the wait, queued
+prompts resume and run the checks again; a session with no queued
+prompts stays asleep until resumed.
 
 ** Agents contacting each other
 
