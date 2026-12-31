@@ -307,17 +307,10 @@ chrome's bottom layers end and `window' has no placement."
         (should (and placed (>= placed 0) (<= (+ placed 644) 1400)))
         (should (or (<= (+ placed 644) x) (>= placed (+ x 584))))))))
 
-;; The panel over a box, on a frame 600 pixels high with lines of 25.  Defects:
-;; it moves off the field it opened over as what is typed draws the page anew,
-;; as its rows have no room below, or where a frame of another size had it; or
-;; it is not as high as the field, which shows behind it; or its input has less
-;; room under it than over it, or keeps an empty line; or a prompt after it has
-;; that room or its window, or is one that shrinks.
-
+;; A panel over a box on a frame 600 pixels high with 25-pixel lines.
 (defvar romacs-complete-placement-tests--outer nil "The panel's outer edges: (LEFT TOP WIDTH HEIGHT).")
 (defvar romacs-complete-placement-tests--lines nil
-  "The first line of the window under the panel, as high as all after it, and what
-each is from the next one's top: (TOP HEIGHT STEP), or nil without lines.")
+  "Lines under the panel as (TOP HEIGHT STEP), or nil for no lines.")
 
 (defmacro romacs-complete-placement-tests--in-prompt (&rest body)
   "BODY in a prompt, its panel at `romacs-complete-placement-tests--outer'."
@@ -476,6 +469,15 @@ each is from the next one's top: (TOP HEIGHT STEP), or nil without lines.")
         (setq romacs-complete-placement-tests--lines '(51 25 25))
         (should (= height (nth 3 (romacs-complete-placement-tests--placed 2))))
         (should (= top (nth 1 (romacs-complete-placement-tests--placed 5))))))))
+
+(ert-deftest romacs-complete-centred-list-grows-less-than-one-row ()
+  (romacs-complete-placement-tests--in-prompt
+    (let ((romacs-complete-position 'center))
+      (pcase-let ((`(,_ ,y ,_ ,h) (romacs-complete-placement-tests--placed 2)))
+        (pcase-dolist (`(,rest ,extra) '((5 5) (25 0)))
+          (let ((romacs-complete-placement-tests--lines (list (+ y h rest) 50 50))
+                (romacs-complete--snapped-bottom nil))
+            (should (= (nth 3 (romacs-complete-placement-tests--placed 2)) (+ h extra)))))))))
 
 (ert-deftest romacs-complete-short-frame-leaves-half-a-line-below-the-header ()
   (romacs-complete-placement-tests--in-prompt
