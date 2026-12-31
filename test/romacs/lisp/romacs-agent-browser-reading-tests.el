@@ -21,9 +21,10 @@
                   "<h1>Revenue</h1><noscript>Fallback</noscript>
 <svg><text>Jan</text><text>Feb</text><foreignObject width=80 height=40><div>Sum</div></foreignObject></svg>
 where <math><mi>x</mi></math> is sales
+<div style='text-transform:capitalize'>hello world<h2>Filters</h2></div>
 <select><option>Oldest</option></select><button>Export</button>
 <details><summary><h2>Help</h2></summary>Closed</details>")
-                 "# Revenue Jan Feb Sum where x is sales Oldest Export ## Help")))
+                 "# Revenue Jan Feb Sum where 𝑥 is sales Hello World ## Filters Oldest Export ## Help")))
 
 (ert-deftest romacs-agent-browser-hidden-slot-hides-text-and-headings-on-cef ()
   (should (equal (romacs-agent-browser-tests--read-form
@@ -44,6 +45,35 @@ where <math><mi>x</mi></math> is sales
                   "<form id=f><h2>New node</h2><select name=nodeType><option>Page</option></select>
 <button>Create</button></form><input form=f name=lastChild><p>Below</p>")
                  "## New node Page Create Below")))
+
+(ert-deftest romacs-agent-browser-css-table-cells-stay-separate-on-cef ()
+  (should (equal (romacs-agent-browser-tests--read-form
+                  "<style>.cell{display:table-cell}</style>
+<div class=cell><h2>Delivery</h2>It arrived.</div><div class=cell>12:30</div>")
+                 "## Delivery It arrived. 12:30")))
+
+(ert-deftest romacs-agent-browser-offscreen-sections-preserve-repeated-title-on-cef ()
+  (should (equal (romacs-agent-browser-tests--read-form
+                  "<h1>Manual</h1><div style='height:50000px'></div>
+<section style='content-visibility:auto'><h2>Part</h2>Details of this part</section>
+<p>Usage</p><h2>Usage</h2>First<h2>Usage</h2>Second Usage")
+                 "# Manual Usage ## Usage First ## Usage Second Usage")))
+
+(ert-deftest romacs-agent-browser-uppercase-expansion-before-title-on-cef ()
+  (should (equal (romacs-agent-browser-tests--read-form
+                  "<div style='text-transform:uppercase'>Maße Straße Große Füße Maße<h2>Maße</h2>Ende</div>")
+                 "MASSE STRASSE GROSSE FÜSSE MASSE ## MASSE ENDE")))
+
+(ert-deftest romacs-agent-browser-nested-code-views-keep-both-sources-on-cef ()
+  (should (equal (romacs-agent-browser-tests--read-form
+                  "<div><div><pre>alpha line one</pre><textarea readonly>alpha line one\nalpha two</textarea></div>
+<pre>beta line one</pre><textarea readonly>beta line one\nbeta two</textarea></div><p>End</p>")
+                 "alpha line one alpha two beta line one End beta line one beta two")))
+
+(ert-deftest romacs-agent-browser-hidden-main-leaves-sign-in-visible-on-cef ()
+  (should (equal (romacs-agent-browser-tests--read-form
+                  (concat "<main hidden>" (make-string 210 ?x) "</main><h1>Sign in</h1>"))
+                 "# Sign in")))
 
 (provide 'romacs-agent-browser-reading-tests)
 ;;; romacs-agent-browser-reading-tests.el ends here
