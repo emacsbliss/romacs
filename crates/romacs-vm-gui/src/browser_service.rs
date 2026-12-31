@@ -684,9 +684,9 @@ impl BrowserHost for Service {
 
     fn unwatch(&mut self, id: u64) { self.shared.mirror().unwatch(id); }
 
-    fn take_events(&mut self) -> Vec<BrowserEvent> {
+    fn take_events(&mut self, replies_only: bool) -> Vec<BrowserEvent> {
         let mut mirror = self.shared.mirror();
-        let events = mirror.take_events();
+        let events = if replies_only { mirror.take_wake().into_iter().collect() } else { mirror.take_events() };
         self.shared.publish(&mirror);
         events
     }

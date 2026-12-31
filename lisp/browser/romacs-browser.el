@@ -38,7 +38,7 @@
 (declare-function romacs-browser--cancel "prims/browser.rs" (ticket))
 (declare-function romacs-browser--call "prims/browser.rs" (id method params &optional timeout))
 (declare-function romacs-browser--wait "prims/browser.rs" (id &optional timeout))
-(declare-function romacs-browser--take-events "prims/browser.rs" ())
+(declare-function romacs-browser--take-events "prims/browser.rs" (&optional replies-only))
 (declare-function romacs-browser--shutdown "prims/browser.rs" ())
 (declare-function romacs-browser--cef-runtime "prims/browser.rs" (dirs))
 (declare-function romacs-browser--answer "prims/browser.rs" (prompt ok values))
@@ -464,7 +464,8 @@ events that started while one of them waited."
 A hook can park.  Leave newer events queued until this batch ends.  After
 one that delivered any, run `romacs-browser-dispatched-hook'.  A quit
 gives up the event being delivered; the rest follow from a timer."
-  (unless romacs-browser--dispatching
+  (if romacs-browser--dispatching
+      (romacs-browser--receive t)
     ;; A dynamic binding would be swapped out when the turn parks.
     (setq romacs-browser--dispatching t)
     (let ((delivered 'quit))
@@ -475,14 +476,20 @@ gives up the event being delivered; the rest follow from a timer."
         (run-hooks 'romacs-browser-dispatched-hook)
         t))))
 
+(defun romacs-browser--receive (&optional replies-only)
+  "Wake ticket owners now, including while a page handler is parked.
+With REPLIES-ONLY leave page events coalescing for the next batch."
+  (let* ((batch (if replies-only (romacs-browser--take-events t) (romacs-browser--take-events)))
+         (ready (eq (cadar batch) 'reply-ready)))
+    (unless replies-only
+      (setq romacs-browser--events (append romacs-browser--events (if ready (cdr batch) batch))))
+    (when ready (run-hooks 'romacs-browser-replies-ready-hook))
+    ready))
+
 (defun romacs-browser--deliver-batch ()
   "Deliver one batch of events from the browser helper, after those a
 quit left: whether there were any."
-  (let* ((batch (romacs-browser--take-events))
-         (ready (eq (cadar batch) 'reply-ready)))
-    (setq romacs-browser--events (append romacs-browser--events (if ready (cdr batch) batch)))
-    ;; A page handler may park and prevent another batch from running.
-    (when ready (run-hooks 'romacs-browser-replies-ready-hook)))
+  (romacs-browser--receive)
   (when romacs-browser--events
     (while-let ((event (pop romacs-browser--events)))
       ;; One event's failure (a page closed meanwhile) is said, and the

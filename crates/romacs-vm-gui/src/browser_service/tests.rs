@@ -85,7 +85,7 @@ fn a_start_the_service_cannot_take_fails_the_start() {
     drop(queue);
     service.jobs = Some(Arc::new(jobs));
     let page = service.open(&open()).expect("the open returns");
-    let events = service.take_events();
+    let events = service.take_events(false);
     assert!(events.iter().any(|event| event.page == page && event.kind == BrowserEventKind::StartFailed), "{events:?}");
     let status = service.status();
     assert!(!status.starting && !status.running, "{status:?}");
@@ -452,7 +452,7 @@ fn events_until(service: &mut Service, found: impl Fn(&BrowserEvent) -> bool) ->
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut seen = Vec::new();
     while !seen.iter().any(&found) && Instant::now() < deadline {
-        seen.extend(service.take_events());
+        seen.extend(service.take_events(false));
         std::thread::sleep(Duration::from_millis(10));
     }
     seen

@@ -6,7 +6,8 @@
 (require 'ert)
 (require 'cl-lib)
 (let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
-  (require 'romacs-agent-test-state))
+  (require 'romacs-agent-test-state)
+  (require 'romacs-mcp-deferred-tests))
 (require 'romacs-test-cef)
 (require 'romacs-agent-browser)
 (require 'romacs-browser-read)
@@ -125,6 +126,41 @@
         (should-not (string-match-p "\n" line)))
       (should-not (funcall snapshot)))))
 
+(defun romacs-agent-browser-call-tests--wake (page)
+  "Send a delayed eval on PAGE and await only scheduled wakes, never polling it by hand."
+  (romacs-mcp-deferred-tests--with
+   (lambda (peer)
+     (let* ((job (romacs-agent-browser--eval
+                  (romacs-mcp--object "page" page "expression" "new Promise(r=>setTimeout(()=>r(42),80))")))
+            (start (float-time)) sent)
+       (cl-letf (((symbol-function 'process-send-string) (lambda (_ wire) (setq sent wire))))
+         (romacs-mcp-deferred-tests--defer peer 1 (nth 1 job) (nth 2 job) (nth 3 job))
+         (unwind-protect
+             (progn
+               (romacs-mcp-deferred-tests--fire romacs-mcp--deferred-alarm)
+               (should-not sent)
+               (while (and (not sent) (< (- (float-time) start) 2))
+                 (sleep-for 0.01)
+                 (romacs--browser-dispatch)
+                 (mapc #'romacs-mcp-deferred-tests--fire (romacs-mcp-deferred-tests--wakes)))
+               (should (and sent (string-match-p "42" sent)))
+               (should (< (- (float-time) start) 2)))
+           (when romacs-mcp--deferred (romacs-mcp--withdraw peer 9 1))))))))
+
+(defun romacs-agent-browser-call-tests--park (page)
+  "A later reply wakes its peer while PAGE's event handler still owns the batch."
+  (let* ((romacs-browser--events (list (list page 'park) (list page 'later)))
+         (trace nil)
+         (romacs-browser-page-functions
+          (list (lambda (_ type _fields)
+                  (pcase type
+                    ('park (push 'entered trace)
+                           (romacs-agent-browser-call-tests--wake page)
+                           (push 'returned trace))
+                    ('later (push 'later trace)))))))
+    (romacs--browser-dispatch)
+    (should (equal trace '(later returned entered)))))
+
 (defun romacs-agent-browser-call-tests--journey (page)
   "Exercise the actual page PAGE through all three DevTools consumers."
   (let ((run (lambda (js) (gethash "value" (romacs-agent-browser-call-tests--run
@@ -164,6 +200,8 @@
     (unwind-protect
         (progn
           (setq page (gethash "page" (romacs-agent-browser-call-tests--run #'romacs-agent-browser--open "url" url)))
+          (romacs-agent-browser-call-tests--wake page)
+          (romacs-agent-browser-call-tests--park page)
           (romacs-agent-browser-call-tests--journey page))
       (delete-process server)
       (when-let* ((buffer (and page (romacs-agent-browser--buffer page)))) (kill-buffer buffer))

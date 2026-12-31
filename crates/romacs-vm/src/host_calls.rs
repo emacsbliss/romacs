@@ -324,7 +324,7 @@ impl crate::BrowserHost for Counted<Box<dyn crate::BrowserHost>> {
         fn download(&mut self, download: u64, action: crate::BrowserDownloadAction) -> Result<(), String>;
         fn watch(&mut self, page: u64) -> Result<crate::BrowserTicket, String>;
         fn unwatch(&mut self, id: u64);
-        fn take_events(&mut self) -> Vec<crate::BrowserEvent>;
+        fn take_events(&mut self, replies_only: bool) -> Vec<crate::BrowserEvent>;
         fn status(&mut self) -> crate::BrowserStatus;
         fn cef_runtime(&mut self, dirs: &[std::path::PathBuf]) -> Option<std::path::PathBuf>;
         fn shutdown(&mut self);

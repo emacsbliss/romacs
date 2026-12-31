@@ -382,7 +382,9 @@ FAILURE is what the poll signalled, or nil."
   "Poll clocked requests for WHICH `clock', deadlines for `woken', all for nil."
   (unless (eq which 'clock) (setq romacs-mcp--deferred-woken nil))
   (unwind-protect
-      (dolist (entry romacs-mcp--deferred)
+      ;; Admission pushes in constant time.  One linear snapshot per pass
+      ;; preserves send order even when several first polls are due.
+      (dolist (entry (reverse romacs-mcp--deferred))
         (pcase-let ((`(,request ,_ ,slot ,_ ,deadline . ,_) entry))
           (when (romacs-mcp-deferred--due-p which deadline)
             (cond ((not (eq (romacs-mcp-deferred--phase slot) 'idle))

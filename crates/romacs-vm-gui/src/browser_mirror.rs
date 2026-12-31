@@ -373,12 +373,18 @@ impl Mirror {
 
     pub(crate) fn unwatch(&mut self, id: u64) { self.watchers.remove(&id); }
 
+    /// A page handler may still own the last batch. Leave newer events
+    /// coalescing in the mirror while it waits.
+    pub(crate) fn take_wake(&mut self) -> Option<BrowserEvent> {
+        std::mem::take(&mut self.replies_ready).then(|| BrowserEvent {
+            kind: BrowserEventKind::ReplyReady, ..BrowserEvent::default()
+        })
+    }
+
     /// The events since the last drain: one `state` per changed page, the
     /// edges in order, then one `download` per changed download.
     pub(crate) fn take_events(&mut self) -> Vec<BrowserEvent> {
-        let wake = std::mem::take(&mut self.replies_ready).then(|| BrowserEvent {
-            kind: BrowserEventKind::ReplyReady, ..BrowserEvent::default()
-        });
+        let wake = self.take_wake();
         let changed = std::mem::take(&mut self.changed);
         let states = changed.into_iter().filter_map(|id| {
             let page = self.pages.get_mut(&id)?;

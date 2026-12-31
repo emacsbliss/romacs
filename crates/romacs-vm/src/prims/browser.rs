@@ -126,7 +126,7 @@ fn romacs_browser_wait(cx, id: Value; optional timeout: Value) -> Next {
 }}
 
 // An optional leading (0 reply-ready ...) when deferred replies arrived,
-// followed by the page events since the last call, each (ID TYPE . PLIST),
+// followed, unless REPLIES-ONLY, by page events, each (ID TYPE . PLIST),
 // drained.  TYPE `state' carries the page's state plist, one per page
 // however often it changed; `load-finished', `load-failed', `crashed',
 // `dead' and `closed' carry (:status N); `start-failed', the page's
@@ -136,7 +136,7 @@ fn romacs_browser_wait(cx, id: Value; optional timeout: Value) -> Next {
 // waiting; `download' (:download N :status STATUS ...), one per download
 // however often it changed.
 defsubr! { name = "romacs-browser--take-events", gnu = "romacs:browser", effect = Global,
-fn romacs_browser_take_events(cx) -> Value { cx.browser_take_events() }}
+fn romacs_browser_take_events(cx; optional replies_only: Value) -> Value { cx.browser_take_events(replies_only) }}
 
 // Answer prompt PROMPT, a `prompt' event's :prompt: when OK, with VALUES,
 // a list of strings (a script prompt's text, the files chosen, a user and

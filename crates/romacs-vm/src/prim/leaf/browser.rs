@@ -271,8 +271,8 @@ impl Leaf<'_> {
     }
 
     /// `romacs-browser--take-events`: each queued event (ID TYPE . PLIST), drained.
-    pub(crate) fn browser_take_events(&mut self) -> Value {
-        let events = self.vm.ui.with_browser(crate::BrowserHost::take_events).unwrap_or_default();
+    pub(crate) fn browser_take_events(&mut self, replies_only: Value) -> Value {
+        let events = self.vm.ui.with_browser(|host| host.take_events(replies_only != Value::NIL)).unwrap_or_default();
         let values: Vec<Value> = events.iter().map(|event| self.browser_event_value(event)).collect();
         self.vm.list_value(&values)
     }

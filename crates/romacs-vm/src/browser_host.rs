@@ -296,8 +296,9 @@ pub trait BrowserHost {
     /// A ticket readable at PAGE's next change of state or event.
     fn watch(&mut self, page: u64) -> Result<BrowserTicket, String>;
     fn unwatch(&mut self, id: u64);
-    /// The queued events, drained: a page's changes of state as one.
-    fn take_events(&mut self) -> Vec<BrowserEvent>;
+    /// Drain the reply wake and, unless REPLIES_ONLY, the queued events,
+    /// with a page's changes of state as one.
+    fn take_events(&mut self, replies_only: bool) -> Vec<BrowserEvent>;
     fn status(&mut self) -> BrowserStatus;
     /// The directory holding the first CEF runtime among DIRS, found as a
     /// start finds it; no helper starts.
