@@ -432,6 +432,7 @@ the wave under each, and the glyph beside its text."
       (romacs-complete-group-title :weight bold :foreground ,title)
       ;; Where a quieter note would be illegible, share the title colour.
       (romacs-complete-note :foreground ,(if (equal note (romacs-ui-faces--on note rows 4.5)) note title))
+      (romacs-menu-danger :foreground ,(romacs-ui-faces--tone-on colours 'warning rows))
       (romacs-complete-name :foreground ,(romacs-ui-faces--on fg rows (/ 4.5 0.85))))))
 
 (defun romacs-ui-faces--pills (colours)

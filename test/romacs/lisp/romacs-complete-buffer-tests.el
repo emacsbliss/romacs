@@ -52,12 +52,15 @@
       (ert-info ((symbol-name face))
         (should (>= (romacs-color-contrast ink (face-background face nil t)) 4.5)))))
   (let ((question '(("Which?" :multi t :options ("First" "Second") :notes (("First" . "Note")))))
-        (item (romacs-click-menu--row :kind 'item :enabled t :label "Open" :keys "C-o")))
+        (item (romacs-click-menu--row :kind 'item :enabled t :label "Open" :keys "C-o"))
+        (kill (romacs-click-menu--item "Kill" 'ibuffer-do-delete '(kill) nil)))
     (romacs-complete-buffer-tests--overlay
      'romacs-agent-ask-row (romacs-agent-ask-text "Ask" question '((0 "First")))
      '("First" "Second" "1" "Note" "Other" "Send"))
-    (romacs-complete-buffer-tests--overlay
-     'romacs-click-menu-row (car (romacs-click-menu--text (list item) 60)) '("Open" "C-o"))))
+    (let ((text (car (romacs-click-menu--text (list item kill) 60))))
+      (romacs-complete-buffer-tests--overlay 'romacs-click-menu-row text '("Open" "C-o" "Kill"))
+      (cl-flet ((ink (word) (face-foreground (get-text-property (string-search word text) 'face text) nil t)))
+        (should-not (romacs-color-alike-p (ink "Open") (ink "Kill")))))))
 
 (ert-deftest romacs-complete-group-contrast ()
   (require 'romacs-agent-ask)

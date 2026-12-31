@@ -445,6 +445,7 @@ its name stood for another act."
                         (tab-bar-close-tab) (kmacro-start-macro) (org-edit-src-abort) (org-return)
                         ;; `scroll-down' goes back in the text, and a page of a document on.
                         (Info-scroll-down) (Info-scroll-up) (documents-scroll-down-page)
+                        (ibuffer-do-save) (ibuffer-do-revert) (ibuffer-do-kill-lines) (ibuffer-do-kill-on-deletion-marks)
                         (ibuffer-do-delete) (bookmark-bmenu-execute-deletions) (orgtbl-tab)
                         ;; The verb of an owner nobody named, and a mode files open in.
                         (f90-comment-region) (lua-kill-process) (pascal-mode) (auto-fill-mode)))))
@@ -455,6 +456,7 @@ its name stood for another act."
                      (ibuffer-filter-by-mode . filter) (eshell-kill-process . stop) (message-kill-buffer . delete) (diff-kill-ring-save . copy)
                      (tab-bar-close-tab . close) (kmacro-start-macro . record) (org-edit-src-abort . close) (org-return . newline)
                      (Info-scroll-down . previous) (Info-scroll-up . next) (documents-scroll-down-page . next)
+                     (ibuffer-do-save . save) (ibuffer-do-revert . danger) (ibuffer-do-kill-lines . hide) (ibuffer-do-kill-on-deletion-marks . delete)
                      (ibuffer-do-delete . delete) (bookmark-bmenu-execute-deletions . delete) (orgtbl-tab . table)
                      (f90-comment-region . comment) (lua-kill-process . stop) (pascal-mode . file) (auto-fill-mode . toggle))))))
 

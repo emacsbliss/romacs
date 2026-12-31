@@ -100,7 +100,7 @@
                  vc-ops-abort vc-git-stash-delete vc-git-stash-delete-at-point romacs-agent-chat-rollback
                  message-kill-buffer image-dired-do-flagged-delete epa-delete-keys
                  dired-do-delete dired-do-flagged-delete bookmark-bmenu-execute-deletions
-                 delete-file delete-directory)))
+                 ibuffer-do-kill-on-deletion-marks delete-file delete-directory)))
     (dolist (command (romacs-menus-test--commands))
       (when (and (memq (romacs-icons-command-role command t) '(delete danger))
                  (not (memq command exceptions)))
@@ -142,8 +142,8 @@
     (dolist (force '(nil t))
       (setq-local vc-ops-push-force force)
       (let ((text (keymap-popup--render (keymap-popup--collect-descriptions vc-ops-push-map))))
-        (should (eq (get-text-property (string-search "Force with lease" text) 'face text) 'warning))
-        (should (eq (eq (get-text-property (string-search "upstream" text) 'face text) 'warning) force))))))
+        (should (eq (get-text-property (string-search "Force with lease" text) 'face text) 'romacs-menu-danger))
+        (should (eq (eq (get-text-property (string-search "upstream" text) 'face text) 'romacs-menu-danger) force))))))
 
 (ert-deftest romacs-click-menu-danger-follows-the-command ()
   "A relabelled hard reset is still dangerous, a command named Delete need not be."
@@ -151,8 +151,8 @@
   (let* ((map '(keymap (a menu-item "Start over" vc-ops-reset-hard)
                        (b menu-item "Delete" ignore)))
          (text (car (romacs-click-menu--text (romacs-click-menu--rows map) 60))))
-    (should (eq (get-text-property (string-search "Start over" text) 'face text) 'warning))
-    (should-not (eq (get-text-property (string-search "Delete" text) 'face text) 'warning))))
+    (should (eq (get-text-property (string-search "Start over" text) 'face text) 'romacs-menu-danger))
+    (should-not (eq (get-text-property (string-search "Delete" text) 'face text) 'romacs-menu-danger))))
 
 (ert-deftest romacs-click-menu-a-click-on-a-keymap-ends-its-keys ()
   "A command's click bound to a keymap asks for a menu; read again with

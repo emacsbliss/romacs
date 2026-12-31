@@ -23,7 +23,8 @@
 ;; Built-in deletion commands can occur in click menus before a view loads.
 (dolist (command '(delete-file delete-directory dired-do-delete dired-do-flagged-delete
                    bookmark-delete bookmark-delete-all bookmark-bmenu-execute-deletions
-                   vc-revert vc-revert-or-delete-revision process-menu-delete-process ibuffer-do-delete))
+                   vc-revert vc-revert-or-delete-revision process-menu-delete-process
+                   ibuffer-do-delete ibuffer-do-kill-on-deletion-marks ibuffer-do-revert))
   (put command 'romacs-danger t))
 
 (defvar romacs-menu-icon-column nil
@@ -69,7 +70,7 @@ of a command is t or the variable that makes the command destructive."
   (let* ((icon (and romacs-menu-icon-column (romacs-icons-cell (romacs-menu-icon command entry) 'menu)))
          (text (concat label (when submenu (if (stringp submenu) (concat " " submenu) " ›")))))
     (concat icon (if (romacs-menu--danger-p command entry)
-                     (propertize text 'face 'warning)
+                     (propertize text 'face 'romacs-menu-danger)
                    text))))
 
 ;; What the key reader gives a click bound to a keymap.
