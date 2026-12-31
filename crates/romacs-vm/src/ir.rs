@@ -332,7 +332,7 @@ pub(crate) struct Builder {
     env_trail: Vec<(Name, Option<Binding>)>,
     pub(crate) sites: Vec<Vec<usize>>,
     local_specials: LocalSpecials,
-    specials_trail: Vec<LocalSpecials>,
+    specials_trail: Vec<String>,
     /// GNU's loader order for an unbound head (its loader is its
     /// interpreter): a top-level request (`compile`) or a form deferred to
     /// its reach, never a lambda body nested in one.
@@ -369,7 +369,7 @@ impl Builder {
 
     pub(crate) fn declare_local_special(&mut self, name: String) {
         if !self.local_specials.contains(&name) {
-            self.specials_trail.push(self.local_specials.clone());
+            self.specials_trail.push(name.clone());
             self.local_specials.insert(name);
         }
     }
@@ -391,10 +391,10 @@ impl Builder {
 
     pub(crate) fn restore_scope(&mut self, mark: ScopeMark) {
         self.restore_env(mark);
-        if self.specials_trail.len() > mark.specials
-            && let Some(saved) = self.specials_trail.drain(mark.specials..).next()
-        {
-            self.local_specials = saved;
+        if self.specials_trail.len() > mark.specials {
+            for name in self.specials_trail.drain(mark.specials..).rev() {
+                self.local_specials.remove(&name);
+            }
         }
     }
 

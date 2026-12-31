@@ -142,3 +142,25 @@ fn empty_and_non_empty_sequences_preserve_semantics_without_dead_const_nil() {
     assert!(!ir.contains("const nil"), "unexpected dead const nil in IR:\n{ir}");
     assert!(ir.contains("registers=1"), "expected single register for (progn 42):\n{ir}");
 }
+
+#[test]
+fn many_local_defvars_unwind_linearly_and_restore_lexical_binding() {
+    use std::fmt::Write;
+    let mut defs = String::new();
+    for i in 0..1600 {
+        let _ = write!(defs, "(defvar m62-v{i}) ");
+    }
+    let source = format!(
+        ";;; -*- lexical-binding: t -*-\n\
+         (defun read-v0 () (if (boundp 'm62-v0) (symbol-value 'm62-v0) 'unbound))\n\
+         (defun read-v1599 () (if (boundp 'm62-v1599) (symbol-value 'm62-v1599) 'unbound))\n\
+         (defun test-many-defvars ()\n\
+           (let ((inside (let ((anchor 1)) {defs}(let ((m62-v0 11) (m62-v1599 22)) (list anchor (read-v0) (read-v1599))))))\n\
+             (let ((m62-v0 33) (m62-v1599 44))\n\
+               (list inside (read-v0) (read-v1599)))))\n"
+    );
+    let mut vm = Vm::new();
+    load_file_with(&mut vm, "many_defvars.el", &source, false).unwrap();
+    let shown = vm.eval_source("(test-many-defvars)").unwrap().display().unwrap();
+    assert_eq!(shown, "((1 11 22) unbound unbound)");
+}
