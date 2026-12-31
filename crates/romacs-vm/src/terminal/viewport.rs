@@ -5,9 +5,7 @@ use std::collections::BTreeMap;
 use crate::coordinates::{ByteOffset, CharOffset};
 use crate::data::Object;
 use crate::{Value, Vm};
-use romacs_layout_input::PointPlace;
 use super::binding::SavedView;
-use romacs_display_protocol::px;
 
 /// The first byte of the row that shows CURSOR on the last of ROWS rows
 /// when the grid from SCREEN is taller than ROWS, else SCREEN.
@@ -258,15 +256,10 @@ impl Vm {
         Ok(())
     }
 
-    /// Whether WINDOW, WIDTH pixels of COLUMN each, shows the live terminal in
-    /// BUFFER from its left edge. It does while what is at point, at PLACE,
-    /// surely fits, even two cells wide, and until lines from a wider grid are
-    /// replaced.
-    pub(crate) fn shows_grid_edge(&self, window: Value, buffer: Value, place: &PointPlace, width: u32, column: u32) -> bool {
-        let end = place.line_x + if place.at_eol { 0.0 } else { px::of(2 * column) };
-        self.terminal_binding_for_buffer(buffer).is_some_and(|b| {
-            b.was_running && !b.away.contains(&window) && (end <= px::of(width) || b.shown_columns > b.size.columns)
-        })
+    /// Whether BUFFER shows a live terminal's lines from a grid wider than the
+    /// one asked for: lines that are about to be replaced.
+    pub(crate) fn terminal_outdated(&self, buffer: Value) -> bool {
+        self.terminal_binding_for_buffer(buffer).is_some_and(|b| b.was_running && b.shown_columns > b.size.columns)
     }
 
     pub(crate) fn window_place(&mut self, window: Value, buffer: Value, selected: bool) -> Result<Option<(usize, usize)>, String> {

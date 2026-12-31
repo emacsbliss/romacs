@@ -11,6 +11,7 @@ include!("support/eval_ok.rs");
 struct State {
     batch: Option<TerminalBatch>,
     revision: u64,
+    exited: bool,
     sizes: Vec<TerminalSize>,
 }
 
@@ -28,7 +29,7 @@ impl TerminalHost for Host {
         Ok(())
     }
     fn input_state(&mut self, _: u64) -> Result<TerminalInputState, String> {
-        Ok(TerminalInputState { running: true, ..Default::default() })
+        Ok(TerminalInputState { running: !self.0.borrow().exited, ..Default::default() })
     }
     fn changed_sessions(&mut self) -> Vec<u64> { if self.0.borrow().batch.is_some() { vec![1] } else { vec![] } }
     fn publication(&mut self, _: u64) -> Result<TerminalPublication, String> {
@@ -91,6 +92,28 @@ fn a_cursor_out_of_the_window_is_followed_and_let_go() {
         print(&mut vm, &host, 80, &format!("top\n{}", "y".repeat(78)));
         assert_eq!(show(&mut vm, 800), "0", "THE_LEFT_EDGE_COMES_BACK");
     }
+}
+
+/// The program will not draw again, in a window made narrower after it ended.
+#[test]
+fn the_last_lines_of_an_ended_program_are_followed() {
+    let (mut vm, host) = terminal();
+    host.0.borrow_mut().exited = true;
+    print(&mut vm, &host, 80, &"x".repeat(79));
+    assert_eq!(show(&mut vm, 800), "0");
+    assert_ne!(show(&mut vm, 500), "0");
+}
+
+/// While a window is made narrower its grid comes a little later. A long
+/// shell line does not jump to its start and back in between.
+#[test]
+fn a_long_line_stays_where_it_is_until_the_new_grid_comes() {
+    let (mut vm, host) = terminal();
+    print(&mut vm, &host, 80, &"x".repeat(90));
+    let before = show(&mut vm, 800);
+    assert_eq!(show(&mut vm, 500), before);
+    print(&mut vm, &host, 50, &"x".repeat(90));
+    assert_eq!(show(&mut vm, 500), "44");
 }
 
 /// The cursor moves back in a line longer than the grid. What it is on would
