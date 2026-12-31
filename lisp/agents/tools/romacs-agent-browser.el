@@ -393,7 +393,11 @@ is in; the refs it gave stay."
      (lambda ()
        (condition-case nil
            (if (zerop ms)
-               (let ((result (romacs-browser-read page read (max 0.001 (- end (float-time))))))
+               (let ((result (condition-case nil
+                                 (romacs-browser-read page read (max 0.001 (- end (float-time))))
+                               (romacs-browser-asking
+                                (list :error (or (romacs-agent-browser--question-note page)
+                                                 "A page question interrupted the read. Try browser_snapshot."))))))
                  (list (romacs-agent-browser--snapshot-answer page result wanted)))
              (let* ((now (float-time)) (gone (romacs-agent-browser--terminal nil (romacs-agent-browser--state page))))
                (when (or gone (>= now next))

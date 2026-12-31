@@ -72,6 +72,15 @@
       (mapc (lambda (job) (funcall (nth 3 job))) (list c d))
       (should-not romacs-agent-browser--watches))))
 
+(ert-deftest romacs-agent-browser-line-download-before-prompt ()
+  "A click can predict a download before its prompt reaches the page."
+  (romacs-agent-browser-line--with-page
+    (setq result '(:downloads t))
+    (let ((job (romacs-agent-browser-line--click 4)))
+      (setq now (+ now romacs-agent-browser--click-start))
+      (should (string-match-p "Download requested" (gethash "note" (car (funcall (nth 1 job))))))
+      (funcall (nth 3 job)))))
+
 (ert-deftest romacs-agent-browser-line-waiter-never-hears-download ()
   (romacs-agent-browser-line--with-page
     (let* ((a (romacs-agent-browser-line--click 1)) (moves nil))

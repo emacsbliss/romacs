@@ -442,14 +442,18 @@ gone, dead, held by a question it asks the user, or slow."
 
 (defconst romacs-agent-browser--unreadable "The page did not respond. Try browser_snapshot.")
 
+(defun romacs-agent-browser--question-note (page)
+  "Name PAGE's question when the user has to answer it."
+  (unless (gethash page romacs-agent-browser--opened)
+    (require 'romacs-browser-dialogs)
+    (let ((name (romacs-agent-browser--question-name (romacs-browser-dialogs-pending page))))
+      (if name (concat romacs-agent-browser--asking ": " name) romacs-agent-browser--asking))))
+
 (defun romacs-agent-browser--attempt (function page &rest arguments)
   "Read PAGE with FUNCTION and ARGUMENTS.  Retry only self-answered questions."
   (condition-case err (apply function page arguments)
     (romacs-browser-asking
-     (if (gethash page romacs-agent-browser--opened) 'timeout
-       (require 'romacs-browser-dialogs)
-       (let ((name (romacs-agent-browser--question-name (romacs-browser-dialogs-pending page))))
-         (cons 'asked (if name (concat romacs-agent-browser--asking ": " name) romacs-agent-browser--asking)))))
+     (if-let* ((note (romacs-agent-browser--question-note page))) (cons 'asked note) 'timeout))
     (error (if (equal err '(error "Timed out waiting for the browser")) 'timeout (cons 'failed err)))))
 
 (defun romacs-agent-browser--look-time (end now limit)
@@ -624,8 +628,7 @@ does not need."
         ((and state (equal go "forward") (not (plist-get state :can-go-forward))) (user-error "There is no page to go forward to"))))
 
 (defun romacs-agent-browser--caller ()
-  "Who calls the current tool: its agent session's id, else its
-connection, else nil."
+  "Return the current tool's agent session id, connection or nil."
   (let ((peer (plist-get romacs-mcp--active :peer)))
     (or (and (processp peer) (process-get peer 'romacs-agent-session)) peer)))
 
