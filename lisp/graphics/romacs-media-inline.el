@@ -14,11 +14,33 @@
 (require 'dnd)
 
 (defvar romacs-markdown-link-at-point-function)
+(declare-function org-link-make-string "ol" (link &optional description))
 (declare-function org-element-context "org-element" (&optional element))
 (declare-function org-element-type "org-element-ast" (node &optional anonymous))
 (declare-function org-element-property "org-element-ast" (property node &optional dflt force-undefer))
 
 (defvar-local romacs-media-inline--overlay nil)
+
+(defun romacs-media-inline--local-p (file)
+  (not (or (string-match-p "\\`[[:alpha:]][[:alnum:]+.-]*:\\|[\r\n]" file)
+           (file-remote-p file)
+           (and (not (file-name-absolute-p file)) (file-remote-p default-directory)))))
+
+(defun romacs-media-inline--local-file (file)
+  (unless (romacs-media-inline--local-p file) (user-error "Choose a local media file"))
+  (romacs-media-inline--source file))
+
+;;;###autoload
+(defun romacs-media-insert-link (file &optional description)
+  "Insert a local MP4 FILE as an Org media link with optional DESCRIPTION.
+In a Gnosis draft, insert it in the question or Parathema.
+Leave DESCRIPTION blank to show the file path."
+  (interactive (list (read-file-name "Local MP4: " nil nil t)
+                     (read-string "Description (optional): ")) org-mode)
+  (unless (derived-mode-p 'org-mode) (user-error "Open an Org note or Gnosis draft"))
+  (unless (string-suffix-p ".mp4" file t) (user-error "Choose an MP4 file"))
+  (let ((path (romacs-media-inline--local-file file)))
+    (insert (org-link-make-string (concat "media:" path) description))))
 
 (defun romacs-media-inline--org ()
   (let ((link (org-element-context)))
@@ -147,6 +169,34 @@
          (when (buffer-live-p owner)
            (kill-buffer owner)
            (message "Playback failed: %s" reason)))))))
+
+(defun romacs-media-inline-local-links ()
+  "Collect visible local Org media spans (BEGIN END PATH), last shown first.
+Only read the displayed text.  A described link may retain just its label."
+  (let ((pos (point-min)) links)
+    (while (setq pos (text-property-not-all pos (point-max) 'htmlize-link nil))
+      (let ((end (next-single-property-change pos 'htmlize-link nil (point-max)))
+            (uri (plist-get (get-text-property pos 'htmlize-link) :uri)))
+        (when (and (stringp uri) (string-prefix-p "media:" uri))
+          (while (and (< pos end) (invisible-p pos))
+            (setq pos (next-char-property-change pos end)))
+          (when (and (< pos end) (romacs-media-inline--local-p (substring uri 6)))
+            (push (list pos (next-single-char-property-change pos 'invisible nil end)
+                        (substring uri 6)) links)))
+        (setq pos end)))
+    links))
+
+(defun romacs-media-inline-cycle (links)
+  "Play the next local entry in LINKS in place, stopping after the last.
+Each entry is (BEGIN END FILE) in the current buffer, in playback order."
+  (unless (display-graphic-p) (user-error "Playback needs a graphical display"))
+  (let* ((position (and romacs-media-inline--overlay (overlay-start romacs-media-inline--overlay)))
+         (current (and position (assq position links)))
+         (next (if current (cadr (memq current links)) (car links))))
+    (if (not next)
+        (romacs-media-inline--stop)
+      (pcase-let ((`(,beg ,end ,file) next))
+        (romacs-media-inline--start beg end (romacs-media-inline--local-file file))))))
 
 ;;;###autoload
 (defun romacs-media-inline (&optional stop)

@@ -1,0 +1,69 @@
+;;; gnosis-review-media.el --- On-demand playback during recall -*- lexical-binding: t; -*-
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;;; Code:
+
+(require 'gnosis)
+(declare-function romacs-media-inline "romacs-media-inline" (&optional stop))
+(declare-function romacs-media-inline-local-links "romacs-media-inline" ())
+(declare-function romacs-media-inline-cycle "romacs-media-inline" (links))
+(defvar gnosis-review--display-buffer)
+(defvar romacs-input-mode-hook)
+
+(defun gnosis-review-media--available-p ()
+  "Return playable spans in the current review, without opening files."
+  (when (and (derived-mode-p 'gnosis-mode)
+             (text-property-not-all (point-min) (point-max) 'htmlize-link nil))
+    (require 'romacs-media-inline)
+    (romacs-media-inline-local-links)))
+
+(defun gnosis-review-play-media ()
+  "Play local media from the visible review, newest link first.
+Repeat to play earlier links, then stop.  Use C-c C-p in an answer
+prompt and p during self grading or feedback."
+  (interactive)
+  (with-current-buffer (or gnosis-review--display-buffer (current-buffer))
+    (let ((links (or (gnosis-review-media--available-p)
+                     (user-error "No visible media in this review"))))
+      (romacs-media-inline-cycle links))))
+
+(defun gnosis-review-media--stop ()
+  (when (featurep 'romacs-media-inline) (romacs-media-inline t)))
+
+(defun gnosis-review-media--setup ()
+  "Extend just this answer reader's local map."
+  (when (and (buffer-live-p gnosis-review--display-buffer)
+             (with-current-buffer gnosis-review--display-buffer
+               (gnosis-review-media--available-p)))
+    (let ((map (make-sparse-keymap)))
+      (set-keymap-parent map (current-local-map))
+      (keymap-set map "C-c C-p" #'gnosis-review-play-media)
+      (use-local-map map))))
+
+(defun gnosis-review-media--ask (reader id)
+  "Enable playback in READER's prompts for ID until the answer or quit."
+  (let ((buffer (current-buffer))
+        (minibuffer-setup-hook (cons #'gnosis-review-media--setup minibuffer-setup-hook))
+        (romacs-input-mode-hook (cons #'gnosis-review-media--setup
+                                      (bound-and-true-p romacs-input-mode-hook))))
+    (unwind-protect (funcall reader id)
+      (when (buffer-live-p buffer)
+        (with-current-buffer buffer (gnosis-review-media--stop))))))
+
+(defun gnosis-review-media--choice (prompt choices)
+  "Read one of CHOICES, offering playback in PROMPT only for media."
+  (gnosis--with-bottom-prompt
+    (if (not (gnosis-review-media--available-p))
+        (read-char-choice prompt choices)
+      (let ((keys (append choices '(?p)))
+            (label (concat (string-remove-suffix ": " prompt) " · p play: "))
+            key)
+        (while (= ?p (setq key (read-char-choice label keys)))
+          (condition-case err
+              (gnosis-review-play-media)
+            (user-error (message "%s" (error-message-string err)))))
+        (gnosis-review-media--stop)
+        key))))
+
+(provide 'gnosis-review-media)
+;;; gnosis-review-media.el ends here

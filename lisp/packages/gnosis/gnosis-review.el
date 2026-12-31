@@ -51,6 +51,7 @@
 (require 'gnosis-links)
 (require 'keymap-popup)
 (require 'gnosis-link-view)
+(require 'gnosis-review-media)
 
 (autoload 'gnosis-review-agent-eval "gnosis-agent-eval")
 (autoload 'gnosis-leech-display "gnosis-leech")
@@ -2355,6 +2356,14 @@ RESULT permits an identical retry of the last committed persistent attempt."
     (gnosis--validate-agent-eval-fields
      (nth 0 row) (nth 1 row) (nth 2 row) (nth 3 row) (nth 7 row))))
 
+(defun gnosis-review--self-grade (id owner answer parathema)
+  "Reveal ANSWER and PARATHEMA for ID after recall, checking OWNER."
+  (gnosis-review-media--choice "Recall first; press SPC to reveal: " '(?\s))
+  (gnosis-review--content-check id owner)
+  (gnosis-display-basic-answer answer t nil "Reference")
+  (gnosis-display-parathema parathema)
+  (= (gnosis-review-media--choice "Recalled the checklist?  y yes, n no: " '(?y ?n)) ?y))
+
 (defun gnosis-review-basic (id)
   "Review basic type thema for ID."
   (let* ((gnosis-review--display-buffer (current-buffer))
@@ -2362,32 +2371,19 @@ RESULT permits an identical retry of the last committed persistent attempt."
          (gnosis-review--display-validate
           (lambda () (gnosis-review--content-check id owner)))
          (data (car (cadr owner)))
-	 (keimenon (nth 1 data))
 	 (hypothesis (car (nth 2 data)))
 	 (answer (car (nth 3 data)))
          (aliases (nth 4 data))
          (tolerance gnosis-string-difference)
-	 (parathema (gnosis-get 'parathema 'extras
-				`(= id ,id))))
-    (gnosis-review--display-question id owner keimenon)
+         (parathema (nth 5 data)))
+    (gnosis-review--display-question id owner (nth 1 data))
     (gnosis-display-hint hypothesis)
     (let* ((self-grade (or (eq gnosis-review-basic-input 'self-grade)
                             (gnosis-image-content-p answer)))
-           (user-input
-            (unless self-grade
-              (gnosis--read-string-with-input-method "Answer: " answer)))
-           (success
-            (if self-grade
-                (progn
-                  (gnosis--with-bottom-prompt
-                    (read-char-choice "Recall first; press SPC to reveal: " '(?\s)))
-                  (gnosis-review--content-check id owner)
-                  (gnosis-display-basic-answer answer t nil "Reference")
-                  (gnosis-display-parathema parathema)
-                  (= (gnosis--with-bottom-prompt
-                       (read-char-choice "Recalled the checklist?  y yes, n no: " '(?y ?n)))
-                     ?y))
-              (gnosis-answer-match-p answer user-input aliases tolerance)))
+           (user-input (unless self-grade (gnosis--read-string-with-input-method "Answer: " answer)))
+           (success (if self-grade
+                        (gnosis-review--self-grade id owner answer parathema)
+                      (gnosis-answer-match-p answer user-input aliases tolerance)))
            (_ (gnosis-review--content-check id owner))
            (result (gnosis-review-algorithm id success)))
       (setq result
@@ -2551,7 +2547,7 @@ Returns (TYPE (SUCCESS . ALGORITHM-RESULT))."
                  (_ (setq gnosis-review--presented-at (gnosis-review--now-ms)))
                  (_ (gnosis-review--emit 'presented id))
                  (answer (condition-case err
-                             (funcall func-name id)
+                             (gnosis-review-media--ask func-name id)
                            (quit (gnosis-review--emit 'cancelled id)
                                  (signal (car err) (cdr err))))))
             (gnosis-review--content-check id owner)
@@ -3634,6 +3630,7 @@ Discard the unaccepted pending RESULT for ID.  Void the prior event through
   "n" #'gnosis-review-feedback-next "o" #'gnosis-review-feedback-override
   "u" #'gnosis-review-feedback-undo "q" #'gnosis-review-feedback-quit
   "e" #'gnosis-review-feedback-edit "v" #'gnosis-review-feedback-source
+  "p" #'gnosis-review-play-media
   "f" #'gnosis-review-feedback-flag
   "F" #'gnosis-review-feedback-color-flag
   "b" #'gnosis-review-feedback-bury
@@ -3659,6 +3656,7 @@ Discard the unaccepted pending RESULT for ID.  Void the prior event through
   :group "Content"
   gnosis-review-feedback-edit ("Edit" :if #'gnosis-review--collection-action-p)
   gnosis-review-feedback-source "View source"
+  gnosis-review-play-media ("Play media" :if #'gnosis-review-media--available-p)
   gnosis-leech-request-rework ("Ask tutor to rework" :if #'gnosis-leech-feedback-p)
   :group "Links" romacs-link-copy "Copy link" romacs-link-backlinks "Backlinks"
   :group "Manage"
@@ -3729,6 +3727,7 @@ popup, \\[gnosis-review-feedback-cancel] aborts the pending input."
         (setq gnosis-review--feedback-read-only (list buffer-read-only)
               buffer-read-only t))
     (when gnosis-review--feedback-read-only
+      (gnosis-review-media--stop)
       (setq buffer-read-only (car gnosis-review--feedback-read-only)
             gnosis-review--feedback-read-only nil))))
 
