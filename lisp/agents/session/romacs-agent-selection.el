@@ -173,6 +173,7 @@ With LATER, wait for the record's observers before doing either."
 its supervisor still listens.  A selection only recorded would leave it
 on the old one, and only a new harness is sure to take it."
   (and (not (romacs-agent--per-turn-p session)) (not (eq (romacs-agent-state session) 'ended))
+       (not (romacs-agent--check-error session))
        (not (romacs-agent-stopped session))
        (not (process-live-p (romacs-agent-connection session)))
        (when-let* ((socket (romacs-agent-host-socket session))) (file-exists-p socket))))
@@ -314,8 +315,7 @@ Asked to another account while at its limit, it goes on there first
 (defun romacs-agent--restart (session)
   "Stop SESSION's harness to go on with its selection in a new one."
   (romacs-agent--cancel-select session)
-  (let ((restart (list 'restart)))
-    (puthash session restart romacs-agent--relaunching)
+  (let ((restart (romacs-agent--claim-restart session)))
     (setf (romacs-agent-pending-selection session)
           (append (list :state 'restarting :restart restart)
                   (romacs-agent--without (romacs-agent-pending-selection session) '(:state :waiting :restart :stopped))))

@@ -485,10 +485,7 @@ one's starts a turn."
 A stopped harness resumes once gone.  Internal messages alone never
 restart an ended harness."
   (cond ((romacs-agent--checking-p session))
-        ((romacs-agent--check-error session)
-         (when (and romacs-agent--admitting-item (romacs-agent-item-user romacs-agent--admitting-item)
-                    (not (romacs-agent-cancelled session)))
-           (romacs-agent-resume session t)))
+        ((romacs-agent--check-error session))
         ((romacs-agent--per-turn-p session))
         ((romacs-agent-stopped session)
          (cond ((process-live-p (romacs-agent-connection session)) (romacs-agent--finish-reap session t))
@@ -515,11 +512,6 @@ restart an ended harness."
     (setf (romacs-agent-seen-seq session) seen
           (romacs-agent-settled-seq session) settled)
     (when (and settled (not copy)) (romacs-agent-mark (romacs-agent-id session) 'resume nil))))
-
-(defun romacs-agent--release-restart (session restart)
-  "Release only SESSION's own selection RESTART."
-  (when (and restart (eq restart (gethash session romacs-agent--relaunching)))
-    (remhash session romacs-agent--relaunching)))
 
 (defun romacs-agent-settle (session &optional undo)
   "Settle SESSION until explicitly brought back, or bring it back with UNDO.
@@ -549,7 +541,10 @@ first prompt without opening the session its caller is launching."
   (when (and (eq (romacs-agent-item-kind item) 'now) (romacs-agent--turn-under-way-p session))
     (setf (romacs-agent-item-turn item) (romacs-agent-turns session)))
   ;; Enqueue links ITEM before saving it.  Replay takes over a pending write.
-  (let ((romacs-agent--admitting-item (unless keep item)))
+  (let* ((romacs-agent--admitting-item (unless keep item))
+         ;; Only a user send begun after the failure can release it.
+         (retry (and romacs-agent--admitting-item (romacs-agent-item-user item)
+                     (romacs-agent--check-error session) (romacs-agent--claim-restart session))))
     (condition-case err
         (let ((kept (if first (romacs-agent--enqueue-first session item) (romacs-agent--enqueue session item))))
           (when (eq (car-safe kept) 'error)
@@ -559,8 +554,12 @@ first prompt without opening the session its caller is launching."
                 (signal (caadr kept) (cdadr kept))
               (error "%s" (cadr kept))))
           (unless (eq keep 'pending)
-            (if keep (romacs-agent--open-kept session) (romacs-agent--opened session))))
+            (cond (keep (romacs-agent--open-kept session))
+                  ((and (romacs-agent--release-restart session retry) (not (romacs-agent-cancelled session)))
+                   (romacs-agent-resume session t))
+                  ((not retry) (romacs-agent--opened session)))))
       ((error quit)
+       (romacs-agent--release-restart session retry)
        (when romacs-agent--admitting-item (romacs-agent--dequeue session item))
        (signal (car err) (cdr err)))))
   ;; A message to a settled session, from its user or another session,
@@ -572,8 +571,7 @@ first prompt without opening the session its caller is launching."
 
 (defun romacs-agent--opened (session)
   "Dispatch SESSION, opening it first unless its selection or hold will."
-  (when (or (romacs-agent--check-error session)
-            (not (or (romacs-agent-pending-selection session) (romacs-agent--held-p session t))))
+  (unless (or (romacs-agent-pending-selection session) (romacs-agent--held-p session t))
     (romacs-agent--open session))
   (romacs-agent--dispatch session))
 

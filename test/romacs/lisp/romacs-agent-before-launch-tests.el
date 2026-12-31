@@ -388,8 +388,13 @@
           (funcall romacs-mcp-deferred-finish-function t)
           (should-not (romacs-agent-tools--any-wanted-p child))))
       (should-not started)
-      (let ((romacs-agent-before-launch-functions nil))
-        (romacs-agent-tools--message-to parent child "try again" "queue"))
+      ;; The correspondence flush belongs to this temporary store alone.
+      (let ((romacs-agent-before-launch-functions nil)
+            (romacs-agent-messages--store nil))
+        (unwind-protect
+            (romacs-agent-tools--message-to parent child "try again" "queue")
+          (when-let* ((log romacs-agent-messages--store) (timer (romacs-agent-messages--timer log)))
+            (cancel-timer timer))))
       (should (equal started (list child)))
       (should (equal (romacs-agent-item-text (car (last (romacs-agent-queue child)))) "try again")))))
 
@@ -502,5 +507,82 @@
       (should (string-match-p "Login required" (nth 3 answer)))
       (should-not started))))
 
+(ert-deftest romacs-agent-before-launch-stop-during-retry-settlement ()
+  (dolist (turn '(nil t))
+    (romacs-agent-before-launch-tests--with
+      (let* (stopped
+             (romacs-agent-before-launch-functions
+              (list (lambda (s)
+                      (unless (plist-get (romacs-agent-options s) :model)
+                        (setq login (make-process :name "login" :command '("cat") :connection-type 'pipe :noquery t))))))
+             (session (if turn (romacs-agent-before-launch-tests--turn root)
+                        (romacs-agent-start root "work" nil "codex"))))
+        (when turn (romacs-agent-send session "work"))
+        ;; SMELL(test-stub): No host exists to journal the test selection.
+        (cl-letf (((symbol-function 'romacs-agent--note) #'ignore))
+          (romacs-agent-select session "new" nil)
+          (romacs-agent-stop session)
+          (let ((romacs-agent-event-functions
+                 (cons (lambda (s e)
+                         (when (and (not stopped) (eq s session) (eq (plist-get e :type) 'changed))
+                           (setq stopped t)
+                           (romacs-agent-stop s)))
+                       romacs-agent-event-functions)))
+            (romacs-agent-resume session))
+          (should stopped)
+          (should-not started)
+          (should (romacs-agent--check-error session))
+          (should (gethash "beforeLaunch" (romacs-agent--manifest-of session)))
+          (romacs-agent-resume session)
+          (should (equal started (list session))))))))
+
+(ert-deftest romacs-agent-before-launch-stop-during-user-send ()
+  (dolist (turn '(nil t))
+    (romacs-agent-before-launch-tests--with
+      (let* (stopped
+             (romacs-agent-before-launch-functions
+              (list (lambda (_) (setq login (make-process :name "login" :command '("cat") :noquery t)))))
+             (session (if turn (romacs-agent-before-launch-tests--turn root)
+                        (romacs-agent-start root "first" nil "codex"))))
+        (when turn (romacs-agent-send session "first"))
+        (let ((romacs-agent-event-functions
+               (cons (lambda (s e)
+                       (when (and (not stopped) (eq s session) (eq (plist-get e :type) 'changed))
+                         (setq stopped t)
+                         (romacs-agent-stop s)))
+                     romacs-agent-event-functions)))
+          (romacs-agent-send session "second" nil nil nil nil t))
+        (should stopped)
+        (should-not (process-live-p login))
+        (should (romacs-agent--check-error session))
+        (should (equal (mapcar #'romacs-agent-item-text (romacs-agent-queue session)) '("first" "second")))
+        (let ((romacs-agent-before-launch-functions nil))
+          (romacs-agent-send session "retry" nil nil nil nil t))
+        (should (equal started (list session)))))))
+
+(ert-deftest romacs-agent-before-launch-stale-socket-cannot-defer-selection ()
+  (dolist (unit '(nil "old.service"))
+    (romacs-agent-before-launch-tests--with
+      (let* (models
+             (romacs-agent-before-launch-functions
+              (list (lambda (s)
+                      (push (plist-get (romacs-agent-options s) :model) models)
+                      (unless (car models)
+                        (setq login (make-process :name "login" :command '("sh" "-c" "read answer || exit 7")
+                                                  :connection-type 'pipe :noquery t))))))
+             (session (romacs-agent-start root "work" nil "claude"))
+             (socket (expand-file-name "old.sock" root)))
+        (with-temp-file socket)
+        (setf (romacs-agent-host-socket session) socket (romacs-agent-unit session) unit)
+        ;; SMELL(test-stub): Neither the stale file nor the unit has a real host.
+        (cl-letf (((symbol-function 'romacs-agent--note) #'ignore)
+                  ;; SMELL(test-stub): No test may ask systemd to stop a unit.
+                  ((symbol-function 'romacs-agent--stop-then) (lambda (&rest _) (ert-fail "Stopped a stale host"))))
+          (romacs-agent-select session "new" nil)
+          (romacs-agent-before-launch-tests--finish login)
+          (should (romacs-agent--check-error session))
+          (romacs-agent-resume session))
+        (should (equal models '("new" nil)))
+        (should (equal started (list session)))))))
 (provide 'romacs-agent-before-launch-tests)
 ;;; romacs-agent-before-launch-tests.el ends here

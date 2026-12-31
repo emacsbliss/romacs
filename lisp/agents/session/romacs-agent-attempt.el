@@ -252,19 +252,27 @@ handles any error there too."
                   (when (and (romacs-agent-pending-selection session) romacs-agent--settle-function)
                     (funcall romacs-agent--settle-function session))))))))))))
 
-(defun romacs-agent--retry-check (session)
-  "Release SESSION's failed check for a user retry, even if the hook is gone."
-  (let ((lease (romacs-agent--lease session)))
-    ;; Commit an account chosen during login while dispatch is still held.
-    (when (and (eq (plist-get (romacs-agent-pending-selection session) :state) 'armed)
-               romacs-agent--settle-function)
-      (funcall romacs-agent--settle-function session))
-    (unless (romacs-agent--leased-p session lease)
-      (user-error "Session was resumed meanwhile"))
-    (romacs-agent--save-check session nil)
-    (unless (romacs-agent--leased-p session lease)
-      (user-error "Session was resumed meanwhile"))
-    (setf (romacs-agent-lease-check-error lease) nil)))
+(defun romacs-agent--release-held-launch (session)
+  "Return t if SESSION can restart after a failed check.
+Keep dispatch held while committing any selection made during login.
+Stop can withdraw the restart from a selection observer or a file wait."
+  (let ((lease (romacs-agent--lease session))
+        (restart (romacs-agent--claim-restart session)))
+    (unwind-protect
+        (progn
+          (when (and (eq (plist-get (romacs-agent-pending-selection session) :state) 'armed)
+                     romacs-agent--settle-function)
+            (funcall romacs-agent--settle-function session))
+          (when (and (eq restart (gethash session romacs-agent--relaunching))
+                     (romacs-agent--leased-p session lease))
+            (romacs-agent--save-check session nil)
+            (when (romacs-agent--leased-p session lease)
+              (if (romacs-agent--release-restart session restart)
+                  (progn (setf (romacs-agent-lease-check-error lease) nil) t)
+                (romacs-agent--save-check session (concat "held:" (romacs-agent-lease-check-error lease))
+                                          (romacs-agent-lease-end-seq lease))
+                nil))))
+      (romacs-agent--release-restart session restart))))
 
 (provide 'romacs-agent-attempt)
 ;;; romacs-agent-attempt.el ends here
