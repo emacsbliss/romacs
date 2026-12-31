@@ -46,7 +46,7 @@ columns: cut from outside, a tag would lose its right edge."
 (defun vc-ref-tag-header-names (name)
   "Short to full forms of NAME in a Log or Status header, before escaping."
   (let ((truncate-string-ellipsis "…"))
-    (delete-dups (list (romacs-truncate-middle name 10) (romacs-truncate-middle name 24) name))))
+    (delete-dups (list (romacs-truncate-middle name 24) name))))
 
 (defun vc-ref-tag-words (kind name)
   "What the tag of the ref NAME of KIND says, in its colour, where no box is

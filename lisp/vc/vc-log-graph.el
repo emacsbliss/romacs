@@ -335,18 +335,19 @@ every ref's name besides."
 
 (defun vc-log-graph--header ()
   "Keep the listing state and active filters ahead of the log title."
-  (let* ((badges (vc-log-filter-badges vc-log-graph--scope))
+  (let* ((file (plist-get vc-log-graph--scope :file))
+         (path (unless (equal file (plist-get vc-log-graph--base-scope :file)) file))
+         (forms (vc-log-filter-badge-forms vc-log-graph--scope path))
+         (badges (car (last forms)))
          (status (vc-log-graph--status))
-         (file (plist-get vc-log-graph--scope :file))
-         (filter (when (or (vc-log-filter-active-p vc-log-graph--scope)
-                           (and file (not (equal file (plist-get vc-log-graph--base-scope :file)))))
-                   (propertize (or (vc-icon 'filter 'vc-log-graph-hint) "[F]") 'help-echo "Filtered")))
+         (filter (when (or path (vc-log-filter-active-p vc-log-graph--scope))
+                   (propertize (or (vc-icon 'filter 'default) "[F]") 'help-echo "Filtered")))
          (icon (vc-icon-space 'commit))
          (names (vc-ref-tag-header-names (or vc-log-graph--title "")))
          (titles (cl-loop for name in names
-                          collect (concat icon (propertize (string-replace "%" "%%" name) 'face 'vc-change-title)
-                                          (when badges (concat "  " badges))))))
-    (romacs-view-keys-forms (cons badges titles) vc-log-graph--hints
+                          collect (concat (when badges (concat badges "  ")) icon
+                                          (propertize (string-replace "%" "%%" name) 'face 'vc-change-title)))))
+    (romacs-view-keys-forms (append forms titles) vc-log-graph--hints
                             (if (and filter status) (concat filter "  " status) (or filter status)))))
 
 (defun vc-log-graph--empty ()
