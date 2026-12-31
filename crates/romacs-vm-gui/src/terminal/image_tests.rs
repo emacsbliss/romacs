@@ -410,6 +410,7 @@ fn replacement_charges_the_reader_until_it_releases_its_pixels() {
         romacs_vm::TerminalRaster { key: replacement.pixels.uploads[0].key, width: 10000, height: 4000, rgba: vec![] };
     too_big.uploads.push(std::sync::Arc::new(descriptor));
     assert!(projection.has_room(&too_big, false).is_err());
+    assert!(projection.has_room(&too_big, true).is_ok(), "A_SESSION_THAT_STARTS_ANEW_KEEPS_NOTHING");
     too_big.retired.clone_from(&replacement.pixels.retired);
     assert!(projection.has_room(&too_big, false).is_ok());
     projection.has_room(&replacement.pixels, false).unwrap();
