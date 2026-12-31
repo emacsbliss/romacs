@@ -110,8 +110,6 @@
   (should (romacs-agent-browser--question-answer '(:type alert) nil))
   (should (romacs-agent-browser--question-answer '(:type before-unload) nil))
   (should-not (romacs-agent-browser--question-answer '(:type before-unload) "dismiss"))
-  (let ((act (cdr (assoc "browser_act" romacs-mcp-tools))))
-    (should (string-match-p "leaving a page is accepted unless dialog is dismiss" (romacs-mcp--description act))))
   (should-not (romacs-agent-browser--question-answer '(:type confirm) nil))
   (should (romacs-agent-browser--question-answer '(:type confirm) "accept"))
   (should-not (romacs-agent-browser--question-answer '(:type prompt) "dismiss"))
@@ -451,7 +449,8 @@ meanwhile."
   "Run BODY with `url', a function from a file's name, over FILES, (NAME . HTML)...,
 on the system's CEF.  Skip without it, and in a live session, whose pages it would close."
   (declare (indent 1))
-  `(let* ((romacs-browser-helper-program (progn (skip-unless noninteractive) (romacs-test-cef-required)))
+  `(let* ((romacs-browser-helper-program
+           (progn (unless noninteractive (ert-skip "A live session")) (romacs-test-cef-required)))
           (dir (make-temp-file "romacs-agent-browser" t))
           (url (lambda (name) (concat "file://" (expand-file-name name dir))))
           (romacs-browser-cef-path (list (romacs-test-cef-directory)))

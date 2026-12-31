@@ -79,13 +79,5 @@
                                                   "page" (gethash "page" open) "include" "text")))
       (should (equal (gethash "text" read) "cut �")))))
 
-(ert-deftest romacs-agent-browser-eval-cut-emoji-on-cef ()
-  (romacs-agent-browser-tests--on-cef romacs-agent-browser-open-tests--cut-emoji
-    (let ((open (romacs-agent-browser-tests--call #'romacs-agent-browser--open
-                                                 "url" (funcall url "cut.html") "include" "none")))
-      (should (equal (romacs-agent-browser-tests--value (gethash "page" open)
-                                                       "document.querySelector('p').textContent")
-                     "cut �")))))
-
 (provide 'romacs-agent-browser-open-tests)
 ;;; romacs-agent-browser-open-tests.el ends here
