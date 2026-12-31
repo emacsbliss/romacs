@@ -27,10 +27,6 @@
 (require 'romacs-browser)
 (require 'romacs-browser-read-script)
 
-(defconst romacs-browser--read-world
-  (list "romacs-read-2" "__romacsRead" romacs-browser--read-script)
-  "The read world, as `romacs-browser-world-call' takes it.")
-
 (defvar romacs-browser--read-refs (make-hash-table)
   "Each page's next element ref: a new document's refs go on from its
 last one's, so a ref names one element for the life of its page.")
