@@ -261,6 +261,25 @@
         (romacs-complete--preview-draw (copy-sequence romacs-complete--preview-state) "old")
         (should (equal (buffer-string) "new"))))))
 
+(ert-deftest romacs-complete-file-previews-an-open-image ()
+  (require 'image-mode)
+  (let ((file (make-temp-file "picker" nil ".svg"
+                              "<svg xmlns='http://www.w3.org/2000/svg' width='50' height='20'/>"))
+        romacs-complete--preview-job result)
+    (unwind-protect
+        (with-current-buffer (find-file-noselect file)
+          (unwind-protect
+              (let ((major-mode 'image-mode) (image-transform-resize nil))
+                (image-toggle-display-image)
+                (romacs-complete-preview-file file 48 10 (lambda (s) (setq result s)))
+                (when romacs-complete--preview-job (isolate-await romacs-complete--preview-job))
+                (should (eq (car-safe result) 'image))
+                (set-buffer-modified-p t)
+                (should (stringp (romacs-complete-file-tests--preview))))
+            (set-buffer-modified-p nil)
+            (kill-buffer)))
+      (delete-file file))))
+
 (ert-deftest romacs-complete-file-image-fits-pane ()
   "Constrain both axes and let the image keep its own aspect ratio."
   (let ((file (make-temp-file "picker" nil ".svg"

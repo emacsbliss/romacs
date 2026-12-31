@@ -284,14 +284,20 @@ callback for its snapshot.  It runs in the reader, after a short idle.")
             (romacs-complete--private-file-p buffer-file-truename)))))
 
 (defun romacs-complete--buffer-preview (name width lines deliver)
-  "Copy a bounded excerpt at point, leaving NAME where it is."
-  (funcall deliver
-           (when-let* ((source (get-buffer name)))
-             (with-current-buffer source
-               (concat (romacs-complete--preview-heading 'buffer name (format-mode-line mode-name) width)
-                       (unless (romacs-complete--private-buffer-p)
-                         (let ((text (romacs-complete--excerpt lines)))
-                           (if (derived-mode-p 'text-mode) (romacs-complete-preview-prose text) text))))))))
+  "Show a bounded excerpt at point or the saved image, leaving NAME where it is."
+  (if-let* ((source (get-buffer name)))
+      (with-current-buffer source
+        (let ((private (romacs-complete--private-buffer-p)))
+          (if (and (not private) (derived-mode-p 'image-mode) (not (buffer-modified-p))
+                   buffer-file-name (not (file-remote-p buffer-file-name))
+                   (not (find-file-name-handler buffer-file-name 'insert-file-contents)))
+              (romacs-complete--request-file buffer-file-name width lines deliver)
+            (let ((heading (romacs-complete--preview-heading 'buffer name (format-mode-line mode-name) width))
+                  (text (unless private (romacs-complete--excerpt lines))))
+              (funcall deliver (concat heading (if (and text (derived-mode-p 'text-mode))
+                                                  (romacs-complete-preview-prose text)
+                                                text)))))))
+    (funcall deliver nil)))
 
 (defun romacs-complete--colour-head (file text)
   "In the file worker, colour only a short, ordinary source excerpt."

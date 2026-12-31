@@ -780,23 +780,21 @@ MIME-Version header before proceeding."
 
 (defun mm-copy-to-buffer ()
   "Copy the contents of the current buffer to a fresh unibyte buffer."
-  (let ((obuf (current-buffer))
-        (mb enable-multibyte-characters)
-	(nbuf (generate-new-buffer " *mm*"))
-        beg)
+  (let ((source (current-buffer))
+        (part (generate-new-buffer " *mm*")))
     (goto-char (point-min))
     (search-forward-regexp "^\n" nil 'move) ;; There might be no body.
-    (setq beg (point))
-    (with-current-buffer nbuf
-      (set-buffer-multibyte nil))
-    (if (null mb)
-	(with-current-buffer nbuf
-	  (insert-buffer-substring obuf beg)
-	  (current-buffer))
-      (encode-coding-region beg (point-max) 'utf-8-emacs-unix nbuf)
-      (with-current-buffer nbuf
-        (goto-char (point-max))
-        (current-buffer)))))
+    (with-current-buffer part (set-buffer-multibyte nil))
+    (if (not enable-multibyte-characters)
+        (let ((beg (point)))
+          (with-current-buffer part (insert-buffer-substring source beg)))
+      ;; Encoding drops the properties of decrypted text.
+      (let ((secret (romacs-secret-in (point) (point-max))))
+        (encode-coding-region (point) (point-max) 'utf-8-emacs-unix part)
+        (with-current-buffer part
+          (goto-char (point-max))
+          (when secret (put-text-property (point-min) (point-max) 'romacs-secret t)))))
+    part))
 
 (defun mm-display-parts (handle)
   (cond
