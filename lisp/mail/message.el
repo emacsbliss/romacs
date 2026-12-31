@@ -3121,14 +3121,10 @@ See also `message-forbidden-properties'."
 Like `text-mode', but with these additional commands:
 
 \\{message-mode-map}"
-  (setq-local message-reply-buffer nil)
-  (setq-local message-inserted-headers nil)
-  (setq-local message-send-actions nil)
-  (setq-local message-return-action nil)
-  (setq-local message-exit-actions nil)
-  (setq-local message-kill-actions nil)
-  (setq-local message-postpone-actions nil)
-  (setq-local message-draft-article nil)
+  (setq-local message-reply-buffer nil message-inserted-headers nil message-draft-article nil
+	      message-send-actions nil message-return-action nil message-exit-actions nil
+	      message-kill-actions nil message-postpone-actions nil message-reply-headers nil
+	      message-sent-message-via nil message-mime-part 0)
   (setq buffer-offer-save t)
   (setq-local facemenu-add-face-function
        (lambda (face end)
@@ -3138,10 +3134,7 @@ Like `text-mode', but with these additional commands:
 	     (error "Face %s not configured for %s mode" face mode-name)))
 	 ""))
   (setq-local facemenu-remove-face-function t)
-  (setq-local message-reply-headers nil)
   (mapc #'make-local-variable '(message-newsreader message-mailer message-post-method))
-  (setq-local message-sent-message-via nil)
-  (setq-local message-mime-part 0)
   (message-setup-fill-variables)
   (yank-media-handler "image/.*" #'message--yank-media-image-handler)
   (when message-fill-column
@@ -3177,15 +3170,18 @@ Like `text-mode', but with these additional commands:
 
 (defun message-run-hook (hook)
   "Run HOOK like `run-hooks', but each function of it from the current buffer."
-  (run-hook-wrapped hook (lambda (function) (save-current-buffer (funcall function)) nil)))
+  (run-hook-wrapped hook (lambda (function)
+			   (unless (and (symbolp function) (get function 'message-guard))
+			     (save-current-buffer (funcall function) nil)))))
 
 (defun message--guard-hook (hook)
-  "Have the next `run-hooks' of HOOK here do as `message-run-hook' does.
+  "Have each `run-hooks' of HOOK here do as `message-run-hook' does.
 Return a function that ends this, whether or not HOOK was run."
   (let ((guard (make-symbol "message-guard")) (draft (current-buffer)))
+    (put guard 'message-guard t)
     (fset guard (lambda ()
 		  (let ((all (symbol-value hook)))
-		    (remove-hook hook guard t)
+		    (set hook (copy-sequence all))
 		    (setcdr (memq guard all) nil) ; `run-hooks' goes no further in it.
 		    (message-run-hook hook))))
     (add-hook hook guard -101 t)	; Before all others.
@@ -3200,14 +3196,20 @@ Return a function that ends this, whether or not HOOK was run."
 	  (apply function args))
       (mapc #'funcall ends))))
 
+(defun message--minor-mode-hooks (mode)
+  "The hooks that turning the minor MODE on, or off again, runs."
+  (mapcar (lambda (end) (intern (format "%s-%s" mode end))) '(hook on-hook off-hook)))
+
 (defun message-turn-on-minor-mode (mode)
   "Turn on the minor MODE, and run its hooks as `message-run-hook' does."
-  (message-run-guarded (mapcar (lambda (end) (intern (format "%s-%s" mode end))) '(hook on-hook)) mode 1))
+  (message-run-guarded (message--minor-mode-hooks mode) mode 1))
 
 (defun message-turn-on-mode ()
-  "Turn on `message-mode', and run its hooks as `message-run-hook' does."
+  "Turn on `message-mode'.  Run its hooks as `message-run-hook' does, and those of
+the minor modes, some of which a global one or a hook turns on."
   (message-run-guarded '(change-major-mode-hook) (lambda () (delay-mode-hooks (message-mode))))
   (message-run-guarded `(change-major-mode-after-body-hook after-change-major-mode-hook ,@delayed-mode-hooks
+                          ,@(cl-delete-if-not #'boundp (mapcan #'message--minor-mode-hooks (cl-adjoin 'flyspell-mode minor-mode-list)))
                           ,@(and buffer-file-name '(hack-local-variables-hook auto-save-mode-hook))) ; Turned off on a RAM disk.
                        #'run-mode-hooks))
 

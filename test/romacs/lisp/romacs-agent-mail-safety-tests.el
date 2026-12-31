@@ -203,6 +203,50 @@ functions for it go."
                        (romacs-agent-mail-safety-tests--local-hooks))))
       (should (equal before (romacs-agent-mail-safety-tests--state mine))))))
 
+(defconst romacs-agent-mail-safety-tests--global-hooks
+  '(flyspell-mode-hook flyspell-mode-on-hook flyspell-mode-off-hook font-lock-mode-hook)
+  "Hooks of minor modes that a global one turns on as a draft gets its mode.")
+
+(ert-deftest romacs-agent-mail-safety-the-hooks-of-a-global-mode-stay-in-the-draft ()
+  "Where a global mode turns a minor mode on in a draft, or a hook does too, or
+Flyspell turns itself off again without a dictionary, no other draft changes."
+  (let ((flyspell (bound-and-true-p global-flyspell-mode)) (font-lock global-font-lock-mode))
+    (dolist (how '(global no-dictionary hook-too off))
+      (dolist (tool '(("mail_draft" "show" :false) ("mail_send" "dry_run" t)))
+        (ert-info ((format "%s %s" (car tool) how) :prefix "Call: ")
+          (romacs-agent-mail-safety-tests--with
+            (let* ((mine (romacs-agent-mail-safety-tests--mine)) (before nil) (seen nil) (answer nil)
+                   (ispell-dictionary (and (eq how 'no-dictionary) "xx_NONE")) (ispell-local-dictionary nil)
+                   (message-mode-hook (if (eq how 'hook-too) (cons #'flyspell-mode message-mode-hook) message-mode-hook))
+                   (functions (lambda (hook)
+                                (list (lambda () (push (list hook 1 (current-buffer)) seen) (set-buffer mine))
+                                      (lambda () (push (list hook 2 (current-buffer)) seen) (goto-char (point-max)) (insert "Next."))))))
+              (unwind-protect
+                  (progn
+                    (dolist (mode '(global-flyspell-mode global-font-lock-mode)) (funcall mode (if (eq how 'off) -1 1)))
+                    (setq before (romacs-agent-mail-safety-tests--state mine) romacs-agent-mail-safety-tests--made nil)
+                    (cl-progv romacs-agent-mail-safety-tests--global-hooks
+                        (mapcar functions romacs-agent-mail-safety-tests--global-hooks)
+                      (setq answer (apply #'romacs-agent-mail-safety-tests--call (car tool) "to" "a@example.org" "body" "Text." (cdr tool)))))
+                (global-flyspell-mode (if flyspell 1 -1))
+                (global-font-lock-mode (if font-lock 1 -1)))
+              (should (hash-table-p answer))
+              (should (equal before (romacs-agent-mail-safety-tests--state mine)))
+              (should-not (cl-find mine seen :key #'caddr))
+              ;; Its draft was the first to be made.
+              (let* ((draft (car (last romacs-agent-mail-safety-tests--made))) (name (gethash "draft" answer))
+                     (both (lambda (hook) (and (member (list hook 1 draft) seen) (member (list hook 2 draft) seen) t))))
+                (dolist (hook '(flyspell-mode-hook font-lock-mode-hook))
+                  (should (eq (not (eq how 'off)) (funcall both hook))))
+                (pcase how
+                  ('off (should-not seen))
+                  ('no-dictionary (should (funcall both 'flyspell-mode-off-hook)))
+                  (_ (should (or (funcall both 'flyspell-mode-on-hook) (funcall both 'flyspell-mode-off-hook)))))
+                (when name
+                  (should (eq draft (get-buffer name)))
+                  (dolist (hook romacs-agent-mail-safety-tests--global-hooks)
+                    (should-not (local-variable-p hook draft))))))))))))
+
 (ert-deftest romacs-agent-mail-safety-a-view-of-a-call-given-up-is-not-shown ()
   "A hook that runs as a view opens can outlast the call: then nothing of it is left."
   (pcase-dolist (`(,tool ,hook ,method ,result)
