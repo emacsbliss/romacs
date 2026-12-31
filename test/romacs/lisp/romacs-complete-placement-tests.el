@@ -467,6 +467,16 @@ each is from the next one's top: (TOP HEIGHT STEP), or nil without lines.")
             (should (length= rows 12))
             (should (= (cl-count-if #'consp rows) 7))))))))
 
+(ert-deftest romacs-complete-list-ends-below-the-line-it-would-cut ()
+  (romacs-complete-placement-tests--in-prompt
+    (let ((romacs-complete-position 'top)
+          (romacs-complete-placement-tests--lines '(46 25 25)))
+      (pcase-let ((`(,_ ,top ,_ ,height) (romacs-complete-placement-tests--placed 2)))
+        (should (zerop (mod (- (+ top height) 46) 25)))
+        (setq romacs-complete-placement-tests--lines '(51 25 25))
+        (should (= height (nth 3 (romacs-complete-placement-tests--placed 2))))
+        (should (= top (nth 1 (romacs-complete-placement-tests--placed 5))))))))
+
 (ert-deftest romacs-complete-short-frame-leaves-half-a-line-below-the-header ()
   (romacs-complete-placement-tests--in-prompt
     (let ((romacs-complete-position 'top) (height 340)

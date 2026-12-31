@@ -336,6 +336,17 @@ given: as many as its border has under the last."
       (setq romacs-complete--snapped-top (cons top (if (>= start minimum) start top)))))
   (cdr romacs-complete--snapped-top))
 
+(defvar-local romacs-complete--snapped-bottom nil
+  "Bottom edge and the extra space to keep below the last candidate.")
+
+(defun romacs-complete--bottom-space (edge ch root)
+  "End below the line cut by EDGE if less than CH pixels will do.
+Keep the same space while previews change the text in ROOT."
+  (unless (eq edge (car romacs-complete--snapped-bottom))
+    (setq romacs-complete--snapped-bottom (cons edge (romacs-complete--row-cut edge))))
+  (let ((space (cdr romacs-complete--snapped-bottom)))
+    (if (and (< space ch) (<= (+ edge space romacs-layer-margin) (frame-native-height root))) space 0)))
+
 (defun romacs-complete--cut-air (frame rows height)
   "`romacs-complete--air' of FRAME with ROWS as FRAME is HEIGHT pixels, less
 than it needs where its parent ends: the input is never what is cut."
@@ -541,12 +552,14 @@ its input stays put.  At `bottom' grow upward from the mode line."
          ;; laid out for a minibuffer as wide as the frame, as GNU's is.
          (prompt (and (= rows 0) romacs-complete--prompt-width))
          (width (if prompt (romacs-complete--prompt-box prompt room cw) normal))
-         (height (+ (* rows ch) mini)))
+         (height (+ (* rows ch) mini))
+         (top (max 0 (romacs-complete--panel-top root ch (* 2 border) height))))
+    (when (and (> rows 0) (memq romacs-complete-position '(top center)))
+      (cl-incf height (romacs-complete--bottom-space (+ top height (* 2 border)) ch root)))
     ;; Centred on the frame: child frames are placed from its native
     ;; origin, outside the internal border round the windows.
     (list (/ (- (frame-native-width root) width (* 2 border)) 2)
-          (max 0 (romacs-complete--panel-top root ch (* 2 border) height))
-          width height)))
+          top width height)))
 
 (defvar romacs-complete--looks nil
   "The frame, glass setting and given box the layer's look was last made for.")
