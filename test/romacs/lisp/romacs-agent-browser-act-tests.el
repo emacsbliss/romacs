@@ -3,10 +3,12 @@
 
 (require 'ert)
 (require 'cl-lib)
+(require 'romacs-browser-downloads)
 (require 'romacs-agent-browser-tests)
 
 (defvar romacs-browser-adblock-lists)
 (defvar romacs-browser-adblock--sent)
+(declare-function romacs-browser--focus "prims/browser.rs" (id flag))
 
 (defmacro romacs-agent-browser-tests--on-form (html &rest body)
   "Open HTML on CEF and run BODY with its page, refs and actions."
@@ -20,6 +22,60 @@
                  (act (&rest args) (apply #'romacs-agent-browser-tests--call #'romacs-agent-browser--act
                                           "page" page args)))
          ,@body))))
+
+(defun romacs-agent-browser-tests--raw-value (page expression)
+  "Evaluate EXPRESSION on PAGE without a user gesture or the tool under test."
+  (let ((reply (romacs-browser-call page "Runtime.evaluate" (list :expression expression :returnByValue t) 5)))
+    (plist-get (plist-get reply :result) :value)))
+
+(defun romacs-agent-browser-tests--blur (page)
+  "Leave PAGE and wait for its window to lose focus without sending a gesture."
+  (romacs-browser--focus page t)
+  (romacs-browser--focus page nil)
+  (should (romacs-agent-browser-tests--until
+           (lambda () (romacs-agent-browser-tests--raw-value page "!document.hasFocus()")))))
+
+(ert-deftest romacs-agent-browser-eval-leaves-a-blurred-page-alone-on-cef ()
+  (romacs-agent-browser-tests--on-cef
+      '(("read.html" . "<title>Inbox</title><script>let visits=0; onfocus=()=>visits++</script>"))
+    (let* ((open (romacs-agent-browser-tests--call #'romacs-agent-browser--open "url" (funcall url "read.html")))
+           (page (gethash "page" open)))
+      (romacs-agent-browser-tests--blur page)
+      (should (equal (romacs-agent-browser-tests--raw-value page "visits = 0") 0))
+      (should (equal (romacs-agent-browser-tests--value page "document.title") "Inbox"))
+      (should (equal (romacs-agent-browser-tests--value page "[document.hasFocus(),visits].join()") "false,0")))))
+
+(ert-deftest romacs-agent-browser-one-download-per-click-on-cef ()
+  "Focus may return.  The page sees just three clicks and cannot save a fourth file."
+  (romacs-agent-browser-tests--on-form
+      "<input id=field><button onclick='save()'>Save</button>
+<script>
+field.focus();
+let events = [], n = 0;
+for (const type of ['focus','focusin','click','auxclick','dblclick','contextmenu','wheel','keydown','keypress','keyup',
+                    'mousedown','mouseup','mousemove','mouseover','mouseout','mouseenter','mouseleave',
+                    'pointerdown','pointerup','pointermove','pointerover','pointerout','pointerenter','pointerleave','pointercancel'])
+  addEventListener(type, () => events.push(type), true);
+function save() {
+  const a = document.createElement('a');
+  a.href = 'data:text/plain,hello';
+  a.download = ++n + '.txt';
+  a.click();
+}
+</script>"
+    (let ((romacs-browser-download-directory (expand-file-name "saved" dir)))
+      (romacs-agent-browser-tests--blur page)
+      (should (equal (romacs-agent-browser-tests--raw-value page "events.length = 0") 0))
+      (dolist (name '("1.txt" "2.txt" "3.txt"))
+        (act "action" "click" "ref" (ref "Save"))
+        (ert-info (name)
+          (should (romacs-agent-browser-tests--until
+                   (lambda () (file-exists-p (expand-file-name name romacs-browser-download-directory)))))))
+      (let ((events (romacs-agent-browser-tests--raw-value page "save(); events")))
+        (should (equal (seq-remove (lambda (type) (member type '("focus" "focusin"))) (append events nil))
+                       '("click" "click" "click"))))
+      (let ((fourth (expand-file-name "4.txt" romacs-browser-download-directory)))
+        (should-not (romacs-agent-browser-tests--until (lambda () (file-exists-p fourth))))))))
 
 (ert-deftest romacs-agent-browser-refused-input-stays-out-of-the-focused-field-on-cef ()
   (romacs-agent-browser-tests--on-form
@@ -73,6 +129,16 @@
       (act "fill" (vector (vector (ref "Card") "4242424242424242") (vector (ref "CVC") code))
            "action" "click" "ref" (ref "Pay")))
     (should (equal (romacs-agent-browser-tests--value page "paid.join()") "12,123"))))
+
+(ert-deftest romacs-agent-browser-refill-after-document-write-on-cef ()
+  (romacs-agent-browser-tests--on-form "<p>Loading</p>"
+    (romacs-agent-browser-tests--value page
+      "document.open(); document.write('<input name=Code oninput=nextField.focus()><input id=nextField name=Next>');
+       document.close(); 1")
+    (setq snapshot (romacs-agent-browser-tests--call #'romacs-agent-browser--snapshot "page" page "include" "elements"))
+    (dotimes (_ 2)
+      (let ((answer (act "action" "type" "ref" (ref "Code") "text" "one")))
+        (should (string-match-p "text Code = one" (gethash "fields" answer)))))))
 
 (ert-deftest romacs-agent-browser-focus-leaves-during-input-on-cef ()
   (romacs-agent-browser-tests--on-form
