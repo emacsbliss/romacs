@@ -24,6 +24,7 @@
 //! place among the harness's lines, never written to it. With `"journal":LINE`
 //! beside a write, that line is journaled in its place: a message carrying
 //! image bytes is kept as a reference, as a replay reads every record.
+//! `"run":ID` beside `from` refuses an attachment to any other run.
 //!
 //! `--note JSON` journals `{"seq":N,"t":SECS,"note":JSON}` as the run's
 //! first record, before anything the harness writes: never written to
@@ -60,7 +61,7 @@ mod host_output;
 mod host_ring;
 mod host_rollout;
 mod host_run;
-use host_run::{host_run_id, resolve_harness};
+use host_run::{refused_run, resolve_harness, resolve_host_run};
 
 use serde_json::{Value as Json, json};
 use std::fs::{File, OpenOptions};
@@ -296,6 +297,7 @@ impl Store {
         match self {
             Store::Ring(ring) => ring.ack_json(id, harness, "ring"),
             Store::Journal { ring: Some(ring), .. } if harness && cold => ring.ack_json(id, true, "coldSummary"),
+            Store::Journal { ring: Some(ring), .. } if harness => json!({"attached": id, "hostRun": ring.host_run()}),
             Store::Journal { .. } if harness => json!({"attached": id}),
             Store::Journal { .. } => json!({"attached": id, "notesOnly": true}),
         }
@@ -380,6 +382,12 @@ fn attach(shared: &Host, mut stream: UnixStream, request: &Json, harness: bool) 
     // relays. Only warn it early if it already asked to take over.
     let warnings = steal || request.pointer("/attach/storageWarnings").and_then(Json::as_bool) == Some(true);
     let mut shared = if warnings { shared.lock_attachment(&mut stream)? } else { shared.lock() };
+    // Before anything is said or taken: an editor after another run learns so
+    // even of one that ended, and steals nothing from this one's.
+    if harness && let Some(refusal) = refused_run(request, shared.store.host_run()) {
+        let _ = writeln!(stream, "{refusal}");
+        return None;
+    }
     if shared.closed { return None; }
     if shared.attached.is_some() && !steal {
         let _ = writeln!(stream, "{}", json!({"refused": "attached", "pid": std::process::id()}));
@@ -569,7 +577,7 @@ fn output_line(line: &[u8]) -> String {
 }
 
 fn open_store(config: &Config) -> Result<(Store, String), String> {
-    let host_run = host_run_id();
+    let host_run = resolve_host_run(config);
     let store = if config.ring {
         let base = host_ring::initial_seq(&config.dir, config.seq_floor)?;
         Store::Ring(host_ring::RingStore::open_unwritten(&config.dir, config.log.clone(), base, 0, resolve_harness(config), host_run.clone()))
@@ -781,6 +789,7 @@ fn main() {
 mod tests {
     use super::*;
     mod recovery;
+    mod run_lease;
 
     fn test_session(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("romacs-splice-{name}-{}", std::process::id()));
