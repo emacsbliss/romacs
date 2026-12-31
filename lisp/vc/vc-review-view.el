@@ -94,7 +94,7 @@ no WORK."
              (cons (group 'worktrees "Worktrees to review" 'worktree rows) rows)))
          (when branches
            (let ((rows (seq-remove #'vc-worktree-settled-p branches)))
-             (cons (group 'branches "Branches to review" 'vc-branch rows) rows)))
+             (cons (group 'branches "Branches to review" 'branch rows) rows)))
          (when settled
            (cons (group 'settled "Settled" 'vc-settled settled :folded (not show-settled))
                  (and show-settled settled))))))))

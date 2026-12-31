@@ -194,7 +194,7 @@ With KEEP-OFFER, lose a choice that scrolls away instead of choosing another."
   "ROWS, each (CANDIDATE PREFIX SUFFIX), with each candidate's icon before
 its prefix, where its category has icons (`romacs-icons-for-completion').
 While nerd-icons-completion's mode is on, that package's show instead."
-  (if (or (not (romacs-icons-p 'completion)) (bound-and-true-p nerd-icons-completion-mode))
+  (if (or (not (romacs-icons-show-p 'completion)) (bound-and-true-p nerd-icons-completion-mode))
       rows
     (mapcar (lambda (row)
               (if-let* ((icon (romacs-icons-for-completion category (car row))))

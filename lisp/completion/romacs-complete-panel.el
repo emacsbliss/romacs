@@ -104,7 +104,7 @@ in, for their text to start where what is typed does.")
   "Align the prompt with candidate names and the count with the right edge."
   (let ((category (romacs-complete--metadata-get 'category)))
     (romacs-complete--align-count
-     (and (romacs-icons-p 'completion) (not (bound-and-true-p nerd-icons-completion-mode))
+     (and (romacs-icons-show-p 'completion) (not (bound-and-true-p nerd-icons-completion-mode))
           (romacs-icons-for-completion category (if (and (eq category 'multi-category) (> romacs-complete--total 0))
                                                     (aref romacs-complete--candidates 0) ""))
           "  "))))
