@@ -611,8 +611,7 @@ impl Vm {
         self.known_var(Known::RomacsPaneHeaderNameWidth).index_value().unwrap_or(48)
     }
 
-    /// NAME cut to `romacs-pane-header-name-width` columns, and to at most
-    /// LIMIT, under BUF's width rule, kept in RULE once read.
+    /// Cut NAME to LIMIT or the configured maximum, caching BUF's width rule.
     fn shown_buffer_name<'a>(&mut self, name: &'a str, limit: usize, buf: Value, rule: &mut Option<WidthRule>) -> Result<Cow<'a, str>> {
         let width = self.header_name_limit().min(limit);
         if (!name.is_ascii() || name.len() > width) && rule.is_none() { *rule = Some(self.buffer_width_rule(buf)?); }
@@ -772,7 +771,8 @@ impl Vm {
                 Some(self.shown_buffer_name(name, *limit, bar.buffer, &mut bar.rule)?)
             } else { None };
             fit(&mut pieces, columns, bar.rule.as_ref(), longer.as_deref());
-        } else if !floating && let Some((name, _)) = &bar.clipped_name {
+        }
+        if !floating && let Some((name, _)) = &bar.clipped_name {
             super::cut::restore_name(&mut pieces, columns, bar.rule.as_ref(), name, self.header_name_limit());
         }
         Ok((pieces, bar.palette))

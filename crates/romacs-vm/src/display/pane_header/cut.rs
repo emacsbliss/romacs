@@ -94,13 +94,16 @@ pub(super) fn segment_cut(text: &str, room: usize, rule: Option<&WidthRule>) -> 
 }
 
 pub(super) fn kept_pieces(pieces: &[PieceOut], columns: usize) -> Vec<bool> {
-    let width: usize = pieces.iter().map(|p| p.width).sum();
     let mut keep = vec![true; pieces.len()];
-    if width > columns {
-        let mut ranked: Vec<(i64, usize)> = pieces.iter().enumerate().filter_map(|(i, p)| Some((p.priority?, i))).collect();
-        drop_ranked(pieces, &mut ranked, width, columns, |i| keep[i] = false);
-    }
+    kept_width(pieces, columns, |i| keep[i] = false);
     keep
+}
+
+fn kept_width(pieces: &[PieceOut], columns: usize, drop_at: impl FnMut(usize)) -> usize {
+    let width: usize = pieces.iter().map(|p| p.width).sum();
+    if width <= columns { return width; }
+    let mut ranked: Vec<_> = pieces.iter().enumerate().filter_map(|(i, p)| Some((p.priority?, i))).collect();
+    drop_ranked(pieces, &mut ranked, width, columns, drop_at)
 }
 
 fn drop_ranked(pieces: &[PieceOut], ranked: &mut [(i64, usize)], mut width: usize, columns: usize,
@@ -302,11 +305,13 @@ fn tab_parts(p: &PieceOut) -> (Option<std::ops::Range<usize>>, Option<usize>) {
 /// The embedded tab's share protects the line until we know its width.
 /// Use only columns left after every segment, including the alignment gap.
 pub(super) fn restore_name(pieces: &mut [PieceOut], columns: usize, rule: Option<&WidthRule>, full: &str, maximum: usize) {
-    let used: usize = pieces.iter().map(|p| p.width).sum();
+    let used = kept_width(pieces, columns, |_| {});
+    // Keep the blank that budget leaves before a visit's outcome.
+    let gap = usize::from(pieces.iter().any(|p| p.name.as_deref() == Some("return") && p.width > 0));
     let Some(tab) = pieces.iter_mut().find(|p| p.name.as_deref() == Some("tab")) else { return };
     let (Some(span), _) = tab_parts(tab) else { return };
     let before = text_columns(&tab.text[span.clone()], rule);
-    let limit = maximum.min(before + columns.saturating_sub(used));
+    let limit = maximum.min(before + columns.saturating_sub(used + gap));
     if limit <= before { return; }
     let shown = middle_cut(full, limit, rule);
     if text_columns(&shown, rule) > before {
