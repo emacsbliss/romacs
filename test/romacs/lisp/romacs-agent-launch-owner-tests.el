@@ -123,7 +123,9 @@
           (romacs-agent--attempt-over b)
           ;; SMELL(test-stub): The peer's host answers, without a real socket or unit.
           (cl-letf (((symbol-function 'romacs-agent--verified-host) #'always)
+                    ;; SMELL(test-stub): Observe attachment instead of opening a socket.
                     ((symbol-function 'romacs-agent--attach) (lambda (&rest _) (setq attached t)))
+                    ;; SMELL(test-stub): Observe Stop without signalling any host.
                     ((symbol-function 'romacs-agent--stop-harness) (lambda (&rest _) (setq stopped t))))
             (pcase action
               ('resume (romacs-agent-resume s) (should attached))

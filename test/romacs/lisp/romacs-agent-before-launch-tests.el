@@ -136,9 +136,13 @@
 (defun romacs-agent-before-launch-tests--finish (process)
   "Let PROCESS finish successfully and handle its sentinel."
   (process-send-eof process)
+  ;; Exit can be visible one turn before the sentinel resumes the launch.
   (let ((limit (+ 5 (float-time))))
-    (while (and (process-live-p process) (< (float-time) limit))
-      (accept-process-output process 0.1)))
+    (while (and (< (float-time) limit)
+                (or (process-live-p process)
+                    (cl-loop for entry being the hash-values of romacs-agent--attempts
+                             thereis (eq process (cdar entry)))))
+      (accept-process-output nil 0.05)))
   (should-not (process-live-p process)))
 
 (ert-deftest romacs-agent-before-launch-turn-reselects-before-retiring-input ()
