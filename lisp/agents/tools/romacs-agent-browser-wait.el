@@ -94,9 +94,9 @@ meanwhile.")
   "The pages agents opened and have not shown: page id to (BUFFER . LAST-USED).")
 
 (defvar romacs-agent-browser--downloads (make-hash-table)
-  "Running downloads already reported, by id.
+  "Running downloads reported or left pending by an earlier call, by id.
 The value is t for a known path, or (LABEL . DESTINATION) when the
-call answered before the path arrived and still owes the outcome.")
+call ended before the path arrived and still owes the outcome.")
 
 (defvar romacs-agent-browser--late (make-hash-table)
   "What pages did while no tool waited on them, for their next answer:
@@ -579,8 +579,6 @@ Reconsider both after each HEAD and inline READ, begun at BEGAN, which can park.
       (when-let* ((earlier (romacs-agent-browser--take-late page)))
         (puthash "earlier" (string-join earlier "\n") answer))
       (unless (romacs-agent-browser--terminal w state)
-        (dolist (saving (plist-get w :saving))
-          (puthash (car saving) (cons (plist-get w :label) (cdr saving)) romacs-agent-browser--downloads))
         (puthash page (plist-get w :label) romacs-agent-browser--last))
       (romacs-agent-browser--put watch :untold nil))
     answer))
@@ -667,12 +665,15 @@ then performing or withdrawn while on the stack, then nil."
   "Release WATCH and wake the next turn.  A performer releases itself."
   (if (memq (plist-get (cdr watch) :run) '(performing withdrawn))
       (romacs-agent-browser--put watch :run 'withdrawn)
-    (let ((first (eq watch (assq (car watch) romacs-agent-browser--watches))))
-      (when (and first (not (eq (plist-get (cdr watch) :gone) 'closed)))
-        (dolist (line (reverse (plist-get (cdr watch) :untold)))
-          (romacs-agent-browser--later (car watch) (plist-get (cdr watch) :label) line)))
+    (let* ((page (car watch)) (w (cdr watch)) (first (eq watch (assq page romacs-agent-browser--watches))))
+      (when (and first (not (eq (plist-get w :gone) 'closed)))
+        (dolist (line (reverse (plist-get w :untold)))
+          (romacs-agent-browser--later page (plist-get w :label) line))
+        (when (and (plist-get w :saving) (not (romacs-agent-browser--terminal w (romacs-agent-browser--state page))))
+          (dolist (saving (plist-get w :saving))
+            (puthash (car saving) (cons (plist-get w :label) (cdr saving)) romacs-agent-browser--downloads))))
       (setq romacs-agent-browser--watches (delq watch romacs-agent-browser--watches))
-      (when (and first (assq (car watch) romacs-agent-browser--watches))
+      (when (and first (assq page romacs-agent-browser--watches))
         (romacs-mcp-deferred-wake)))))
 
 (defun romacs-agent-browser--wanted (watch)

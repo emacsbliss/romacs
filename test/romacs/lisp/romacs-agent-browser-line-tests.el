@@ -464,5 +464,20 @@
       (should (equal sent '((1 . 3))))
       (should-not romacs-agent-browser--watches))))
 
+(ert-deftest romacs-agent-browser-line-cancel-before-first-path ()
+  "An accepted file still belongs to the canceled click once its path arrives."
+  (romacs-agent-browser-line--with-page
+    (let ((a (romacs-agent-browser-line--click 3))
+          (b (romacs-agent-browser-line--click 4)))
+      (romacs-agent-browser--put (romacs-agent-browser--owner 1) :saving '((7 . "/d/a")))
+      (funcall (nth 3 a))
+      (should-not (funcall (nth 1 b)))
+      (romacs-agent-browser--hear 1 'download '(:download 7 :status complete :path "/d/a"))
+      (setq now 12.1)
+      (let ((answer (car (funcall (nth 1 b)))))
+        (should-not (gethash "downloads" answer))
+        (should (equal (gethash "earlier" answer) "after browser_act click 3: download complete: /d/a")))
+      (funcall (nth 3 b)))))
+
 (provide 'romacs-agent-browser-line-tests)
 ;;; romacs-agent-browser-line-tests.el ends here
