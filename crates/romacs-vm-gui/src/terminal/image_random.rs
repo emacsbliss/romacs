@@ -184,6 +184,7 @@ impl Play {
     /// Every row shows what its text names. In a FULL grid one in the history
     /// may show nothing.
     fn check(&self, full: bool) {
+        assert!(lock(&self.h.tap.shared).images.agrees(), "a placement and its cells tell different stories");
         let grid = self.h.term.grid();
         for at in grid.topmost_line().0..=grid.bottommost_line().0 {
             let named = resolve(&grid[Line(at)]).filter_map(|tile| Some((tile.column, self.wanted(&tile)?)));

@@ -7,6 +7,7 @@ mod draft;
 mod geometry;
 mod images;
 mod kitty;
+mod layer;
 mod placeholders;
 mod placements;
 mod scale;

@@ -247,6 +247,16 @@ fn an_image_placed_over_text_hides_it_until_it_goes() {
     }
 }
 
+/// The picture takes the cells of the text, not more of them.
+#[test]
+fn an_image_placed_over_text_needs_no_room_of_its_own() {
+    let mut h = terminal();
+    h.send(&(image(5, 80, 200, 1) + &text(5, 80, 200).repeat(4) + "\x1b[H"));
+    h.capture();
+    h.send(&super::states::block(80, 23, 2, ""));
+    assert_eq!(lock(&h.tap.shared).images.cells(), 64_000);
+}
+
 #[test]
 fn text_may_name_a_placement_or_take_the_newest() {
     let mut h = terminal();

@@ -16,7 +16,7 @@ fn placed(names: std::ops::Range<u32>) -> String {
     names.map(|p| place(p) + if p % 80 == 79 { "\r\n" } else { "\x1b[C" }).collect()
 }
 
-fn cost_of(run: impl FnOnce()) -> u64 {
+pub(super) fn cost_of(run: impl FnOnce()) -> u64 {
     let count = || romacs_vm::host::instruction_count().expect("no instruction counter on this thread");
     let before = count();
     run();

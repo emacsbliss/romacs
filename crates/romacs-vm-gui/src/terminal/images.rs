@@ -14,7 +14,8 @@ use super::decode::Image;
 use super::draft::{self, Draft, Epoch};
 use super::geometry::{self, Fit, Mode, Raster, Request};
 use super::kitty::{self, Action, Address, Command, INVALID, LIMIT, MAX_CELLS, Placement, Result, UNSUPPORTED};
-use super::placements::{Kind, Name, Placed, Screen};
+use super::layer::{Name, Placed};
+use super::placements::Screen;
 use super::scale;
 use super::store::{Origin, Rasters};
 use super::wire_images::Slice;
@@ -162,6 +163,16 @@ impl Images {
     }
 
     #[cfg(test)]
+    pub(super) fn cells(&self) -> usize {
+        self.screens.iter().map(Screen::len).sum()
+    }
+
+    #[cfg(test)]
+    pub(super) fn agrees(&self) -> bool {
+        self.screens.iter().all(Screen::agrees)
+    }
+
+    #[cfg(test)]
     pub(super) fn waiting(&self) -> usize {
         self.screens.iter().map(Screen::waiting).sum()
     }
@@ -306,9 +317,9 @@ impl Images {
     fn begin(&mut self, key: TerminalImageKey, name: Name, fit: Fit, place: &Placement, view: &View<'_>) -> Showing {
         let &Placement { still, mode, .. } = place;
         let alternate = view.alternate;
-        let kind = if mode == Mode::Virtual { Kind::Virtual(Box::new(fit)) } else { Kind::Direct };
+        let text = (mode == Mode::Virtual).then(|| Box::new(fit));
         self.last += 1;
-        self.screens[usize::from(alternate)].begin(self.last, Placed { key, name, kind }, &mut self.rasters);
+        self.screens[usize::from(alternate)].begin(self.last, Placed { key, name, text, used: false }, &mut self.rasters);
         let (column, serial) = (view.column(still), self.last);
         Showing { fit, still, mode, column, alternate, serial, source: None, original: None }
     }
@@ -460,9 +471,7 @@ impl Images {
         let target = usize::from(view.alternate);
         let mut images = BTreeSet::new();
         if visible {
-            let mut visible = self.screens[target].in_rows(visible_rows(view.grid));
-            visible.retain(|&serial| self.screens[target].is_direct(serial));
-            for serial in visible {
+            for serial in self.screens[target].direct_in_rows(visible_rows(view.grid)) {
                 images.insert(self.screens[target].image_of(serial));
                 self.screens[target].end(serial, &mut self.rasters);
             }

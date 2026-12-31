@@ -11,6 +11,9 @@ use std::sync::mpsc;
 mod costs;
 #[path = "image_random.rs"]
 mod random;
+#[cfg(target_os = "linux")]
+#[path = "image_scaling.rs"]
+mod scaling;
 #[path = "image_seen.rs"]
 mod seen;
 #[path = "image_states.rs"]

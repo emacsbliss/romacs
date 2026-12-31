@@ -9,8 +9,9 @@ use alacritty_terminal::index::Line;
 use alacritty_terminal::term::cell::Cell;
 
 use super::{FULL, Images, Quarters};
+use crate::terminal::layer::Name;
 use crate::terminal::placeholders::{self, Tile};
-use crate::terminal::placements::{Name, Named, Screen};
+use crate::terminal::placements::{Named, Screen};
 use crate::terminal::rows::ChangedRow;
 
 /// Bytes are not what the cells of text are short of.
@@ -38,11 +39,11 @@ impl Images {
         let mut above = Above { top: grid.topmost_line(), pruned: false, empty: false };
         for row in rows.iter().rev() {
             let (cells, missing) = named(&self.screens[target], &grid[row.line]);
-            let changed = self.screens[target].show_text(row.id, cells, missing, &mut self.rasters);
+            let changed = self.screens[target].show_text(row.id, cells, missing);
             if changed && self.over(target, FULL).cells {
                 self.take_from_above(target, grid, row.line, &mut above);
                 if self.over(target, FULL).cells {
-                    self.screens[target].blank_row(row.id, &mut self.rasters);
+                    self.screens[target].blank_row(row.id);
                 }
             }
         }
@@ -59,7 +60,7 @@ impl Images {
             self.prune_lost(target == 1, grid);
         }
         while above.top < line && self.over(target, FEWER_CELLS).cells {
-            self.screens[target].blank_row(grid[above.top].row_stamp().0, &mut self.rasters);
+            self.screens[target].blank_row(grid[above.top].row_stamp().0);
             above.top += 1;
         }
         if self.over(target, FEWER_CELLS).cells {
