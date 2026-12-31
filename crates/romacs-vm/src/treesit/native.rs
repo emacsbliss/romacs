@@ -31,9 +31,9 @@ pub(super) fn runtime_field(value: usize) -> u32 {
 /// Validate a grammar symbol or field name for the C runtime: reject embedded
 /// NULs (which truncate C's `strncmp` before it indexes `name[length]`) and
 /// lengths that cannot be represented as `u32`.
-pub(super) fn valid_c_name(name: &[u8]) -> Option<(&[u8], u32)> {
-    let len = u32::try_from(name.len()).ok()?;
-    (!name.contains(&0)).then_some((name, len))
+pub(super) fn valid_c_name(name: &[u8]) -> Option<&[u8]> {
+    u32::try_from(name.len()).ok()?;
+    (!name.contains(&0)).then_some(name)
 }
 
 /// A grammar: the `TSLanguage` of a library that is never closed (GNU
@@ -596,7 +596,7 @@ impl Node {
         self.ts().field_name_for_child(index).map(str::as_bytes)
     }
     pub(crate) fn child_by_field_name(self, name: &[u8]) -> Option<Node> {
-        let (name, _) = valid_c_name(name)?;
+        let name = valid_c_name(name)?;
         self.0.child_by_field_name(name).map(Node)
     }
     pub(crate) fn descendant_for_range(self, start: u32, end: u32, named: bool) -> Option<Node> {
