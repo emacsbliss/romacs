@@ -127,7 +127,10 @@ impl Keeper {
     }
 
     /// Serve until asked to stop or idle for long enough.
-    pub fn run(&mut self) {
+    ///
+    /// # Errors
+    /// Returns a failure to consume child notifications.
+    pub fn run(&mut self) -> io::Result<()> {
         while !self.stop {
             let now = now_ms();
             let busy = !self.table.handles.is_empty() || !self.conns.is_empty();
@@ -135,18 +138,19 @@ impl Keeper {
             if now.saturating_sub(self.idle_since) >= self.table.idle_ms { break; }
             let timer = self.table.timers.first().map_or(u64::MAX, |(at, _)| at.saturating_sub(now));
             let idle = if busy { u64::MAX } else { self.idle_since + self.table.idle_ms - now };
-            self.wait(i32::try_from(timer.min(idle)).unwrap_or(60_000));
+            self.wait(i32::try_from(timer.min(idle)).unwrap_or(60_000))?;
             self.timers();
         }
+        Ok(())
     }
 
-    fn wait(&mut self, timeout_ms: i32) {
+    fn wait(&mut self, timeout_ms: i32) -> io::Result<()> {
         let sessions: Vec<(u64, BorrowedFd<'_>)> = self.table.attachments.iter()
             .filter_map(|(id, a)| a.pidfd.as_ref().map(|pidfd| (*id, pidfd.as_fd()))).collect();
         let mut polls = vec![PollFd::new(&self.listener, PollFlags::IN), PollFd::new(&self.signals, PollFlags::IN)];
         polls.extend(self.conns.iter().map(|c| PollFd::new(&c.socket, if c.out.is_empty() { PollFlags::IN } else { PollFlags::IN | PollFlags::OUT })));
         polls.extend(sessions.iter().map(|(_, pidfd)| PollFd::new(pidfd, PollFlags::IN)));
-        if !rustix::event::poll(&mut polls, Some(&timeout(timeout_ms))).is_ok_and(|ready| ready > 0) { return; }
+        if !rustix::event::poll(&mut polls, Some(&timeout(timeout_ms))).is_ok_and(|ready| ready > 0) { return Ok(()); }
         let revents: Vec<PollFlags> = polls.iter().map(PollFd::revents).collect();
         let sessions: Vec<u64> = sessions.into_iter().map(|(id, _)| id).collect();
         let ready = |index: usize| !revents[index].is_empty();
@@ -159,11 +163,12 @@ impl Keeper {
             if !revents[2 + index].difference(PollFlags::OUT).is_empty() && !self.conns[index].dead { self.read(index); }
         }
         if ready(1) {
-            crate::sys::drain_child_signals(&self.signals);
+            crate::sys::drain_child_signals(&self.signals)?;
             self.reap();
         }
         if ready(0) { self.accept(); }
         self.conns.retain(|c| !c.dead);
+        Ok(())
     }
 
     fn accept(&mut self) {
