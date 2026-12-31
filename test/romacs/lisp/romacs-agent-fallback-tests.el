@@ -254,6 +254,28 @@ whether its board row is active."
       (romacs-agent--raise session (list :type 'tool :state 'started :id "a" :name "Bash" :seq (cl-incf (romacs-agent-seq session))))
       (should (equal (romacs-agent-fallback-tests--said session) '("running" "working" nil t t))))))
 
+(ert-deftest romacs-agent-fallback-a-user-s-own-session-that-goes-on-is-working ()
+  ;; It has no parent to hold its stopped turn's end from.
+  (romacs-agent-fallback-tests--with 'codex
+    (cl-flet ((said ()
+                (let ((task (romacs-agent-tools--task (romacs-agent-summary (romacs-agent-id session)))))
+                  (append (mapcar (lambda (key) (gethash key task)) '("status" "stateKey" "activity" "failureReason"))
+                          (list (with-temp-buffer
+                                  (setq-local romacs-agent-log--session session)
+                                  (car (romacs-agent-log--doing session))))))))
+      (setf (romacs-agent-options session) '(:model "first") (romacs-agent-seen-seq session) 0)
+      (romacs-agent-fallback-tests--stop session)
+      (should (equal (said) '("running" "working" "working" nil working)))
+      (romacs-agent-fallback-tests--until (lambda () (= relaunched 1)))
+      (should (equal (said) '("running" "working" "working" nil working)))
+      ;; Its old run gone, and its new one not up.
+      (setf (romacs-agent-state session) 'detached)
+      (romacs-agent--summary-stale (romacs-agent-id session))
+      (should (equal (said) '("running" "working" "working" nil working)))
+      (setf (romacs-agent-state session) 'idle)
+      (romacs-agent-fallback--failed session "it did not start in time")
+      (should (equal (said) '("failed" "failed" "failed" "flagged" failed))))))
+
 (ert-deftest romacs-agent-fallback-a-new-turn-forgets-the-last-ones-failure ()
   ;; Folded from its records too, as a restart in the middle of the turn does.
   (pcase-dolist (`(,own ,parent) `((,romacs-agent--fallback-continue nil) (,romacs-agent--limit-continue nil) (nil "lead")))
