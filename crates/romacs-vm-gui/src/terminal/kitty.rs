@@ -1,11 +1,10 @@
 //! Direct Kitty graphics commands. No file or shared memory inputs.
 
 use base64::Engine;
-use base64::alphabet::STANDARD;
-use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
 
 use super::decode::Encoding;
 use super::geometry::Mode;
+use super::osc::BASE64;
 
 pub(super) const MAX_TERMINAL_IMAGE_BYTES: usize = 160_000_000;
 pub(super) const MAX_IMAGES: usize = 4096;
@@ -246,11 +245,7 @@ impl<'a> Fields<'a> {
 
 /// One chunk's bytes. A partial last group ends the data, padded or not.
 pub(super) fn decode(payload: &[u8]) -> Result<Vec<u8>> {
-    const ANY_PADDING: GeneralPurpose = GeneralPurpose::new(
-        &STANDARD,
-        GeneralPurposeConfig::new().with_decode_padding_mode(DecodePaddingMode::Indifferent),
-    );
-    ANY_PADDING.decode(payload).map_err(|_| INVALID)
+    BASE64.decode(payload).map_err(|_| INVALID)
 }
 
 /// Whether more data may follow PAYLOAD.

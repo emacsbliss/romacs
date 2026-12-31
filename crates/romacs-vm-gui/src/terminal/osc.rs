@@ -392,7 +392,7 @@ impl Decoder {
 }
 
 /// Base64 as Kitty writes it, padded or not.
-const BASE64: base64::engine::GeneralPurpose = base64::engine::GeneralPurpose::new(
+pub(super) const BASE64: base64::engine::GeneralPurpose = base64::engine::GeneralPurpose::new(
     &base64::alphabet::STANDARD,
     base64::engine::GeneralPurposeConfig::new().with_decode_padding_mode(base64::engine::DecodePaddingMode::Indifferent),
 );
