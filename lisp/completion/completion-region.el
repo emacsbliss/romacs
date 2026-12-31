@@ -490,16 +490,20 @@ Only roll back our own change, even if a later change hook signals."
 
 (defun romacs-capf--place (window)
   "WINDOW, its buffer, its point, the state of the text and whose completion it is.
-That ends with the major mode, as the card does (`romacs-capf--hooks')."
+That ends with the major mode, as the card does (`romacs-capf--hooks').
+Last is whether an open card's keys have no newer ones over them, which they
+would cover once back."
   (with-current-buffer (window-buffer window)
     (list window (current-buffer) (window-point window) (buffer-chars-modified-tick)
           ;; Copied, as either can be edited in place; the buffer's own leaves the rest to the default by its t.
           (copy-tree (list completion-at-point-functions (default-value 'completion-at-point-functions)))
-          (or romacs-capf--life (setq romacs-capf--life (make-symbol "life"))))))
+          (or romacs-capf--life (setq romacs-capf--life (make-symbol "life")))
+          (not (seq-some #'keymapp (cdr (memq romacs-capf--map (reverse overriding-terminal-local-map))))))))
 
 (defun romacs-capf--again ()
   "Return a function that opens the card again as it is, if nothing has changed.
-It has the rows and the choice, and asks no table for them."
+It has the rows and the choice, and asks no table for them.  Then whoever
+offered them has it show what came meanwhile (`completion-region-offer')."
   (pcase-let* ((place (romacs-capf--place romacs-capf--window)) (`(,start ,end . ,more) completion-in-region--data)
                (args `(,(marker-position start) ,(marker-position end) . ,more))
                (properties romacs-capf--properties) (provider completion-region--provider) (predicate completion-in-region-mode--predicate)
@@ -516,7 +520,12 @@ It has the rows and the choice, and asks no table for them."
                  (not (romacs-capf--asked-p (selected-window))))
         (with-current-buffer (window-buffer)
           (let ((completion-extra-properties properties) (completion-in-region-mode-predicate predicate) (completion--provider provider))
-            (apply #'romacs-capf--open `(,@args ,restore))))))))
+            (apply #'romacs-capf--open `(,@args ,restore)))
+          ;; Not over a card that a hook put in its place; one that cannot be refreshed closes.
+          (when-let* (((eq properties romacs-capf--properties)) (refresh (plist-get properties :romacs-refresh)))
+            (condition-case err (funcall refresh)
+              ((error quit) (when (eq properties romacs-capf--properties) (romacs-capf-cancel))
+               (signal (car err) (cdr err))))))))))
 
 (defun romacs-capf--make-way ()
   "Close the card, as something else asks: after a question it is back."
@@ -711,21 +720,23 @@ BACK, a function, makes it the one that a question closed."
   "Whether the current buffer owns a card with handler CHOOSE."
   (and (eq (current-buffer) romacs-capf--source) (eq choose (plist-get romacs-capf--properties :romacs-choose))))
 
-(defun completion-region-offer (start rows choose top &optional hint map)
+(defun completion-region-offer (start rows choose top &optional hint map refresh)
   "Offer already ranked ROWS from START to point, anchored above TOP.
 The trigger chose the first row.  CHOOSE takes a (LABEL NOTE ACTION)
 row instead of inserting its label.  A sole ignore action is a notice.
 If visible actions disappear without an edit, Return dismisses the
 trigger once.  An empty result or no room at opening leaves Return alone.
 MAP supplies caller bindings over the card's keys.
-HINT receives the active choice map or `held' while Return is ignored."
+HINT receives the active choice map or `held' while Return is ignored.
+REFRESH offers the rows of now, once the card is back after a question."
   (if (completion-region-offering-p choose)
       (progn
         (set-marker (car completion-in-region--data) start)
         (set-marker (cadr completion-in-region--data) (point))
         (setf (nth 2 completion-in-region--data) rows)
         (completion-region-step 'replace))
-    (let ((completion-extra-properties (list :romacs-choose choose :romacs-top top :romacs-hint hint :romacs-map map))
+    (let ((completion-extra-properties
+           (list :romacs-choose choose :romacs-top top :romacs-hint hint :romacs-map map :romacs-refresh refresh))
           (completion-in-region-mode-predicate #'always))
       (romacs-capf--begin start (point) rows nil))))
 

@@ -141,7 +141,9 @@ is a field, where such text would look marked."
          (width (- (romacs-complete--window-width) (if (romacs-complete--given) 4 1)))
          (indent (and (romacs-complete--given) romacs-complete-indent))
          (hint (and indent
-                    (cons (string-trim (substring-no-properties (romacs-key-hints '((romacs-complete-insert . "")))))
+                    ;; Without its key the row of a field still looks as one.
+                    (cons (if (romacs-layer-question-reads-p) ""
+                            (string-trim (substring-no-properties (romacs-key-hints '((romacs-complete-insert . ""))))))
                           (if (romacs-complete--text) (list (default-font-width)) 1))))
          (layout (romacs-complete--layout
                   rows romacs-complete-count romacs-complete--index width indent hint
@@ -173,9 +175,11 @@ is a field, where such text would look marked."
   "The reader's commands for accepting free input, for `romacs-key-hints'.")
 
 (defun romacs-complete--no-match ()
-  "A note without a candidate index, with a way out for free input."
+  "A note without a candidate index, with a way out for free input.
+Under a question that has the next key it names none."
   (let* ((label (concat (make-string romacs-complete-indent ?\s) "No match"))
          (hint (and (memq minibuffer--require-match '(nil confirm confirm-after-completion))
+                    (not (romacs-layer-question-reads-p))
                     (romacs-key-hints romacs-complete--input-hints 'romacs-ui-muted
                                       (- (romacs-complete--window-width) (string-width label) 4))))
          (line (concat (propertize label 'face 'romacs-ui-muted)

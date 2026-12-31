@@ -187,6 +187,54 @@ Nil is for no card.  Fail if one shows while a question waits."
         (should shown)
         (should (= searched 0))))))
 
+;; Red when a draft's list that comes back lacks the rows that came while the question waited, so
+;; that Return is held by "Indexing" for good, or when with them another row is chosen.
+(ert-deftest completion-question-gives-a-draft-its-late-rows ()
+  (completion-question-tests--with-source
+    (let* (rows (romacs-agent-complete-sources (list (cons ?@ (lambda (_session _query) rows))))
+           (late '(("@bet-a" "file") ("@bet-b" "file") ("@bet-c" "file"))))
+      (setq-local romacs-agent-log--session (romacs-agent--make :id "sample" :harness 'codex :state 'idle)
+                  romacs-agent-composer--chat (current-buffer))
+      (romacs-agent-complete-ui-setup)
+      (pcase-dolist (`(,early ,choose ,row) '(((("@bet" "Indexing files…" ignore)) [] "@bet-a")
+                                             ((("@bet-b" "file") ("@bet-c" "file")) [down] "@bet-c")))
+        (dolist (key '(?\r ?\C-g))
+          (romacs-capf-cancel)
+          (erase-buffer)
+          (setq rows early)
+          (execute-kbd-macro (vconcat "@bet" choose))
+          (should shown)
+          (let ((completion-question-tests--waiting
+                 (lambda () (setq rows late) (romacs-agent-complete-refresh) (should-not shown))))
+            (condition-case nil (execute-kbd-macro (vector 'f9 key)) (quit nil)))
+          (should shown)
+          (should (= (buffer-local-value 'romacs-complete--total romacs-capf--card) 3))
+          (should (equal (car (romacs-capf--candidate)) row))
+          (execute-kbd-macro (kbd "RET"))
+          (should (equal (buffer-string) (concat row " ")))))
+      ;; One that cannot be had leaves no list that holds Return, and another's list stays.
+      (dolist (other '(nil t))
+        (romacs-capf-cancel)
+        (erase-buffer)
+        (local-set-key "\r" #'newline)
+        (setq rows '(("@bet" "Indexing files…" ignore)))
+        (execute-kbd-macro "@bet")
+        (should shown)
+        (let* ((romacs-agent-complete-sources romacs-agent-complete-sources)
+               (completion-in-region-mode-hook
+                (lambda () (when (and other completion-in-region-mode)
+                             (setq other nil)
+                             (completion-region-offer 1 '(("other" "")) #'ignore nil))))
+               (replaced other)
+               (completion-question-tests--waiting
+                (lambda () (if other (setq rows late)
+                             (setq romacs-agent-complete-sources (list (cons ?@ (lambda (&rest _) (error "No source")))))))))
+          (execute-kbd-macro [f9 ?\r])
+          (should (equal (and romacs-capf--source (car (romacs-capf--candidate))) (and replaced "other")))
+          (unless replaced
+            (execute-kbd-macro (kbd "RET"))
+            (should (equal (buffer-string) "@bet\n"))))))))
+
 ;; Red when a list that has no room after the question still has the user's Return.
 (ert-deftest completion-question-gives-no-list-back-without-room ()
   (completion-question-tests--with-source
@@ -266,6 +314,29 @@ Nil is for no card.  Fail if one shows while a question waits."
       (should-not romacs-capf--source)
       (should (string-prefix-p "a" (buffer-string)))
       (should-not (string-prefix-p "a\n" (buffer-string)))
+      (should-not overriding-terminal-local-map))))
+
+;; Red when a list that comes back takes Return from the image that the user selected over it.
+(ert-deftest completion-question-gives-no-list-back-over-newer-keys ()
+  (require 'romacs-attach)
+  (completion-question-tests--with-source
+    (let ((overriding-terminal-local-map nil))
+      (romacs-attach-tray-setup :redisplay #'ignore)
+      (setq-local romacs-attach-items (list (list :id 1 :path "sample.png")))
+      (local-set-key [f7] #'romacs-attach-edit)
+      (insert "a")
+      (completion-at-point)
+      (execute-kbd-macro (kbd "C-n <f7>"))
+      (should (romacs-capf--chosen-p))
+      (should (eq (key-binding "\r") #'romacs-attach-edit-view))
+      ;; As a timer asks.
+      (let ((unread-command-events (list ?\r)))
+        (should (equal (cadr (read-multiple-choice "Go on?" '((?\r "go") (?n "no")))) "go")))
+      (should (romacs-attach-editing-p))
+      (should (eq (key-binding "\r") #'romacs-attach-edit-view))
+      (should-not romacs-capf--source)
+      (execute-kbd-macro "q")
+      (should-not (romacs-attach-editing-p))
       (should-not overriding-terminal-local-map))))
 
 ;; Red when a prompt over a question that waits has no completion of its own, or that takes the
@@ -393,6 +464,37 @@ Nil is for no card.  Fail if one shows while a question waits."
               (condition-case nil (execute-kbd-macro [f7 f9 ?\r f8 ?\C-g]) (quit nil)))
           (romacs-complete-mode (if on 1 -1))))
       (should (equal (mapcar #'car during) '(t nil))))))
+
+;; Red when a list that waits under a question still names a key: the one for typed text without
+;; a match or, in a field, the one that takes the row; or when that row looks different meanwhile.
+(ert-deftest completion-question-hides-the-keys-of-the-list-under-it ()
+  (completion-question-tests--with-source
+    (let* ((on romacs-complete-mode) mini names looks
+           (look (lambda () (interactive)
+                   (let ((text (with-current-buffer mini (apply #'concat romacs-complete--lines))))
+                     (push (and (string-match-p "use typed text\\|TAB" text) t) names)
+                     (push (get-text-property 0 'romacs-block text) looks))))
+           (map (define-keymap "<f9>" (local-key-binding [f9]) "<f8>" look))
+           (completion-question-tests--waiting look))
+      (pcase-dolist (`(,typed . ,place) (list '(?z . bottom) (cons ?o (lambda () '(1 1 40 1)))))
+        (setq names nil looks nil answer nil)
+        (local-set-key [f7] (lambda () (interactive)
+                              (minibuffer-with-setup-hook
+                                  (:append (lambda ()
+                                             (setq mini (current-buffer))
+                                             (setq-local romacs-complete-position place romacs-complete-preselect (if (eq typed ?o) 'prompt 'first))
+                                             (use-local-map (make-composed-keymap map (current-local-map)))))
+                                (completing-read "Pick: " '("one")))))
+        (unwind-protect
+            ;; A batch frame has no font, which the ground of a box asks for.
+            (cl-letf (((symbol-function 'window-font-width) (lambda (&rest _) 1)))
+              (romacs-complete-mode 1)
+              (condition-case nil (execute-kbd-macro (vector 'f7 typed 'f8 'f9 ?\r 'f8 ?\C-g)) (quit nil)))
+          (unless on (romacs-complete-mode -1)))
+        (should (equal answer "go"))
+        (should (equal (nreverse names) '(t nil t)))
+        (should (eq (and (car looks) t) (eq typed ?o)))
+        (should (length= (seq-uniq looks) 1))))))
 
 (provide 'completion-question-tests)
 ;;; completion-question-tests.el ends here
