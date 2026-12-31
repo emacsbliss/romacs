@@ -120,6 +120,11 @@ end's reason.  Each replayed is its own launch's."
   "Write changed FIELDS (NAME VALUE ...) into SESSION's own manifest.
 FIELDS may also be one function returning the pairs after the file read.
 Replay copies share a path with the recorded session and leave it alone."
+  (romacs-agent--change-manifest session (lambda (_manifest)
+                                           (if (functionp (car fields)) (funcall (car fields)) fields))))
+
+(defun romacs-agent--change-manifest (session changes)
+  "Apply the pairs CHANGES returns for SESSION's freshly read manifest."
   (let ((file (expand-file-name "manifest.json" (romacs-agent-dir session))))
     (when (and (not (romacs-agent--replay-copy-p session)) (file-readable-p file))
       ;; From the read to the write nothing waits, so no change is lost.
@@ -128,7 +133,7 @@ Replay copies share a path with the recorded session and leave it alone."
                               (let ((coding-system-for-read 'utf-8)) (insert-file-contents file))
                               (ignore-errors (json-parse-buffer :object-type 'hash-table
                                                                 :null-object :null :false-object :false))))
-                  (fields (if (functionp (car fields)) (funcall (car fields)) fields))
+                  (fields (funcall changes manifest))
                   ((cl-loop for (name value) on fields by #'cddr
                             thereis (not (equal (gethash name manifest) value)))))
         (cl-loop for (name value) on fields by #'cddr do (puthash name value manifest))

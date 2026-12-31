@@ -209,6 +209,7 @@ ended session replays no event that would."
   (let ((manifest (romacs-agent--read-json (expand-file-name "manifest.json" dir))))
     (when (and manifest (or (not expected) (equal (gethash "id" manifest) expected))
                (not (gethash (gethash "id" manifest) romacs-agent--sessions)))
+      (romacs-agent--check-available (gethash "beforeLaunch" manifest))
       (let* ((session (romacs-agent--of-manifest dir manifest))
              ;; Looked for before the load, which removes a dead one.
              (untold (or (file-exists-p (romacs-agent-host-socket session)) (romacs-agent--owed-p session))))

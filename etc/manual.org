@@ -74,6 +74,8 @@ own init and access to a display for browser login.
 
 The wait counts toward ~romacs-agent-start-deadline~. Messages stay in
 order in the queue while the check runs. Stop cancels the subprocess.
+Use the editor that started the check. Another editor sharing the same
+store can open the session once the check finishes.
 If the check fails or Romacs restarts during the wait, review the queue
 before retrying. Resume the session or send a new message to try again.
 

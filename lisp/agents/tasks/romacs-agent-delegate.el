@@ -231,8 +231,10 @@ nothing if the caller delegated it and refused otherwise."
                                            (or (gethash "title" arguments) (plist-get item :title) (romacs-agent--short thread))
                                            (plist-get instance :name) config-dir
                                            (romacs-agent--instance-options instance options))))
-          (unless (romacs-agent--check-error child)
-            (romacs-agent-tools--tell child (romacs-agent-tools--order (gethash "task" arguments) parent)))
+          (let ((order (romacs-agent-tools--order (gethash "task" arguments) parent)))
+            (if (not (romacs-agent--check-error child)) (romacs-agent-tools--tell child order)
+              (unless (string-empty-p (string-trim order))
+                (romacs-agent--admit child (romacs-agent-item order) nil 'pending))))
           child)))))
 
 (defconst romacs-agent-tools--row-result 300
@@ -410,6 +412,7 @@ wakes no one besides."
     (romacs-mcp-defer
      (lambda ()
        (cond (next (funcall next))
+             ((romacs-agent--checking-p child) nil)
              ((eq (romacs-agent-state child) 'unstarted)
               (romacs-agent-tools--failed-launch
                child parent (format "Task %s (%s) did not start: %s" (romacs-agent-id child) (romacs-agent-title child)

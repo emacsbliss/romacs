@@ -694,12 +694,6 @@ first it reads.  Else it takes that turn up again, where it can."
             (retry (funcall romacs-agent--dispatch-turn-function session))
             (t (user-error "Session %s continues with its next message" (romacs-agent-title session)))))))
 
-(defun romacs-agent--check-resume (session)
-  "Check SESSION's worktree, configuration directory and launch companions."
-  (romacs-agent--check-worktree-cwd session)
-  (romacs-agent--check-session-config session)
-  (romacs-agent--check-companions))
-
 (defun romacs-agent--message-resume-p (session)
   "Whether SESSION's last resume was for a message, which waits still: its
 launch failed, and the next is for that message too."
@@ -737,6 +731,7 @@ that turn, or a /compact waits, which goes with no word before it."
 (defun romacs-agent--resume-now (session message)
   "Resume SESSION for MESSAGE (`romacs-agent-resume'), its launch once it
 is moved."
+  (romacs-agent--check-other-editor session)
   (romacs-agent--begin-run session (lambda () (romacs-agent--resume-run session message))))
 
 (defun romacs-agent--resume-run (session message)
@@ -781,7 +776,6 @@ is moved."
    session
    (lambda ()
      (romacs-agent--set-resuming session nil)
-     (when romacs-agent-before-launch-functions (romacs-agent--check-resume session))
      (romacs-agent--read-on-from-seen session)
      ;; The checks may have set credentials in the environment.
      (let ((process-environment (append (unless message (romacs-agent--harness-get session :resume-environment))

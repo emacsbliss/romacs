@@ -188,6 +188,7 @@
                                                            :connection-type 'pipe :noquery t)))))
              (session (romacs-agent-before-launch-tests--turn root)))
         (romacs-agent-send session "first" nil nil nil nil t)
+        (should-not (funcall (cadr (romacs-agent-tools--started session (lambda () 'accepted) t))))
         (should-not started)
         (let ((item (car (romacs-agent-queue session))))
           (should (romacs-agent-item-kept item))
@@ -286,7 +287,11 @@
       (funcall late login "killed")
       (should-not (romacs-agent-queue child))
       (should-not (romacs-agent-tools--any-wanted-p child))
-      (should-not started))))
+      (should-not started)
+      ;; A deliberate later resume may launch a previously cancelled session.
+      (let ((romacs-agent-before-launch-functions '(ignore)))
+        (romacs-agent-resume child)
+        (should (equal started (list child)))))))
 
 (ert-deftest romacs-agent-before-launch-import-and-relaunch-recompute-argv ()
   (romacs-agent-before-launch-tests--with
@@ -733,6 +738,56 @@
                  (lambda (&rest _) (setq seen (getenv "ROMACS_TEST_BEFORE_LAUNCH")))))
         (romacs-agent-resume session))
       (should (equal seen "fresh")))))
+
+(ert-deftest romacs-agent-before-launch-adopt-keeps-the-refused-order ()
+  (romacs-agent-before-launch-tests--with
+    (let* ((path (expand-file-name "thread.jsonl" root))
+           (parent (romacs-agent-before-launch-tests--turn root))
+           (id (romacs-agent-id parent))
+           (args (romacs-mcp--object "cwd" root "resume" (romacs-agent--uuid) "task" "continue"))
+           (romacs-agent-before-launch-functions (list (lambda (_) (user-error "Expired")))))
+      (with-temp-file path (insert "{}\n"))
+      ;; SMELL(test-stub): Use the isolated conversation in place of real account history.
+      (cl-letf (((symbol-function 'romacs-agent-history-find) (lambda (&rest _) (list :cwd root :path path))))
+        (let ((child (romacs-agent-tools--adopt args "codex" (list :parent id) (romacs-agent-summary-held parent))))
+          (should (romacs-agent--check-error child))
+          (let ((romacs-agent-before-launch-functions nil)) (romacs-agent-resume child))
+          (should (equal started (list child)))
+          (should (equal (mapcar #'romacs-agent-item-text (romacs-agent-queue child)) '("continue"))))))))
+
+(ert-deftest romacs-agent-before-launch-validates-owner-and-config-at-approval ()
+  (dolist (action '(cancel peer config replaced))
+    (romacs-agent-before-launch-tests--with
+      (let* ((romacs-agent-before-launch-functions
+              (list (lambda (_) (setq login (make-process :name "login" :command '("cat")
+                                                          :connection-type 'pipe :noquery t)))))
+             (session (romacs-agent-start root "work" nil "codex"))
+             (dir (romacs-agent-dir session)))
+        (pcase action
+          ('peer (let ((romacs-agent--sessions (make-hash-table :test #'equal)))
+                   (should-error (romacs-agent--load dir) :type 'user-error)))
+          ('replaced (romacs-agent--manifest-put session "beforeLaunch" "held:replacement"))
+          ('cancel (with-temp-file (expand-file-name "cancelled" dir)))
+          ('config (setf (romacs-agent-config-dir session) (expand-file-name "missing" root))))
+        (romacs-agent-before-launch-tests--finish login)
+        (if (eq action 'peer) (should (equal started (list session)))
+          (should-not started)
+          (should (romacs-agent--check-error session))
+          (when (eq action 'replaced)
+            (should (equal "held:replacement" (gethash "beforeLaunch" (romacs-agent--manifest-of session))))))))))
+
+(ert-deftest romacs-agent-before-launch-expiry-during-environment-blocks-spawn ()
+  (romacs-agent-before-launch-tests--with
+    (let ((romacs-agent-before-launch-functions '(ignore)))
+      ;; SMELL(test-stub): Expire in the environment wait, before the final spawn guard.
+      (cl-letf (((symbol-function 'romacs-agent--launch)
+                 (lambda (s &rest _)
+                   (let ((lease (romacs-agent--lease s)))
+                     (romacs-agent--attempt-due s (car (gethash s romacs-agent--attempts)))
+                     (romacs-agent--check-launch s lease)
+                     (push s started)))))
+        (should-error (romacs-agent-start root "hi" nil "codex"))
+        (should-not started)))))
 
 (provide 'romacs-agent-before-launch-tests)
 ;;; romacs-agent-before-launch-tests.el ends here
