@@ -495,6 +495,25 @@ not when mail changed meanwhile, nor when an earlier reading ends first."
               (should (equal "tags" (asks)))
               (should (reading)))))))))
 
+(ert-deftest romacs-agent-mail-lifecycle-folders-read-earlier-do-not-replace-later-ones ()
+  "Of two readings the later one's answer stays, whichever comes first.  One
+that mail changed under is still shown, but not taken to be all."
+  (romacs-agent-mail-lifecycle-tests--with romacs-agent-mail-lifecycle-tests--work
+    (dolist (changed '(nil t))
+      (let* ((romacs-mail--folders '("Work/Inbox")) (romacs-mail--tag-counts nil) (romacs-mail--tags-stale t)
+             (told 0) (romacs-mail-tags-functions (list (lambda () (cl-incf told))))
+             (reading (lambda () (romacs-mail-tags-refresh) (nth 2 (pop romacs-agent-mail-lifecycle-tests--asked))))
+             (answer (lambda (tag &rest folders)
+                       (romacs-mcp--object "tags" (vector (romacs-mcp--object "tag" tag "threads" 1)) "folders" (vconcat folders))))
+             (known (lambda () (list (mapcar #'car romacs-mail--tag-counts) romacs-mail--folders (romacs-mail-known-folders) told)))
+             (first (funcall reading)) (second (funcall reading)) (new '("Work/Inbox" "Work/New")))
+        (ert-info ((format "%S" changed) :prefix "Changed: ")
+          (when changed (romacs-mail--tags-changed nil))
+          (funcall second (apply answer "new" new) nil)
+          (should (equal (list '("new") new (unless changed new) 1) (funcall known)))
+          (funcall first (funcall answer "old" "Work/Inbox") nil)
+          (should (equal (list '("new") new (unless changed new) 1) (funcall known))))))))
+
 (ert-deftest romacs-agent-mail-lifecycle-a-read-keeps-to-its-size ()
   "Once the bodies of one answer are as long as they may be, the next is empty."
   (romacs-agent-mail-lifecycle-tests--with romacs-agent-mail-lifecycle-tests--work

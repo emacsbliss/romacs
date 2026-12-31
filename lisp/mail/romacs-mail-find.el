@@ -78,14 +78,14 @@ While they are read anew, a list that is that reading's own.")
 (defun romacs-mail-tags-refresh (&optional done)
   "Read every tag and folder from the daemon.
 Then run `romacs-mail-tags-functions', and DONE, if given, with the error."
-  (let ((reading (setq romacs-mail--tags-stale (list 'reading))))
+  (let ((reading (setq romacs-mail--tags-stale (list 'reading))) (before romacs-mail--folders))
     (romacs-mail-request
      "tags" (romacs-agent-rpc-object "utc_offset" (romacs-mail-utc-offset))
      (lambda (result err)
-       (let ((read (and (not err) (hash-table-p result))))
-         ;; What changed or was asked meanwhile is newer than this.
-         (when (eq romacs-mail--tags-stale reading) (setq romacs-mail--tags-stale (not read)))
-         (when read
+       (let ((read (and (not err) (hash-table-p result))) (last (eq romacs-mail--tags-stale reading)))
+         (when last (setq romacs-mail--tags-stale (not read)))
+         ;; Mail that changed meanwhile spoils no answer, one to a later reading does.
+         (when (and read (or last (eq before romacs-mail--folders)))
            (setq romacs-mail--tag-counts
                  (mapcar (lambda (h) (cons (gethash "tag" h) (gethash "threads" h))) (gethash "tags" result))
                  romacs-mail--folders (append (gethash "folders" result) nil))
