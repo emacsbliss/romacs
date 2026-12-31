@@ -448,6 +448,7 @@ when the trunk has commits the work lacks."
 worktree with any changes there, and its branch with its commits."
   (interactive nil vc-review-mode)
   (vc-review--drop (vc-review--row)))
+(put 'vc-review-drop 'romacs-danger t)
 
 (defun vc-review--drop (row)
   "Drop ROW's work, its worktree and branch, after one question."
@@ -461,11 +462,13 @@ it no longer has the row's branch and commit out."
   (let ((row (vc-review--row)))
     (vc-ops-worktree-remove (vc-review--linked-worktree row)
                             (list :branch (plist-get row :branch) :head (plist-get row :head)))))
+(put 'vc-review-remove-worktree 'romacs-danger t)
 
 (defun vc-review-delete-branch ()
   "Delete the row's branch, refused while a worktree has it out."
   (interactive nil vc-review-mode)
   (vc-ops-branch-delete (or (vc-review--branch-of (vc-review--row)) (user-error "No branch on this line"))))
+(put 'vc-review-delete-branch 'romacs-danger t)
 
 (defun vc-review-status ()
   "Show the status of the row's worktree."
@@ -550,6 +553,7 @@ after one question listing what goes."
   (interactive nil vc-change-mode)
   (let ((row (vc-review--origin-row)))
     (with-current-buffer (vc-review--origin-list) (vc-review--drop row))))
+(put 'vc-review-change-drop 'romacs-danger t)
 
 (defun vc-review-next ()
   "Open the change of the review list's next work to review, after the

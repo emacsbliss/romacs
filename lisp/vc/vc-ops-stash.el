@@ -97,6 +97,7 @@ on the stash of that id, wherever it is now, refused once it is gone."
                    (user-error "Left alone"))
                  (list stash)))
   (vc-ops--use-stash 'drop stash "Dropping" "dropped"))
+(put 'vc-ops-stash-drop 'romacs-danger t)
 
 (defun vc-ops-stash-show (stash)
   "Show what STASH holds, by its name and subject: its change from the

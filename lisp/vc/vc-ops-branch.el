@@ -85,6 +85,7 @@ worktree has checked out never."
   (let ((root (vc-ops-root)))
     (vc-ops-run root (format "Deleting %s" name) (format "deleted %s" name)
                 (lambda (finish) (vc-ops--delete-step root name finish)))))
+(put 'vc-ops-branch-delete 'romacs-danger t)
 
 (defun vc-ops-branch-set-upstream (branch upstream)
   "Make UPSTREAM, a remote branch, the upstream of BRANCH."
@@ -227,6 +228,7 @@ Call THEN with no arguments on success."
                                        finish (lambda ()
                                                 (funcall finish nil)
                                                 (when then (funcall then))))))))
+(put 'vc-ops-worktree-remove 'romacs-danger t)
 
 (defun vc-ops-worktree-visit (path)
   "Show the status of the worktree at PATH."

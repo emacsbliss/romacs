@@ -584,6 +584,7 @@ path, or a worktree and its branch."
                                    (format (if hunk "Discard this hunk of %s? " "Discard the changes of %s? ")
                                            (plist-get entry :file))
                                    "discarded" :index (eq kind 'staged)))))))
+(put 'vc-status-discard 'romacs-danger t)
 
 ;;;; Visiting, diffs, logs and copy
 

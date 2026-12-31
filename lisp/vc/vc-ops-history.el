@@ -210,6 +210,7 @@ untracked files or directories in the way of REVISION's are overwritten."
   (let ((root (vc-ops-root)))
     (vc-ops-run root (format "Resetting to %s" revision) (format "reset hard to %s" revision)
                 (lambda (finish) (vc-ops--reset-hard-step root revision finish)))))
+(put 'vc-ops-reset-hard 'romacs-danger t)
 
 (romacs-mode-menu-define-default vc-ops-reset-map
   "Reset"
@@ -242,6 +243,7 @@ MESSAGE."
   (interactive (list (vc-ops-read "Delete tag: " 'ops-tags #'identity)))
   (vc-ops-act (vc-ops-root) (format "Deleting tag %s" name) (format "deleted tag %s" name)
               'ops-tag-delete (list name)))
+(put 'vc-ops-tag-delete 'romacs-danger t)
 
 (romacs-mode-menu-define-default vc-ops-tag-map
   "Tag"
