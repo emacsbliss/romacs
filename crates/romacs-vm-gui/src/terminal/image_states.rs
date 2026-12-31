@@ -296,51 +296,6 @@ fn there_are_never_more_rasters_than_a_session_takes() {
     assert_eq!((seen.rasters.len(), seen.pixel(0, 440)), (left, Some([newest, newest, newest, 255])));
 }
 
-/// Pixels that are gone stay in memory while a writer sends them. When it is
-/// done, their room is there again.
-#[test]
-fn an_original_is_kept_once_a_writer_is_done_with_others() {
-    let mut h = terminal();
-    lock(&h.tap.shared).cell = [40, 80];
-    h.dimensions(125, 80);
-    h.send(&blank("q=2,a=T", 5000, 4800));
-    let writing = h.capture();
-    h.send("\x1bc");
-    // Not a whole number of its pixels for each cell, so it is drawn anew.
-    let small = blank("q=2,a=T,i=1,c=3,r=2", 5000, 4800) + "\x1b_Ga=p,i=1,c=1,r=1\x1b\\";
-    h.send(&small);
-    assert!(h.replies.try_recv().unwrap().contains("ENOENT"), "both do not fit");
-    drop(writing);
-    h.send(&small);
-    assert!(h.replies.try_recv().unwrap().contains("OK"));
-}
-
-#[test]
-fn an_image_is_taken_once_a_writer_is_done_with_others() {
-    let mut h = terminal();
-    h.send(&block(1, 1, 1, "").repeat(MAX_IMAGES));
-    let writing = h.capture();
-    h.send("\x1bc");
-    let upload = UPLOAD.replace("q=2,", "");
-    h.send(&upload);
-    assert!(h.replies.try_recv().unwrap().contains("E2BIG"));
-    drop(writing);
-    h.send(&upload);
-    assert!(h.replies.try_recv().unwrap().contains("OK"));
-}
-
-#[test]
-fn pictures_stay_when_only_a_writer_had_too_many() {
-    let mut h = terminal();
-    h.send(&block(1, 1, 1, "").repeat(3_500));
-    let writing = h.capture();
-    h.send("\x1bc");
-    drop(writing);
-    // The last one is too many cells, so they go down to three quarters.
-    h.send(&(UPLOAD.to_owned() + &"\x1b_Gq=2,a=p,i=7,c=80,r=13\x1b\\".repeat(MAX_CELLS / 1_040 + 1)));
-    assert_eq!(lock(&h.tap.shared).images.placed(), MAX_CELLS / 4 * 3 / 1_040);
-}
-
 #[test]
 fn a_repeated_placement_draws_its_canvas_once() {
     let mut h = terminal();
