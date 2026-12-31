@@ -20,7 +20,8 @@
   '(("library" "Library" library) ("id" "Note" scratch)
     ("file" "File" default) ("http" nil web) ("https" nil web)
     ("mailto" nil mail) ("mail" nil mail) ("agent" nil chat)
-    ("gnosis-lecture" nil document) ("gnosis-model" nil image))
+    ("gnosis-lecture" nil document) ("gnosis-model" nil image)
+    ("shortdoc" nil help))
   "Display names and icon roles for link types.")
 
 (defun romacs-link-read--prefixes ()
@@ -271,7 +272,6 @@ A LATE label must not equal the field, which completion promotes."
         (setq stored (cons exact (delq exact stored))))
       ;; Kinds are promoted by --finish.  A remembered target leads the
       ;; normal results, even if its qualified label would find no title.
-      (unless empty (setq stored (take 3 stored)))
       (when (consp (nth 3 saved)) (setq stored (cons saved (delq saved stored))))
       (setf (romacs-link-page-rows page) stored
             (romacs-link-page-kinds page) (nreverse kinds))
