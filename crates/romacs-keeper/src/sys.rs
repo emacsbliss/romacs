@@ -226,20 +226,31 @@ pub(crate) fn child_signals() -> io::Result<OwnedFd> {
 
 /// Take what [`child_signals`] has read, so it waits again.
 #[cfg(target_os = "linux")]
-pub(crate) fn drain_child_signals(fd: &OwnedFd) {
+pub(crate) fn drain_child_signals(fd: &OwnedFd) -> io::Result<()> {
     let mut buffer = [0u8; 512];
-    while rustix::io::read(fd, &mut buffer).is_ok_and(|read| read > 0) {}
+    loop {
+        match rustix::io::retry_on_intr(|| rustix::io::read(fd, &mut buffer)) {
+            Ok(0) | Err(rustix::io::Errno::AGAIN) => return Ok(()),
+            Ok(_) => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
 }
 
 /// Take what [`child_signals`] has read, so it waits again.
 #[cfg(target_os = "macos")]
 #[expect(unsafe_code, reason = "kevent: see the SAFETY comment")]
-pub(crate) fn drain_child_signals(fd: &OwnedFd) {
-    let mut events: Vec<rustix::event::kqueue::Event> = Vec::with_capacity(4);
-    // SAFETY: the queue's one event names a signal, no descriptor, and
-    // carries a null user pointer.
-    // UNSAFE(rustix's kevent is unsafe for the descriptors events may name)
-    let _ = unsafe { rustix::event::kqueue::kevent_timespec(fd, &[], &mut events, Some(&rustix::event::Timespec { tv_sec: 0, tv_nsec: 0 })) };
+pub(crate) fn drain_child_signals(fd: &OwnedFd) -> io::Result<()> {
+    // One EV_CLEAR filter counts all pending occurrences. A zero-length
+    // output would leave the queue readable even after the children exit.
+    let mut event = [std::mem::MaybeUninit::uninit()];
+    let now = rustix::event::Timespec { tv_sec: 0, tv_nsec: 0 };
+    rustix::io::retry_on_intr(|| {
+        // SAFETY: no changes, and the sole filter names a signal, no descriptor.
+        // UNSAFE(rustix's kevent is unsafe for the descriptors events may name)
+        unsafe { rustix::event::kqueue::kevent_timespec(fd, &[], &mut event, Some(&now)) }.map(drop)
+    })?;
+    Ok(())
 }
 
 /// The pid of the process at the other end of SOCKET, and the kernel's
@@ -546,5 +557,43 @@ mod tests {
     fn a_command_name_does_not_shift_the_stat_fields() {
         let text = "42 (romacs (agent)) S 1 42 42 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 123456 0";
         assert_eq!(super::parse_stat(text), Some((b'S', 123_456)));
+    }
+}
+
+/// Re-exec with SIGCHLD blocked so every test harness thread inherits the
+/// mask. Only this process's children can make the descriptor readable.
+#[test]
+fn draining_child_signals_clears_readiness() {
+    use rustix::event::{PollFd, PollFlags, Timespec};
+    use std::os::unix::process::CommandExt;
+    use std::process::Command;
+    const STAGE: &str = "ROMACS_TEST_CHILD_SIGNALS";
+    let mut test = Command::new(std::env::current_exe().unwrap());
+    test.args(["--exact", "sys::draining_child_signals_clears_readiness"]);
+    match std::env::var(STAGE).as_deref() {
+        Ok("masked") => {}
+        Ok("mask") => {
+            block_child_signals();
+            panic!("{}", test.env(STAGE, "masked").exec());
+        }
+        _ => {
+            assert!(test.env(STAGE, "mask").status().unwrap().success());
+            return;
+        }
+    }
+
+    let signals = child_signals().unwrap();
+    let ready = |tv_sec| {
+        let timeout = Timespec { tv_sec, tv_nsec: 0 };
+        rustix::event::poll(&mut [PollFd::new(&signals, PollFlags::IN)], Some(&timeout)).unwrap()
+    };
+    for count in [1, 1, 8] {
+        let mut children: Vec<_> = (0..count).map(|_| Command::new("true").spawn().unwrap()).collect();
+        assert_eq!(ready(10), 1);
+        drain_child_signals(&signals).unwrap();
+        for child in &mut children { assert!(child.wait().unwrap().success()); }
+        // Further exits in the burst can arrive during the first drain.
+        if count > 1 { drain_child_signals(&signals).unwrap(); }
+        assert_eq!(ready(0), 0);
     }
 }
