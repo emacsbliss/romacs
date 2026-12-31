@@ -2393,7 +2393,7 @@ unless OK-IF-ALREADY-EXISTS is non-nil."
         (vc-rename-file file newname
                         (if (integerp ok-if-already-exists)
                             (and (file-exists-p newname)
-                                 (yes-or-no-p (format "File %s already exists; rename to it anyway? " newname)))
+                                 (yes-or-no-p (romacs-icons-question 'file (format "File %s already exists; rename to it anyway? " newname))))
                           ok-if-already-exists))
       ;; error is caught in -create-files
       (rename-file file newname ok-if-already-exists))

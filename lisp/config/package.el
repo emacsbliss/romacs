@@ -3088,8 +3088,8 @@ Used for the `action' property of buttons in the buffer created by
 Used for the `action' property of buttons in the buffer created by
 `describe-package'."
   (let ((pkg-desc (button-get button 'package-desc)))
-    (when (y-or-n-p (format-message "Delete package `%s'? "
-                                    (package-desc-full-name pkg-desc)))
+    (when (y-or-n-p (romacs-icons-question 'delete (format-message "Delete package `%s'? "
+                                                                   (package-desc-full-name pkg-desc))))
       (package-delete pkg-desc)
       (describe-package (package-desc-name pkg-desc)))))
 
@@ -3796,9 +3796,7 @@ Return (PKG-DESC [NAME VERSION STATUS ARCHIVE DOC])."
          (face (alist-get status package-menu-status-faces
                           nil nil #'string=)))
     (list pkg
-          `[(,(symbol-name (package-desc-name pkg))
-             face package-name
-             font-lock-face package-name
+          `[(,(romacs-icons-for-package status (symbol-name (package-desc-name pkg)) 'package-name)
              follow-link t
              package-desc ,pkg
              action package-menu-describe-package)

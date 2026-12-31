@@ -115,6 +115,11 @@ A module says what it has.  The shared parts show it.
 (put 'samples-open 'romacs-icon 'view)
 #+end_src
 
+- A question about a file on disk, a lock, something that does not come back
+  or an agent leads with that kind's icon: wrap its prompt in
+  =romacs-icons-question= with =file=, =lock=, =delete= or =agent=.  A plain yes or
+  no has none.  A notice names its kind, a role, as the second argument of
+  =romacs-layer-toast= or =romacs-layer-notify=; =error= glows too.
 - A mode has the icon of its row in =romacs-icons-modes=, else of what its name
   is about, else its parent's.  A view with none has Romacs's R in its header.
 

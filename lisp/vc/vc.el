@@ -2117,8 +2117,8 @@ Type \\[vc-next-action] to check in changes.")
     (if rev
 	(setq file-description (format "%s:%s" file rev))
       (setq file-description file))
-    (when (not (yes-or-no-p (format "Steal the lock on %s from %s? "
-				    file-description owner)))
+    (when (not (yes-or-no-p (romacs-icons-question 'lock (format "Steal the lock on %s from %s? "
+								 file-description owner))))
       (error "Steal canceled"))
     (message "Stealing lock on %s..." file)
     (with-vc-properties
@@ -5897,8 +5897,8 @@ BACKEND is the VC backend."
 %s contains uncommitted work.  Continue to recursively delete it?" directory))))
       (user-error "Aborted due to uncommitted work in %s" directory))
     (when (and (not status) delete-this
-               (not (yes-or-no-p (format "Really delete working tree %s?"
-                                         directory))))
+               (not (yes-or-no-p (romacs-icons-question 'delete (format "Really delete working tree %s?"
+									directory)))))
       (user-error "Aborted"))
     (vc-call-backend backend 'delete-working-tree directory)
     (project-forget-project directory)

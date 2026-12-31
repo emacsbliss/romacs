@@ -291,7 +291,7 @@
 ;; replaces the defface's, so the bundled themes' say it too.
 (ert-deftest romacs-icons-hue-faces-inherit-the-icon-face ()
   (require 'romacs-theme)
-  (should (equal (get 'romacs-icon 'face-defface-spec) '((t))))
+  (should (equal (get 'romacs-icon 'face-defface-spec) '((t :weight normal))))
   (dolist (hue '(red orange yellow green cyan blue magenta dim))
     (let* ((face (intern (format "romacs-icons-%s" hue)))
            (spec (get face 'face-defface-spec)))
@@ -320,6 +320,39 @@
       (should (equal (funcall widths) '(2)))
       (let ((romacs-icons-surfaces '((not completion)))) (should (equal (funcall widths) '(0)))))))
 
+(ert-deftest romacs-icons-a-question-and-a-notice-lead-with-their-kind ()
+  "Only as a glyph: the words of a question never change for a symbol."
+  (romacs-icons-tests--shown
+   (let ((lock (romacs-icons-question 'lock "Edit it?")))
+     (should (romacs-icons-tests--is (substring lock 0 1) "nf-md-lock_outline"))
+     (should (equal (substring-no-properties lock 1) " Edit it?")))
+   (should (equal (romacs-icons-question 'no-such-role "Edit it?") "Edit it?"))
+   (dolist (off '((romacs-icons-mode . nil) (romacs-icons-source . text) (romacs-icons-ascii . t)
+                  (romacs-icons-surfaces . ((not question) (not toast)))))
+     (cl-progv (list (car off)) (list (cdr off))
+       (should (equal (romacs-icons-question 'delete "Delete it?") "Delete it?"))
+       (should (equal (romacs-icons-lead 'delete "" 'toast) ""))))))
+
+(ert-deftest romacs-icons-a-package-leads-with-its-state ()
+  "What marks and sorts packages reads the state's word, as without icons."
+  (require 'package)
+  (let ((cells (lambda (status)
+                 (cl-letf (((symbol-function 'package-desc-status) (lambda (_) status)))
+                   (let ((entry (cadr (package-menu--print-info-simple (package-desc-create :name 'odd :version '(1) :summary "s")))))
+                     (list (substring-no-properties (car (aref entry 0))) (substring-no-properties (aref entry 2))))))))
+    (romacs-icons-tests--shown
+     (should (equal (funcall cells "installed") (list (concat (string (romacs-icons-glyph "nf-md-check_circle_outline")) " odd") "installed")))
+     ;; Drawn as a button it still has its hue, and the name the names' face.
+     (cl-letf (((symbol-function 'package-desc-status) (lambda (_) "installed")))
+       (let* ((pkg (package-desc-create :name 'odd :version '(1) :summary "s"))
+              (cell (tabulated-list--cell (aref (cadr (package-menu--print-info-simple pkg)) 0))))
+         (should (memq 'romacs-icons-green (ensure-list (get-text-property 0 'face cell))))
+         (should (eq (get-text-property 2 'face cell) 'package-name))))
+     (should (equal (funcall cells "never heard of") '("  odd" "never heard of")))
+     ;; No state has a symbol, so there the column would be empty in every row.
+     (dolist (off '((romacs-icons-surfaces . ((not list))) (romacs-icons-source . text) (romacs-icons-ascii . t)))
+       (cl-progv (list (car off)) (list (cdr off)) (should (equal (funcall cells "installed") '("odd" "installed"))))))))
+
 ;;;; Commands, and an icon's column
 
 (ert-deftest romacs-icons-a-mode-asked-for-too-early-is-asked-again ()
@@ -344,13 +377,21 @@ its name stood for another act."
                       '((dired) (dired-other-window) (dired-do-delete) (dired-do-flagged-delete) (dired-do-copy) (dired-do-rename)
                         (dired-kill-subdir) (dired-summary) (describe-mode) (flymake-goto-prev-error) (help-goto-previous-page)
                         (ibuffer-filter-by-mode) (eshell-kill-process) (message-kill-buffer) (diff-kill-ring-save)
-                        (tab-bar-close-tab) (kmacro-start-macro) (org-edit-src-abort) (org-return)))))
+                        (tab-bar-close-tab) (kmacro-start-macro) (org-edit-src-abort) (org-return)
+                        ;; `scroll-down' goes back in the text, and a page of a document on.
+                        (Info-scroll-down) (Info-scroll-up) (documents-scroll-down-page)
+                        (ibuffer-do-delete) (bookmark-bmenu-execute-deletions) (orgtbl-tab)
+                        ;; The verb of an owner nobody named, and a mode files open in.
+                        (f90-comment-region) (lua-kill-process) (pascal-mode) (auto-fill-mode)))))
     (should (equal read
                    '((dired . open) (dired-other-window . window) (dired-do-delete . delete) (dired-do-flagged-delete . delete)
                      (dired-do-copy . copy) (dired-do-rename . rename)
                      (dired-kill-subdir . hide) (dired-summary . dired) (describe-mode . help) (flymake-goto-prev-error . previous) (help-goto-previous-page . previous)
                      (ibuffer-filter-by-mode . filter) (eshell-kill-process . stop) (message-kill-buffer . delete) (diff-kill-ring-save . copy)
-                     (tab-bar-close-tab . close) (kmacro-start-macro . record) (org-edit-src-abort . close) (org-return . newline))))))
+                     (tab-bar-close-tab . close) (kmacro-start-macro . record) (org-edit-src-abort . close) (org-return . newline)
+                     (Info-scroll-down . previous) (Info-scroll-up . next) (documents-scroll-down-page . next)
+                     (ibuffer-do-delete . delete) (bookmark-bmenu-execute-deletions . delete) (orgtbl-tab . table)
+                     (f90-comment-region . comment) (lua-kill-process . stop) (pascal-mode . file) (auto-fill-mode . toggle))))))
 
 (defun romacs-icons-tests-command (name &optional role)
   "The command NAME, whose own icon is ROLE's."

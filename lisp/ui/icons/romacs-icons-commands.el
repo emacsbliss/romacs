@@ -22,7 +22,7 @@
   '((open "open" "visit" "jump" "find-file" "find-alternate-file" "find-library" "find-function" "find-variable" "load"
           "switch" "browse" "follow" "find-definitions" "enter" "checkout" "project-find-dir" "recentf-open" "ffap" "pop-to-buffer" "display-buffer"
           "scratch-buffer" "context-menu-open" "goto-address-at" dired recentf
-          "select" compile-goto-error compile-mouse-goto-error)
+          "select" "goto-error" compile-goto-error compile-mouse-goto-error)
     (view "view" "show" "inspect" "preview" "source" "reveal" "review" "display" "print-current")
     (hide "hide" ibuffer-kill-line vc-dir-kill-line dired-do-kill-lines dired-kill-subdir dired-kill-tree)
     (tree "romacs-mail-search-tree" "romacs-mail-tree")
@@ -34,7 +34,7 @@
     (edit "edit" "amend" "modify" "change" "reword" "extend" "fixup" "squash" "compose" "compose-mail" "resend" "chmod" "append-to-buffer" "prepend-to-buffer")
     (rename "rename")
     (file set-visited-file-name)
-    (copy "copy" "ffap-copy" "kill-ring-save" "clipboard-kill-ring-save" "romacs-mail-stash" append-next-kill)
+    (copy "copy" htmlfontify-copy-and-link-dir "ffap-copy" "kill-ring-save" "clipboard-kill-ring-save" "romacs-mail-stash" append-next-kill)
     (cut "kill" "backward-kill" "cut" "clipboard-kill-region" zap-to-char zap-up-to-char)
     (paste "yank" "paste" "clipboard-yank" rotate-yank-pointer)
     (erase "erase" smerge-kill-current save-place-forget-unreadable-files "clear" "delete-backward" "narrow-delete" "complete-directory-delete" "delete-char" "delete-backward-char" "delete-word" delete-region
@@ -44,7 +44,7 @@
            delete-whitespace-rectangle close-rectangle diff-delete-trailing-whitespace backward-delete-char backward-delete-char-untabify
            flush-lines keep-lines just-one-space cycle-spacing canonically-space-region whitespace-cleanup
            whitespace-cleanup-region unix-word-rubout unix-filename-rubout)
-    (delete "delete" "trash" "move-file-to-trash" "drop" "remove" "forget" "discard" message-kill-buffer kill-all-abbrevs kill-local-variable org-agenda-kill)
+    (delete "delete" ibuffer-do-delete bookmark-bmenu-execute-deletions "trash" "move-file-to-trash" "drop" "remove" "forget" "discard" message-kill-buffer kill-all-abbrevs kill-local-variable org-agenda-kill)
     (undo "undo" "restore" "recover" "undelete")
     (redo "redo" undo-redo)
     (refresh "refresh" "revert-buffer" "reload" "sync" "update" "upgrade" "recompile" "byte-recompile" "byte-force-recompile" "rebuild" "redraw" "restart" "db-sync" "db-force-sync")
@@ -56,22 +56,22 @@
            kill-emacs save-buffers-kill-emacs save-buffers-kill-terminal suspend-emacs suspend-frame)
     (move "move" "windmove-swap" "transpose" "exchange" "relocate" "reassign" "swap")
     ;; By what the reader sees: `scroll-up' brings the text below.
-    (next "next" "goto-next" "switch-to-next" "history-next" expand-jump-to-next-slot add-log-edit-next-comment documents-page-set-next "scroll-down" "scroll-line-down" "scroll-page-down" "down" scroll-up scroll-up-command scroll-up-line
+    (next "next" "goto-next" "switch-to-next" "history-next" expand-jump-to-next-slot add-log-edit-next-comment documents-page-set-next documents-scroll-down-page "scroll-up" "scroll-line-down" "scroll-page-down" "down" scroll-up scroll-up-command scroll-up-line
           scroll-other-window mwheel-scroll)
-    (previous "previous" "prev" "goto-prev" "goto-previous" "switch-to-prev" "history-previous" expand-jump-to-previous-slot add-log-edit-prev-comment documents-page-set-previous "scroll-up" "scroll-line-up" "scroll-page-up" "up" scroll-down scroll-down-command scroll-down-line
+    (previous "previous" "prev" "goto-prev" "goto-previous" "switch-to-prev" "history-previous" expand-jump-to-previous-slot add-log-edit-prev-comment documents-page-set-previous documents-scroll-up-page "scroll-down" "scroll-line-up" "scroll-page-up" "up" scroll-down scroll-down-command scroll-down-line
               scroll-other-window-down pop-to-mark-command pop-global-mark)
     (first "first" "beginning-of" "move-beginning-of" "scroll-top")
     (last "last" "end-of" "move-end-of" "scroll-bottom")
     (back "back" "history-back" "goto-last-change" "backward" "go-back" "left" "return" "pop-tag-mark" org-mark-ring-goto "xref-pop-marker-stack" scroll-right)
     (forward "forward" "history-forward" "go-forward" "right" "goto" "go" scroll-left)
-    (recenter "recenter" "reposition-window")
+    (recenter "recenter" tex-recenter-output-buffer "reposition-window")
     (search "search" "find" isearch-reverse-exit-minibuffer "isearch-forward" "isearch-backward" "isearch-repeat" "grep" "apropos" "lookup" "word-search" "how-many"
             "rgrep" "lgrep" "zrgrep" "rzgrep" "multi-occur" "nonincremental" "romacs-mail-search" "re-search" "posix-search" "text-property-search" "re-builder" "regexp-builder")
     (replace "replace" "query-replace")
     (filter "filter" "narrow" "only")
     (sort "sort" "reverse" "align")
     (mark "mark" "unmark" "backup-unmark" comint-set-process-mark "pick" "done" "complete-task" "accept" "approve" "settle" "toggle-reviewed" "allow" romacs-agent-resolve-queued)
-    (toggle "toggle" elisp-last-sexp-toggle-display "enable" "disable")
+    (toggle "toggle" "toggle-follow" elisp-last-sexp-toggle-display "enable" "disable")
     (settings "customize" romacs-agent-set-mode "set" "configure" "settings" "options" "setenv" "getenv" "prefer-coding-system")
     ;; To text.
     (case "capitalize" "upcase" "downcase")
@@ -90,7 +90,7 @@
     (unlock "decrypt" "do-decrypt")
     (lock "encrypt" "do-encrypt")
     (verify "check" "go-ts-mode-test" "verify" "do-verify" "sign" "do-sign" "lint" "whitespace-report" "validate")
-    (run "run" "ielm-return" "execute" "eval" "compile" "byte-compile" "prepare-user-lisp" "disassemble" "play" "start" "launch" "resume" "continue" "call" "submit" edebug-step-mode edebug-next-mode edebug-go-mode
+    (run "run" octave-eval-print-last-sexp octave-source-file "ielm-return" "execute" "eval" "compile" "byte-compile" "prepare-user-lisp" "disassemble" "play" "start" "launch" "resume" "continue" "call" "submit" edebug-step-mode edebug-next-mode edebug-go-mode
          edebug-continue-mode edebug-trace-mode "async-shell-command"
          "shell-command" "sqlite" "pp-eval")
     (stop "stop" "interrupt" "shutdown" "suspend" "kill-process" "delete-process" "kill-subjob" "quit-subjob" "quit-process" kill-compilation
@@ -118,7 +118,7 @@
     (import "import")
     (export "export" "output")
     (image "image")
-    (table "table" "table-split" "table-narrow")
+    (table "table" orgtbl-tab "table-split" "table-narrow")
     (time org-resolve-clocks)
     (calendar "calendar" "agenda")
     ;; Version control.
@@ -144,12 +144,13 @@
     (worktree "worktree" "worktrees")
     ;; Mail.
     (mail-replied "reply")
-    (send "send" org-submit-bug-report submit-emacs-patch romacs-submit-patch "interrupt-and-send" "romacs-mail-search-forward" "romacs-mail-show-forward" "romacs-mail-tree-forward")
+    (send "send" scheme-send-last-sexp org-submit-bug-report submit-emacs-patch romacs-submit-patch "interrupt-and-send" "romacs-mail-search-forward" "romacs-mail-show-forward" "romacs-mail-tree-forward")
     (mail-attach "attach" "save-attachment")
     (mail-spam "spam")
     ;; Names that mislead.
     (calculator calculator-open-paren calculator-close-paren)
-    (nil "drop-files" follow-mwheel-scroll "follow-scroll" "follow-delete" set-mark-command remove-hook delete-other-windows-internal))
+    (nil "drop-files" compose-region compose-last-chars indian-compose-region lao-compose-region thai-compose-region thai-compose-buffer
+         tibetan-compose-region tibetan-compose-buffer evil-visual-make-region rst-bullet-list-region follow-mwheel-scroll "follow-scroll" "follow-delete" set-mark-command remove-hook delete-other-windows-internal))
   "What commands do: (ROLE KEY...), ROLE one of `romacs-icons-roles', nil for
 no icon.  KEY is a command's name, a symbol, or whole words, a string, that
 its name starts with, its owner's left out or not: \"refresh\" is that of
@@ -186,12 +187,12 @@ the old one, as by `push' on a row, is not seen."
     (tab "tab" "tabs" "tab-bar") (menu "menu" "tmm" "easy-menu") (server "server") (sql "sql" "sqlite-mode")
     (emoji "emoji") (dictionary "dictionary") (calculator "calculator" "calc") (key "epa" "epa-dired" "keys")
     (tree "treesit" "outline") (complete "romacs-complete" "icomplete" "icomplete-fido" "pcomplete" "minibuffer-completion" "completion-preview")
-    (file "file" "files" "ff") (dired "directory" "dir" "cd" "pwd") (register "register") (abbrev "abbrev" "abbrevs")
+    (file "file" "files" "file-cache" "file-notify" "ff") (dired "directory" "dir" "cd" "pwd") (register "register") (abbrev "abbrev" "abbrevs")
     (rectangle "rectangle") (sexp "sexp" "parens" "pp" "defun") (process "process" "proced") (warning "error"))
   "What commands are about, as `romacs-icons-command-owners' says whose they
 are.  A command that does nothing `romacs-icons-command-actions' knows has
 the icon of its thing, which the last word of its name says where nothing
-else does: a file for \"unix-sync-file\"."
+else does: a file for \"unix-sync-file\", but sending for \"lua-send-file\"."
   :type '(repeat (cons symbol (repeat string)))
   :group 'romacs-icons)
 
@@ -269,16 +270,22 @@ or nil."
          (words (split-string (symbol-name command) "-"))
          (owner (romacs-icons--starts words (plist-get index :owners)))
          (whole (romacs-icons--starts words actions))
-         (last (car (last words)))
+         (last (car (last words))) (before (car (last words 2)))
          (rest (and owner (romacs-icons--starts (nthcdr (cdr owner) words) actions))))
     (cond ((gethash command actions))
           ;; Of a mode the name says what it does to text, not what this does.
           ;; Things done by or to a mode, as `ibuffer-filter-by-mode', are none.
-          ((and (equal last "mode") (not (member (car (last words 2)) '("by" "to" "major")))) '(toggle . action))
+          ((and (equal last "mode") (not (member before '("by" "to" "major"))))
+           ;; One that files open in is a kind of file, no switch.
+           (if (rassq command auto-mode-alist) '(file . thing) '(toggle . action)))
           ((and rest (> (+ (cdr owner) (cdr rest)) (if whole (cdr whole) 0))) (car rest))
           ((and whole (or (null owner) (>= (cdr whole) (cdr owner)))) (car whole))
           (owner (car owner))
-          ((gethash last (plist-get index :owners))))))
+          ;; Of an owner nobody named, as in `f90-comment-region': the verb
+          ;; before the thing, else the thing.
+          ((gethash last (plist-get index :owners))
+           (or (gethash (string-join (last words 2) "-") actions) (gethash last actions) (gethash before actions)
+               (gethash last (plist-get index :owners)))))))
 
 (defun romacs-icons-subject-role (name)
   "The role of what NAME, a symbol, is about or else whose it is, as it
