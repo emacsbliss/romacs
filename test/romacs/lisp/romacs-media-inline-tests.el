@@ -16,6 +16,15 @@
       (should (equal (romacs-media-inline--link)
                      (list 1 (- (point-max) 2) "https://example.org/a"))))))
 
+(defun romacs-media-inline-test--same-box (reserved video)
+  "Compare RESERVED stretch dimensions with VIDEO in renderer pixels."
+  (let ((rows (plist-get (cdr reserved) :height)))
+    (should (eq (car video) 'surface))
+    (should (equal (plist-get (cdr reserved) :width) (list (plist-get (cdr video) :width))))
+    (should (numberp rows))
+    (should (= (truncate (* rows (frame-char-height))) (plist-get (cdr video) :height)))
+    (should (equal (plist-get (cdr reserved) :ascent) 100))))
+
 (ert-deftest romacs-media-inline-org-mp4-loading ()
   (let ((file (make-temp-file "movie" nil ".MP4")) report command)
     (unwind-protect
@@ -24,6 +33,9 @@
           (insert (org-link-make-string (concat "media:" file) "Watch") "\nNext question")
           (goto-char (point-min))
           (cl-letf (((symbol-function 'display-graphic-p) #'always)
+                    ((symbol-function 'frame-char-height) (lambda (&rest _) 27))
+                    ((symbol-function 'window-body-width) (lambda (&rest _) 1254))
+                    ((symbol-function 'window-body-height) (lambda (&rest _) 1369))
                     ((symbol-function 'romacs-media-client-open)
                      (lambda (_ ready status _) (funcall ready 17) (setq report status)))
                     ((symbol-function 'romacs-media-client-command)
@@ -38,10 +50,7 @@
                 (funcall report `((pause . nil) (audio . ,audio)))
                 (should (equal reserved (overlay-get overlay 'display))))
               (funcall report '((width . 1280) (height . 720)))
-              (let ((video (overlay-get overlay 'display)))
-                (should (eq (car video) 'surface))
-                (dolist (key '(:width :height))
-                  (should (= (car (plist-get (cdr reserved) key)) (plist-get (cdr video) key))))))
+              (romacs-media-inline-test--same-box reserved (overlay-get overlay 'display)))
             (romacs-media-inline t)
             (romacs-media-inline)
             (funcall report '((audio . "1") (time . 0) (pause . t)))
