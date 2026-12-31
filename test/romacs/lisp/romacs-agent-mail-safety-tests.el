@@ -173,13 +173,11 @@ went to another draft."
   "One that goes to another draft from a hook of the modes of a new one, or as
 it makes a header, changes nothing there and leaves nothing undone here."
   (let ((flyspell (bound-and-true-p global-flyspell-mode)))
-    ;; Not `change-major-mode-hook': `kill-all-local-variables' runs it before
-    ;; the body of any major mode starts, and goes on in the buffer it went to.
     (pcase-dolist (`(,from . ,ways) '((X-Note drafted) (text-mode-hook drafted failed) (message-mode-hook drafted failed)
                                       (auto-fill-mode-hook drafted failed) (abbrev-mode-hook drafted failed)
                                       (auto-save-mode-hook drafted failed) (mml-mode-hook drafted failed)
-                                      (flyspell-mode-hook drafted failed) (change-major-mode-after-body-hook drafted failed)
-                                      (hack-local-variables-hook drafted failed)
+                                      (flyspell-mode-hook drafted failed) (change-major-mode-hook drafted failed)
+                                      (change-major-mode-after-body-hook drafted failed) (hack-local-variables-hook drafted failed)
                                       (after-change-major-mode-hook drafted failed)
                                       (romacs-mail-send--transport-mode-hook drafted failed restored)
                                       (romacs-mail-compose-minor-mode-hook drafted failed restored)))
