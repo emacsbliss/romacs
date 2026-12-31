@@ -327,12 +327,8 @@ Return nil without a layout, so the next placement measures again."
                      (and (< 0 edge (frame-native-height)) (window-at-x-y (/ (frame-native-width) 2) edge))
                    source))
          (y (and window (- edge (nth 1 (if crossed (window-pixel-edges window) bounds)))))
-         (posn (and y (< 0 y (window-pixel-height window))
-                    (condition-case err
-                        (posn-at-x-y 0 y window)
-                      (error
-                       (unless (equal err '(error "Romacs VM posn-at-x-y in a displayed window is unsupported"))
-                         (signal (car err) (cdr err))))))))
+         ;; Lining up an edge never stops the panel from showing.
+         (posn (and y (< 0 y (window-pixel-height window)) (ignore-errors (posn-at-x-y 0 y window)))))
     (when posn
       (let ((in (cdr (posn-object-x-y posn))) (height (cdr (posn-object-width-height posn))))
         (if (and in height (null (posn-area posn)) (< 0 in height))

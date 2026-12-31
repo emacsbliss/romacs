@@ -734,9 +734,7 @@
         (should (= (romacs-complete--bottom-space 205 20 nil) 0))
         (setq failure nil)
         (should (= (romacs-complete--snap-top 105 0) 100))
-        (should (= (romacs-complete--bottom-space 205 20 nil) 15))
-        (setq failure '(error "Unexpected measurement failure"))
-        (should-error (romacs-complete--row-cut 305))))))
+        (should (= (romacs-complete--bottom-space 205 20 nil) 15))))))
 
 (ert-deftest romacs-complete-layer-stays-inside-its-frame ()
   "A window at the frame's top under a 3-line (81 px) minibuffer window
