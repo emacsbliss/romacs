@@ -302,3 +302,37 @@ fn small_ordinary_buffers_and_window_local_overlays_work() {
         snap.text.face_runs
     );
 }
+
+#[test]
+fn plain_view_face_only_window_local_overlays_filter_by_window() {
+    let mut vm = make_vm();
+    vm.eval_source(
+        r##"(progn
+             (insert "hello world\nsecond line\n")
+             (goto-char 1)
+             (let* ((w1 (selected-window))
+                    (h (window-pixel-height w1))
+                    (half (/ h 2))
+                    (w2 (progn (set-window-new-pixel w1 (- h half))
+                               (split-window-internal w1 half nil 0.5)))
+                    (o-other (make-overlay 1 6))
+                    (o-here (make-overlay 7 12)))
+               (overlay-put o-other 'window w2)
+               (overlay-put o-other 'face '(:foreground "#ff0000"))
+               (overlay-put o-here 'window w1)
+               (overlay-put o-here 'face '(:foreground "#0000ff"))))"##,
+    )
+    .unwrap();
+    let snap = vm.display_snapshot(800, 600).unwrap();
+    assert_eq!(snap.text.utf8, "hello world\nsecond line\n");
+    assert!(
+        snap.text.face_runs.iter().all(|r| r.face.0 == 0 || r.bytes.start >= 6),
+        "other-window face leaked into plain view: {:?}",
+        snap.text.face_runs
+    );
+    assert!(
+        snap.text.face_runs.iter().any(|r| r.bytes == (6..11) && r.face.0 != 0),
+        "selected-window face missing in plain view: {:?}",
+        snap.text.face_runs
+    );
+}
