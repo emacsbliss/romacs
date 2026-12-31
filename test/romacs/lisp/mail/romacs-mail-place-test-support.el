@@ -308,31 +308,38 @@ and find it again.  A list, which asks for its filter again, finds all there is.
     (romacs-mail-connect)
     (romacs-mail-place-test--wait-idle buf)))
 
+(defmacro romacs-mail-place-tests--with (mails &rest body)
+  "Run BODY as `romacs-mail-identity-tests--with' does with MAILS.
+What is indexed is waited for by the daemon's events, not by asking again."
+  (declare (indent 1) (debug t))
+  `(romacs-mail-test-buffers--excursion
+     (cl-letf (((symbol-function 'romacs-mail-e2e--wait-indexed) #'romacs-mail-place-test--wait-indexed))
+       (romacs-mail-identity-tests--with ,mails ,@body))))
+
 (defmacro romacs-mail-place-tests--with-view (view &rest body)
   "Run BODY with BUFFER showing VIEW, a `thread', a `tree' or a `list', whose
 first and second mails are ONE and TWO; (redraw) has it drawn again, with a
 mail more or, a list, from a new index with each other's numbers."
   (declare (indent 1) (debug t))
-  `(cl-letf (((symbol-function 'romacs-mail-e2e--wait-indexed) #'romacs-mail-place-test--wait-indexed))
-     (let* ((list (eq ,view 'list)) (one (if list "one" "start")) (two (if list "two" "reply")))
-       (romacs-mail-identity-tests--with (if list (list (car romacs-mail-place-tests--twins)) romacs-mail-identity-tests--mine)
-         (when list (index (cdr romacs-mail-place-tests--twins)))
-         (let ((buffer (if list (romacs-mail-identity-tests--search "*" 2)
-                         (romacs-mail-identity-tests--open "subject:plans" (eq ,view 'tree)))))
-           (cl-flet ((redraw ()
-                       (if list (rebuild (cdr romacs-mail-place-tests--twins) (list (car romacs-mail-place-tests--twins)))
-                         (index '(("002" "early" "Plans" "In-Reply-To: <start@example.org>"))))
-                       (romacs-mail-place-tests--settled buffer (if list 2 3)))
-                     (lose (gone)
-                       (delete-file (car (directory-files-recursively
-                                          root (concat "\\`" (pcase gone ("one" "100") ("two" "160") ("start" "100") (_ "101"))))))
-                       (index nil)
-                       (romacs-mail-place-tests--settled buffer 1)
-                       (when list
-                         (with-current-buffer buffer
-                           (romacs-mail-place-tests--drawn (lambda () (not (string-search (capitalize gone) (buffer-string)))))))))
-             (ignore one two #'redraw #'lose)
-             ,@body))))))
+  `(let* ((list (eq ,view 'list)) (one (if list "one" "start")) (two (if list "two" "reply")))
+     (romacs-mail-place-tests--with (if list (list (car romacs-mail-place-tests--twins)) romacs-mail-identity-tests--mine)
+       (when list (index (cdr romacs-mail-place-tests--twins)))
+       (let ((buffer (if list (romacs-mail-identity-tests--search "*" 2)
+                       (romacs-mail-identity-tests--open "subject:plans" (eq ,view 'tree)))))
+         (cl-flet ((redraw ()
+                     (if list (rebuild (cdr romacs-mail-place-tests--twins) (list (car romacs-mail-place-tests--twins)))
+                       (index '(("002" "early" "Plans" "In-Reply-To: <start@example.org>"))))
+                     (romacs-mail-place-tests--settled buffer (if list 2 3)))
+                   (lose (gone)
+                     (delete-file (car (directory-files-recursively
+                                        root (concat "\\`" (pcase gone ("one" "100") ("two" "160") ("start" "100") (_ "101"))))))
+                     (index nil)
+                     (romacs-mail-place-tests--settled buffer 1)
+                     (when list
+                       (with-current-buffer buffer
+                         (romacs-mail-place-tests--drawn (lambda () (not (string-search (capitalize gone) (buffer-string)))))))))
+           (ignore one two #'redraw #'lose)
+           ,@body)))))
 
 (defmacro romacs-mail-place-tests--holding (&rest body)
   "Run BODY in a real-daemon list of two threads, point on Subject One."
@@ -567,39 +574,38 @@ mail more or, a list, from a new index with each other's numbers."
 (defun romacs-mail-place-test--drawn-group (draw views seed)
   "Run DRAW across VIEWS using one shared real daemon seeded with SEED."
   (let ((did nil) (list-swapped nil) (list (equal views '(list))))
-    (cl-letf (((symbol-function 'romacs-mail-e2e--wait-indexed) #'romacs-mail-place-test--wait-indexed))
-      (romacs-mail-identity-tests--with (if list (list (car seed)) seed)
-        (when list (index (cdr seed)))
-        (dolist (beside '(nil t))
-          (dolist (view views)
-            (dolist (swapped '(nil t))
-              (romacs-mail-place-test--kill-views)
-              (romacs-mail-place-test--sync-seed root seed #'index)
-              (let* ((one (if list "one" "start")) (two (if list "two" "reply"))
-                     (id (if swapped two one)) (other (if swapped one two))
-                     (buffer (if list (romacs-mail-identity-tests--search "*" 2)
-                               (romacs-mail-identity-tests--open "subject:plans" (eq view 'tree)))))
-                (ert-info ((format "%s %s at %s, beside %s" draw view id beside))
-                  (delete-other-windows)
-                  (switch-to-buffer buffer)
-                  (romacs-mail-place-tests--go other)
-                  (when beside (romacs-mail-place-tests--type "C-x 2"))
-                  (romacs-mail-place-tests--go id)
-                  (let ((res (romacs-mail-place-test--apply-draw
-                              draw view buffer id other root list-swapped #'index #'replace #'rebuild)))
-                    (setq buffer (car res) list-swapped (cdr res)))
-                  (when (memq draw '(gone elsewhere cut))
-                    (romacs-mail-place-tests--settled buffer 1)
-                    (when list
-                      (with-current-buffer buffer
-                        (romacs-mail-place-tests--drawn (lambda () (= 1 (length (romacs-list-shown-rows))))))))
-                  (romacs-mail-place-test--wait-idle buffer)
-                  (set-buffer buffer)
-                  (unless (eq view 'thread) (romacs-list-rows--freshen t))
-                  (setq did (append (romacs-mail-place-tests--check
-                                     view (cons (cons (selected-window) id)
-                                                (and (cdr (window-list)) (list (cons (next-window) other)))))
-                                    did)))))))))
+    (romacs-mail-place-tests--with (if list (list (car seed)) seed)
+      (when list (index (cdr seed)))
+      (dolist (beside '(nil t))
+        (dolist (view views)
+          (dolist (swapped '(nil t))
+            (romacs-mail-place-test--kill-views)
+            (romacs-mail-place-test--sync-seed root seed #'index)
+            (let* ((one (if list "one" "start")) (two (if list "two" "reply"))
+                   (id (if swapped two one)) (other (if swapped one two))
+                   (buffer (if list (romacs-mail-identity-tests--search "*" 2)
+                             (romacs-mail-identity-tests--open "subject:plans" (eq view 'tree)))))
+              (ert-info ((format "%s %s at %s, beside %s" draw view id beside))
+                (delete-other-windows)
+                (switch-to-buffer buffer)
+                (romacs-mail-place-tests--go other)
+                (when beside (romacs-mail-place-tests--type "C-x 2"))
+                (romacs-mail-place-tests--go id)
+                (let ((res (romacs-mail-place-test--apply-draw
+                            draw view buffer id other root list-swapped #'index #'replace #'rebuild)))
+                  (setq buffer (car res) list-swapped (cdr res)))
+                (when (memq draw '(gone elsewhere cut))
+                  (romacs-mail-place-tests--settled buffer 1)
+                  (when list
+                    (with-current-buffer buffer
+                      (romacs-mail-place-tests--drawn (lambda () (= 1 (length (romacs-list-shown-rows))))))))
+                (romacs-mail-place-test--wait-idle buffer)
+                (set-buffer buffer)
+                (unless (eq view 'thread) (romacs-list-rows--freshen t))
+                (setq did (append (romacs-mail-place-tests--check
+                                   view (cons (cons (selected-window) id)
+                                              (and (cdr (window-list)) (list (cons (next-window) other)))))
+                                  did))))))))
     did))
 
 (defun romacs-mail-place-tests--drawn-by (draw)

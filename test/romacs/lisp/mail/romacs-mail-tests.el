@@ -1017,10 +1017,10 @@
                   (should (= count (length (directory-files-recursively dir "\\.eml\\'")))))))))))))
 
 (ert-deftest romacs-mail-send-says-nothing-is-done-before-the-daemon-does ()
-  (cl-letf (((symbol-function 'romacs-mail-send--dispatch-spool) #'ignore)
-            ((symbol-function 'romacs-mail-send--write-spool) #'ignore)
-            (message-confirm-send nil) (from (with-current-buffer (messages-buffer) (point-max))))
-    (romacs-mail-test-buffers--excursion
+  (romacs-mail-test-buffers--excursion
+    (cl-letf (((symbol-function 'romacs-mail-send--dispatch-spool) #'ignore)
+              ((symbol-function 'romacs-mail-send--write-spool) #'ignore)
+              (message-confirm-send nil) (from (with-current-buffer (messages-buffer) (point-max))))
       (romacs-mail-compose "a@example.org" "s" '(("From" . "me@example.org")))
       (message-send)
       (should-not (string-search "done" (with-current-buffer (messages-buffer) (buffer-substring from (point-max)))))
@@ -2071,24 +2071,24 @@ clean Cc, and point on a dedicated blank reply line."
   (should (commandp (keymap-lookup romacs-mail-tree-mode-map "c"))))
 
 (ert-deftest romacs-mail-home-saved-search-keys-sit-under-jump ()
-  (let ((romacs-mail-saved-searches '((:name "Sent" :query "tag:sent" :key "s")))
-        (romacs-mail--conn nil))
-    (with-temp-buffer
-      (romacs-mail-home-mode)
-      (romacs-mail-home--draw)
-      (should (eq (key-binding "s") #'romacs-mail-search))
-      (should (string-match-p "^s new search · [?] help · j saved search · m compose"
-                              (substring-no-properties (romacs-key-hints romacs-mail-home--hints))))
-      (should (string-match-p "^Sent +j s" (buffer-string)))))
-  (let* ((opened nil)
-         (romacs-mail-saved-searches '((:name "Bad" :query "tag:x" :key "ab")
-                                       (:name "Inbox" :query "tag:inbox" :key "i")
-                                       (:name "Under" :query "tag:y" :key "i u")
-                                       (:name "Sent" :query "tag:sent" :key "s")))
-         (menu (romacs-mail--saved-search-menu (lambda (query) (setq opened query)))))
-    (call-interactively (keymap-lookup menu "s"))
-    (should (equal opened "tag:sent"))
-    (should (string-suffix-p "Sent" (keymap-popup-command-description menu (keymap-lookup menu "s"))))))
+  (romacs-mail-test-buffers--excursion
+    (let ((romacs-mail-saved-searches '((:name "Sent" :query "tag:sent" :key "s"))) (romacs-mail--conn nil))
+      (with-temp-buffer
+        (romacs-mail-home-mode)
+        (romacs-mail-home--draw)
+        (should (eq (key-binding "s") #'romacs-mail-search))
+        (should (string-match-p "^s new search · [?] help · j saved search · m compose"
+                                (substring-no-properties (romacs-key-hints romacs-mail-home--hints))))
+        (should (string-match-p "^Sent +j s" (buffer-string)))))
+    (let* ((opened nil)
+           (romacs-mail-saved-searches '((:name "Bad" :query "tag:x" :key "ab")
+                                         (:name "Inbox" :query "tag:inbox" :key "i")
+                                         (:name "Under" :query "tag:y" :key "i u")
+                                         (:name "Sent" :query "tag:sent" :key "s")))
+           (menu (romacs-mail--saved-search-menu (lambda (query) (setq opened query)))))
+      (call-interactively (keymap-lookup menu "s"))
+      (should (equal opened "tag:sent"))
+      (should (string-suffix-p "Sent" (keymap-popup-command-description menu (keymap-lookup menu "s")))))))
 
 (ert-deftest romacs-mail-tree-opens-on-ret-without-auto-showing ()
   (let ((rows (romacs-mail-tests--tree-rows)))
@@ -3411,21 +3411,22 @@ its own query or none, and the count is of what stands typed."
 
 ;; Red when the query under the prompts, another by now, is saved by the name read.
 (ert-deftest romacs-mail-search-saves-the-query-its-name-was-read-for ()
-  (require 'romacs-option)
-  (let ((romacs-mail-saved-searches nil) (saved nil) (names nil))
-    (romacs-mail-tests--with-daemon #'romacs-mail-tests--default-handler
-      (save-window-excursion
-        (romacs-mail-search "tag:inbox")
-        (should (romacs-mail-tests--wait (lambda () (romacs-list-shown-rows))))
-        (cl-letf (((symbol-function 'romacs-option-save) (lambda (_ searches) (setq saved searches)))
-                  ((symbol-function 'read-string)
-                   (lambda (_prompt &optional initial)
-                     (push initial names)
-                     (prog1 (if initial "In" "")
-                       (when initial (romacs-mail-search-filter "tag:unread")
-                             (should (romacs-mail-tests--wait (lambda () (not (romacs-mail-view-asked-p "search"))))))))))
-          (call-interactively #'romacs-mail-search-save))
-        (should (equal (list (last names) saved) '(("tag:inbox") ((:name "In" :query "tag:inbox")))))))))
+  (romacs-mail-test-buffers--excursion
+    (require 'romacs-option)
+    (let ((romacs-mail-saved-searches nil) (saved nil) (names nil))
+      (romacs-mail-tests--with-daemon #'romacs-mail-tests--default-handler
+        (save-window-excursion
+          (romacs-mail-search "tag:inbox")
+          (should (romacs-mail-tests--wait (lambda () (romacs-list-shown-rows))))
+          (cl-letf (((symbol-function 'romacs-option-save) (lambda (_ searches) (setq saved searches)))
+                    ((symbol-function 'read-string)
+                     (lambda (_prompt &optional initial)
+                       (push initial names)
+                       (prog1 (if initial "In" "")
+                         (when initial (romacs-mail-search-filter "tag:unread")
+                               (should (romacs-mail-tests--wait (lambda () (not (romacs-mail-view-asked-p "search"))))))))))
+            (call-interactively #'romacs-mail-search-save))
+          (should (equal (list (last names) saved) '(("tag:inbox") ((:name "In" :query "tag:inbox"))))))))))
 
 (ert-deftest romacs-mail-search-row-fits-its-hit-or-gives-room-back ()
   "A wide row shows the subject and the hit line; a narrow one the subject whole."
@@ -3626,88 +3627,89 @@ search again, as for changed mail, keeps the row at point."
 ;;; HTML email rendering in romacs-browser tests
 
 (ert-deftest romacs-mail-html-policy-csp-and-hardening ()
-  (let ((romacs-mail-html-allow-scripts nil)
-        (romacs-mail-html-allow-remote-media nil)
-        (romacs-mail-html-block-forms t))
-    (let* ((def (romacs-mail-html-policy))
-           (rem (romacs-mail-html-policy t))
-           (csp-def (romacs-mail-html-csp def))
-           (csp-rem (romacs-mail-html-csp rem)))
-      (should (equal def '(:allow-scripts nil :allow-remote-media nil :block-forms t)))
-      (should (equal rem '(:allow-scripts nil :allow-remote-media t :block-forms t)))
-      (should (string-match-p "default-src 'none'" csp-def))
-      (should (string-match-p "object-src 'none'" csp-def))
-      (should (string-match-p "frame-src 'none'" csp-def))
-      (should (string-match-p "connect-src 'none'" csp-def))
-      (should (string-match-p "base-uri 'none'" csp-def))
-      (should (string-match-p "img-src data:;" csp-def))
-      (should (string-match-p "style-src 'unsafe-inline' data:;" csp-def))
-      (should (string-match-p "font-src data:;" csp-def))
-      (should (string-match-p "media-src data:;" csp-def))
-      (should (string-match-p "script-src 'none'" csp-def))
-      (should (string-match-p "form-action 'none'" csp-def))
-      (should (string-match-p "img-src data: https: http:" csp-rem))
-      (should (string-match-p "style-src 'unsafe-inline' data: https: http:" csp-rem))
-      (should (string-match-p "font-src data: https: http:" csp-rem))
-      (should (string-match-p "media-src data: https: http:" csp-rem))
-      (should (string-match-p "script-src 'none'" csp-rem)))
-    (let ((csp-js-local (romacs-mail-html-csp '(:allow-scripts t :allow-remote-media nil :block-forms nil)))
-          (csp-js-remote (romacs-mail-html-csp '(:allow-scripts t :allow-remote-media t :block-forms t))))
-      (should (string-match-p "script-src 'unsafe-inline' data:\\'" csp-js-local))
-      (should-not (string-match-p "form-action" csp-js-local))
-      (should (string-match-p "script-src 'unsafe-inline' data: https: http:" csp-js-remote)))
-    (let* ((hostile (concat "<!-- <head> --><html><HEAD>"
-                            "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src *\">"
-                            "<META content=\"0;url=https://evil.test\" HTTP-EQUIV='refresh'>"
-                            "<meta\fhttp-equiv=refresh content=\"0;url=https://evil.test\">"
-                            "<meta a\"b=\"x>\" http-equiv=refresh content=0>"
-                            "<meta a\"b><meta x=foo=bar\"baz>"
-                            "<meta http-equiv=\"&#114;efresh\" content=\"0\">"
-                            "<me<base href=\"https://evil.test/\">ta http-equiv=refresh content=0>"
-                            "<link rel=\"preconnect\" href=\"https://track.test/\">"
-                            "<li<base>nk rel=dns-prefetch href=\"//track.test\">"
-                            "<meta name=\"viewport\" content=\"width=device-width\">"
-                            "<base href=\"https://evil.test/\">"
-                            "<script type=\"text/javascript\">\nalert(1);\n</script>"
-                            "</HEAD><body><p>Safe</p><basefont size=\"3\"></body></html>"))
-           (hardened (romacs-mail-html-harden hostile (romacs-mail-html-policy)))
-           (with-rem (romacs-mail-html-harden hostile (romacs-mail-html-policy t)))
-           (with-js (romacs-mail-html-harden hostile '(:allow-scripts t :allow-remote-media nil :block-forms t)))
-           (frag (romacs-mail-html-harden "<p>Hello</p><script>x()</script>" (romacs-mail-html-policy))))
-      (should-not (string-match-p "evil\\.test" hardened))
-      (should-not (string-match-p "track\\.test" hardened))
-      (should-not (string-match-p "<link" hardened))
-      (should-not (string-match-p "refresh" hardened))
-      (should-not (string-match-p "<script" hardened))
-      (should-not (string-match-p "alert(1)" hardened))
-      (should-not (string-match-p "default-src \\*" hardened))
-      (should-not (string-match-p "name=\"viewport\"" hardened))
-      (should (string-match-p "<p>Safe</p>" hardened))
-      ;; Only our three preamble <meta tags survive, and body stays intact.
-      (let ((pos 0) (metas 0))
-        (while (setq pos (string-search "<meta" (downcase hardened) pos))
-          (setq metas (1+ metas) pos (+ pos 5)))
-        (should (= metas 3)))
-      (should (string-match-p "track\\.test" with-rem))
-      (should (string-match-p "<basefont size=\"3\">" hardened))
-      (should (string-prefix-p "<meta charset=\"utf-8\">" hardened))
-      (should (< (string-search "Content-Security-Policy" hardened) (string-search "<!--" hardened)))
-      (should (string-match-p "<meta name=\"referrer\" content=\"no-referrer\">" hardened))
-      (should (string-match-p "alert(1)" with-js))
-      ;; Tags within tags take a pass a level, and mail can nest thousands.
-      (let ((nested (romacs-mail-html-harden (mapconcat #'identity (append (make-list 5000 "<me") (make-list 5000 "ta >")) "")
-                                             (romacs-mail-html-policy))))
-        (should (string-match-p "&lt;meta >" nested))
-        (should (= 4 (length (split-string nested "<meta")))))
-      (should (string-prefix-p "<!doctype html><html><head>" frag))
-      (should (string-match-p "<body><p>Hello</p></body></html>\\'" frag)))
-    ;; Plain-text preview via shr must inhibit remote image fetching.
-    (require 'shr) ; Loaded later, it would take the place of the stub.
-    (let ((inhibited nil))
-      (cl-letf (((symbol-function 'shr-render-region)
-                 (lambda (_beg _end &optional _buf) (setq inhibited shr-inhibit-images))))
-        (romacs-mail-show--html-to-text "<img src=\"https://track.test/p.gif\">"))
-      (should (eq inhibited t)))))
+  (romacs-mail-test-buffers--excursion
+    (let ((romacs-mail-html-allow-scripts nil)
+          (romacs-mail-html-allow-remote-media nil)
+          (romacs-mail-html-block-forms t))
+      (let* ((def (romacs-mail-html-policy))
+             (rem (romacs-mail-html-policy t))
+             (csp-def (romacs-mail-html-csp def))
+             (csp-rem (romacs-mail-html-csp rem)))
+        (should (equal def '(:allow-scripts nil :allow-remote-media nil :block-forms t)))
+        (should (equal rem '(:allow-scripts nil :allow-remote-media t :block-forms t)))
+        (should (string-match-p "default-src 'none'" csp-def))
+        (should (string-match-p "object-src 'none'" csp-def))
+        (should (string-match-p "frame-src 'none'" csp-def))
+        (should (string-match-p "connect-src 'none'" csp-def))
+        (should (string-match-p "base-uri 'none'" csp-def))
+        (should (string-match-p "img-src data:;" csp-def))
+        (should (string-match-p "style-src 'unsafe-inline' data:;" csp-def))
+        (should (string-match-p "font-src data:;" csp-def))
+        (should (string-match-p "media-src data:;" csp-def))
+        (should (string-match-p "script-src 'none'" csp-def))
+        (should (string-match-p "form-action 'none'" csp-def))
+        (should (string-match-p "img-src data: https: http:" csp-rem))
+        (should (string-match-p "style-src 'unsafe-inline' data: https: http:" csp-rem))
+        (should (string-match-p "font-src data: https: http:" csp-rem))
+        (should (string-match-p "media-src data: https: http:" csp-rem))
+        (should (string-match-p "script-src 'none'" csp-rem)))
+      (let ((csp-js-local (romacs-mail-html-csp '(:allow-scripts t :allow-remote-media nil :block-forms nil)))
+            (csp-js-remote (romacs-mail-html-csp '(:allow-scripts t :allow-remote-media t :block-forms t))))
+        (should (string-match-p "script-src 'unsafe-inline' data:\\'" csp-js-local))
+        (should-not (string-match-p "form-action" csp-js-local))
+        (should (string-match-p "script-src 'unsafe-inline' data: https: http:" csp-js-remote)))
+      (let* ((hostile (concat "<!-- <head> --><html><HEAD>"
+                              "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src *\">"
+                              "<META content=\"0;url=https://evil.test\" HTTP-EQUIV='refresh'>"
+                              "<meta\fhttp-equiv=refresh content=\"0;url=https://evil.test\">"
+                              "<meta a\"b=\"x>\" http-equiv=refresh content=0>"
+                              "<meta a\"b><meta x=foo=bar\"baz>"
+                              "<meta http-equiv=\"&#114;efresh\" content=\"0\">"
+                              "<me<base href=\"https://evil.test/\">ta http-equiv=refresh content=0>"
+                              "<link rel=\"preconnect\" href=\"https://track.test/\">"
+                              "<li<base>nk rel=dns-prefetch href=\"//track.test\">"
+                              "<meta name=\"viewport\" content=\"width=device-width\">"
+                              "<base href=\"https://evil.test/\">"
+                              "<script type=\"text/javascript\">\nalert(1);\n</script>"
+                              "</HEAD><body><p>Safe</p><basefont size=\"3\"></body></html>"))
+             (hardened (romacs-mail-html-harden hostile (romacs-mail-html-policy)))
+             (with-rem (romacs-mail-html-harden hostile (romacs-mail-html-policy t)))
+             (with-js (romacs-mail-html-harden hostile '(:allow-scripts t :allow-remote-media nil :block-forms t)))
+             (frag (romacs-mail-html-harden "<p>Hello</p><script>x()</script>" (romacs-mail-html-policy))))
+        (should-not (string-match-p "evil\\.test" hardened))
+        (should-not (string-match-p "track\\.test" hardened))
+        (should-not (string-match-p "<link" hardened))
+        (should-not (string-match-p "refresh" hardened))
+        (should-not (string-match-p "<script" hardened))
+        (should-not (string-match-p "alert(1)" hardened))
+        (should-not (string-match-p "default-src \\*" hardened))
+        (should-not (string-match-p "name=\"viewport\"" hardened))
+        (should (string-match-p "<p>Safe</p>" hardened))
+        ;; Only our three preamble <meta tags survive, and body stays intact.
+        (let ((pos 0) (metas 0))
+          (while (setq pos (string-search "<meta" (downcase hardened) pos))
+            (setq metas (1+ metas) pos (+ pos 5)))
+          (should (= metas 3)))
+        (should (string-match-p "track\\.test" with-rem))
+        (should (string-match-p "<basefont size=\"3\">" hardened))
+        (should (string-prefix-p "<meta charset=\"utf-8\">" hardened))
+        (should (< (string-search "Content-Security-Policy" hardened) (string-search "<!--" hardened)))
+        (should (string-match-p "<meta name=\"referrer\" content=\"no-referrer\">" hardened))
+        (should (string-match-p "alert(1)" with-js))
+        ;; Tags within tags take a pass a level, and mail can nest thousands.
+        (let ((nested (romacs-mail-html-harden (mapconcat #'identity (append (make-list 5000 "<me") (make-list 5000 "ta >")) "")
+                                               (romacs-mail-html-policy))))
+          (should (string-match-p "&lt;meta >" nested))
+          (should (= 4 (length (split-string nested "<meta")))))
+        (should (string-prefix-p "<!doctype html><html><head>" frag))
+        (should (string-match-p "<body><p>Hello</p></body></html>\\'" frag)))
+      ;; Plain-text preview via shr must inhibit remote image fetching.
+      (require 'shr) ; Loaded later, it would take the place of the stub.
+      (let ((inhibited nil))
+        (cl-letf (((symbol-function 'shr-render-region)
+                   (lambda (_beg _end &optional _buf) (setq inhibited shr-inhibit-images))))
+          (romacs-mail-show--html-to-text "<img src=\"https://track.test/p.gif\">"))
+        (should (eq inhibited t))))))
 
 (ert-deftest romacs-mail-html-open-toggle-row-and-cleanup ()
   (let* ((romacs-mail-tests--capabilities

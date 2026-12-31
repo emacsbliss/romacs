@@ -26,37 +26,36 @@
 
 (defun romacs-mail-contract--serve (accept body)
   "Run BODY with a private listener calling ACCEPT for each new peer."
-  (romacs-mail-test-buffers--excursion
-    (let* ((romacs-mail--conn nil)
-           (romacs-mail--was-connected nil)
-           (romacs-mail--autostart-timer nil)
-           (romacs-mail--reconnect-timer nil)
-           (romacs-mail--reconnect-delay 5.0)
-           (romacs-mail--replaced nil)
-           (romacs-mail-accounts nil)
-           (romacs-mail-status-functions nil)
-           (timer-list nil)
-           (undo-auto-current-boundary-timer nil)
-           (timer-idle-list nil)
-           (existing (buffer-list))
-           (runtime (make-temp-file "rmail" t))
-           (process-environment (cons (concat "XDG_RUNTIME_DIR=" runtime) process-environment))
-           (owned nil))
-      (unwind-protect
-          (progn
-            (let ((server (romacs-mail-contract--listen
-                           (lambda (_server peer _event)
-                             (push (cons peer (process-buffer peer)) owned)
-                             (funcall accept peer)))))
-              (push (cons server (process-buffer server)) owned))
-            (romacs-mail-connect)
-            (funcall body))
-        (romacs-mail-disconnect)
-        (pcase-dolist (`(,process . ,buffer) owned)
-          (when (process-live-p process) (delete-process process))
-          (when (and (buffer-live-p buffer) (not (memq buffer existing)))
-            (kill-buffer buffer)))
-        (delete-directory runtime t)))))
+  (let* ((romacs-mail--conn nil)
+         (romacs-mail--was-connected nil)
+         (romacs-mail--autostart-timer nil)
+         (romacs-mail--reconnect-timer nil)
+         (romacs-mail--reconnect-delay 5.0)
+         (romacs-mail--replaced nil)
+         (romacs-mail-accounts nil)
+         (romacs-mail-status-functions nil)
+         (timer-list nil)
+         (undo-auto-current-boundary-timer nil)
+         (timer-idle-list nil)
+         (existing (buffer-list))
+         (runtime (make-temp-file "rmail" t))
+         (process-environment (cons (concat "XDG_RUNTIME_DIR=" runtime) process-environment))
+         (owned nil))
+    (unwind-protect
+        (progn
+          (let ((server (romacs-mail-contract--listen
+                         (lambda (_server peer _event)
+                           (push (cons peer (process-buffer peer)) owned)
+                           (funcall accept peer)))))
+            (push (cons server (process-buffer server)) owned))
+          (romacs-mail-connect)
+          (funcall body))
+      (romacs-mail-disconnect)
+      (pcase-dolist (`(,process . ,buffer) owned)
+        (when (process-live-p process) (delete-process process))
+        (when (and (buffer-live-p buffer) (not (memq buffer existing)))
+          (kill-buffer buffer)))
+      (delete-directory runtime t))))
 
 (defun romacs-mail-contract--peer (peer record)
   "Return the RPC for PEER and RECORD each (method . id) it receives."
@@ -72,36 +71,37 @@
   "Hold each peer's hello until `greet'.
 Record writes, toasts and hooks in EVENTS."
   (declare (indent 0) (debug t))
-  `(let* ((fake-peer nil)
-          (fake-requests nil)
-          (fake-toasts nil)
-          (events nil)
-          (romacs-mail-reconnect-functions (list (lambda () (push 'reconnect events))))
-          (send (symbol-function 'romacs-agent-rpc-send)))
-     (cl-letf (((symbol-function 'romacs-agent-rpc-send)
-                (lambda (rpc msg)
-                  (when (and (gethash "id" msg) (gethash "method" msg))
-                    (push (gethash "method" msg) events))
-                  (funcall send rpc msg)))
-               ((symbol-function 'romacs-layer-notify)
-                (lambda (text &optional kind)
-                  (push (cons text kind) fake-toasts)
-                  (when (string-match-p "index is upgraded" text)
-                    (push 'upgraded events)))))
-       (romacs-mail-contract--serve
-        (lambda (peer)
-          (setq fake-peer (romacs-mail-contract--peer
-                           peer (lambda (request) (push request fake-requests)))))
-        (lambda ()
-          (should (romacs-mail-contract--wait (lambda () fake-peer)))
-          (cl-flet ((greet ()
-                      (romacs-agent-rpc-send
-                       fake-peer (romacs-agent-rpc-object "hello" "romacs-mail" "version" [1 1]
-                                                          "capabilities" ["client" "seen" "configure"]))
-                      (cdr (should (romacs-mail-contract--wait
-                                    (lambda () (assoc "client" fake-requests)))))))
-            (ignore #'greet)
-            ,@body))))))
+  `(romacs-mail-test-buffers--excursion
+     (let* ((fake-peer nil)
+            (fake-requests nil)
+            (fake-toasts nil)
+            (events nil)
+            (romacs-mail-reconnect-functions (list (lambda () (push 'reconnect events))))
+            (send (symbol-function 'romacs-agent-rpc-send)))
+       (cl-letf (((symbol-function 'romacs-agent-rpc-send)
+                  (lambda (rpc msg)
+                    (when (and (gethash "id" msg) (gethash "method" msg))
+                      (push (gethash "method" msg) events))
+                    (funcall send rpc msg)))
+                 ((symbol-function 'romacs-layer-notify)
+                  (lambda (text &optional kind)
+                    (push (cons text kind) fake-toasts)
+                    (when (string-match-p "index is upgraded" text)
+                      (push 'upgraded events)))))
+         (romacs-mail-contract--serve
+          (lambda (peer)
+            (setq fake-peer (romacs-mail-contract--peer
+                             peer (lambda (request) (push request fake-requests)))))
+          (lambda ()
+            (should (romacs-mail-contract--wait (lambda () fake-peer)))
+            (cl-flet ((greet ()
+                        (romacs-agent-rpc-send
+                         fake-peer (romacs-agent-rpc-object "hello" "romacs-mail" "version" [1 1]
+                                                            "capabilities" ["client" "seen" "configure"]))
+                        (cdr (should (romacs-mail-contract--wait
+                                      (lambda () (assoc "client" fake-requests)))))))
+              (ignore #'greet)
+              ,@body)))))))
 
 (ert-deftest romacs-mail-contract-fixture-preserves-draft-and-autostart ()
   (romacs-mail-test-buffers--excursion

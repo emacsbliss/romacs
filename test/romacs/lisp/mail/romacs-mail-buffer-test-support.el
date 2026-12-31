@@ -54,12 +54,32 @@ Only in a process of its own, where no buffer is a user's."
       (when undo-auto-current-boundary-timer (cancel-timer undo-auto-current-boundary-timer))
       (romacs-mail-test-buffers--kill))))
 
+(defun romacs-mail-test-buffers--changed-functions (before)
+  "The symbols whose function is not as the table BEFORE has it, which then does."
+  (let ((changed nil))
+    (mapatoms (lambda (symbol)
+                (let ((function (symbol-function symbol)))
+                  (unless (eq function (gethash symbol before))
+                    (push symbol changed)
+                    (puthash symbol function before)))))
+    changed))
+
 (defun romacs-mail-test-buffers--should-refuse (fixture)
-  "Fail unless FIXTURE, called with a body, refuses before it makes a file.
-There is no directory for one, so the error would be `file-missing'."
-  (let ((noninteractive nil) (temporary-file-directory "/nonexistent/")
-        (process-environment (cons "ROMACS_TEST_RUNTIME_ROOT=/nonexistent" process-environment)))
-    (should-error (funcall fixture (lambda (&rest _) (ert-fail "The body ran"))) :type 'user-error)))
+  "Fail unless FIXTURE, called with a body, refuses before it does a thing.
+There is no directory for a file, so one would be a `file-missing'.  As it
+refuses, no function is another than before and nothing was loaded."
+  (let* ((functions (make-hash-table :test #'eq)) (refused nil) (changed nil) (loaded nil)
+         (after-load-functions (list (lambda (file) (push file loaded))))
+         (noninteractive nil) (temporary-file-directory "/nonexistent/")
+         (process-environment (cons "ROMACS_TEST_RUNTIME_ROOT=/nonexistent" process-environment)))
+    (romacs-mail-test-buffers--changed-functions functions)
+    (should-error
+     (handler-bind ((user-error (lambda (_) (setq refused t changed (romacs-mail-test-buffers--changed-functions functions)))))
+       (funcall fixture (lambda (&rest _) (ert-fail "The body ran"))))
+     :type 'user-error)
+    (should refused)
+    (should-not changed)
+    (should-not loaded)))
 
 (defmacro romacs-mail-test-buffers--excursion (&rest body)
   "Run BODY as `romacs-mail-test-buffers--call' does, then restore the windows."
