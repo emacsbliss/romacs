@@ -44,22 +44,26 @@
             (delete-file path))
         (file-error (message "Video cleanup: %s" (error-message-string err)))))))
 
+(defun romacs-video--notify (job callback)
+  (when callback
+    (condition-case err
+        (funcall callback job)
+      (error (message "Video callback: %s" (error-message-string err))))))
+
 (defun romacs-video--finish (job result &optional failure)
   (when (eq (plist-get job :status) 'running)
     (let ((done (plist-get job :done)))
       (setf (plist-get job :result) result
             (plist-get job :error) failure
             (plist-get job :status) (if failure 'failed 'done)
-            (plist-get job :done) nil)
+            (plist-get job :done) nil
+            (plist-get job :on-cancel) nil)
       (romacs-video--cleanup job)
       (cond (failure
              (unless (plist-get job :quiet)
                (message "%s failed: %s" (plist-get job :program) failure)))
             ((and (not done) (stringp result)) (message "Saved %s" result)))
-      (when done
-        (condition-case err
-            (funcall done job)
-          (error (message "Video callback: %s" (error-message-string err)))))))
+      (romacs-video--notify job done)))
   job)
 
 (defun romacs-video--discard-buffers (out err)
@@ -119,6 +123,11 @@ receives the exit code and stdout.  A non-nil result accepts the exit."
             (when input
               (process-send-string proc input)
               (process-send-eof proc))))
+      (quit
+       (unwind-protect
+           (romacs-video-cancel job)
+         (romacs-video--discard-buffers out err))
+       (signal (car failure) (cdr failure)))
       (error
        (when proc (set-process-sentinel proc #'ignore) (delete-process proc))
        (setf (plist-get job :process) nil)
@@ -128,15 +137,19 @@ receives the exit code and stdout.  A non-nil result accepts the exit."
 (put 'romacs-video--run 'romacs-lint-cost '(process . "starts a video job asynchronously"))
 
 (defun romacs-video-cancel (job)
-  "Stop JOB if it still runs, leaving its :status cancelled."
+  "Stop JOB if it still runs, leaving its :status cancelled.
+Call its optional :on-cancel function once with JOB after cleanup."
   (when (eq (plist-get job :status) 'running)
-    (let ((proc (plist-get job :process)))
+    (let ((proc (plist-get job :process))
+          (cancel (plist-get job :on-cancel)))
       (setf (plist-get job :status) 'cancelled
             (plist-get job :done) nil
+            (plist-get job :on-cancel) nil
             (plist-get job :process) nil)
       (unwind-protect
           (when proc (delete-process proc))
-        (romacs-video--cleanup job))))
+        (romacs-video--cleanup job)
+        (romacs-video--notify job cancel))))
   job)
 
 (defun romacs-video--temporary (job &optional suffix)
@@ -149,7 +162,8 @@ receives the exit code and stdout.  A non-nil result accepts the exit."
 
 (defun romacs-video--job (&optional output program done)
   (list :program (or program (romacs-video--program)) :status 'running :process nil
-        :result nil :error nil :output output :temporary nil :done done :quiet nil))
+        :result nil :error nil :output output :temporary nil
+        :done done :on-cancel nil :quiet nil))
 
 (defun romacs-video--publish (job file)
   (let ((output (plist-get job :output))
