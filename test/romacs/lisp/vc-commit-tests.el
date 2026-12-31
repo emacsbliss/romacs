@@ -27,6 +27,17 @@
     (should-not (string-search "file-999" text))
     (should (string-search "968 more files" text))))
 
+;; The change view draws a file's icon as its row shows, the inspector at once:
+;; once `vc-file-row' left it out for the first, the second had none.
+(ert-deftest vc-commit-files-show-their-icons ()
+  (cl-letf (((symbol-function 'romacs-icons-p) (lambda (&optional _surface) t)))
+    (let* ((file '(:file "src/main.rs" :status modified :added 1 :deleted 2))
+           (row (vc-commit--files (list file) 60))
+           (drawn (get-text-property 0 'display row)))
+      (should (string-prefix-p "M src/main.rs" row))
+      (should (equal (substring-no-properties drawn)
+                     (concat (substring-no-properties (romacs-icons-for-file "src/main.rs")) " M"))))))
+
 (ert-deftest vc-commit-type-follows-real-parents-and-explicit-prefixes ()
   (should (eq (vc-commit-type "Fix the build" '("a" "b")) 'commit-merge))
   (should (eq (vc-commit-type "fix(log)!: Keep the subject aligned") 'commit-fix))

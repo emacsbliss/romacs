@@ -48,6 +48,8 @@
         (put-text-property (+ start from)
                            (if to (+ start to) (next-single-property-change start 'vc-file-part text (length text)))
                            'display display text)))
+    (when-let* ((drawn (vc-file-row-drawn-status file (substring text 0 1))))
+      (put-text-property 0 1 'display drawn text))
     (propertize text 'vc-commit-file (plist-get file :file) 'romacs-tiles (list :min 1 :max 1))))
 
 (defconst vc-commit--preview-limit 32

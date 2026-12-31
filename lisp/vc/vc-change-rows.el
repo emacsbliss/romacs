@@ -113,10 +113,9 @@ its file's before its status."
         (mark (text-property-any (point) end 'vc-file-part 'mark))
         (status (text-property-any (point) end 'vc-file-part 'status)))
     (when-let* ((mark) (check (vc-icon 'check dimmed))) (put-text-property mark (1+ mark) 'display check))
-    (when-let* ((status) (icon (vc-file-row-icon entry)))
-      (let ((drawn (concat icon " " (propertize (string (char-after status)) 'face (get-text-property status 'face)))))
-        (when dimmed (add-face-text-property 0 (length icon) dimmed t drawn))
-        (put-text-property status (1+ status) 'display drawn)))))
+    (when-let* ((status) (drawn (vc-file-row-drawn-status entry (buffer-substring status (1+ status)))))
+      (when dimmed (add-face-text-property 0 (- (length drawn) 2) dimmed t drawn))
+      (put-text-property status (1+ status) 'display drawn))))
 
 (defun vc-change--draw-row (entry end)
   "Draw ENTRY's row, from point to END, as its rows are now."

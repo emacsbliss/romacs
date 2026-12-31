@@ -84,12 +84,18 @@ nil without counts.  PART is as in `vc-file-row'."
     (let ((file (plist-get entry :file)))
       (if (string-suffix-p "/" file) (romacs-icons-for-directory file) (romacs-icons-for-file file)))))
 
+(defun vc-file-row-drawn-status (entry status)
+  "What to draw in place of STATUS, that part of ENTRY's row: its icon, a
+space and STATUS in its face, or nil while the vc views show no glyphs."
+  (when-let* ((icon (vc-file-row-icon entry)))
+    (concat icon " " (propertize (substring-no-properties status) 'face (get-text-property 0 'face status)))))
+
 (defun vc-file-row (entry width largest &optional fits)
   "ENTRY's row: its icon, status, and path padded to WIDTH, then its counts
 and bar, scaled against LARGEST; a file without counts ends with its path.
 With FITS the `vc-file-part' of its text is `path', `pad' or `bar' where
 `vc-file-row-cuts' can shorten it, and `status' where its icon, left out then,
-is to be drawn."
+is to be drawn, by `vc-file-row-drawn-status'."
   (let* ((status (assq (plist-get entry :status) vc-change-status-glyphs))
          (part (if fits (lambda (name text) (propertize text 'vc-file-part name)) (lambda (_name text) text)))
          (path (vc-file-row-path entry)) (icon (and (not fits) (vc-file-row-icon entry)))
