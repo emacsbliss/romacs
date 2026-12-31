@@ -340,8 +340,10 @@ fn an_image_for_text_ends_only_by_its_id_or_a_reset() {
 fn an_image_that_text_shows_can_be_placed_again_after_its_other_one_went() {
     let mut h = terminal();
     let place = "\x1b_Ga=p,i=5,c=1,r=1\x1b\\";
-    h.send(&format!("{}{}\r\n{place}\x1b_Ga=d,d=A\x1b\\{place}", image(5, 4, 1, 5), line(5, 0, 4)));
-    assert!(h.replies.try_iter().all(|reply| reply.contains(";OK")));
+    h.send(&format!("{}{}\r\n", image(5, 4, 1, 5), line(5, 0, 4)));
+    assert_eq!(values(&Seen::of(&mut h), 0).len(), 4);
+    h.send(&format!("{place}\x1b_Ga=d,d=A\x1b\\{place}"));
+    assert_eq!(h.replies.try_iter().collect::<Vec<_>>(), ["\x1b_Gi=5;OK\x1b\\"; 2]);
 }
 
 #[test]

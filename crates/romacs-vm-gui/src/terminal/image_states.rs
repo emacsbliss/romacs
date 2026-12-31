@@ -416,6 +416,19 @@ fn a_line_that_wrapped_shows_its_image_once() {
 }
 
 #[test]
+fn text_that_grew_into_the_hidden_part_of_an_image_drops_it() {
+    let mut h = terminal();
+    h.send(&format!("{}{}\x1b[1;1H", block(60, 1, 9, ""), block(5, 1, 8, "")));
+    h.dimensions(40, 24);
+    h.send(&"t".repeat(50));
+    h.dimensions(80, 24);
+    let seen = Seen::of(&mut h);
+    assert_eq!((seen.line(0).len(), seen.text(0).trim_start().len()), (40, 10));
+    // The second image was hidden as a whole.
+    assert_eq!(used(&h).1, 1);
+}
+
+#[test]
 fn a_cell_changing_size_during_an_upload_counts_for_the_image() {
     let mut h = terminal();
     let pixels = plain(40, 40, 7);

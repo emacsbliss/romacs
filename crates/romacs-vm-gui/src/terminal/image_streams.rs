@@ -282,6 +282,15 @@ fn kitcat_puts_the_chunk_flag_before_the_action() {
     assert_eq!(cursor_of(&h), (10, 2));
 }
 
+#[test]
+fn icat_goes_on_after_the_device_attributes() {
+    // detect.go waits for an answer of more than three bytes.
+    let mut h = terminal();
+    h.send("\x1b_Ga=q,f=24,s=1,v=1,S=3,i=1;MTIz\x1b\\\x1b[c");
+    let replies: Vec<_> = h.replies.try_iter().collect();
+    assert_eq!(replies, ["\x1b_Gi=1;OK\x1b\\", "\x1b[?62;22c"]);
+}
+
 /// FILE in chunks of 4,096 bytes that all have the same KEYS.
 fn repeated(keys: &str, file: &[u8]) -> Vec<String> {
     let data = STANDARD.encode(file);
