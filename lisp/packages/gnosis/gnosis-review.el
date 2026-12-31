@@ -1893,7 +1893,7 @@ Exploratory clicks never submit.  Wait for a stable view before submitting."
       (if (eq (plist-get fields :response) 'name)
           (let ((input
                  (condition-case nil
-                     (gnosis--read-string-with-input-method "Name: " (plist-get fields :answer))
+                     (gnosis-review-media--read-string "Name: " (plist-get fields :answer))
                    (quit
                     (when (eq gnosis-review--model-context context)
                       (gnosis-review-model-cancel))
@@ -2220,7 +2220,7 @@ Missing assets and cancellation never produce a grade."
     (gnosis-display-keimenon
      (concat (gnosis-org-format-string (nth 1 row)) "\n\n"
              (gnosis-image-mask scene target nil nil policy)))
-    (let ((input (gnosis--read-string-with-input-method "Answer: " answer)))
+    (let ((input (gnosis-review-media--read-string "Answer: " answer)))
       (funcall gnosis-review--display-validate)
       (gnosis-review--image-check id owner)
       (let* ((success (gnosis-answer-match-p answer input aliases tolerance))
@@ -2380,7 +2380,7 @@ RESULT permits an identical retry of the last committed persistent attempt."
     (gnosis-display-hint hypothesis)
     (let* ((self-grade (or (eq gnosis-review-basic-input 'self-grade)
                             (gnosis-image-content-p answer)))
-           (user-input (unless self-grade (gnosis--read-string-with-input-method "Answer: " answer)))
+           (user-input (unless self-grade (gnosis-review-media--read-string "Answer: " answer)))
            (success (if self-grade
                         (gnosis-review--self-grade id owner answer parathema)
                       (gnosis-answer-match-p answer user-input aliases tolerance)))
@@ -2408,7 +2408,7 @@ CLOZES is a list of possible correct answers.
 Returns a cons; ='(position . user-input) if correct,
 ='(nil . user-input) if incorrect."
   (let* ((user-input (or user-input
-                         (gnosis--read-string-with-input-method
+                         (gnosis-review-media--read-string
                           "Answer: " (car clozes))))
          (position (gnosis-answer-cloze-position
                     user-input clozes #'gnosis-compare-strings)))

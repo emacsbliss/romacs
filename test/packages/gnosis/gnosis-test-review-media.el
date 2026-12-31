@@ -3,6 +3,7 @@
 
 (require 'gnosis-review-test-support)
 (require 'romacs-media-inline)
+(require 'romacs-input)
 
 (ert-deftest gnosis-review-media-authoring ()
   (let ((file (make-temp-file "clip [a]" nil ".mp4")))
@@ -31,6 +32,47 @@
               ((symbol-function 'file-regular-p)
                (lambda (path) (ert-fail (list "Unexpected media probe" path)))))
       (should-error (gnosis-review-play-media) :type 'user-error))))
+
+(ert-deftest gnosis-review-media-missing-clips-do-not-block-playback ()
+  (gnosis-test-with-db
+    (let ((front (expand-file-name "front.mp4" gnosis-dir))
+          (back (expand-file-name "back.mp4" gnosis-dir))
+          (lost (expand-file-name "lost.mp4" gnosis-dir))
+          played)
+      (with-temp-buffer
+        (gnosis-mode)
+        (insert (gnosis-org-format-string
+                 (mapconcat (lambda (path) (org-link-make-string (concat "media:" path)))
+                            (list lost front lost back lost) " ")))
+        (cl-letf (((symbol-function 'display-graphic-p) (lambda (&rest _) t))
+                  ((symbol-function 'romacs-media-client-open)
+                   (lambda (source &rest _) (push source played))))
+          (should-error (gnosis-review-play-media) :type 'user-error)
+          (should-not played)
+          (dolist (file (list front back)) (write-region "" nil file nil 'silent))
+          (gnosis-review-play-media)
+          (should (equal played (list back)))
+          (gnosis-review-play-media)
+          (should (equal played (list front back)))
+          (gnosis-review-play-media)
+          (should-not romacs-media-inline--overlay))))))
+
+(ert-deftest gnosis-review-media-typed-prompt-advertises-its-key ()
+  (gnosis-test-with-db
+    (gnosis-test--add-basic-thema "Q [[media:/missing.mp4][Look]]" "circle" nil "" 222)
+    (with-temp-buffer
+      (gnosis-mode)
+      (gnosis-test-content--state 'due)
+      (let ((gnosis-review-basic-input 'typed) (register-alist nil))
+        (cl-letf (((symbol-function 'romacs-input-read-string)
+                   (lambda (prompt &rest _)
+                     (with-temp-buffer
+                       (romacs-input-mode)
+                       (let ((key (where-is-internal 'gnosis-review-play-media nil t)))
+                         (should key)
+                         (should (string-search (key-description key) prompt))))
+                     "circle")))
+          (should (car (cadr (gnosis-review--display-thema 222)))))))))
 
 (defun gnosis-test-review-media--run (front back)
   (let ((keys '(?p ?\s ?p ?y))

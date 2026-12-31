@@ -187,16 +187,22 @@ Only read the displayed text.  A described link may retain just its label."
     links))
 
 (defun romacs-media-inline-cycle (links)
-  "Play the next local entry in LINKS in place, stopping after the last.
+  "Play the next readable local entry in LINKS, stopping after the last.
 Each entry is (BEGIN END FILE) in the current buffer, in playback order."
   (unless (display-graphic-p) (user-error "Playback needs a graphical display"))
   (let* ((position (and romacs-media-inline--overlay (overlay-start romacs-media-inline--overlay)))
          (current (and position (assq position links)))
-         (next (if current (cadr (memq current links)) (car links))))
-    (if (not next)
-        (romacs-media-inline--stop)
-      (pcase-let ((`(,beg ,end ,file) next))
-        (romacs-media-inline--start beg end (romacs-media-inline--local-file file))))))
+         (remaining (if current (cdr (memq current links)) links))
+         (next (seq-some
+                (lambda (entry)
+                  (condition-case nil
+                      (list (car entry) (cadr entry)
+                            (romacs-media-inline--local-file (nth 2 entry)))
+                    ((user-error file-error) nil)))
+                remaining)))
+    (cond (next (apply #'romacs-media-inline--start next))
+          (current (romacs-media-inline--stop))
+          (t (user-error "No readable local media files in these links")))))
 
 ;;;###autoload
 (defun romacs-media-inline (&optional stop)

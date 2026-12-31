@@ -30,15 +30,25 @@ prompt and p during self grading or feedback."
 (defun gnosis-review-media--stop ()
   (when (featurep 'romacs-media-inline) (romacs-media-inline t)))
 
+(defvar-keymap gnosis-review-media--map
+  "C-c C-p" #'gnosis-review-play-media)
+
+(defun gnosis-review-media--read-string (prompt answer)
+  "Read a typed ANSWER with a playback hint in PROMPT for visible media."
+  (gnosis--read-string-with-input-method
+   (if (gnosis-review-media--available-p)
+       (concat (string-remove-suffix ": " prompt)
+               (substitute-command-keys
+                "\\<gnosis-review-media--map> · \\[gnosis-review-play-media] play: "))
+     prompt)
+   answer))
+
 (defun gnosis-review-media--setup ()
   "Extend just this answer reader's local map."
   (when (and (buffer-live-p gnosis-review--display-buffer)
              (with-current-buffer gnosis-review--display-buffer
                (gnosis-review-media--available-p)))
-    (let ((map (make-sparse-keymap)))
-      (set-keymap-parent map (current-local-map))
-      (keymap-set map "C-c C-p" #'gnosis-review-play-media)
-      (use-local-map map))))
+    (use-local-map (make-composed-keymap gnosis-review-media--map (current-local-map)))))
 
 (defun gnosis-review-media--ask (reader id)
   "Enable playback in READER's prompts for ID until the answer or quit."
@@ -57,11 +67,12 @@ prompt and p during self grading or feedback."
         (read-char-choice prompt choices)
       (let ((keys (append choices '(?p)))
             (label (concat (string-remove-suffix ": " prompt) " · p play: "))
-            key)
-        (while (= ?p (setq key (read-char-choice label keys)))
-          (condition-case err
-              (gnosis-review-play-media)
-            (user-error (message "%s" (error-message-string err)))))
+            key failure)
+        (while (= ?p (setq key (read-char-choice (concat failure label) keys)))
+          (setq failure
+                (condition-case err
+                    (progn (gnosis-review-play-media) nil)
+                  (user-error (concat (error-message-string err) ".  ")))))
         (gnosis-review-media--stop)
         key))))
 
