@@ -468,7 +468,7 @@ Return what a command refused with."
       (switch-to-buffer buffer)
       (romacs-mail-place-tests--go one)
       (let* ((origin (selected-window))
-             (thread (romacs-mail-place-test--fast-open 'thread romacs-mail-place-test--active-state)))
+             (thread (romacs-mail-wire-test--open wire 'thread)))
         (switch-to-buffer buffer)
         (romacs-mail-place-tests--go one)
         (pop-to-buffer thread '(display-buffer-pop-up-window (inhibit-same-window . t)))
