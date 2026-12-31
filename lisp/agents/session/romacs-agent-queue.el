@@ -26,28 +26,6 @@
 (defvar romacs-agent--queue-quiet nil
   "Non-nil while a queue is rebuilt whole: its views are told once, after.")
 
-(defun romacs-agent--next-item (session)
-  "The first message SESSION may send now, or nil.
-One that goes now (`romacs-agent--goes-p') may pass one that waits: a
-steer passes a message waiting for a new turn.  A hold's own prompt
-waits first.  An automatic renewal supplies a message
-to an empty queue."
-  (if-let* ((head (car (romacs-agent-queue session))))
-      ;; Its gate asked first: a hold predicate may wait, and what waits
-      ;; may change meanwhile, so the head is read again after.
-      (when (and (romacs-agent--open-p session (romacs-agent-item-token head))
-                 (eq head (car (romacs-agent-queue session))))
-        (cond ((romacs-agent-item-held head) nil)
-              ((romacs-agent--goes-p session head) head)
-              ;; The first that goes passes what waits, never what its
-              ;; user holds: that and what waits behind it wait.
-              (t (cl-loop for item in (cdr (romacs-agent-queue session))
-                          until (romacs-agent-item-held item)
-                          when (romacs-agent--goes-p session item)
-                          return item))))
-    ;; Its directory gone, the run that follows takes it (`romacs-agent--stranded-p').
-    (unless (romacs-agent--cwd-gone-p session) (romacs-agent--renewal-item session))))
-
 (defun romacs-agent--check-item-input (session item)
   "Check ITEM's /compact command against SESSION's current harness and brief."
   (romacs-agent--compact-input session (romacs-agent-item-text item) (romacs-agent-item-images item)
