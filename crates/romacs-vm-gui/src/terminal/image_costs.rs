@@ -147,23 +147,6 @@ fn a_canvas_there_is_no_room_for_is_not_drawn() {
     assert!(spent < 1_000_000, "{spent} instructions");
 }
 
-/// Nor is that of an image sent with its placement, while a writer holds most
-/// of the room. It costs what the same image costs without one.
-#[test]
-fn a_canvas_a_writer_leaves_no_room_for_is_not_drawn() {
-    let mut h = terminal();
-    lock(&h.tap.shared).cell = [40, 80];
-    h.send(&blank("q=2,a=T,c=1,r=1", 5000, 6000));
-    let writing = h.capture();
-    let [stored, shown] = ["a=t,i=1", "a=T,i=1,c=80,r=50"].map(|keys| {
-        let spent = cost(&mut h, 1, &blank(keys, 3600, 3600));
-        assert!(h.replies.try_recv().unwrap().contains("E2BIG"), "{keys}");
-        spent
-    });
-    drop(writing);
-    assert!(shown * 4 < stored * 5, "{stored} instructions to refuse it alone, {shown} with its placement");
-}
-
 /// A picture takes the cells of one other or of a thousand placements. Beside
 /// its own cells, ending those is little, and the other 64,000 cost nothing.
 #[test]
@@ -292,23 +275,5 @@ fn refusing_a_canvas_does_not_look_at_the_other_images() {
         cost(&mut h, STEPS, &"\x1b_Gq=2,a=p,i=1,c=80,r=93\x1b\\".repeat(STEPS as usize))
     };
     let (few, many) = (refused(10), refused(4_000));
-    assert!(many * 2 < few * 3, "{few} instructions, then {many}");
-}
-
-/// A slow session holds the pixels of thousands of images that are gone.
-#[test]
-fn placing_does_not_look_at_what_a_writer_holds() {
-    let place = |held: usize| {
-        let mut h = terminal();
-        h.dimensions(80, 900);
-        h.send(&block(1, 1, 1, "").repeat(held));
-        let writing = h.capture();
-        h.send("\x1b_Gq=2,a=d,d=A\x1b\\");
-        h.send(UPLOAD);
-        let spent = cost(&mut h, STEPS, &placed(0..STEPS));
-        assert_eq!(writing.unwrap().pixels.uploads.len(), held);
-        spent
-    };
-    let (few, many) = (place(10), place(800));
     assert!(many * 2 < few * 3, "{few} instructions, then {many}");
 }

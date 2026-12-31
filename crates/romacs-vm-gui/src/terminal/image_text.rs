@@ -156,16 +156,16 @@ fn a_gallery_shows_its_newest_pictures_and_never_too_many_cells() {
     };
     let rows = shown(&seen);
     assert!(rows.iter().all(|cells| cells.len() == 160));
-    // The 50th row from below is one too many. It leaves 307, three quarters,
-    // and ten follow.
-    assert_eq!(rows.len(), 317);
-    assert!(rows[17..].chunks(60).zip(3..).all(|(rows, value)| rows.iter().all(|cells| cells[0].1 == value)));
+    // The 50th row from below is one too many. The others go down to 307, three
+    // quarters, and it follows with the ten above it.
+    assert_eq!(rows.len(), 318);
+    assert!(rows[18..].chunks(60).zip(3..).all(|(rows, value)| rows.iter().all(|cells| cells[0].1 == value)));
     // A session that attaches now gets no more either.
     h.publisher = Publisher::default();
     let again = Seen::of(&mut h);
     let rows = shown(&again);
     let cells: usize = rows.iter().map(Vec::len).sum();
-    assert!(cells <= MAX_CELLS && rows.len() >= 317);
+    assert!(cells <= MAX_CELLS && rows.len() >= 318);
     assert_eq!((rows.last().unwrap()[0].1, again.line(0).len()), (7, 160));
 }
 
@@ -202,6 +202,19 @@ fn text_waits_for_its_image_and_stays_blank() {
     h.send(&image(6, 40, 1, 66));
     seen.update(&mut h);
     assert_eq!((values(&seen, 0), values(&seen, 9)), (vec![], run(0..40, 66)));
+}
+
+/// Written and then taken back, such a row had the whole history sent again.
+#[test]
+fn an_image_whose_text_has_no_room_sends_nothing() {
+    let mut h = terminal();
+    // 819 lines below the one that waits leave room for 16 cells, not for 40.
+    h.send(&format!("{}\r\n{}", line(6, 0, 40), image(5, 80, 200, 5)));
+    h.send(&(0..819).map(|n| line(5, n % 200, 80) + "\r\n").collect::<String>());
+    h.capture();
+    assert!(h.capture().is_none());
+    h.send(&image(6, 40, 1, 66));
+    assert_eq!(h.capture().map(|damage| damage.grids[0].rows.len()), None);
 }
 
 #[test]
@@ -386,8 +399,8 @@ fn text_takes_the_room_of_whole_pictures_above_it() {
     let shown = |seen: &Seen, value| (first..60).filter(|&line| values(seen, line) == run(0..80, value)).count();
     assert_eq!(shown(&seen, 105), 20);
     let whole: Vec<_> = (0..62).map(|value| shown(&seen, value)).collect();
-    // The 14th row is one too many. With it, 46 pictures are the most under
-    // three quarters.
+    // The 14th row is one too many. Beside the 13 below it, 46 pictures are
+    // the most under three quarters.
     assert_eq!(whole, [vec![0; 16], vec![13; 46]].concat());
     // The oldest image has no cells to give, so it stays for its text.
     h.send(&line(8, 0, 4));
@@ -398,7 +411,7 @@ fn text_takes_the_room_of_whole_pictures_above_it() {
     let mut h = terminal();
     h.dimensions(80, 830);
     h.send(&format!("\x1b[2;1H{}\x1b[H{}", block(80, 13, 1, "").repeat(63), image(5, 80, 20, 105)));
-    for (columns, shown) in [(17, 0), (16, 16)] {
+    for (columns, shown) in [(17, 0), (16, 16), (17, 0)] {
         h.send(&format!("\x1b[H\x1b[K{}", line(5, 0, columns)));
         let seen = Seen::of(&mut h);
         assert_eq!((seen.line(0).len(), (1..820).filter(|&line| seen.line(line).len() == 80).count()), (shown, 819));
