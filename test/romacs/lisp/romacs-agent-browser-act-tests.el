@@ -34,20 +34,29 @@
     (should-error (act "action" "type" "ref" (ref "Total") "text" "") :type 'user-error)
     (should (equal (romacs-agent-browser-tests--value page "a.value") "Ada"))))
 
-(defun romacs-agent-browser-tests--trap (attributes)
-  "Keep a filled field safe when its panel with ATTRIBUTES takes focus back."
+(ert-deftest romacs-agent-browser-unmarked-panel-traps-focus-on-cef ()
   (romacs-agent-browser-tests--on-form
-      (format "<input name=Background><div %s><input id=mail name=Mail value=Ada></div>
-<script>mail.select();document.addEventListener('focusin',e=>{if(e.target!==mail)mail.focus()})</script>" attributes)
+      "<input name=Background><div><input id=mail name=Mail value=Ada></div>
+<script>mail.select();document.addEventListener('focusin',e=>{if(e.target!==mail)mail.focus()})</script>"
     (dolist (pair '(("type" "x") ("type" "") ("press" "x")))
       (should-error (act "action" (car pair) "ref" (ref "Background") "text" (cadr pair)) :type 'user-error)
       (should (equal (romacs-agent-browser-tests--value page "mail.value") "Ada")))))
 
-(ert-deftest romacs-agent-browser-dialog-traps-focus-on-cef ()
-  (romacs-agent-browser-tests--trap "role=dialog aria-modal=true"))
+(ert-deftest romacs-agent-browser-blur-check-protects-the-invalid-field-on-cef ()
+  (romacs-agent-browser-tests--on-form
+      "<input id=zip name=Zip onblur='if(this.value===\"bad\")queueMicrotask(()=>{this.focus();this.select()})'>
+<input id=city name=City>"
+    (let* ((fill (vector (vector (ref "Zip") "bad") (vector (ref "City") "Athens")))
+           (err (should-error (act "fill" fill) :type 'user-error)))
+      (should (string-match-p "Focus is on .*Zip" (error-message-string err)))
+      (should (equal (romacs-agent-browser-tests--value page "[zip.value,city.value].join()") "bad,")))))
 
-(ert-deftest romacs-agent-browser-unmarked-panel-traps-focus-on-cef ()
-  (romacs-agent-browser-tests--trap ""))
+(ert-deftest romacs-agent-browser-microtask-traps-the-first-key-on-cef ()
+  (romacs-agent-browser-tests--on-form
+      "<input name=Search onfocus='queueMicrotask(()=>{mail.focus();mail.select()})'><input id=mail name=Mail value=Ada>"
+    (let ((err (should-error (act "action" "press" "ref" (ref "Search") "text" "x y") :type 'user-error)))
+      (should (string-match-p "Focus is on .*Mail" (error-message-string err)))
+      (should (equal (romacs-agent-browser-tests--value page "mail.value") "Ada")))))
 
 (ert-deftest romacs-agent-browser-retry-with-the-overlay-ref-on-cef ()
   (romacs-agent-browser-tests--on-form

@@ -4,46 +4,22 @@
 
 ;;; Commentary:
 
-;; What reads a page and acts on it for a program rather than the user's
-;; keys (the agents' browser tools, lisp/agents/tools/romacs-agent-browser.el),
-;; in an isolated world of its own: the page's scripts and CSP cannot see
-;; or stop it, and the user's hints (romacs-browser-hint.el) keep theirs.
+;; The agents' browser tools read and act in an isolated world, separate
+;; from the page's scripts and the user's hints.  Its refs name elements
+;; for one document.  A new document continues the page's numbering.
+;; A redrawn link, or a button in a dialog or with context, keeps its ref
+;; only for a unique match of role, name, link, context and dialog.
 ;;
-;; - Elements: the document's interactive elements that show, each a
-;;   line `REF ROLE NAME' with ` (CONTEXT)' when others share its role
-;;   and name: the label of a box between it and its card, else the
-;;   card's first heading, a row's own text, its first link or its
-;;   text that shows; its card is the
-;;   largest box below the main part it shares with none of them, or
-;;   the row or list item around that; ` -> HREF', ` [x]',
-;;   ` = VALUE' and ` {OPTION|...}' as it has them; a password's value
-;;   never.  An open dialog's elements come first, then the main part's.
-;;   A ref is the element's for as long as the world lives, and never
-;;   another's while its page lives: a new document's refs go on from the
-;;   last one's.  A link, or a button in a dialog or with a context, drawn
-;;   again on the same page is found again when it is the only one of its
-;;   role, name, link, context and dialog.  Nameless elements, a link to
-;;   where an earlier one goes (but one to this page, an action's), and
-;;   footnote marks are left out.
-;; - Text: the text the document shows, its main part's when it marks
-;;   one, its headings marked `#' as in Markdown, and its outline: each
-;;   heading with its offset in it; a read-only text area's text (a code
-;;   view's) follows it.
-;; - Find: where all the words occur near each other in that text, else
-;;   where the most of them do, each
-;;   with the text around it and its section, and the elements whose
-;;   name (with its context, when the name has one of them), else whose
-;;   name and link, has them all.
-;; - Acts: a click says whether it starts loading another document, opens
-;;   a page, or has the page's own script go to another URL; a fill sets
-;;   a field as typing or choosing would and gives its line after.
-;; - Quiet: how long since the document last changed (its nodes, text,
-;;   or an element's state: open, hidden, class...), for an answer that
-;;   waits until a page's own scripts are done with it; and the dialog
-;;   open, by its name.
+;; Each visible control has a line with its ref, role, name and state.
+;; Context distinguishes namesakes.  Passwords give only their length.
+;; An open dialog comes first, then the main part of the page.
+;; Text and outline share offsets, including Markdown heading marks and
+;; expanded code views.  Find ranks passages and elements by words matched.
 ;;
-;; The world (`romacs-browser-world-call') lives as long as the page's
-;; document; a call after makes a new one.
+;; A click reports loads, new pages and routes within the document.
+;; A fill chooses or types.  The first input event checks its destination
+;; again because page tasks can run between focus and DevTools delivery.
+;; The document head reports changes and quiet time for the caller's wait.
 
 ;;; Code:
 
@@ -580,19 +556,40 @@
     const routes = !loads && !!link && !!clicked && clicked.defaultPrevented && page(hrefOf(link)) !== page(before);
     return {loads, opens: opensPage(target) && (sent || (!!clicked && !clicked.defaultPrevented)), routes, downloads};
   };
-  const focus = (el, select) => {
-    el.focus();
-    if (select) {
+  const accepts = (el, at, keys) => at === el || (keys && el.contains(at)) ||
+    (!field(el) && el.isContentEditable && at?.isContentEditable && at.contains(el));
+  const noFocus = (error = 'no-focus') => {
+    const at = document.activeElement;
+    return {error, focus: focused(), nested: at instanceof HTMLIFrameElement || !!at?.shadowRoot?.activeElement};
+  };
+  let delivery;
+  const guard = (el, keys) => {
+    const type = keys ? 'keydown' : 'beforeinput';
+    let reached;
+    const remove = () => window.removeEventListener(type, check, true);
+    const check = (event) => {
+      if (!event.isTrusted) return;
+      remove();
+      reached = accepts(el, event.composedPath()[0], keys);
+      if (!reached) { event.preventDefault(); event.stopImmediatePropagation(); }
+    };
+    window.addEventListener(type, check, true);
+    delivery = () => {
+      remove();
+      delivery = null;
+      if (!reached) return noFocus(reached === false ? 'no-focus' : 'missed');
+    };
+  };
+  const focus = (el, keys) => {
+    if (document.activeElement !== el) el.focus();
+    if (!keys) {
       if (field(el)) {
         if (document.activeElement !== el) return false;
         el.select();
       } else getSelection().selectAllChildren(el);
     }
-    const at = document.activeElement;
-    if (at === el || (!select && el.contains(at))) return true;
-    return !field(el) && el.isContentEditable && at?.isContentEditable && at.contains(el);
+    return accepts(el, document.activeElement, keys);
   };
-  const noFocus = () => ({error: 'no-focus', focus: focused()});
   const filled = (el) => el.isConnected ? {line: lineOf(el, true)} : {ref: refOf(el)};
   const changed = (el) => {
     el.dispatchEvent(new Event('input', {bubbles: true}));
@@ -629,10 +626,10 @@
     if (el.tagName === 'INPUT' && SETTABLE.test(el.type))
       return el.readOnly && !/^(color|range)$/.test(el.type) ? {error: 'read-only'} : setValue(el, value);
     if (!textField(el)) return {error: 'not-a-field'};
-    if (!focus(el, true)) return noFocus();
+    if (!focus(el, false)) return noFocus();
     if (el.matches(':disabled')) return {error: 'disabled'};
     if (el.readOnly) return {error: 'read-only'};
-    if (value !== '') return {type: true, ref: refOf(el)};
+    if (value !== '') { guard(el, false); return {type: true, ref: refOf(el)}; }
     if (field(el)) return setValue(el, '');
     el.textContent = '';
     el.dispatchEvent(new Event('input', {bubbles: true}));
@@ -678,13 +675,20 @@
       return el;
     },
     act(ref, action, value) {
+      delivery?.();
       const el = elementOf(ref);
       if (!el) return {gone: true};
       if (action === 'click') return click(el);
-      if (action === 'focus') return focus(el) ? {} : noFocus();
+      if (action === 'focus') {
+        if (!focus(el, true)) return noFocus();
+        guard(el, true);
+        return {};
+      }
       return fill(el, value);
     },
     state(ref) {
+      const failure = delivery?.();
+      if (failure) return failure;
       const el = elementOf(ref);
       return el ? {line: lineOf(el, true)} : {gone: true};
     },
@@ -768,21 +772,15 @@ them, paged as above."
       (ignore-errors (romacs-browser-call page "Runtime.releaseObject" object 1)))))
 
 (defun romacs-browser-read-act (page ref action &optional value)
-  "Do ACTION to PAGE's element REF as the user's own act, and return what
-it did as a plist: `click' gives :loads when another document starts
-loading, :opens when a page opens, :routes when the page took over a
-link to another URL (as a script that routes in the page does), and
-:downloads when it starts a download;
-`focus' gives an error if focus stayed elsewhere.  `fill' sets VALUE
-as typing or choosing would.  With :type the caller types VALUE now,
-then reads the field at :ref.  Otherwise :line gives
-the field after filling, if still there.  A refusal gives :error,
-with :focus for no-focus or :options for no-option.  A missing element
-gives :gone."
+  "Do ACTION on PAGE's REF.  A click reports :loads, :opens, :routes
+and :downloads.  Fill sets VALUE and returns :line or asks the caller
+to type it (:type).  After typing or sending the first key following
+focus, call `romacs-browser-read-state' to check delivery.  A refusal
+reports :error with :focus or :options.  A missing ref gives :gone."
   (romacs-browser--read-call page (eq action 'click) nil "act" ref (symbol-name action) (or value :null)))
 
 (defun romacs-browser-read-state (page ref)
-  "PAGE's element REF as an elements line, (:line LINE), or (:gone t)."
+  "Finish guarded input on PAGE.  Return REF's :line, :gone or a delivery :error."
   (romacs-browser--read-call page nil nil "state" ref))
 
 (defun romacs-browser-read-head (page &optional timeout focus)
