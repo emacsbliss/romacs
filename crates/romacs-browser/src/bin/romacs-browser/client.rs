@@ -284,10 +284,11 @@ wrap_request_handler! {
             let Some(request) = request else { return 0 };
             let url = CefString::from(&request.url()).to_string();
             let main = is_main(frame);
+            let intercepted = keep_mailto(self.page, &url, user_gesture != 0);
             if main {
-                state::with(|helper| if let Some(entry) = helper.pages.get_mut(&self.page) { entry.loads.going(&url, is_redirect != 0); });
+                state::with(|helper| if let Some(entry) = helper.pages.get_mut(&self.page) { entry.loads.going(&url, is_redirect != 0, !intercepted); });
             }
-            if keep_mailto(self.page, &url, user_gesture != 0) {
+            if intercepted {
                 return 1;
             }
             if main {
