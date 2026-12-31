@@ -438,5 +438,35 @@
       (should (equal (gethash "title" (car (funcall (nth 1 job)))) "B"))
       (funcall (nth 3 job)))))
 
+(ert-deftest romacs-agent-browser-line-a-question-leaves-admission-free ()
+  "A question inside the first input must let another client get its reply."
+  (romacs-agent-browser-line--with-page
+    (let ((timer-list nil) (romacs-mcp--timer nil) (romacs-mcp--credit nil) (romacs-mcp--refilled nil)
+          (romacs-mcp--active nil) (romacs-mcp--queue nil) (romacs-mcp--queued (make-hash-table :test #'equal))
+          (romacs-mcp--deferred-index (make-hash-table :test #'equal)) (romacs-mcp--deferred-alarm nil)
+          (romacs-mcp--deferred-woken nil) (romacs-mcp--deferred-timer nil) (romacs-mcp--polling nil)
+          replies during)
+      (cl-labels ((fire (timer)
+                    (when timer (cancel-timer timer) (apply (timer--function timer) (timer--args timer)))))
+        (cl-letf (((symbol-function 'romacs-mcp--live-p) #'always)
+                  ((symbol-function 'input-pending-p) #'ignore)
+                  ((symbol-function 'romacs-mcp--dispatch)
+                   (lambda (peer _)
+                     (if (eq peer 'other) "ready"
+                       (romacs-mcp--call (romacs-mcp--object "name" "browser_act" "arguments"
+                                                             (romacs-mcp--object "page" 1 "action" "click" "ref" 4)) nil))))
+                  ((symbol-function 'romacs-mcp--send)
+                   (lambda (_ response) (push (gethash "result" response) replies))))
+          (setq effect (lambda ()
+                         (romacs-agent-browser--hear 1 'prompt '(:type confirm :message "Keep?"))
+                         (fire romacs-mcp--timer)
+                         (setq during (list romacs-mcp--active (car replies)))))
+          (romacs-mcp--enqueue 'actor (romacs-mcp--object "id" 1))
+          (romacs-mcp--enqueue 'other (romacs-mcp--object "id" 2))
+          (fire romacs-mcp--timer)
+          (fire romacs-mcp--deferred-alarm)
+          (should (equal during '(nil "ready")))
+          (should-not romacs-agent-browser--watches))))))
+
 (provide 'romacs-agent-browser-line-tests)
 ;;; romacs-agent-browser-line-tests.el ends here

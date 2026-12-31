@@ -546,13 +546,12 @@ lines of the fields it set, and :note."
                        (or (plist-get (cdr watch) :until-start) most-positive-fixnum)))))
 
 (defun romacs-agent-browser--act (arguments)
-  "Fill the fields and do the act ARGUMENTS name, and answer once what it
-did is in."
+  "Reserve the page for the fills and action in ARGUMENTS, then report their effects."
   (let* ((page (romacs-agent-browser--page arguments))
          (action (romacs-mcp-arg arguments "action"))
          (ref (romacs-mcp-arg arguments "ref"))
          (text (romacs-mcp-arg arguments "text"))
-         (files (romacs-agent-browser--files action (romacs-mcp-arg arguments "files")))
+         (files (romacs-mcp-arg arguments "files"))
          (fill (romacs-mcp-arg arguments "fill"))
          (question (romacs-mcp-arg arguments "dialog")))
     (romacs-agent-browser--check-act action ref text fill question)
@@ -561,7 +560,8 @@ did is in."
           (read (romacs-agent-browser--read-options arguments nil)))
       (romacs-agent-browser--listen)
       (romacs-agent-browser--admit
-       page 'act (lambda (watch) (romacs-agent-browser--input watch left action ref text presses files))
+       page 'act (lambda (watch)
+                   (romacs-agent-browser--input watch left action ref text presses (romacs-agent-browser--files action files)))
        :question question :answer-text (and (member action '(nil "click")) text)
        :press (equal action "press") :read read
        :label (format "browser_act %s%s" (or action "fill") (if ref (format " %s" ref) ""))))))

@@ -722,16 +722,19 @@ then performing or withdrawn while on the stack, then nil."
          (list (romacs-agent-browser--reply watch state nil nil "The user quit the wait (C-g)")))))))
 
 (defun romacs-agent-browser--wait (watch &optional display)
-  "Run DISPLAY for a new page under WATCH, then defer only what remains."
-  (let (deferred)
+  "Run DISPLAY for a new page under WATCH, deferring an MCP act from the start."
+  ;; A page can ask inside the first input.  Its prompt must be able to
+  ;; admit another request, so release MCP admission before that input.
+  (let ((later (and romacs-mcp-serving (eq (plist-get (cdr watch) :kind) 'act))) deferred)
     (unwind-protect
-        (let ((now (let ((inhibit-quit nil))
-                     (when display (funcall display))
-                     (romacs-agent-browser--poll watch))))
+        (let ((now (unless later
+                     (let ((inhibit-quit nil))
+                       (when display (funcall display))
+                       (romacs-agent-browser--poll watch)))))
           (if now (car now)
             (setq deferred (romacs-mcp-defer
                             (lambda () (romacs-agent-browser--poll watch))
-                            (plist-get (cdr watch) :deadline)
+                            (if later (float-time) (plist-get (cdr watch) :deadline))
                             (lambda () (romacs-agent-browser--unwatch watch))))))
       (unless deferred (romacs-agent-browser--unwatch watch)))))
 
