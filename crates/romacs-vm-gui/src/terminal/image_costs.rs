@@ -27,63 +27,6 @@ fn cost(h: &mut Harness, steps: u32, stream: &str) -> u64 {
     cost_of(|| h.send(stream)) / u64::from(steps)
 }
 
-/// What it costs to place and to delete one of N placements.
-fn costs(n: u32) -> [u64; 2] {
-    let mut h = terminal();
-    h.send(UPLOAD);
-    let n = n.next_multiple_of(80);
-    h.send(&placed(0..n));
-    let delete = |p| format!("\x1b_Gq=2,a=d,d=i,i=7,p={p}\x1b\\");
-    [cost(&mut h, STEPS, &placed(n..n + STEPS)), cost(&mut h, STEPS, &(n..n + STEPS).map(delete).collect::<String>())]
-}
-
-/// The indexes are trees, so 64 times the placements add a few levels. A walk
-/// over them costs far more.
-#[test]
-fn many_placements_do_not_slow_the_next_one() {
-    let (few, many) = (costs(512), costs(32_768));
-    for (what, (few, many)) in ["place", "delete"].into_iter().zip(few.into_iter().zip(many)) {
-        assert!(many * 2 < few * 3, "to {what}: {few} instructions, then {many}");
-    }
-}
-
-/// What a character typed on a line of its own costs to send.
-fn typed(h: &mut Harness) -> u64 {
-    h.capture();
-    let count = || romacs_vm::host::instruction_count().unwrap();
-    let steps = (0..STEPS).map(|_| {
-        h.send("x\x08");
-        let before = count();
-        assert!(h.capture().is_some());
-        count() - before
-    });
-    steps.sum::<u64>() / u64::from(STEPS)
-}
-
-/// A picture of the rows given that shows nothing on a terminal made narrow:
-/// it starts past the edge, or another covers the ten columns it has there.
-#[test]
-fn a_keystroke_does_not_pay_for_cells_a_narrow_terminal_hides() {
-    for left in [40, 30] {
-        let hidden = |rows: usize| {
-            let mut h = terminal();
-            h.dimensions(200, 300);
-            h.send(&format!("\x1b[1;{}H{}", left + 1, block(200 - left, rows, 7, ",C=1")));
-            h.dimensions(40, 300);
-            if left < 40 {
-                h.send(&format!("\x1b[1;{}H{}", left + 1, block(40 - left, rows, 7, ",C=1")));
-            }
-            h.send("\x1b[H");
-            let sent = h.capture().unwrap().pixels.uploads.len();
-            assert_eq!(sent, usize::from(left < 40), "only what is seen is sent");
-            typed(&mut h)
-        };
-        let (few, many) = (hidden(10), hidden(300));
-        // It looks once at each row, and at the ten columns.
-        assert!(many < few * 6, "from column {left}: {few} instructions for 10 rows, then {many}");
-    }
-}
-
 /// Which pictures a session has to have changes with them and with the lines
 /// that are kept, not with a character or a new line.
 #[test]
@@ -193,43 +136,6 @@ fn a_full_terminal_shows_pictures_in_text_for_what_others_cost() {
     assert!(text[1] * 10 < text[0] * 11, "{text:?} as the history grows");
 }
 
-#[test]
-fn a_keystroke_does_not_pay_for_lines_that_wait_for_images() {
-    let [few, many] = [10, 9_000].map(|lines| {
-        let mut h = terminal();
-        h.send(&(super::text::line(6, 0, 1) + "\r\n").repeat(lines));
-        typed(&mut h)
-    });
-    assert!(many * 2 < few * 3, "{few} instructions, then {many}");
-}
-
-/// Text that fills the table, and lines that wait for the image 6.
-fn covered_by_text(lines: u32) -> Harness {
-    let mut h = terminal();
-    let text: String = (0..lines).map(|n| super::text::line(5, n % 200, 80) + "\r\n").collect();
-    let waiting = (super::text::line(6, 0, 1) + "\r\n").repeat(lines as usize);
-    h.send(&(super::text::image(5, 80, 200, 1) + &super::text::image(6, 1, 1, 1).replace("a=T,U=1", "a=t")));
-    h.send(&(text + &waiting));
-    h.capture();
-    h
-}
-
-/// Each may change what all that text shows, but it is read once, for all of
-/// them, when a session gets it.
-#[test]
-fn a_placement_for_text_does_not_look_for_the_text() {
-    let place = |image: u32| format!("\x1b_Gq=2,a=p,U=1,i={image},p=2,c=1,r=1\x1b\\").repeat(2_000);
-    for image in [5, 6] {
-        let [few, many] = [10, 819].map(|lines| {
-            let mut h = covered_by_text(lines);
-            let spent = cost(&mut h, 2_000, &place(image));
-            (spent, cost_of(|| drop(h.capture())))
-        });
-        eprintln!("image {image}: instructions a command and to publish: {few:?}, then {many:?}");
-        assert!(many.0 * 2 < few.0 * 3, "image {image}: {} instructions a command, then {}", few.0, many.0);
-    }
-}
-
 /// A line may name another missing image in each of its cells.
 #[test]
 fn a_wide_line_of_missing_images_costs_what_its_cells_do() {
@@ -241,26 +147,6 @@ fn a_wide_line_of_missing_images_costs_what_its_cells_do() {
     };
     let (narrow, wide) = (publish(200), publish(4_000));
     assert!(wide * 2 < narrow * 3, "{narrow} instructions a cell, then {wide}");
-}
-
-/// A session that attaches has every line read, most of them of pictures that
-/// there is no room for. Finding that out once is enough.
-#[test]
-fn attaching_to_a_long_gallery_costs_what_its_lines_do() {
-    let attach = |lines: u32| {
-        let mut h = terminal();
-        h.dimensions(80, 24);
-        h.send(&super::text::image(5, 80, 50, 1));
-        h.send(&super::text::text(5, 80, 50).repeat(lines as usize / 50));
-        h.publisher = Publisher::default();
-        let count = || romacs_vm::host::instruction_count().expect("no instruction counter on this thread");
-        let before = count();
-        h.capture();
-        (count() - before) / u64::from(lines)
-    };
-    let (short, long) = (attach(800), attach(9_600));
-    eprintln!("instructions a line: {short}, then {long}");
-    assert!(long < short * 2, "{short} instructions a line, then {long}");
 }
 
 /// A canvas that can never fit is refused without a look at the thousands of

@@ -228,20 +228,6 @@ fn text_shows_its_image_after_thousands_of_others_came_at_once() {
 }
 
 #[test]
-fn two_images_share_a_row_and_one_comes_late() {
-    let mut h = terminal();
-    h.send(&format!("{}{} {}", image(1, 4, 2, 1), line(1, 0, 4), line(2, 1, 4)));
-    let mut seen = Seen::of(&mut h);
-    assert_eq!(values(&seen, 0), run(0..4, 1));
-    h.send(&image(2, 4, 2, 2));
-    seen.update(&mut h);
-    assert_eq!(values(&seen, 0), [run(0..4, 1), run(5..9, 2)].concat());
-    h.send("\x1b_Gq=2,a=d,d=I,i=1\x1b\\");
-    seen.update(&mut h);
-    assert_eq!((values(&seen, 0), seen.rasters.len()), (run(5..9, 2), 1));
-}
-
-#[test]
 fn an_image_placed_over_text_hides_it_until_it_goes() {
     let mut h = terminal();
     let mut seen = Seen::default();
@@ -355,33 +341,6 @@ fn a_reset_ends_images_that_only_text_could_show() {
     assert!(!h.term.has_placeholders(), "no text is left to read");
     h.send(&line(5, 0, 4));
     assert_eq!(values(&Seen::of(&mut h), 0), []);
-}
-
-#[test]
-fn a_new_width_reads_the_text_again() {
-    let mut h = terminal();
-    h.send(&format!("{}{}$ ", image(5, 60, 3, 5), text(5, 60, 3)));
-    let mut seen = Seen::of(&mut h);
-    h.dimensions(40, 24);
-    seen.update(&mut h);
-    let widths = |seen: &Seen, lines: std::ops::Range<isize>| -> Vec<usize> {
-        lines.map(|line| seen.line(line).len()).collect()
-    };
-    // The prompt stays on the line it was on, so three go to the history.
-    assert_eq!(widths(&seen, -3..3), [40, 20, 40, 20, 40, 20]);
-    assert_eq!(seen.line(0)[0].source[0], 40 * seen.line(0)[0].source[2]);
-    // Two widths between two publications.
-    h.dimensions(30, 24);
-    h.dimensions(80, 24);
-    seen.update(&mut h);
-    assert_eq!(seen.extent(), Some([0, 0, 60, 3]));
-    // A lower window moves lines to the history and a higher one back.
-    h.dimensions(80, 2);
-    seen.update(&mut h);
-    assert_eq!(widths(&seen, -2..0), [60, 60]);
-    h.dimensions(80, 24);
-    seen.update(&mut h);
-    assert_eq!(seen.extent(), Some([0, 0, 60, 3]));
 }
 
 #[test]

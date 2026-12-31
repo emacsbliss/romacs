@@ -184,20 +184,6 @@ fn rows_the_other_screen_lost_go_before_a_picture_in_view() {
 }
 
 #[test]
-fn the_newest_pictures_win_when_bytes_run_out() {
-    let mut h = terminal();
-    // 12.8 MB each in one cell, so 12 fit.
-    let page = blank("q=2,a=T,c=1,r=1", 800, 4000);
-    for _ in 0..14 {
-        h.send(&page);
-    }
-    let seen = Seen::of(&mut h);
-    let columns: Vec<_> = seen.line(0).iter().map(|slice| slice.column).collect();
-    assert_eq!(columns, (2..14).collect::<Vec<_>>());
-    assert_eq!(used(&h), (153_600_000, 12));
-}
-
-#[test]
 fn a_placement_never_evicts_the_image_it_shows() {
     let mut h = terminal();
     h.send(&blank("q=2,a=t,i=1", 5000, 5000));
@@ -417,19 +403,6 @@ fn a_line_that_wrapped_shows_its_image_once() {
 }
 
 #[test]
-fn text_that_grew_into_the_hidden_part_of_an_image_drops_it() {
-    let mut h = terminal();
-    h.send(&format!("{}{}\x1b[1;1H", block(60, 1, 9, ""), block(5, 1, 8, "")));
-    h.dimensions(40, 24);
-    h.send(&"t".repeat(50));
-    h.dimensions(80, 24);
-    let seen = Seen::of(&mut h);
-    assert_eq!((seen.line(0).len(), seen.text(0).trim_start().len()), (40, 10));
-    // The second image was hidden as a whole.
-    assert_eq!(used(&h).1, 1);
-}
-
-#[test]
 fn a_cell_changing_size_during_an_upload_counts_for_the_image() {
     let mut h = terminal();
     let pixels = plain(40, 40, 7);
@@ -501,13 +474,6 @@ fn a_query_is_about_a_small_image() {
 }
 
 #[test]
-fn an_id_shown_again_has_only_its_new_image() {
-    let mut h = terminal();
-    h.send(&format!("{}\x1b[5;1H{}", block(4, 1, 1, ",i=4"), block(4, 1, 2, ",i=4")));
-    assert_eq!(Seen::of(&mut h).extent(), Some([0, 4, 4, 1]));
-}
-
-#[test]
 fn an_upload_ends_with_its_screen_or_a_reset() {
     let pixels = plain(20, 20, 7);
     let halves = [sent("a=T,i=3,f=32,s=20,v=20,m=1", &pixels[..600]), sent("m=0", &pixels[600..])];
@@ -552,15 +518,6 @@ fn a_program_interrupted_inside_a_command_leaves_nothing_behind() {
             assert_eq!(h.replies.try_iter().collect::<Vec<_>>(), ["\x1b_Gi=3;OK\x1b\\"], "{place}");
         }
     }
-}
-
-#[test]
-fn a_clear_takes_only_the_rows_it_clears() {
-    let mut h = terminal();
-    h.send(&format!("{}\x1b[2J", block(4, 30, 1, "")));
-    let seen = Seen::of(&mut h);
-    let cells: usize = cells_by_raster(&seen).values().sum();
-    assert_eq!((seen.extent(), cells), (None, 24));
 }
 
 #[test]

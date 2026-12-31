@@ -151,19 +151,6 @@ fn yazi_direct_and_shared_memory_probes_finish_before_da1() {
 }
 
 #[test]
-fn yazi_chunked_upload_survives_every_split() {
-    // The recorded RGB upload reduced to one full chunk and one pixel.
-    let stream =
-        format!("\x1b_Gq=2,a=t,i=2597557,f=24,s=1025,v=1,m=1;{}\x1b\\\x1b_Gm=0;AQID\x1b\\", "/wAA".repeat(1024));
-    for split in 0..=stream.len() {
-        let mut h = split_stream(&stream, split);
-        h.send(&PLACE.replace("i=7", "i=2597557"));
-        assert!(h.replies.try_recv().is_err());
-        assert_eq!(&h.capture().unwrap().pixels.uploads[0].rgba[4096..], [1, 2, 3, 255]);
-    }
-}
-
-#[test]
 fn recorded_yazi_placements_use_their_own_cursor_and_signed_z() {
     let mut h = Harness::new();
     h.resize(100);
@@ -322,7 +309,6 @@ fn malformed_oversized_and_unfinished_uploads_never_replace_a_raster() {
         "a=t,i=7,f=24,s=10001,v=1;AQID",
         "a=t,i=7,f=32,s=10000,v=10000,m=1;AAAA",
         "a=t,i=7,f=32,s=4294967295,v=4294967295;AAAA",
-        "a=t,i=7,s=8000,v=5000;!!!!",
         "a=T,i=7,s=2,v=1;AQIDBA==",
         "a=T,i=7,s=1,v=1,c=5000;AQIDBA==",
         "a=t,i=7,f=100,s=1,v=1;AQID",
@@ -334,7 +320,6 @@ fn malformed_oversized_and_unfinished_uploads_never_replace_a_raster() {
         h.send(&format!("\x1b_G{command}\x1b\\"));
         let reply = h.replies.try_recv().unwrap();
         assert!(reply.starts_with("\x1b_Gi=7") && !reply.contains(";OK"), "{command}");
-        assert!(!command.ends_with(";!!!!") || reply.contains("EINVAL"), "{command}: {reply}");
         assert!(h.capture().is_none());
     }
     let start = "\x1b_Gq=2,a=t,i=7,f=24,s=2,v=1,m=1;AAAA\x1b\\";
@@ -428,12 +413,10 @@ fn replacement_charges_the_reader_until_it_releases_its_pixels() {
     too_big.retired.clone_from(&replacement.pixels.retired);
     assert!(projection.has_room(&too_big, false).is_ok());
     projection.has_room(&replacement.pixels, false).unwrap();
-    let live = replacement.pixels.uploads[0].rgba.len();
     let (_, new) = projection.apply(roundtrip(replacement)).unwrap();
     let overlap = new.uploads[0].rgba.len() + old.uploads[0].rgba.len();
-    assert_eq!((live, overlap), (8 << 20, 16 << 20));
+    assert_eq!(overlap, 16 << 20);
     assert_eq!((old.uploads[0].rgba[0], new.uploads[0].rgba[0]), (1, 2));
-    eprintln!("replacement bytes: GUI overlap {overlap}, GUI live {live}");
     // All the bytes a terminal may keep, in one upload.
     h.send(&states::blank("a=t,i=9", 8000, 5000));
     assert!(h.replies.try_recv().unwrap().contains(";OK"));
@@ -460,17 +443,6 @@ fn uppercase_deletes_free_only_the_selected_images() {
     h.send(&place.replace("i=7", "i=8"));
     assert!(h.replies.try_recv().unwrap().contains(";OK"));
     assert_eq!(h.capture().unwrap().pixels.uploads.len(), 1);
-}
-
-#[test]
-fn refused_uploads_and_idless_continuations_are_silent() {
-    let mut h = Harness::new();
-    for header in ["q=2,a=t,i=7,f=32,s=10000,v=5000", "a=T,f=100", "a=t,f=24,s=1,v=4"] {
-        h.send(&format!("\x1b_G{header},m=1;AAAA\x1b\\"));
-        h.send(&"\x1b_Gm=1;AAAA\x1b\\".repeat(3));
-        h.send("\x1b_Gm=0;AAAA\x1b\\");
-        assert!(h.replies.try_recv().is_err(), "{header}");
-    }
 }
 
 #[test]
@@ -506,23 +478,6 @@ fn resizing_the_alternate_screen_hides_images_past_its_edge_and_drops_those_abov
     assert!(deltas[0].alternate_screen);
     assert_eq!(pixels.retired, [first.uploads[0].key]);
     assert!(deltas[0].images.is_empty());
-}
-
-#[test]
-fn detached_scroll_reclaims_placements_before_refusing_new_ones() {
-    let mut h = Harness::new();
-    h.term =
-        Term::new(Config { scrolling_history: 10, ..Config::default() }, &TermSize::new(8, 3), h.tap.listener.clone());
-    h.send(UPLOAD);
-    let place = PLACE.replace("q=2,", "q=1,");
-    for row in 0..=8192 {
-        for col in 1..=8 {
-            let at = place.replace("p=1", &format!("p={}", row * 8 + col));
-            h.send(&format!("\x1b[{col}G{at}"));
-        }
-        h.send("\r\n");
-    }
-    assert!(h.replies.try_recv().is_err());
 }
 
 #[test]

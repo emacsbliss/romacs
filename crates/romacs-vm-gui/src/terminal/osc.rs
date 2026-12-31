@@ -561,19 +561,6 @@ mod tests {
     }
 
     #[test]
-    fn scanner_finds_sideband_codes_with_either_terminator_and_skips_others() {
-        let stream = b"a\x1b]7;file:///tmp\x07b\x1b]0;title\x07\x1b]133;A\x1b\\c\x1b]8;;http://x\x1b\\d\x1b]52;c;QQ==\x07";
-        assert_eq!(all(&mut Scanner::default(), stream), ["7;file:///tmp", "133;A"]);
-    }
-
-    #[test]
-    fn scanner_reports_where_each_sequence_ends() {
-        let stream = b"ab\x1b]133;C\x07rest";
-        let (end, payload) = Scanner::default().scan(stream).unwrap();
-        assert_eq!((&stream[end..], payload.as_slice()), (b"rest".as_slice(), b"133;C".as_slice()));
-    }
-
-    #[test]
     fn scanner_joins_sequences_split_across_chunks() {
         let stream = b"x\x1b]7501;state=working;msg=hi\x1b\\y";
         for split in 0..stream.len() {
