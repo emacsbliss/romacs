@@ -192,10 +192,10 @@ Nil is for no card.  Fail if one shows while a question waits."
       (funcall open)
       (execute-kbd-macro (kbd "C-n"))
       (should (romacs-capf--chosen-p))
-      (let* ((room (symbol-function 'romacs-capf--room))
-             (completion-question-tests--waiting (lambda () (fset 'romacs-capf--room #'ignore))))
-        (unwind-protect (execute-kbd-macro [f9 ?\r ?\r])
-          (fset 'romacs-capf--room room)))
+      (let* (asked (completion-question-tests--waiting (lambda () (setq asked t))))
+        ;; SMELL(test-stub): a batch frame has no text on it to have room by.
+        (cl-letf (((symbol-function 'romacs-capf--room) (lambda () (unless asked '(0 0 40 4 1 0)))))
+          (execute-kbd-macro [f9 ?\r ?\r])))
       (should-not romacs-capf--source)
       (should (equal (buffer-string) "a\n")))))
 

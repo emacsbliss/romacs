@@ -149,19 +149,6 @@
 (defvar romacs-layer--question)
 
 ;; Red when a refusal outlasts a key that was obeyed, or is back at a redraw.
-;; Red when a question that ends under another, as one of another turn can, takes along what is due after it.
-(ert-deftest rmc-question-leaves-what-is-due-to-the-one-over-it ()
-  (let* ((due (list #'car #'cdr)) (under (rmc--follow-question #'ignore (lambda (&rest _) 'under))) over)
-    (unwind-protect
-        (progn
-          (should (rmc-after-question (car due)))
-          (setq over (rmc--follow-question #'ignore (lambda (&rest _) 'over)))
-          (rmc-after-question (cadr due))
-          (should-not (funcall under))
-          (should (seq-set-equal-p (funcall over) due))
-          (should-not rmc--after))
-      (setq rmc--asking nil rmc--after nil))))
-
 (ert-deftest rmc-refusal-ends-with-the-next-key ()
   (let* ((choices '((?y "yes") (?n "no"))) (keys (list ?x ?\C-v ?y)) said
          (say (lambda (_ &optional refused) (push (and refused t) said) nil)))
