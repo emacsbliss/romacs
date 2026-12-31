@@ -14,7 +14,6 @@
 
 (declare-function romacs-browser--live-p "romacs-browser-mode" ())
 (declare-function romacs-browser-open-new-buffer "romacs-browser-mode" (&optional url))
-(declare-function romacs--clipboard-offers "crates/romacs-vm/src/prims/clipboard.rs" ())
 (declare-function romacs-popup-dismiss "romacs-popup" (&optional buffer))
 (defvar romacs-floater--keys-buffer)
 (defvar romacs-click-menu--origin)
@@ -124,22 +123,11 @@
   (setq-local minor-mode-overriding-map-alist (cons '(context-menu-mode) minor-mode-overriding-map-alist))
   (add-hook 'romacs-browser-page-functions #'romacs-browser--menu-end -90 t))
 
-(defun romacs-browser--menu-paste-p ()
-  "Whether the clicked field can receive a kill or text offered by the desktop.
-Ask only for formats.  The selection backend's existence check reads text."
-  (and (plist-get romacs-browser-clicked :editable)
-       (or (> (length (car kill-ring)) 0)
-           (ignore-errors
-             (seq-some (lambda (type) (or (string-equal-ignore-case type "text/plain")
-                                          (string-prefix-p "text/plain;" type t)))
-                       (romacs--clipboard-offers))))))
-
 (defun romacs-browser-context-menu (menu _click)
   "Add this page's commands to MENU for the current click."
   (when romacs-browser-clicked
     (let ((n 0))
-      (dolist (group (romacs-browser--menu-items romacs-browser-clicked romacs-browser-state
-                                                (romacs-browser--menu-paste-p)))
+      (dolist (group (romacs-browser--menu-items romacs-browser-clicked romacs-browser-state))
         (when (> n 0)
           (define-key-after menu (vector (intern (format "separator-%d" n))) menu-bar-separator))
         (pcase-dolist (`(,command ,label ,enabled) group)

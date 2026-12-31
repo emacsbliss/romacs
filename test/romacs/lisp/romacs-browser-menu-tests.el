@@ -9,41 +9,40 @@
   "Keep both targets, protect password text and never run a script URL."
   (let ((groups (romacs-browser--menu-items
                  '(:link "https://example.org/" :raw-link "https://example.org/" :image "data:image/png;base64,abc")
-                 nil nil)))
+                 nil)))
     (should (equal groups '(((romacs-browser-menu-open-link "Open Link in New Buffer" t)
                              (romacs-browser-menu-copy-link "Copy Link URL" t))
                             ((romacs-browser-menu-save-image "Save Image…" t)
                              (romacs-browser-menu-copy-image "Copy Image URL" t))))))
-  (should (equal (romacs-browser--menu-items '(:image "" :omitted ("image")) nil nil)
+  (should (equal (romacs-browser--menu-items '(:image "" :omitted ("image")) nil)
                  '(((romacs-browser-menu-save-image "Save Image…" nil)
                     (romacs-browser-menu-copy-image "Copy Image URL" nil)))))
-  (should (equal (romacs-browser--menu-items '(:link "javascript:x()" :raw-link "javascript:x()") nil nil)
+  (should (equal (romacs-browser--menu-items '(:link "javascript:x()" :raw-link "javascript:x()") nil)
                  '(((romacs-browser-menu-copy-link "Copy Link URL" t)))))
-  (should (equal (romacs-browser--menu-items '(:editable t :selection "••" :edit-flags 16) nil t)
+  (should (equal (romacs-browser--menu-items '(:editable t :selection "••" :edit-flags 16) nil)
                  '(((romacs-browser-kill-region "Cut" nil) (romacs-browser-kill-ring-save "Copy" nil)
                     (romacs-browser-yank "Paste" t)))))
   (should (equal (romacs-browser--menu-items
-                  '(:editable t :edit-flags 28 :selection "helo" :misspelling "helo"
-                    :suggestions ("--no" "hello" "a\nb" "a\u202eb")) nil nil)
+                  '(:editable t :edit-flags 12 :selection "helo" :misspelling "helo"
+                    :suggestions ("--no" "hello" "a\nb" "a\u202eb")) nil)
                  '(((romacs-browser-menu-replace "hello" t))
                    ((romacs-browser-kill-region "Cut" t) (romacs-browser-kill-ring-save "Copy" t)
                     (romacs-browser-yank "Paste" nil))))))
 
 (ert-deftest romacs-browser-menu-paste-from-desktop ()
-  "An empty kill ring need not mean an empty clipboard.  Ask only for types."
+  "An empty kill ring still lets Paste take text from the desktop on demand."
   (with-temp-buffer
     (romacs-browser-mode)
-    (let ((kill-ring nil) (romacs-browser-clicked '(:editable t :edit-flags 16))
-          (offers '("text/plain;charset=utf-8")) read)
-      (cl-letf (((symbol-function 'romacs--clipboard-offers) (lambda () offers))
-                ((symbol-function 'romacs--clipboard-text) (lambda (&rest _) (setq read t))))
-        (cl-flet ((paste ()
-                    (let ((map (romacs-browser-context-menu (make-sparse-keymap) nil)))
-                      (romacs-click-menu-row-enabled (car (last (romacs-click-menu--rows map)))))))
-          (should (paste))
-          (setq offers '("image/png"))
-          (should-not (paste))
-          (should-not read))))))
+    (let ((kill-ring nil) (kill-ring-yank-pointer nil)
+          (interprogram-paste-function (lambda () "from desktop"))
+          (romacs-browser-page 7) (romacs-browser-clicked '(:page 7 :serial 3 :editable t :edit-flags 16)))
+      (cl-letf (((symbol-function 'romacs-browser-page-state) (lambda (_) nil))
+                ((symbol-function 'romacs-browser-call) (lambda (_page _method args) args)))
+        (let* ((map (romacs-browser-context-menu (make-sparse-keymap) nil))
+               (row (car (last (romacs-click-menu--rows map)))))
+          (should (romacs-click-menu-row-enabled row))
+          (should-not kill-ring)
+          (should (equal (funcall (car (romacs-click-menu-row-path row))) '(:serial 3 :paste "from desktop"))))))))
 
 (ert-deftest romacs-browser-menu-busy-page ()
   "A late record for the previous press cannot steal this click."

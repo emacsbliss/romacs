@@ -31,8 +31,8 @@ record and leave unrelated replies alone."
        (not (string-prefix-p "--" word))
        (not (string-match-p "[[:cntrl:]\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]" word))))
 
-(defun romacs-browser--menu-edits (target paste)
-  "Spelling and editing groups for TARGET, given PASTE availability.
+(defun romacs-browser--menu-edits (target)
+  "Spelling and editing groups for TARGET.
 Chromium reports even a password's masked selection.  Its edit flags
 are authoritative for Cut (4), Copy (8) and Paste (16)."
   (let ((flags (or (plist-get target :edit-flags) 0))
@@ -48,11 +48,11 @@ are authoritative for Cut (4), Copy (8) and Paste (16)."
       (editable
        (list (list 'romacs-browser-kill-region "Cut" (and selected (/= 0 (logand flags 4))))
              (list 'romacs-browser-kill-ring-save "Copy" (and selected (/= 0 (logand flags 8))))
-             (list 'romacs-browser-yank "Paste" (and paste (/= 0 (logand flags 16))))))
+             (list 'romacs-browser-yank "Paste" (/= 0 (logand flags 16)))))
       (selected (list (list 'romacs-browser-kill-ring-save "Copy" (/= 0 (logand flags 8)))))))))
 
-(defun romacs-browser--menu-items (target state paste)
-  "Groups of (COMMAND LABEL ENABLED) for TARGET, page STATE and PASTE."
+(defun romacs-browser--menu-items (target state)
+  "Groups of (COMMAND LABEL ENABLED) for TARGET and page STATE."
   (let* ((link (or (plist-get target :link) ""))
          (raw (or (plist-get target :raw-link) ""))
          (image (or (plist-get target :image) ""))
@@ -66,7 +66,7 @@ are authoritative for Cut (4), Copy (8) and Paste (16)."
                    (list (list 'romacs-browser-menu-save-image "Save Image…"
                                (or (funcall web image) (string-prefix-p "data:" image) (string-prefix-p "blob:" image)))
                          (list 'romacs-browser-menu-copy-image "Copy Image URL" (not (string-empty-p image)))))))
-    (or (delq nil (append (romacs-browser--menu-edits target paste) (list links images)))
+    (or (delq nil (append (romacs-browser--menu-edits target) (list links images)))
         (list (list (list 'romacs-browser-back "Back" (plist-get state :can-go-back))
                     (list 'romacs-browser-forward "Forward" (plist-get state :can-go-forward))
                     '(romacs-browser-reload "Reload" t))
