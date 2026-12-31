@@ -20,6 +20,7 @@ mod client;
 mod dialogs;
 mod downloads;
 mod ffi;
+mod guard;
 mod gui;
 mod keys;
 mod menu;

@@ -124,15 +124,11 @@ wrap_client! {
                 }
                 return 1;
             }
+            if crate::menu::answered(message) { return 1 }
             let Some(editable) = crate::render::focus_message(message) else { return 0 };
             let id = frame.as_deref().map(identifier).filter(|s| !s.is_empty());
             change(self.page, |entry| {
                 entry.update(|state| state.editable_focus = editable);
-                if let Some((_, held)) = &entry.pointer.menu
-                    && id.as_deref() == Some(held.as_str())
-                {
-                    entry.pointer.menu = None;
-                }
                 if editable {
                     entry.pointer.focused = id;
                 } else if entry.pointer.focused == id {

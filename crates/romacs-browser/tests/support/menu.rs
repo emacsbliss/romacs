@@ -47,12 +47,29 @@ onmessage=e=>{
 };
 </script>";
 const IMAGE: &str = "<svg xmlns='http://www.w3.org/2000/svg' width='300' height='40'><rect width='100%' height='100%'/></svg>";
+const GUARD_PAGE: &str = r#"<!doctype html><style>
+* { margin:0; border:0; padding:0; font:18px/40px monospace }
+body>* { display:block; width:350px; height:40px }
+</style><input id=a value=fresh><input id=b value=keep><input id=nofocus value=nof><input id=ctx value=ctx><input id=late value=late><div id=model contenteditable>model</div><iframe id=blank></iframe>
+<script>
+window.steal = false;
+a.addEventListener('contextmenu', () => { if (steal) Promise.resolve().then(() => { b.focus(); b.select(); }); });
+nofocus.addEventListener('mousedown', e => e.preventDefault());
+ctx.addEventListener('contextmenu', () => { ctx.blur(); ctx.focus(); const t = performance.now(); while (performance.now() - t < 20) {} });
+late.addEventListener('contextmenu', () => setTimeout(() => { late.blur(); late.focus(); }, 20));
+model.addEventListener('beforeinput', e => { e.preventDefault(); model.textContent = 'handled:' + (e.data || ''); });
+blank.contentDocument.open();
+blank.contentDocument.write("<style>*{margin:0;border:0;font:18px/40px monospace}</style><input id=f value=blank style='height:40px'>");
+blank.contentDocument.close();
+</script>"#;
 
 fn site(head: &str) -> String {
     let (mime, body) = if head.starts_with("GET /image.svg ") {
         ("image/svg+xml", if head.contains("id=private") { IMAGE } else { "<svg/>" })
     } else if head.starts_with("GET /field") {
         ("text/html", FIELD)
+    } else if head.starts_with("GET /guard") {
+        ("text/html", GUARD_PAGE)
     } else {
         ("text/html", PAGE)
     };
@@ -233,6 +250,42 @@ fn saving_a_private_image_asks_for_a_path_and_sends_the_private_cookie() {
     s.send(&Request::PromptReply { prompt, ok: true, values: vec![target.display().to_string()] });
     s.until("saved image", |push| matches!(push, Push::Download { page: 1, download } if download.status.ended()));
     assert_eq!(std::fs::read_to_string(target).as_deref().ok(), Some(IMAGE));
+    stop.store(true, Ordering::Release);
+    shut(child, s);
+}
+
+#[test]
+fn renderer_guard_checks_element_and_deadlines() {
+    let Some(runtime) = cef() else { return };
+    let dir = scratch("menu-renderer-guard");
+    let (url, stop) = http_serve(site);
+    let (child, mut s) = spawn(&staged(&runtime, &dir.join("stage")), &dir.join("profile"));
+    open(&mut s, &format!("{url}guard"), false);
+    // (prep, y, wait_ms, edit_params, accepted, read_expr, expected)
+    let cases = [
+        ("a.value='fresh';b.value='keep';a.focus();a.select();steal=true;true", 20, 20, json!({"delete": true}), false, "a.value+'/'+b.value", "fresh/keep"),
+        ("steal=false;b.value='keep';b.focus();true", 100, 20, json!({"paste": "Q"}), false, "b.value+'/'+nofocus.value", "keep/nof"),
+        ("steal=false;b.value='keep';b.focus();b.select();b.blur();true", 100, 20, json!({"paste": "Q"}), false, "b.value+'/'+nofocus.value", "keep/nof"),
+        ("ctx.value='';b.focus();true", 140, 20, json!({"paste": "Q"}), true, "ctx.value", "Q"),
+        ("late.value='';b.focus();true", 180, 60, json!({"paste": "Q"}), true, "late.value", "Q"),
+        ("blank.contentDocument.getElementById('f').value='';b.focus();true", 260, 20, json!({"paste": "Q"}), true, "blank.contentDocument.getElementById('f').value", "Q"),
+        ("model.textContent='model';model.focus();true", 220, 20, json!({"paste": "Q"}), true, "model.textContent", "handled:Q"),
+    ];
+    for (prep, y, wait_ms, mut params, accepted, read, want) in cases {
+        assert_eq!(script(&mut s, prep), true);
+        let serial = menu(&mut s, y).serial;
+        std::thread::sleep(std::time::Duration::from_millis(wait_ms));
+        params["serial"] = json!(serial);
+        act(&mut s, &params, accepted);
+        assert_eq!(script(&mut s, read), want, "{prep}");
+    }
+    // Stuck page (> browser timeout 0.9 s): refused, and Cut must never delete after it unblocks.
+    assert_eq!(script(&mut s, "steal=false;a.value='fresh';a.focus();a.select();true"), true);
+    let stuck = menu(&mut s, 20).serial;
+    assert_eq!(script(&mut s, "setTimeout(()=>{const t=Date.now();while(Date.now()-t<1400){}},0);true"), true);
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    act(&mut s, &json!({"serial": stuck, "delete": true}), false);
+    assert_eq!(script(&mut s, "a.value"), "fresh");
     stop.store(true, Ordering::Release);
     shut(child, s);
 }

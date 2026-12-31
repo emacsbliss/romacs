@@ -63,4 +63,4 @@ pub const MAILTO: u16 = 29; // Helper: page u64, url str.
 /// Control v9 private popup, same body as [`POPUP_OPENED`].
 pub const PRIVATE_POPUP_OPENED: u16 = 30;
 pub const CONTEXT_MENU: u16 = 31; // Helper: page u64, then ContextMenu.
-pub const DOCUMENT: u16 = 32; // Helper: page u64, document u64.
+pub const DOCUMENT: u16 = 33; // Helper: page u64, document u64.

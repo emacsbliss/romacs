@@ -19,6 +19,7 @@ wrap_context_menu_handler! {
             state::with(|helper| {
                 menu.serial = helper.next_interaction();
                 let Some(entry) = helper.pages.get_mut(&self.page) else { return };
+                entry.pointer.misspelling.clone_from(&menu.misspelling);
                 entry.pointer.menu = id.map(|id| (menu.serial, id));
                 if entry.pointer.menu.is_none() {
                     menu.editable = false;
@@ -86,13 +87,15 @@ fn targets(params: &ContextMenuParams) -> ContextMenu {
 
 pub fn reply(page: u64, request: u64, params: &str) {
     let action = serde_json::from_str(params).map_err(|_| "invalid menu parameters")
-        .and_then(|params| act(page, &params));
+        .and_then(|params| act(page, request, &params));
+    if action == Ok(false) { return }
     let ok = action.is_ok();
     let result = action.err().unwrap_or("{}").to_owned();
     state::with(|helper| helper.push(&Push::Reply { request, ok, result }));
 }
 
-fn act(page: u64, params: &Value) -> Result<(), &'static str> {
+/// Whether the action completed synchronously; false when the render process will answer.
+fn act(page: u64, request: u64, params: &Value) -> Result<bool, &'static str> {
     let browser = requests::browser(page).filter(|b| b.is_valid() != 0).ok_or("page closed")?;
     let host = browser.host().ok_or("page closed")?;
     if let Some(url) = params["save"].as_str() {
@@ -100,7 +103,7 @@ fn act(page: u64, params: &Value) -> Result<(), &'static str> {
             return Err("unsupported image address");
         }
         host.start_download(Some(&CefString::from(url)));
-        return Ok(());
+        return Ok(true);
     }
 
     let serial = params["serial"].as_u64().ok_or("missing click")?;
@@ -119,14 +122,55 @@ fn act(page: u64, params: &Value) -> Result<(), &'static str> {
         || renderer_focus.as_deref().is_some_and(|id| id != held) {
         return Err("the page moved on");
     }
-    if let Some(word) = params["replace"].as_str() {
-        host.replace_misspelling(Some(&CefString::from(word)));
+    let (kind, value) = if let Some(word) = params["replace"].as_str() {
+        ("replace", word)
     } else if let Some(text) = params["paste"].as_str() {
-        crate::keys::commit(page, &host, text);
+        ("paste", text)
     } else if params["delete"] == true {
-        frame.del();
+        ("delete", "")
     } else {
         return Err("unknown page menu action");
+    };
+    host.set_focus(1);
+    let (id, word) = state::with(|h| {
+        let id = h.call_id();
+        h.calls.insert(id, (page, request));
+        let word = h.pages.get(&page).map(|e| e.pointer.misspelling.clone()).unwrap_or_default();
+        (id, word)
+    }).ok_or("page closed")?;
+    send_edit(&frame, id, kind, value, &word);
+    cef::post_delayed_task(ThreadId::UI, Some(&mut Late::new(id)), crate::guard::BROWSER_TIMEOUT_MS);
+    Ok(false)
+}
+
+fn send_edit(frame: &Frame, id: i32, kind: &str, value: &str, word: &str) {
+    let Some(mut message) = process_message_create(Some(&CefString::from(crate::guard::EDIT))) else { return };
+    if let Some(args) = message.argument_list() {
+        args.set_int(0, id);
+        for (index, item) in [(1, kind), (2, value), (3, word)] {
+            args.set_string(index, Some(&CefString::from(item)));
+        }
+        args.set_double(4, crate::guard::monotonic_ms() + crate::guard::RENDERER_DEADLINE_MS);
     }
-    Ok(())
+    frame.send_process_message(ProcessId::RENDERER, Some(&mut message));
+}
+
+fn finish(id: i32, ok: bool) {
+    state::with(|h| if let Some((_, request)) = h.calls.remove(&id) {
+        let result = if ok { "{}" } else { "the page moved on" };
+        h.push(&Push::Reply { request, ok, result: result.to_owned() });
+    });
+}
+
+wrap_task! {
+    struct Late { id: i32 }
+    impl Task { fn execute(&self) { finish(self.id, false); } }
+}
+
+/// Whether MESSAGE is a render process's answer to a menu edit.
+pub fn answered(message: &ProcessMessage) -> bool {
+    if CefString::from(&message.name()).to_string() != crate::guard::EDIT { return false }
+    let Some(args) = message.argument_list() else { return true };
+    finish(args.int(0), CefString::from(&args.string(1)).to_string().is_empty());
+    true
 }
