@@ -3,6 +3,7 @@
 
 (require 'ert)
 (require 'vc-log-lanes)
+(require 'vc-log-graph)
 
 (defun vc-log-lanes-tests--walk (commits)
   "Each commit in COMMITS is (ID . PARENTS).  Return their rows."
@@ -68,6 +69,32 @@
         (push (cons id (delete-dups parents)) commits)
         (setq seed (% (+ 12345 (* 1103515245 seed)) 2147483648))))
     commits))
+
+(defun vc-log-lanes-tests--follow (rows commits lane)
+  "Follow one vertical rail until it reaches its parent, through bridges."
+  (catch 'parent
+    (while rows
+      (let ((mask (aref (pop rows) lane)) (id (caar commits)))
+        (setq commits (cdr commits))
+        (unless (= mask 140)
+          (should (/= 0 (logand mask 1)))
+          (when (/= 0 (logand mask 48)) (throw 'parent id))
+          (should (/= 0 (logand mask 2))))))
+    (ert-fail "Rail ended without a parent")))
+
+(ert-deftest vc-log-lanes-every-drawn-edge-reaches-its-parent ()
+  (dotimes (seed 8)
+    (let* ((commits (vc-log-lanes-tests--history seed))
+           (rows (vc-log-lanes-tests--walk commits)))
+      (while rows
+        (let* ((row (pop rows)) (parents (cdr (pop commits)))
+               (node (vc-log-graph--node row)) (left node) (right node) found)
+          (while (/= 0 (logand 4 (aref row left))) (cl-decf left))
+          (while (/= 0 (logand 8 (aref row right))) (cl-incf right))
+          (cl-loop for i from left to right
+                   when (/= 0 (logand 2 (aref row i)))
+                   do (push (vc-log-lanes-tests--follow rows commits i) found))
+          (should (equal (sort found #'<) (sort (copy-sequence parents) #'<))))))))
 
 (ert-deftest vc-log-lanes-parent-invariants ()
   (dotimes (seed 8)
@@ -154,6 +181,77 @@
       (vc-log-graph--feed-add feed '((tip (old)) (old ())))
       (vc-log-graph--ended feed nil)
       (should (equal vc-log-track-caps '((0 . 1)))))))
+
+(defun vc-log-lanes-tests--feed ()
+  "A log with a merge, an unrelated neighbour and a direct parent."
+  (let ((feed (vc-log-graph--feed-make
+               :parse (lambda (line) (list :id (car line) :short (car line) :time 0
+                                           :parents (cadr line) :subject (cddr line))))))
+    (vc-log-graph--feed-add feed '(("a" ("b" "c") . "show a") ("b" ("d") . "hide b")
+                                  ("c" ("d") . "hide c") ("d" ("e") . "show d") ("e" () . "show e")))
+    (vc-log-graph--feed-end feed nil)
+    feed))
+
+(defun vc-log-lanes-tests--display (window)
+  "Graph cell at this row's start in WINDOW."
+  (let* ((at (+ (pos-bol) 1 (nth 2 (assoc "Commit" romacs-list-rows-columns))))
+         (overlay (seq-find (lambda (o) (and (eq (overlay-get o 'window) window) (overlay-get o 'display)))
+                            (overlays-at at))))
+    (and overlay (overlay-get overlay 'display))))
+
+(ert-deftest vc-log-lanes-two-windows-filter-and-copy ()
+  (require 'vc-log-graph)
+  (save-window-excursion
+    (delete-other-windows)
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (vc-log-graph-mode)
+      (let ((a (selected-window)) (b (split-window-below)) (romacs-icons-ascii nil))
+        (setq vc-log-graph--feed (vc-log-lanes-tests--feed) vc-log-graph--preview nil)
+        (romacs-list-rows-show (vc-log-graph-source vc-log-graph--feed))
+        (vc-log-track--update a)
+        (should (eq (get-text-property 0 'face (vc-log-lanes-tests--display a)) (aref vc-log-track--bright 0)))
+        (romacs-list-rows--filter "show" nil)
+        (vc-log-track--update b)
+        (goto-char (point-min))
+        (dolist (window (list a b))
+          (save-excursion
+            (should (string-prefix-p "\uF610" (vc-log-lanes-tests--display window)))
+            (forward-line 1)
+            (should (string-prefix-p "\uF5F6" (vc-log-lanes-tests--display window)))))
+        (let ((copy (filter-buffer-substring (point-min) (point-max))))
+          (should (string-search "show d" copy))
+          (should-not (string-match-p "[│╮┤\uF5EE-\uF612]" copy)))))))
+
+(ert-deftest vc-log-inspector-auto-follows-and-closes ()
+  (require 'vc-log-graph)
+  (require 'vc-git-log)
+  (save-window-excursion
+    (delete-other-windows)
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (vc-log-graph-mode)
+      (setq vc-log-graph--root default-directory vc-log-graph--backend 'Git
+            vc-log-graph--feed (vc-log-lanes-tests--feed))
+      (let ((log (current-buffer)) answer pane)
+        (cl-letf (((symbol-function 'vc-git-commit-info)
+                   (lambda (_root _id callback) (setq answer callback) #'ignore)))
+          (unwind-protect
+              (progn
+                (romacs-list-rows-show (vc-log-graph-source vc-log-graph--feed))
+                (should vc-log-graph--follow-timer)
+                (vc-log-graph--follow-update log vc-log-graph--feed)
+                (should (vc-log-graph--inspector-window))
+                (setq pane (window-buffer (vc-log-graph--inspector-window)))
+                (funcall answer '(:id "a" :subject "First choice") nil)
+                (forward-line 1)
+                (vc-log-graph--follow-update log vc-log-graph--feed)
+                (should (string-search "First choice" (with-current-buffer pane (buffer-string))))
+                (funcall answer '(:id "b" :subject "Second choice") nil)
+                (should (string-search "Second choice" (with-current-buffer pane (buffer-string))))
+                (run-hooks 'quit-window-hook)
+                (should-not (get-buffer-window pane)))
+            (when (buffer-live-p pane) (kill-buffer pane))))))))
 
 (provide 'vc-log-lanes-tests)
 ;;; vc-log-lanes-tests.el ends here

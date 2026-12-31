@@ -126,8 +126,7 @@
 
 (defvar-local vc-log-track-caps nil "Lanes and last child indices for excluded parents.")
 (defvar-local vc-log-track-sparse nil "Whether the backend omits commits.")
-(defvar-local vc-log-track--shown nil "The visible lane strips.")
-(defvar-local vc-log-track--last nil "The last visible span and selection.")
+(defvar-local vc-log-track--shown nil "One (WINDOW KEY . STRIPS) per window displaying the log.")
 
 (defun vc-log-track-width (width)
   "Lane columns in a subject cell of WIDTH."
@@ -154,7 +153,7 @@
   (let ((strip (make-overlay start (+ start (length text)))))
     (overlay-put strip 'window window)
     (overlay-put strip 'display text)
-    (push strip vc-log-track--shown)))
+    (push strip (cddr (assq window vc-log-track--shown)))))
 
 (defun vc-log-track--light (at graph lane first width window)
   "Light the visible portion of LANE as it turns towards FIRST at AT."
@@ -207,22 +206,46 @@
           (when (eq lane node) (setq lane (plist-get record :first-lane)))
           (setq previous record record next))))))
 
+(defun vc-log-track--paint (window start sparse)
+  "Replace WINDOW's strips for a changed view from START, SPARSE if filtered."
+  (let* ((key (list start (window-point window) (window-body-height window)
+                    (buffer-chars-modified-tick) sparse vc-log-track-caps vc-log-track--bright))
+         (old (assq window vc-log-track--shown)))
+    (unless (equal key (cadr old))
+      (when old
+        (mapc #'delete-overlay (cddr old))
+        (setq vc-log-track--shown (delq old vc-log-track--shown)))
+      (push (list window key) vc-log-track--shown)
+      (save-excursion (vc-log-track--trace window start sparse)))))
+
 (defun vc-log-track--update (&optional window start)
-  "Update the visible path after selection, growth or a scroll to START."
-  (when-let* ((window (or window (get-buffer-window (current-buffer)))))
-    (let* ((start (or start (window-start window)))
-           (sparse (or vc-log-track-sparse (romacs-list-rows-filter-text)))
-           (key (list window start (window-point window) (window-body-height window)
-                      (buffer-chars-modified-tick) sparse vc-log-track-caps vc-log-track--bright)))
-      (unless (equal key vc-log-track--last)
-        (setq vc-log-track--last key)
-        (mapc #'delete-overlay vc-log-track--shown)
-        (setq vc-log-track--shown nil)
-        (save-excursion (vc-log-track--trace window start sparse))))))
+  "Refresh each window independently.  WINDOW may be scrolling to START."
+  (let ((windows (get-buffer-window-list (current-buffer) nil t))
+        (sparse (or vc-log-track-sparse (romacs-list-rows-filter-text))))
+    (dolist (entry vc-log-track--shown)
+      (unless (memq (car entry) windows)
+        (mapc #'delete-overlay (cddr entry))
+        (setq vc-log-track--shown (delq entry vc-log-track--shown))))
+    (dolist (w windows)
+      (vc-log-track--paint w (or (and (eq w window) start) (window-start w)) sparse))))
+
+(defun vc-log-track--copy-region (original beg end &optional delete)
+  "Use the graph displayed by this window when copying from BEG to END."
+  (let* ((from (min beg end)) (to (max beg end))
+         (text (funcall original beg end delete))
+         (window (get-buffer-window (current-buffer))))
+    (when (and (not delete) (= (length text) (- to from)))
+      (dolist (strip (cddr (assq window vc-log-track--shown)))
+        (when (overlay-buffer strip)
+          (let ((at (overlay-start strip)) (glyph (overlay-get strip 'display)))
+            (cl-loop for i from (max at from) below (min to (overlay-end strip))
+                     do (aset text (- i from) (aref glyph (- i at))))))))
+    (vc-log-track--copy text)))
 
 (defun vc-log-track-setup ()
   "Follow point and scrolling within this log."
-  (add-function :filter-return (local 'filter-buffer-substring-function) #'vc-log-track--copy)
+  (add-function :around (local 'filter-buffer-substring-function) #'vc-log-track--copy-region)
+  (add-hook 'window-buffer-change-functions #'vc-log-track--update nil t)
   (add-hook 'romacs-list-highlight-hook #'vc-log-track--update nil t)
   (add-hook 'window-scroll-functions #'vc-log-track--update nil t))
 
