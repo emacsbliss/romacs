@@ -20,7 +20,7 @@
                  '([42 6] [3 19] [25 7] [0 19] [0 17] [16])))
   ;; Two merges with the same parents in opposite order.
   (should (equal (vc-log-lanes-tests--walk '((m x y) (x a b) (y b a) (a) (b)))
-                 '([42 6] [43 15 6] [11 45 7] [17 0 3] [0 0 17]))))
+                 '([42 6] [43 12 6] [11 45 7] [17 0 3] [0 0 17]))))
 
 (ert-deftest vc-log-lanes-octopus-and-overflow ()
   (should (equal (vc-log-lanes-tests--walk '((m a b c) (c r) (b r) (a r) (r)))

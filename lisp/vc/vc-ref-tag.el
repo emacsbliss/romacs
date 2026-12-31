@@ -68,11 +68,24 @@ its `vc-ref-kind', before it."
        (let ((kinds (seq-group-by #'car refs)))
          (mapcan (lambda (look) (alist-get (car look) kinds)) vc-ref-tag--looks))))
 
-(defun vc-ref-tag-fit (refs room)
+(defun vc-ref-tag--prioritize (refs trunk)
+  "Keep the current ref first, then TRUNK and its remotes, then other REFS."
+  (let (head local remote other)
+    (dolist (ref refs)
+      (cond ((memq (car ref) '(head current)) (push ref head))
+            ((and (eq (car ref) 'branch) (equal (cdr ref) trunk)) (push ref local))
+            ((and (eq (car ref) 'remote) (string-suffix-p (concat "/" trunk) (cdr ref)))
+             (push ref remote))
+            (t (push ref other))))
+    (nconc (nreverse head) (nreverse local) (nreverse remote) (nreverse other))))
+
+(defun vc-ref-tag-fit (refs room &optional trunk)
   "REFS as tags, a space after each, in ROOM columns (nil: any): the first
 that fit whole, else the first cut to fit, then how many are left out.
-Tags past ROOM are never made: a commit may have hundreds."
-  (let* ((refs (vc-ref-tag-order refs)) (left refs) (tags nil) (used 0))
+Prefer TRUNK and its remotes.  Tags past ROOM are never made:
+a commit may have hundreds."
+  (let* ((ordered (vc-ref-tag-order refs))
+         (refs (if (and trunk ordered) (vc-ref-tag--prioritize ordered trunk) ordered)) (left refs) (tags nil) (used 0))
     (while (and left (or (null room) (<= used room)))
       (push (concat (vc-ref-tag (caar left) (cdar left)) " ") tags)
       (cl-incf used (string-width (car tags)))

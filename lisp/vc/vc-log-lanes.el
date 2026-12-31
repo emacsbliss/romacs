@@ -6,7 +6,7 @@
 
 (require 'cl-lib)
 
-(defconst vc-log-lanes-limit 12
+(defconst vc-log-lanes-limit 64
   "Maximum number of outstanding parents.  Further ancestry gets a gap.")
 
 (defun vc-log-lanes--route (state id parents)
@@ -49,8 +49,12 @@ the next visible commit need not be a parent, so leave a gap."
       (pcase-let* ((`(,next ,node ,left ,right ,gap) (vc-log-lanes--route state id parents))
                    (row (make-vector (max (1+ node) (length next)) 0)))
         (dotimes (i (length row))
-          (aset row i (+ (if (and (< i (length state)) (aref state i)) 1 0)
-                         (if (and (< i (length next)) (aref next i)) 2 0)
+          (aset row i (+ (if (and (< i (length state)) (aref state i)
+                                  (or (= i node) (not (< left i right))
+                                      (member (aref state i) parents))) 1 0)
+                         (if (and (< i (length next)) (aref next i)
+                                  (or (= i node) (not (< left i right))
+                                      (member (aref next i) parents))) 2 0)
                          (if (< left i (1+ right)) 4 0)
                          (if (< (1- left) i right) 8 0)
                          (if (= i node) (+ mark (if gap 64 0)) 0))))
