@@ -574,7 +574,7 @@ is the session's own (`romacs-agent-doing').  WORDS is nil when the
 divider supplies its own default."
   (let* ((state (romacs-agent-state session))
          (pending (romacs-agent-log--pending))
-         (doing (if pending 'waiting (romacs-agent-doing session))))
+         (doing (if pending 'waiting (romacs-agent-ui--shown-doing session (romacs-agent-doing session)))))
     (cond
      ((eq doing 'waiting)
       (let ((question (when-let* ((ask (car pending)))

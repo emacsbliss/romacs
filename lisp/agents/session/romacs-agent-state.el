@@ -218,8 +218,9 @@ separator says it (`romacs-agent-log--doing')."
     (when-let* ((messages (plist-get event :messages)))
       (romacs-agent--received session messages (plist-get transition :seq)))
     (when (plist-get transition :begins)
-      (setf (romacs-agent-answering session) (plist-get transition :answering)
-            (romacs-agent-own-turn session) own))
+      (setf (romacs-agent-answering session) (plist-get transition :answering) (romacs-agent-own-turn session) own)
+      (when (romacs-agent--forgets-failure-p own (plist-get (romacs-agent-options session) :parent))
+        (setf (romacs-agent-failed session) nil)))
     ;; Numbered requests count at their echo, even when displayed later.
     (unless (plist-get event :request) (romacs-agent--handover-record session 'input own))
     (romacs-agent--set-run-state session 'running)

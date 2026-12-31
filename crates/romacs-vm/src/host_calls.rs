@@ -317,13 +317,14 @@ impl crate::BrowserHost for Counted<Box<dyn crate::BrowserHost>> {
         fn page_state(&mut self, page: u64) -> Result<crate::BrowserPageState, String>;
         fn settled(&mut self, page: u64) -> Result<bool, String>;
         fn call(&mut self, page: u64, method: &str, params: &str) -> Result<crate::BrowserTicket, String>;
+        fn send_call(&mut self, page: u64, method: &str, params: &str) -> Result<u64, String>;
         fn take_reply(&mut self, id: u64) -> Option<Result<String, crate::BrowserCallError>>;
         fn cancel(&mut self, id: u64);
         fn answer(&mut self, prompt: u64, ok: bool, values: &[String]) -> Result<(), String>;
         fn download(&mut self, download: u64, action: crate::BrowserDownloadAction) -> Result<(), String>;
         fn watch(&mut self, page: u64) -> Result<crate::BrowserTicket, String>;
         fn unwatch(&mut self, id: u64);
-        fn take_events(&mut self) -> Vec<crate::BrowserEvent>;
+        fn take_events(&mut self, replies_only: bool) -> Vec<crate::BrowserEvent>;
         fn status(&mut self) -> crate::BrowserStatus;
         fn cef_runtime(&mut self, dirs: &[std::path::PathBuf]) -> Option<std::path::PathBuf>;
         fn shutdown(&mut self);
