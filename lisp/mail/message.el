@@ -7409,7 +7409,7 @@ is for the internal use."
       (when gcc
 	(message-goto-eoh)
 	(insert "Gcc: " gcc "\n"))
-      (run-hooks 'message-sent-hook)
+      (message-run-hook 'message-sent-hook)
       (kill-buffer (current-buffer)))
     (message "Resending message to %s...done" address)))
 

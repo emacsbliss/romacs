@@ -265,6 +265,24 @@ it makes a header, changes nothing there and leaves nothing undone here."
       (should-not (memq mine romacs-agent-mail-safety-tests--seen))
       (should (equal before (romacs-agent-mail-safety-tests--state mine))))))
 
+(ert-deftest romacs-agent-mail-safety-a-mail-sent-again-ends-its-own-buffer ()
+  "Not the draft to which a function of `message-sent-hook' went."
+  (romacs-agent-mail-safety-tests--with
+    (let* ((mine (romacs-agent-mail-safety-tests--mine)) (before (romacs-agent-mail-safety-tests--state mine)) (sent nil) (names nil)
+           (message-send-mail-function (lambda () (push (buffer-string) sent)))
+           (message-sent-hook (list (lambda ()
+                                      (push (buffer-name) names)
+                                      (set-buffer mine))
+                                    (lambda () (push (buffer-name) names)))))
+      (insert "From: b@example.org\nTo: me@example.org\nSubject: Plans\n\nText.\n")
+      (message-resend "a@example.org")
+      (should (length= sent 1))
+      (should (string-match-p "^Resent-To: a@example\\.org$" (car sent)))
+      (should (equal '(" *message resend*" " *message resend*") names))
+      (should (buffer-live-p mine))
+      (should (equal before (romacs-agent-mail-safety-tests--state mine)))
+      (should-not (get-buffer " *message resend*")))))
+
 (ert-deftest romacs-agent-mail-safety-a-mail-is-encrypted-to-whom-it-goes ()
   "The keys are of the sender and recipients that `message-header-hook' leaves.
 A Bcc that would show is asked about, once, whether the hook adds it or has
