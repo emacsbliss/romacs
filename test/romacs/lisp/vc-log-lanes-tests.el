@@ -374,16 +374,44 @@
   (let ((romacs-icons-ascii nil))
     (should (string-search "┊" (vc-log-graph--graph [106 6] 4)))))
 
-(defun vc-log-lanes-tests--wide-feed (count)
-  "COUNT consecutive commits on the thirteenth branch of a merge."
+(defun vc-log-lanes-tests--wide-feed (count &optional tail)
+  "COUNT commits on the thirteenth branch of a merge followed by TAIL."
   (let ((feed (vc-log-graph--feed-make
                :parse (lambda (line) (list :id (car line) :short (car line) :time 0
                                            :parents (cadr line) :subject (or (caddr line) "branch"))))))
     (vc-log-graph--feed-add
      feed (cons (list "m" (append (mapcar #'number-to-string (number-sequence 1 12)) '("b0")) "merge")
                 (cl-loop for i below count collect (list (format "b%d" i) (list (format "b%d" (1+ i)))))))
+    (when tail (vc-log-graph--feed-add feed tail))
     (vc-log-graph--feed-end feed nil)
     feed))
+
+(ert-deftest vc-log-lanes-page-down-fits-the-new-branches ()
+  (require 'vc-log-graph)
+  (save-window-excursion
+    (delete-other-windows)
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (vc-log-graph-mode)
+      (let* ((height (window-body-height))
+             ;; The selection stays on branch thirteen.  Branch twelve fills the next page.
+             (tail (cl-loop for i below height collect (list (format "c%d" i) (list (format "c%d" (1+ i))))))
+             (feed (vc-log-lanes-tests--wide-feed (1+ height) (cons '("12" ("c0")) tail))))
+        (setq vc-log-graph--feed feed vc-log-graph--preview nil)
+        (romacs-list-rows-show (vc-log-graph-source feed))
+        (romacs-list-rows--grow-once 'more)
+        (cancel-timer vc-log-graph--follow-timer)
+        (vc-log-graph--follow-update (current-buffer) feed)
+        (call-interactively (key-binding [22]))
+        (vc-log-graph--schedule-follow)
+        (vc-log-track--update)
+        (cancel-timer vc-log-graph--follow-timer)
+        (vc-log-graph--follow-update (current-buffer) feed)
+        (let* ((rows (save-excursion (vc-log-track--rows (window-start) (1+ height))))
+               (width (vc-log-track-width (aref (cadar rows) 7)))
+               (fresh (vc-log-track--columns rows (pos-bol) width nil)))
+          (should (memq 11 fresh))
+          (should (equal fresh (vc-log-track--view-slots (cadar vc-log-track--shown)))))))))
 
 (ert-deftest vc-log-lanes-copy-continues-past-window-edge ()
   (save-window-excursion
