@@ -95,7 +95,7 @@
          (from (plist-get info :from)) (to (plist-get info :to))
          (note (cond (png-p (concat (format "frame %d" (plist-get info :frame))
                                     (when s (concat ", " (romacs-bloodshot-review--fmt-s s)))))
-                     ((and from to) (format "frames %d..%d" from to))
+                     (to (format "frames [%d, %d)" (or from 0) to))
                      (from (format "from %d" from))
                      (s (romacs-bloodshot-review--fmt-s s))
                      (t "full"))))
@@ -115,10 +115,16 @@
       (condition-case nil (delete-file path) (file-error nil)))))
 
 (defun romacs-bloodshot-review--cancel-job (st)
-  (plist-put st :gen (1+ (plist-get st :gen)))
-  (let ((job (plist-get st :job)))
-    (plist-put st :job nil) (plist-put st :job-kind nil)
-    (when job (romacs-video-cancel job))))
+  ;; Cancelling the old process can admit a newer seek during cleanup.
+  (let ((gen (1+ (plist-get st :gen))) (job (plist-get st :job)))
+    (plist-put st :gen gen)
+    (plist-put st :job nil)
+    (plist-put st :job-kind nil)
+    (when job (romacs-video-cancel job))
+    gen))
+
+(defun romacs-bloodshot-review--error (st)
+  (or (plist-get st :export-error) (plist-get st :error)))
 
 (defun romacs-bloodshot-review--cleanup ()
   (when-let* ((st romacs-bloodshot-review--state))
@@ -171,7 +177,7 @@
                                    (list "Export PNG" (romacs-bloodshot-review--fmt-export p t) 'romacs-ui-success))
                                  (when-let* ((m (plist-get st :exported-mp4)))
                                    (list "Export MP4" (romacs-bloodshot-review--fmt-export m nil) 'romacs-ui-success))
-                                 (when-let* ((e (plist-get st :error))) (list "Error" e 'romacs-ui-error))))))
+                                 (when-let* ((e (romacs-bloodshot-review--error st))) (list "Error" e 'romacs-ui-error))))))
       (setq mode-line-process (pcase status ('loading " · rendering…") ('exporting " · exporting…")))
       (with-silent-modifications
         (erase-buffer)
@@ -195,31 +201,42 @@
            (and (derived-mode-p 'romacs-bloodshot-review-mode) st (eql (plist-get st :gen) gen)
                 (let ((cur (plist-get st :job))) (or (null cur) (eq cur job))))))))
 
+(defun romacs-bloodshot-review--track (buf gen kind job)
+  "Adopt JOB only if BUF still wants request GEN after startup."
+  (if (romacs-bloodshot-review--live-p buf gen job)
+      (progn
+        (when (eq (plist-get job :status) 'running)
+          (setf (plist-get job :quiet) t)
+          (with-current-buffer buf
+            (plist-put romacs-bloodshot-review--state :job job)))
+        job)
+    (romacs-video-cancel job)
+    (when (eq kind 'preview)
+      (romacs-bloodshot-review--delete (plist-get job :output)))
+    nil))
+
 (defun romacs-bloodshot-review--run (job-kind status frame start)
   (let* ((buf (current-buffer)) (st romacs-bloodshot-review--state))
     (when (eq (plist-get st :job-kind) 'export)
       (user-error "An export is running; wait or press c to cancel it"))
-    (romacs-bloodshot-review--cancel-job st)
-    (let ((gen (plist-get st :gen)))
-      (plist-put st :status status)
-      (when (eq job-kind 'preview) (plist-put st :error nil))
-      (romacs-bloodshot-review--redraw)
-      (condition-case err
-          (let ((job (funcall start gen)))
-            (cond ((not (romacs-bloodshot-review--live-p buf gen job))
-                   (romacs-video-cancel job)
-                   (when (eq job-kind 'preview) (romacs-bloodshot-review--delete (plist-get job :output)))
-                   nil)
-                  ((eq (plist-get job :status) 'running)
-                   (plist-put st :job job) (plist-put st :job-kind job-kind) job)
-                  (t job)))
-        (error (when (romacs-bloodshot-review--live-p buf gen nil)
-                 (with-current-buffer buf
-                   (plist-put romacs-bloodshot-review--state :status 'error)
-                   (plist-put romacs-bloodshot-review--state :error
-                              (romacs-bloodshot-review--compact-error (error-message-string err) frame))
-                   (romacs-bloodshot-review--redraw)))
-               nil)))))
+    (let ((gen (romacs-bloodshot-review--cancel-job st)))
+      (when (romacs-bloodshot-review--live-p buf gen nil)
+        (plist-put st :status status)
+        (plist-put st :job-kind job-kind)
+        (plist-put st :export-error nil)
+        (when (eq job-kind 'preview) (plist-put st :error nil))
+        (romacs-bloodshot-review--redraw)
+        (when (romacs-bloodshot-review--live-p buf gen nil)
+          (condition-case err
+              (romacs-bloodshot-review--track buf gen job-kind (funcall start gen))
+            (error
+             (when (romacs-bloodshot-review--live-p buf gen nil)
+               (plist-put st :job-kind nil)
+               (plist-put st :status 'error)
+               (plist-put st (if (eq job-kind 'preview) :error :export-error)
+                          (romacs-bloodshot-review--compact-error (error-message-string err) frame))
+               (romacs-bloodshot-review--redraw))
+             nil)))))))
 
 (defun romacs-bloodshot-review--apply (buf gen frame settings out job)
   (if (not (romacs-bloodshot-review--live-p buf gen job))
@@ -270,7 +287,7 @@
             :displayed-settings (copy-alist (plist-get still :settings)) :still-path (plist-get still :path)
             :exported-png (plist-get png :path) :exported-png-info png
             :exported-mp4 (plist-get mp4 :path) :exported-mp4-info mp4
-            :error (plist-get st :error) :buffer (current-buffer)))))
+            :error (romacs-bloodshot-review--error st) :buffer (current-buffer)))))
 
 (defun romacs-bloodshot-review-seek (frame &optional buffer)
   "Render nonnegative integer FRAME in BUFFER."
@@ -302,8 +319,12 @@
   "Cancel the active preview or export job in BUFFER."
   (interactive nil romacs-bloodshot-review-mode)
   (with-current-buffer (romacs-bloodshot-review--buf buffer)
-    (romacs-bloodshot-review--cancel-job romacs-bloodshot-review--state)
-    (plist-put romacs-bloodshot-review--state :status 'cancelled) (romacs-bloodshot-review--redraw)))
+    (let ((st romacs-bloodshot-review--state))
+      (when (plist-get st :job-kind)
+        (plist-put st :status 'cancelled)
+        (romacs-bloodshot-review--cancel-job st)
+        (when (eq st romacs-bloodshot-review--state)
+          (romacs-bloodshot-review--redraw))))))
 
 (defun romacs-bloodshot-review-set-setting (name value &optional buffer)
   "Set film parameter NAME to VALUE in BUFFER and rerender (empty resets)."
@@ -356,9 +377,11 @@ Never rerenders; return the shared video job and call DONE with it once."
         (plist-put st :job nil) (plist-put st :job-kind nil)
         (if (eq (plist-get job :status) 'done)
             (progn (plist-put st :exported-mp4 (list :path (plist-get job :result) :from from :to to :settings s))
-                   (plist-put st :status (if (plist-get st :still) 'ready 'cancelled)))
+                   (plist-put st :status (cond ((plist-get st :error) 'error)
+                                               ((plist-get st :still) 'ready)
+                                               (t 'cancelled))))
           (plist-put st :status 'error)
-          (plist-put st :error (romacs-bloodshot-review--compact-error (plist-get job :error) nil)))
+          (plist-put st :export-error (romacs-bloodshot-review--compact-error (plist-get job :error) nil)))
         (romacs-bloodshot-review--redraw)))
     (when done (funcall done job))))
 
@@ -478,7 +501,7 @@ SETTINGS (default nil).  Return the review buffer."
             (setq romacs-bloodshot-review--state
                   (list :kind kind :source canon :frame target :settings norm :status 'loading
                         :gen 0 :job nil :job-kind nil :still nil :info nil
-                        :exported-png nil :exported-mp4 nil :error nil
+                        :exported-png nil :exported-mp4 nil :error nil :export-error nil
                         :temp-dir (make-temp-file "romacs-bloodshot-review-" t))))
           (romacs-bloodshot-review--render))
         (pop-to-buffer buf) buf))))

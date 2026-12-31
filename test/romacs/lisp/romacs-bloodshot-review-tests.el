@@ -6,7 +6,7 @@
 (require 'romacs-bloodshot-review)
 
 (defun romacs-bloodshot-review-test--job (out done)
-  (list :status 'running :result nil :error nil :output out :done done))
+  (romacs-video--job out "test-film" done))
 
 (defun romacs-bloodshot-review-test--finish (job result &optional err)
   (let ((cb (plist-get job :done)))
@@ -67,6 +67,18 @@
               (should (string-match-p "Frame 12 · 0\\.500 s" (buffer-string)))
               (should-error (insert "x") :type 'buffer-read-only))
             (should (equal (plist-get (romacs-bloodshot-review-context buf) :still-path) out)))
+          ;; Cancelling 13 while requesting 14 can admit a newer request.
+          (romacs-bloodshot-review-seek 13 buf)
+          (cl-letf (((symbol-function 'romacs-video-cancel)
+                     (lambda (_job)
+                       (romacs-bloodshot-review-seek 15 buf)
+                       (let ((out (plist-get (car pending) :output)))
+                         (with-temp-file out (insert "png15"))
+                         (romacs-bloodshot-review-test--finish (car pending) out)))))
+            (romacs-bloodshot-review-seek 14 buf))
+          (let ((ctx (romacs-bloodshot-review-context buf)))
+            (should (eq 'ready (plist-get ctx :status)))
+            (should (= 15 (plist-get ctx :displayed-frame))))
           ;; Compact error strips raw JSON and exit status.
           (romacs-bloodshot-review-seek 9999 buf)
           (romacs-bloodshot-review-test--finish
@@ -146,6 +158,9 @@
               (should (eq (plist-get ctx :status) 'error))
               (should (string-match-p "999" (plist-get ctx :error)))
               (should-not (plist-get ctx :exported-mp4))))
+          (romacs-bloodshot-review-export-mp4 mp4 nil nil buf)
+          (romacs-bloodshot-review-test--finish mp4-job mp4)
+          (should (eq 'error (plist-get (romacs-bloodshot-review-context buf) :status)))
           ;; Reopen rules (D2): interactive keeps state; Lisp reopen applies nil settings & clears stale exports (D3).
           (cl-letf (((symbol-function 'completing-read) (lambda (&rest _) "celadon")))
             (call-interactively #'romacs-bloodshot-review))
@@ -158,12 +173,25 @@
           (let ((out (plist-get (car pending) :output)))
             (with-temp-file out (insert "f57-default"))
             (romacs-bloodshot-review-test--finish (car pending) out))
+          (romacs-bloodshot-review-export-mp4 mp4 nil nil buf)
+          (romacs-bloodshot-review-test--finish mp4-job nil "Failed render")
+          (romacs-bloodshot-review-export-mp4 mp4 nil nil buf)
+          (romacs-bloodshot-review-test--finish mp4-job mp4)
+          (should-not (plist-get (romacs-bloodshot-review-context buf) :error))
+          (romacs-bloodshot-review-cancel buf)
+          (should (eq 'ready (plist-get (romacs-bloodshot-review-context buf) :status)))
           (romacs-bloodshot-review-export-mp4 (expand-file-name "out2.mp4" dir) nil nil buf)
           (kill-buffer buf)
           (should (memq mp4-job cancelled))
           (should (file-exists-p png)))
       (when (buffer-live-p buf) (kill-buffer buf))
       (when (file-directory-p dir) (delete-directory dir t)))))
+
+(ert-deftest romacs-bloodshot-review-exclusive-end ()
+  (dolist (start '(nil 12))
+    (let ((info (list :path "clip.mp4" :from start :to 36)))
+      (should (string-search (format "[%d, 36)" (or start 0))
+                             (romacs-bloodshot-review--fmt-export info nil))))))
 
 (provide 'romacs-bloodshot-review-tests)
 ;;; romacs-bloodshot-review-tests.el ends here
