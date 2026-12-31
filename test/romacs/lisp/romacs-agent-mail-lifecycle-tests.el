@@ -408,6 +408,68 @@ It is asked for nothing else, and says that it went."
       (should (string-search "\nMy words.\n" (car sent)))
       (should (equal before (romacs-agent-mail-lifecycle-tests--state saved))))))
 
+(ert-deftest romacs-agent-mail-lifecycle-each-function-of-a-hook-is-in-the-draft ()
+  "One that goes to another draft takes none that follows it there, nor what
+the hooks of the mode do."
+  (dolist (hook '(change-major-mode-hook change-major-mode-after-body-hook after-change-major-mode-hook message-mode-hook
+                  text-mode-hook mml-mode-hook auto-fill-mode-hook abbrev-mode-hook auto-save-mode-hook
+                  hack-local-variables-hook message-signature-setup-hook message-header-setup-hook message-setup-hook
+                  message-send-hook message-header-hook))
+    (ert-info ((symbol-name hook) :prefix "Hook: ")
+      (romacs-agent-mail-lifecycle-tests--with romacs-agent-mail-lifecycle-tests--work
+        (let* ((saved (romacs-agent-mail-lifecycle-tests--saved dir)) (before (romacs-agent-mail-lifecycle-tests--state saved)) (seen nil)
+               (next (lambda ()
+                       (push (current-buffer) seen)
+                       (goto-char (point-min))
+                       (insert "X-Next: 1\n")))
+               (message-mode-hook (cons next message-mode-hook)) (message-auto-save-directory (file-name-as-directory dir)))
+          (cl-progv (list hook) (list `(,(romacs-agent-mail-lifecycle-tests--stray saved nil) ,next ,@(ensure-list (symbol-value hook))))
+            (let ((wire (apply #'romacs-agent-mail-lifecycle-tests--wire romacs-agent-mail-lifecycle-tests--mail)))
+              (should (string-match-p "^To: original@example\\.org$" wire))
+              (should (string-match-p "^X-Next: 1$" wire))))
+          (should (length> seen 2)) ; `message-mode-hook' is run twice.
+          (should-not (memq saved seen))
+          (should (equal before (romacs-agent-mail-lifecycle-tests--state saved))))))))
+
+(ert-deftest romacs-agent-mail-lifecycle-a-text-from-a-form-is-the-draft-s ()
+  "A signature that is a form to evaluate, and what makes an answer's subject,
+can go elsewhere too.  So can the mode of a draft that comes back unsent."
+  (romacs-agent-mail-lifecycle-tests--with romacs-agent-mail-lifecycle-tests--work
+    (let* ((saved (romacs-agent-mail-lifecycle-tests--saved dir)) (before (romacs-agent-mail-lifecycle-tests--state saved))
+           (file (expand-file-name "mail" dir)))
+      (let* ((message-signature `(progn (set-buffer ,saved) "Me, signed."))
+             (draft (romacs-agent-mail--build-compose "compose" (romacs-mcp--object "to" "original@example.org"))))
+        (should (string-suffix-p "-- \nMe, signed.\n" (with-current-buffer draft (buffer-string)))))
+      (write-region "From: original@example.org\nTo: me@example.org\nSubject: Plans\n\nAs agreed.\n" nil file nil 'silent)
+      (let* ((message-simplify-subject-functions (list (lambda (subject) (set-buffer saved) subject)))
+             (message-indent-citation-function (romacs-agent-mail-lifecycle-tests--stray saved nil))
+             (said (romacs-agent-mail--compose-summary
+                    (romacs-agent-mail--build-compose "reply" (romacs-mcp--object) (romacs-mcp--object "mail" "o@example.org" "path" file "tags" [])))))
+        (should (equal '("original@example.org" "Re: Plans") (list (gethash "to" said) (gethash "subject" said))))
+        (should (string-search "original@example.org writes:" (gethash "body" said))))
+      (let* ((message-mode-hook (append message-mode-hook (list (romacs-agent-mail-lifecycle-tests--stray saved nil))))
+             (mml-mode-hook (romacs-agent-mail-lifecycle-tests--stray saved nil))
+             (back (romacs-mail-send--reopen-draft (concat "To: b@example.org\n" mail-header-separator "\nUnsent.") nil "Refused" "Refused")))
+        (should (string-suffix-p "Unsent." (with-current-buffer back (buffer-string)))))
+      (should (equal before (romacs-agent-mail-lifecycle-tests--state saved))))))
+
+(ert-deftest romacs-agent-mail-lifecycle-a-draft-sent-by-hand-is-noted-in-itself ()
+  "What is kept of it for a retry and a restart is, whatever hook runs before."
+  (romacs-agent-mail-lifecycle-tests--with romacs-agent-mail-lifecycle-tests--work
+    (let ((saved (romacs-agent-mail-lifecycle-tests--saved dir))
+          (draft (romacs-agent-mail--build-compose "compose" (romacs-mcp--object "to" "original@example.org" "body" "My words."))))
+      (with-current-buffer draft
+        (dolist (hook '(message-send-hook message-sent-hook))
+          (add-hook hook (romacs-agent-mail-lifecycle-tests--stray saved nil) -95 t))
+        (setq-local message-send-mail-function #'always)
+        (message-send)
+        (should (eq draft (car message-romacs-mail-pending-draft)))
+        (should (string-search "My words." (cdr message-romacs-mail-pending-draft)))
+        (should (local-variable-p 'warm-restart-text-elsewhere)))
+      (with-current-buffer saved
+        (should-not message-romacs-mail-pending-draft)
+        (should-not (local-variable-p 'warm-restart-text-elsewhere))))))
+
 (ert-deftest romacs-agent-mail-lifecycle-what-is-sent-is-what-was-composed ()
   "A hook that goes to another draft as a mail is encoded, or writes one, has
 neither that sent nor this one twice, and a dry run asks the daemon nothing."

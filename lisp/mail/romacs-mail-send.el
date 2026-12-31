@@ -585,7 +585,7 @@ Shows SHORT-ERROR in the header line and keeps FULL-ERROR in `help-echo'."
             (goto-char (point-max))
             (insert "\n\n") (backward-char))
           (insert mail-header-separator))
-        (message-mode)
+        (message-turn-on-mode)
         (unless (stringp draft-text) (mml-quote-region (message-goto-body) (point-max)))
         (romacs-mail-send--setup-buffer)
         (when (and (stringp short-error) (not (string-empty-p short-error)))
