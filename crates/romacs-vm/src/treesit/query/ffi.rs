@@ -86,15 +86,16 @@ impl Grammar for CGrammar<'_> {
     }
 
     fn symbol(&self, name: &[u8], named: bool) -> Option<Symbol> {
-        let len = u32::try_from(name.len()).ok()?;
+        let (name, len) = crate::treesit::native::valid_c_name(name)?;
         // UNSAFE(symbol lookup accepts length-delimited query bytes)
-        // SAFETY: the grammar is live and the query byte slice is valid.
+        // SAFETY: the grammar is live, and the query byte slice is valid with no NUL.
         nonzero(unsafe {
             ffi::ts_language_symbol_for_name(self.raw, name.as_ptr().cast(), len, named)
         })
     }
 
     fn field(&self, name: &[u8]) -> Option<Field> {
+        let (name, _) = crate::treesit::native::valid_c_name(name)?;
         self.language
             .field_id_for_name(name)
             .map(std::num::NonZero::get)

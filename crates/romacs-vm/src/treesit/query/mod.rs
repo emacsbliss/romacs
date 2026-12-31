@@ -318,4 +318,45 @@ mod tests {
             .is_empty()
         );
     }
+
+    #[test]
+    fn grammar_lookup_rejects_nul_in_symbols_and_fields_while_keeping_valid_names() {
+        use model::Grammar;
+        let (language, tree) = json_tree(r#"{"k": 1}"#);
+        let grammar = CGrammar::new(&language);
+        assert!(grammar.symbol(b"ERROR", true).is_some());
+        assert_eq!(grammar.symbol(b"ERROR\0x", true), None);
+        assert!(grammar.symbol(b"true", true).is_some());
+        assert_eq!(grammar.symbol(b"tru", true), None);
+        assert!(grammar.symbol(b":", false).is_some());
+        assert_eq!(grammar.symbol(b"\xff", false), None);
+        assert!(grammar.field(b"key").is_some());
+        assert_eq!(grammar.field(b"ke"), None);
+        for k in 0..=64 {
+            let mut sym = b":\0".to_vec();
+            sym.resize(2 + k, b'x');
+            assert_eq!(grammar.symbol(&sym, false), None, "anonymous NUL pad {k}");
+            let mut named = b"true\0".to_vec();
+            named.resize(5 + k, b'x');
+            assert_eq!(grammar.symbol(&named, true), None, "named NUL pad {k}");
+            let mut fld = b"key\0".to_vec();
+            fld.resize(4 + k, b'x');
+            assert_eq!(grammar.field(&fld), None, "field NUL pad {k}");
+        }
+        let pair = Node::from(tree.root_node()).child(0, true).unwrap().child(0, true).unwrap();
+        assert!(pair.child_by_field_name(b"key").is_some());
+        assert!(pair.child_by_field_name(b"ke").is_none());
+        for k in 0..=64 {
+            let mut fld = b"key\0".to_vec();
+            fld.resize(4 + k, b'x');
+            assert!(pair.child_by_field_name(&fld).is_none(), "node field NUL pad {k}");
+        }
+        let compiled = compile::compile(
+            br#"((string) @s (#eq? @s "a\0b"))"#,
+            &grammar,
+            None,
+        )
+        .expect("predicate literal may hold NUL");
+        assert!(compiled.operands.iter().any(|op| op.as_ref() == b"a\0b"));
+    }
 }
