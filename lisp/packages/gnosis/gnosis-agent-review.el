@@ -402,7 +402,7 @@ Retain partial cloze inputs between pauses.  No provider or collection writes."
     (unless evaluation
       (pcase type
         ("basic"
-         (setq response (gnosis--read-string-with-input-method "Answer: " (car answers)))
+         (setq response (gnosis-review-media--read-string "Answer: " (car answers)))
          (funcall validate)
          (setq success (gnosis-answer-match-p (car answers) response nil tolerance)))
         ((or "mcq" "mc-cloze")
@@ -928,7 +928,7 @@ Use native source-return lifetime machinery without querying thema links."
          (not (equal (plist-get local :phase) "done")))))
 
 (keymap-popup-define gnosis-agent-review-summary-mode-map
-  "Local practice summary"
+  "Local practice summary" :description "Agent review summary" :exit-key keymap-popup-cancel-with-q
   :popup-key "?"
   :parent special-mode-map
   :group "Session"

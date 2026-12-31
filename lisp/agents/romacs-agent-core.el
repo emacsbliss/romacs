@@ -12,7 +12,9 @@
 ;;; Code:
 (require 'cl-lib)
 (require 'json)
-(require 'romacs-mcp)
+(autoload 'romacs-mcp-write-private "romacs-mcp")
+
+(define-error 'romacs-agent-store-unread "The agents' store could not be read")
 
 (defgroup romacs-agent nil
   "Agent sessions in Romacs."
@@ -430,6 +432,11 @@ In Lisp, check (romacs-agent-summary ID) for nil before reading romacs-agent-sum
 (defun romacs-agent--replay-copy-p (session)
   "Whether SESSION is a copy for replaying a recorded conversation."
   (gethash session romacs-agent--copies))
+
+(defun romacs-agent--mark-copy (session)
+  "Say SESSION is a copy (`romacs-agent--replay-copy-p'), and return it."
+  (puthash session t romacs-agent--copies)
+  session)
 
 (defun romacs-agent--without (options keys)
   "OPTIONS, a plist, without KEYS."
