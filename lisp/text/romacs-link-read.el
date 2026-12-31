@@ -76,13 +76,20 @@ Leave DIRECTORY nil to skip file existence checks."
       (setq label (format "%s (%d)" name (cl-incf n))))
     label))
 
+(defun romacs-link-read--origin (type path link)
+  "The origin shown next to a stored LINK with TYPE and PATH."
+  (pcase type
+    ("id" "Note")
+    ("file" (file-name-nondirectory (directory-file-name path)))
+    (_ (and (string-match-p "://" link) (url-host (url-generic-parse-url link))))))
+
 (defun romacs-link-read--static (types)
-  "Stored links and pickers in TYPES as (LABEL GROUP ICON TARGET) rows.
+  "Stored links and pickers in TYPES as (LABEL GROUP ICON TARGET ORIGIN) rows.
 A stored TARGET is a pair of link and title, a type is a string."
   (let (stored kinds)
-    (cl-labels ((row (name type group target)
+    (cl-labels ((row (name type group target &optional origin)
                   (list (romacs-link-read--label name stored kinds) group
-                        (or (caddr (assoc type romacs-link-read--names)) 'text) target)))
+                        (or (caddr (assoc type romacs-link-read--names)) 'text) target origin)))
       (dolist (type (romacs-link-read--pickers types))
         (let ((name (or (cadr (assoc type romacs-link-read--names)) (capitalize type))))
           (push (row name type "Link to" type) kinds)))
@@ -92,18 +99,9 @@ A stored TARGET is a pair of link and title, a type is a string."
                      (name (string-clean-whitespace (substring-no-properties (or title link)))))
           ;; A typed literal and the chosen label must have distinct answers.
           (when (romacs-link-read--literal-p name types default-directory) (setq name (concat name " (stored)")))
-          (push (row name type "Stored" (cons link (and title (string-trim title)))) stored)))
+          (push (row name type "Stored" (cons link (and title (string-trim title)))
+                     (romacs-link-read--origin type (cdr parts) link)) stored)))
       (nconc (nreverse stored) (nreverse kinds)))))
-
-(defun romacs-link-read--suffix (target)
-  "Show the origin of a stored TARGET at the right."
-  (or (when-let* (((consp target)) ((not (functionp target))) (link (car target))
-                  (note (pcase (romacs-link-split link)
-                          (`("id" . ,_) "Note")
-                          (`("file" . ,file) (file-name-nondirectory (directory-file-name file)))
-                          (_ (and (string-match-p "://" link) (url-host (url-generic-parse-url link)))))))
-        (romacs-ui-at-right (propertize note 'face 'completions-annotations) 1 2))
-      ""))
 
 (cl-defstruct romacs-link-page
   "One complete answer, replaced as a unit at the next key or refresh."
@@ -160,7 +158,7 @@ A stored TARGET is a pair of link and title, a type is a string."
          (icon (nth 2 row)) (note (nth 4 row)))
     (list name (concat (if (stringp icon) icon (romacs-icon icon 'romacs-ui-accent)) "  ")
           (if note (romacs-ui-at-right (propertize note 'face 'completions-annotations) 1 2)
-            (if (nth 5 row) "" (romacs-link-read--suffix (nth 3 row)))))))
+            ""))))
 
 (defun romacs-link-read--found (reader page group result late)
   "Append new targets from GROUP's RESULT to PAGE in READER.
@@ -215,13 +213,14 @@ A LATE label must not equal the field, which completion promotes."
          (message "%s: %s" group (error-message-string err)))))))
 
 (defun romacs-link-read--exact (rows words)
-  "First target in ROWS with the whole folded title WORDS."
+  "First target in ROWS with label WORDS or a matching whole folded title."
   (let ((key (romacs-search-fold words)))
     (seq-find (lambda (row)
                 (let ((target (nth 3 row)))
-                  (and (consp target) (stringp (cdr target))
-                       (or (equal key (romacs-search-fold (cdr target)))
-                           (and (nth 6 row) (equal key (romacs-search-fold (nth 6 row)))))))) rows)))
+                  (or (equal words (car row))
+                      (and (consp target) (stringp (cdr target))
+                           (or (equal key (romacs-search-fold (cdr target)))
+                               (and (nth 6 row) (equal key (romacs-search-fold (nth 6 row))))))))) rows)))
 
 (defun romacs-link-read--finish (page &optional late)
   "Choose the default once.  Add closing actions only when PAGE is complete."
@@ -255,20 +254,26 @@ A LATE label must not equal the field, which completion promotes."
   "Build a whole first page for INPUT in READER.  LITERAL skips catalogs."
   (let* ((key (romacs-search-fold input)) (empty (string-empty-p input))
          (saved (gethash input (romacs-link-read--labels reader)))
+         (address (string-match-p "[/.:]" input))
          (page (make-romacs-link-page :input input))
          stored kinds)
     (cond
-     (saved (setf (romacs-link-page-rows page) (list saved)))
+     ((functionp (nth 3 saved)) (setf (romacs-link-page-rows page) (list saved)))
      ((or empty (not (string-empty-p key)))
       (dolist (row (romacs-link-read--base reader))
         (let ((target (nth 3 row)) (match (string-search key (romacs-search-fold (car row)))))
           (if (stringp target) (when match (push row kinds))
-            (when (or match (string-search key (romacs-search-fold (car target))))
+            (when (or match (and (nth 4 row) (string-search key (romacs-search-fold (nth 4 row))))
+                      (and address (string-search key (romacs-search-fold (car target)))))
               (push row stored)))))
       (setq stored (cl-remove-duplicates (nreverse stored) :key (lambda (r) (car (nth 3 r))) :test #'equal :from-end t))
       (when-let* ((exact (and (not empty) (romacs-link-read--exact stored input))))
         (setq stored (cons exact (delq exact stored))))
-      (setf (romacs-link-page-rows page) (if empty stored (take 3 stored))
+      ;; Kinds are promoted by --finish.  A remembered target leads the
+      ;; normal results, even if its qualified label would find no title.
+      (unless empty (setq stored (take 3 stored)))
+      (when (consp (nth 3 saved)) (setq stored (cons saved (delq saved stored))))
+      (setf (romacs-link-page-rows page) stored
             (romacs-link-page-kinds page) (nreverse kinds))
       (unless (or literal empty)
         (dolist (entry romacs-link-types)
@@ -377,7 +382,7 @@ A LATE label must not equal the field, which completion promotes."
          (accept (nth 5 row)))
     (cond
      ((or (memq row (romacs-link-read--unseen reader))
-          (and (not row) (or (romacs-link-read--unseen reader) (romacs-link-read--next reader))))
+          (and (not row) (romacs-link-read--next reader)))
       (romacs-link-read--reject reader "Still searching…"))
      (accept
       (let ((current (condition-case err (funcall accept (car (nth 3 row)))
@@ -405,7 +410,8 @@ A LATE label must not equal the field, which completion promotes."
 (defun romacs-link-read ()
   "Read (LINK . TITLE) for insertion.  A nil title invites a description.
 Paths, known prefixes and URLs with known schemes select the prompt.
-Stored titles and destinations remain searchable even for literal input."
+Stored titles and origins are searchable.  A slash, dot or colon in the
+input includes the full address in the search."
   (let* ((types (romacs-link-read--prefixes))
          (base (romacs-link-read--static types))
          (reader (make-romacs-link-read--reader :types types :directory default-directory :base base))

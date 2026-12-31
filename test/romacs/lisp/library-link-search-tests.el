@@ -9,6 +9,76 @@
   (execute-kbd-macro (kbd (concat "C-c C-l " keys " RET")))
   (should (equal (buffer-string) expected)))
 
+(defun library-link-search-tests--updates ()
+  "Run the completion update even for self-insert commands in a keyboard macro."
+  (add-hook 'post-command-hook
+            (lambda () (when minibuffer-completion-table (romacs-complete--update))) 90 t))
+
+(ert-deftest library-link-search-namesakes ()
+  "Completing a label selects it but leaves the same title in another group reachable."
+  (library-link-pick-tests--catalog
+    (library-ui-tests--add '(("demo:book" "Filtration" :type book :year 2024)))
+    (library-link-pick-tests--draft 'romacs-markdown-mode)
+    (let ((minibuffer-setup-hook (cons #'library-link-search-tests--updates minibuffer-setup-hook)))
+      (library-link-search-tests--insert "Filtration" "[Filtration](id:kidney)")
+      (library-link-search-tests--insert "Filtration C-n C-n"
+                                         (format "[Filtration](library:%s)" (library-ui-tests--id "demo:book")))
+      (library-link-search-tests--insert "Filtratio C-n C-n TAB"
+                                         (format "[Filtration](library:%s)" (library-ui-tests--id "demo:book"))))))
+
+(ert-deftest library-link-search-each-key ()
+  "Typing a prefix through a remembered label keeps every fresh result reachable."
+  (library-link-pick-tests--catalog
+    (library-ui-tests--add '(("demo:book" "Filtration" :type book :year 2024)))
+    (pcase-dolist (pair '(("k" "Kidney") ("ks" "Kidney stones") ("l" "Library of Alexandria")))
+      (with-temp-file (expand-file-name (concat (car pair) ".org") gnosis-nodes-dir)
+        (insert ":PROPERTIES:\n:ID: " (car pair) "\n:END:\n#+title: " (cadr pair) "\n")))
+    (gnosis-nodes-refresh)
+    (library-link-pick-tests--draft 'romacs-markdown-mode)
+    (let ((org-stored-links '(("https://example.org/k" "kidney"))))
+      (library-link-pick-tests--prompt
+       (lambda (reader)
+         (let ((fresh (make-romacs-link-read--reader :base (romacs-link-read--base reader)
+                                                     :types (romacs-link-read--types reader)
+                                                     :directory default-directory)))
+           (dolist (title '("Kidney" "Kidney stones" "kidney" "Library" "Library of Alexandria"
+                            "Note" "File" "Filtration diagrams" "Filtration atlas" "Filtration"))
+             (delete-minibuffer-contents)
+             (romacs-complete--update)
+             (dolist (char (string-to-list title))
+               (insert char)
+               (romacs-complete--update)
+               (let* ((input (string-trim (minibuffer-contents-no-properties)))
+                      (page (romacs-link-read--start fresh input nil))
+                      (rows (romacs-link-page-rows page))
+                      (actual (append romacs-complete--candidates nil))
+                      (names (mapcar #'car rows)))
+                 (when (member input names) (should (equal (romacs-complete--candidate) input)))
+                 (should (member (car actual) names))
+                 (dolist (row rows)
+                   (unless (functionp (nth 3 row))
+                     (should (equal (nth 3 row) (nth 3 (assoc (car row) (romacs-link-read--rows reader)))))))
+                 ;; The panel gathers the selected group around its first row.
+                 (should (equal actual
+                                (car (romacs-complete--group-by
+                                      (lambda (name _) (cadr (assoc name rows)))
+                                      (cons (car actual) (remove (car actual) names))))))))))))
+      (should (equal (buffer-string) "[Filtration](id:kidney)")))))
+
+(ert-deftest library-link-search-visible-site ()
+  "A hidden path must not put a stored link ahead of a visible title."
+  (library-link-pick-tests--catalog
+    (with-temp-file (expand-file-name "renal.org" gnosis-nodes-dir)
+      (insert ":PROPERTIES:\n:ID: renal\n:END:\n#+title: Renal failure\n"))
+    (gnosis-nodes-refresh)
+    (library-link-pick-tests--draft 'romacs-markdown-mode)
+    (let ((org-stored-links '(("https://physiology.example/renal" "Filtration in the nephron")))
+          (org-link-keep-stored-after-insertion t)
+          (minibuffer-setup-hook (cons #'library-link-search-tests--updates minibuffer-setup-hook)))
+      (library-link-search-tests--insert "renal" "[Renal failure](id:renal)")
+      (dolist (keys '("physiology" "example/renal C-n"))
+        (library-link-search-tests--insert keys "[Filtration in the nephron](https://physiology.example/renal)")))))
+
 (ert-deftest library-link-search-heading ()
   "Completing a heading or entering either title must not create another file."
   (library-link-pick-tests--catalog
@@ -64,13 +134,15 @@
   "A title or word prefix discovered after the first page must beat an infix."
   (library-link-pick-tests--catalog
     (pcase-dolist (`(,id ,title) '(("a" "Adrenal cortex") ("b" "Adrenal crisis") ("c" "Adrenal medulla")
-                                  ("d" "Acute renal disease") ("e" "Renal failure")))
+                                  ("d" "Acute renal disease") ("e" "Renal failure")
+                                  ("f" "foo!important") ("g" "See !important")))
       (with-temp-file (expand-file-name (concat id ".org") gnosis-nodes-dir)
         (insert ":PROPERTIES:\n:ID: " id "\n:END:\n#+title: " title "\n")))
     (gnosis-nodes-refresh)
     (library-link-pick-tests--draft 'romacs-markdown-mode)
     (library-link-search-tests--insert "renal" "[Renal failure](id:e)")
-    (library-link-search-tests--insert "renal C-n" "[Acute renal disease](id:d)")))
+    (library-link-search-tests--insert "renal C-n" "[Acute renal disease](id:d)")
+    (library-link-search-tests--insert "!important" "[See !important](id:g)")))
 
 (ert-deftest library-link-search-incomplete ()
   "RET after a Library failure must never create a note behind the user's back."
@@ -128,10 +200,13 @@
          (should-not (assoc "Filtration atlas" (romacs-link-read--rows reader)))
          ;; SMELL(test-stub): Delay display until after C-n and RET.
          (cl-letf (((symbol-function 'romacs-complete--exhibit) #'ignore))
-           (timer-event-handler (romacs-link-read--timer reader))
+           (while (romacs-link-read--next reader)
+             (timer-event-handler (romacs-link-read--timer reader)))
            (let ((this-command 'romacs-complete-next)) (romacs-complete--prepare))
            (romacs-complete-next)
            (should (equal "Filtration atlas" (romacs-complete--candidate)))
+           (should-not (romacs-link-read--next reader))
+           (should (romacs-link-read--validate reader "fil"))
            (should-error (romacs-complete-exit) :type 'user-error))
          (should (equal "fil" (minibuffer-contents-no-properties)))
          (romacs-complete--exhibit)))

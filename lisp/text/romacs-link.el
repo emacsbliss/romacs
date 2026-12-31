@@ -101,7 +101,7 @@ the first LIMIT of each rank can contribute, including repeated titles."
     (when hits
       (dolist (rank '(prefix word other))
         (when (< (length rows) limit)
-          (let* ((completion-regexp-list (and (eq rank 'word) (list (concat "\\b" (regexp-quote key)))))
+          (let* ((completion-regexp-list (and (eq rank 'word) (list (concat " " (regexp-quote key)))))
                  (names (pcase rank
                           ('prefix (all-completions key hits))
                           ('word (all-completions "" hits))
