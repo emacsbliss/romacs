@@ -33,11 +33,18 @@
     (dolist (face '(default romacs-list-row))
       (should (>= (romacs-color-contrast ink (face-background face nil t)) 4.5)))))
 
+(defun romacs-complete-buffer-tests--selected ()
+  "Each view using the selected row's fill needs readable plain text."
+  (dolist (face '(romacs-layer-selection calendar-selected romacs-agent-ask-row romacs-attach-selected
+                  romacs-search-selected romacs-complete-current romacs-click-menu-row))
+    (let ((ink (or (face-foreground face nil t) (face-foreground 'default nil t))))
+      (ert-info ((symbol-name face))
+        (should (>= (romacs-color-contrast ink (face-background face nil t)) 4.5))))))
+
 (ert-deftest romacs-complete-group-contrast ()
-  (require 'romacs-theme)
-  (require 'romacs-popup-view)
-  (require 'hl-line)
-  (require 'romacs-list-select)
+  (mapc #'require '(romacs-theme romacs-popup-view hl-line romacs-list-select
+                    calendar-floater romacs-agent-ask romacs-attach-core
+                    romacs-search-floater romacs-click-menu))
   (let* ((enabled custom-enabled-themes)
          (custom-theme-load-path (list (expand-file-name "themes" data-directory)))
          (title (get-text-property 0 'face (romacs-complete--format-group-title "Stored" "Map collection")))
@@ -57,6 +64,7 @@
                                                (face-background 'romacs-layer-glass nil t)) 4.5))
             (should (>= (romacs-color-contrast (face-foreground drawer nil t)
                                                (face-background 'romacs-popup-drawer-header nil t)) 4.5))
+            (romacs-complete-buffer-tests--selected)
             (romacs-complete-buffer-tests--match)
             (romacs-complete-buffer-tests--contrast 'romacs-layer-glass faces)
             (romacs-complete-buffer-tests--contrast 'romacs-complete-current faces))
@@ -351,6 +359,10 @@
           (should (equal (alist-get 'romacs-complete--candidates
                                     (romacs-complete--compute '("" . 0) table nil nil t nil t))
                          ["alpha" "beta" "zulu"])))))))
+
+(ert-deftest romacs-complete-field-offer-shows-its-key ()
+  (let ((line (romacs-complete--format-candidate "Chapter" "" "" 0 40 -1 2 '("TAB" . 1) nil)))
+    (should (eq (get-text-property (string-search "TAB" line) 'face line) 'romacs-popup-key))))
 
 (ert-deftest romacs-complete-long-name-keeps-key-and-readable-note ()
   (let* ((key (propertize "C-x" 'face 'romacs-popup-key))

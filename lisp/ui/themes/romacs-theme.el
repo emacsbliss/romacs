@@ -233,7 +233,7 @@ derived by `romacs-theme-rules'."
     (romacs-layer-glow :foreground glow)
     (romacs-layer-glass :background glass)
     (romacs-layer-toast :foreground (text fg glass) :background glass)
-    (romacs-layer-selection :background glass-selection)
+    (romacs-layer-selection :foreground (text fg glass-selection) :background glass-selection)
     (romacs-landing-mark :foreground glow)
     (romacs-landing-word :foreground fg-bright)
     ;; The selected candidate's own text floored on its row, so it reads
