@@ -118,7 +118,7 @@ take their single row off the queue before launching."
       (unless held (remhash parts romacs-agent--delivering)))
     ;; Unconfirmed owns the group now.  A head hook can admit a late echo.
     (when pending
-      (when (memq romacs-agent--admitting-item parts) (setq romacs-agent--admitting-item nil))
+      (romacs-agent--commit-admitting parts)
       (funcall dequeue)
       (unless (eq (cadr pending) (romacs-agent-connection session)) (romacs-agent--finish-pending session)))))
 

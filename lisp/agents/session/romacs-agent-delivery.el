@@ -319,6 +319,11 @@ An unconfirmed write clears the old permission without granting another."
 (defvar romacs-agent--admitting-item nil
   "The item its synchronous sender still owns on failure or quit.")
 
+(defun romacs-agent--commit-admitting (parts)
+  "Release `romacs-agent--admitting-item' once PARTS commit its delivery."
+  (when (memq romacs-agent--admitting-item parts)
+    (setq romacs-agent--admitting-item nil)))
+
 (defvar romacs-agent--dispatch-connection nil
   "The attachment on which the dispatcher chose the message being prepared.")
 
