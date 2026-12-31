@@ -32,7 +32,7 @@
 
 (declare-function romacs-agent-respond "romacs-agent-actions" (session request-id allow &optional message by))
 
-(defface romacs-agent-ask-option '((t :inherit romacs-popup-description))
+(defface romacs-agent-ask-option '((t :inherit romacs-complete-name))
   "An option of a question an agent asks.")
 (defface romacs-agent-ask-picked '((t :inherit (romacs-popup-key bold)))
   "An option picked.")
@@ -113,7 +113,7 @@ one pick does not answer it all.  Each choosing row carries
                                      (romacs-agent-ask--glyph multi picked) " "
                                      (propertize label 'face (if picked 'romacs-agent-ask-picked 'romacs-agent-ask-option))
                                      (if-let* ((note (cdr (assoc label (plist-get props :notes)))))
-                                         (propertize (concat "  " note) 'face 'romacs-popup-dim)
+                                         (propertize (concat "  " note) 'face 'romacs-complete-note)
                                        "")
                                      "\n")
                              'romacs-agent-ask (cons index label)))
@@ -124,7 +124,7 @@ one pick does not answer it all.  Each choosing row carries
                          concat (propertize
                                  (concat "   " (apply #'romacs-agent-glyph-padded 'own (romacs-agent-ask--column multi))
                                          " " (if label (propertize label 'face 'romacs-agent-ask-picked)
-                                               (propertize "Other" 'face 'romacs-popup-dim)) "\n")
+                                               (propertize "Other" 'face 'romacs-complete-note)) "\n")
                                  'romacs-agent-ask (cons index (if (and multi label) (cons 'edit label) 'other))))))))
    (if (romacs-agent-ask-at-once-p questions) ""
      (concat "\n" (propertize (concat (propertize (concat "   " (romacs-agent-glyph 'send) " Send") 'face 'romacs-popup-key) "\n")

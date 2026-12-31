@@ -70,8 +70,7 @@ the name keeps the default face.")
                                 (romacs-ui-muted romacs-complete-note)
                                 (romacs-complete-directory romacs-complete-note)
                                 (romacs-complete-multiline romacs-complete-note)
-                                (romacs-complete-current romacs-complete-name romacs-complete-current)
-                                (romacs-popup-key romacs-complete-match romacs-popup-key))
+                                (romacs-complete-current romacs-complete-name romacs-complete-current))
                  unless (or (get (car entry) 'face-modified) (assq 'user (get (car entry) 'theme-face)))
                  collect entry)))
 
@@ -304,7 +303,7 @@ only at their ends, so one wider than ROOM columns is cut in its middle."
   "Right-align HINT after ROW if it fits within WIDTH."
   (let ((key (car hint)) (unit (cdr hint)))
     (if (or (string-empty-p key) (> (+ (string-width row) 3 (string-width key)) width)) ""
-      (romacs-ui-at-right (propertize key 'face 'shadow) unit (cons 1 unit)))))
+      (romacs-ui-at-right (propertize key 'face 'romacs-popup-key) unit (cons 1 unit)))))
 
 (defun romacs-complete--column (rows &optional names limit)
   "Allow two spaces after the widest name, up to LIMIT columns.
@@ -407,9 +406,12 @@ Return the row kind (file, command or nil) followed by the rows."
       (incf start))
     (when (and title titles (not (aref titles first)))
       (setq rows (nconc rows (list "\n"))))
-    ;; A heading and its first candidate move together.
     (when (and titles (or (< start romacs-complete--total) (> first 0)))
-      (dotimes (_ (- count (length rows))) (push "\n" rows)))
+      (let ((room (- count (length rows))))
+        (when-let* (((> room 0)) ((< start romacs-complete--total)) (next (aref titles start)))
+          (push (concat (romacs-complete--format-group-title next (aref romacs-complete--candidates start)) "\n") rows)
+          (decf room))
+        (dotimes (_ room) (push "\n" rows))))
     (cons (pcase category ((or 'file 'project-file) 'file) ('command 'command)) (nreverse rows))))
 
 (defun romacs-complete--heading (line width indent)
