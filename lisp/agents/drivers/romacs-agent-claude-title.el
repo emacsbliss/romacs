@@ -9,7 +9,7 @@
 ;;; Code:
 
 (require 'romacs-agent-core)
-(require 'romacs-agent-attach)
+(require 'romacs-agent-line)
 (require 'romacs-agent-claude-decode)
 (require 'romacs-agent-claude-messages)
 

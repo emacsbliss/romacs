@@ -46,12 +46,6 @@
 (defvar romacs-agent--selection-ack-function nil
   "Function called with SESSION and a `selection-ack' record event.")
 
-(defvar romacs-agent--auto-answer-function nil
-  "Function called with (SESSION REQUEST-ID) to answer an unasked approval.")
-
-(defvar romacs-agent--forget-ask-function nil
-  "Function called with (SESSION REQUEST-ID) to forget a parent approval notice.")
-
 (defvar romacs-agent--delivered-seq-function (lambda (_session) 0)
   "Function called with (SESSION) for the seq of its last end its parent got.")
 
@@ -358,14 +352,6 @@ instance and credentials stamp (`romacs-agent--run-note'), else nothing."
               (time (romacs-agent--time-of-text (plist-get event :stamp))))
     (list :credentials-stamp (cons credentials time) :credentials-provider (plist-get event :provider))))
 
-(defun romacs-agent--clear-approvals (session)
-  "Forget and clear SESSION's pending approvals, asks and questions."
-  (when romacs-agent--forget-ask-function
-    (maphash (lambda (id _) (funcall romacs-agent--forget-ask-function session id))
-             (romacs-agent-approvals session)))
-  (clrhash (romacs-agent-approvals session))
-  (romacs-agent--apply-driver-state session '(:asks nil :questions nil :turn-open nil)))
-
 (defun romacs-agent--apply-run-event (session event)
   "Start SESSION's run from EVENT on the currently defined driver: its
 harness's, the one EVENT names when it does (`romacs-agent-switch-harness').
@@ -384,25 +370,6 @@ A new run can be the first evidence that the earlier supervisor died."
                (append (and (plist-get event :for-message) '(:for-message t)) (romacs-agent--run-attempt session event)))
         (romacs-agent-permission-mode session) nil
         (romacs-agent-startup-pending session) nil))
-
-(defun romacs-agent--apply-approval-event (session event)
-  "Register what the user must answer in EVENT or arrange the policy reply."
-  (let ((id (plist-get event :request-id)))
-    (if (romacs-agent--auto-answer-p session event)
-        (when (and romacs-agent--auto-answer-function (romacs-agent--live-p session))
-          (run-at-time 0 nil romacs-agent--auto-answer-function session id))
-      (romacs-agent--add-ask session id event)
-      (romacs-agent--set-run-state session 'waiting-approval))))
-
-(defun romacs-agent--apply-answered-event (session id)
-  "Remove request ID from SESSION's pending user answers."
-  (let ((remaining (remove id (romacs-agent-asks session))))
-    (romacs-agent--set-asks session remaining)
-    (romacs-agent--set-questions session (remove id (romacs-agent-questions session)))
-    (romacs-agent--set-run-state
-     session (romacs-agent--approval-transition (romacs-agent-state session) remaining (romacs-agent-input-seq session)
-                                                (romacs-agent-completed-seq session)
-                                                (plist-get (romacs-agent-driver-state session) :turn-open)))))
 
 (defun romacs-agent--finish-selection-resume (session)
   "Clear SESSION's wait for the replacement host, leaving later selections alone."

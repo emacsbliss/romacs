@@ -59,6 +59,8 @@ mod host_clear;
 mod host_output;
 mod host_ring;
 mod host_rollout;
+mod host_run;
+use host_run::{host_run_id, resolve_harness};
 
 use serde_json::{Value as Json, json};
 use std::fs::{File, OpenOptions};
@@ -67,7 +69,6 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 const USAGE: &str = "usage: romacs-agent-host --dir DIR --socket SOCKET [--input FILE] [--input-images JSON] [--note JSON] [--seq-floor N] [--ring [--log PATH]] (-- PROGRAM [ARG...] | --notes-only)\n       romacs-agent-host --clear-sockets [DIR SOCKET]...";
 
@@ -565,24 +566,6 @@ fn output_line(line: &[u8]) -> String {
         Err(_) => String::from_utf8_lossy(line),
     };
     text.trim_end_matches(['\n', '\r']).to_owned()
-}
-
-fn host_run_id() -> String {
-    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-    format!("{}-{nanos}", std::process::id())
-}
-
-fn resolve_harness(config: &Config) -> String {
-    if let Some(h) = config.note.as_ref().and_then(|n| n.get("harness")).and_then(Json::as_str) {
-        return h.to_owned();
-    }
-    if let Ok(text) = std::fs::read_to_string(config.dir.join("manifest.json"))
-        && let Ok(doc) = serde_json::from_str::<Json>(&text)
-        && let Some(h) = doc.get("harness").and_then(Json::as_str)
-    {
-        return h.to_owned();
-    }
-    "claude".to_owned()
 }
 
 fn open_store(config: &Config) -> Result<(Store, String), String> {

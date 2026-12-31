@@ -444,6 +444,10 @@ it before publishing a replacement."
 TARGET is `wait' for a starting supervisor, otherwise the original connection.
 A new launch or stop invalidates the timer by removing or replacing its pair.")
 
+(defun romacs-agent--forget-stop (session)
+  "SESSION launches anew: no stop asked of an earlier run goes on."
+  (remhash session romacs-agent--pending-stops))
+
 (defvar romacs-agent--settle-function nil
   "Settle a selection or dispatch for SESSION with optional LATER.
 LATER defers both until after the current record.")
