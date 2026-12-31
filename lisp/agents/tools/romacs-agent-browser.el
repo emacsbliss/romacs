@@ -58,9 +58,9 @@ it closes."
   :type 'natnum :group 'romacs-browser)
 
 (defconst romacs-agent-browser--includes
-  '(("both" 3500 . 3000) ("outline" 0 . 0) ("elements" 7000 . 0) ("text" 0 . 7000))
+  '(("both" 3500 . 3000) ("outline" 20000 . 0) ("elements" 7000 . 0) ("text" 0 . 7000))
   "What browser_snapshot gives, the first the default: each with the bytes
-of elements and characters of text one call gives at most.")
+of elements or outline and characters of text one call gives at most.")
 (defconst romacs-agent-browser--find-budget 3500 "Bytes of matching elements one find gives at most.")
 (defconst romacs-agent-browser--match-limit 20 "Text matches one find gives at most.")
 (defconst romacs-agent-browser--href-limit 10 "Elements whose link alone has the words one find gives at most.")

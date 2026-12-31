@@ -56,12 +56,14 @@
   const ROLES = ['button', 'link', 'checkbox', 'radio', 'switch', 'tab', 'menuitem', 'menuitemcheckbox', 'menuitemradio',
                  'option', 'treeitem', 'combobox', 'textbox', 'searchbox', 'slider', 'spinbutton'];
   const SELECTOR = 'a[href], area[href], button, input:not([type=hidden]), textarea, select, summary, ' +
-    '[contenteditable=\"\"], [contenteditable=true], [onclick], [aria-haspopup], [aria-expanded], [tabindex]:not([tabindex=\"-1\"]), ' +
+    '[contenteditable=\"\"], [contenteditable=true], [contenteditable=plaintext-only], ' +
+    '[onclick], [aria-haspopup], [aria-expanded], [tabindex]:not([tabindex=\"-1\"]), ' +
     ROLES.map((r) => `[role=${r}]`).join(', ');
   const TEXT_ROLES = new Set(ROLES);
   const SETTABLE = /^(date|datetime-local|month|week|time|number|range|color)$/;
   const squash = (s) => (s || '').replace(/\\s+/g, ' ').trim();
-  const clip = (s, n) => s.length > n ? s.slice(0, n - 1) + '\\u2026' : s;
+  const cut = (s, i) => s.codePointAt(i - 1) > 0xffff ? i + 1 : i;
+  const clip = (s, n) => s.length > n ? s.slice(0, cut(s, n - 1)) + '\\u2026' : s;
   const firstLine = (s) => squash((s || '').trim().split('\\n')[0]);
   const drawn = (el, opacity) => el.checkVisibility ? el.checkVisibility({checkOpacity: opacity, checkVisibilityCSS: true})
                                                    : el.getClientRects().length > 0;
@@ -132,16 +134,16 @@
   const footnote = (el, text) => /^(\\[[^\\]]{1,6}\\]|\\^|\\u2191|[a-z])$/i.test(text) && (el.getAttribute('href') || '').startsWith('#');
   const ids = new WeakMap(), elements = new Map(), keys = new Map();
   let nextId = 0;
-  const keyOf = (item) => JSON.stringify([item.role, item.name, item.href, item.context || '', item.dialog || '']);
+  const keyOf = (item) => JSON.stringify([item.role, item.fullName, item.href, item.fullContext || '', item.dialog || '']);
   const page = (url) => String(url).split('#')[0];
   const refOf = (el) => {
     if (!ids.has(el)) { ids.set(el, nextId); elements.set(nextId, new WeakRef(el)); nextId++; }
     return ids.get(el);
   };
   const remember = (ref, item) => {
-    if (!('unique' in item)) return;
-    if (item.unique) {
-      keys.set(ref, {key: keyOf(item), at: page(location.href), within: item.box && new WeakRef(item.box)});
+    if (!('key' in item)) return;
+    if (item.key) {
+      keys.set(ref, {key: item.key, at: page(location.href), within: item.box && new WeakRef(item.box)});
     }
     else keys.delete(ref);
   };
@@ -150,7 +152,7 @@
     if (el && el.isConnected) return el;
     const was = keys.get(ref);
     if (!was || was.at !== page(location.href) || (was.within && was.within.deref() !== dialog())) return null;
-    const same = items().filter((item) => item.unique && keyOf(item) === was.key);
+    const same = items().filter((item) => item.key === was.key);
     if (same.length !== 1 || (ids.has(same[0].el) && ids.get(same[0].el) !== ref)) return null;
     ids.set(same[0].el, ref);
     elements.set(ref, new WeakRef(same[0].el));
@@ -165,7 +167,7 @@
     const out = [], hrefs = new Set();
     for (const el of document.querySelectorAll(SELECTOR)) {
       if (!fileInput(el) && !shown(el)) continue;
-      const r = role(el), n = clip(name(el), 80);
+      const r = role(el), fullName = name(el), n = clip(fullName, 80);
       if (!n && !field(el) && !el.isContentEditable) continue;
       let href = null, here = false;
       const url = r === 'link' ? hrefOf(el) : '';
@@ -180,31 +182,20 @@
         href = url;
         here = raw === '' || raw === '#' || page(url) === page(location.href);
       }
-      out.push({el, role: r, name: n, href, here, disabled: disabled(el)});
+      out.push({el, role: r, name: n, fullName, href, here, disabled: disabled(el)});
     }
     const top = dialog(), root = main();
     const topName = top && dialogName(top);
     for (const item of out) if (top && top.contains(item.el)) { item.dialog = topName; item.box = top; }
-    const alike = new Map();
-    for (const item of out) {
-      const key = `${item.role} ${item.name}`;
-      if (alike.has(key)) alike.get(key).push(item); else alike.set(key, [item]);
-    }
-    for (const group of plain ? [] : alike.values()) {
-      if (group.length < 2) continue;
-      const cards = cardsOf(group);
-      const apart = (labels, rows) => {
-        const said = group.map((item, i) => context(item, cards[i], labels, rows));
-        return new Set(said).size > 1 ? said : null;
-      };
-      const said = apart(true, true) || apart(false, true) || apart(false, false);
-      if (said) group.forEach((item, i) => { if (said[i]) item.context = said[i]; });
-    }
+    if (!plain) addContexts(out);
     const counts = new Map();
-    for (const item of out) counts.set(keyOf(item), (counts.get(keyOf(item)) || 0) + 1);
     for (const item of out) {
-      item.unique = counts.get(keyOf(item)) === 1 &&
-        (item.href ? !item.here : item.role === 'button' && !!(item.context || item.dialog));
+      item.key = keyOf(item);
+      counts.set(item.key, (counts.get(item.key) || 0) + 1);
+    }
+    for (const item of out) {
+      const recoverable = item.href ? !item.here : item.role === 'button' && (item.context || item.dialog);
+      if (!recoverable || counts.get(item.key) !== 1) item.key = null;
     }
     const rank = (item) => item.dialog ? 0 : item.el.closest('[role=listbox], [role=menu]') ? 1 :
       root === document.body || root.contains(item.el) ? 2 : 3;
@@ -230,6 +221,26 @@
   const LINES = 'tr, li, [role=row], [role=listitem]';
   const ROWS = `${LINES}, article`;
   const TOPS = 'main, [role=main], body, html';
+  const addContexts = (list) => {
+    const alike = new Map();
+    for (const item of list) {
+      const key = `${item.role} ${item.name}`;
+      if (alike.has(key)) alike.get(key).push(item); else alike.set(key, [item]);
+    }
+    for (const group of alike.values()) {
+      if (group.length < 2) continue;
+      const cards = cardsOf(group);
+      const apart = (labels, rows) => {
+        const said = group.map((item, i) => context(item, cards[i], labels, rows));
+        return new Set(said.map((s) => clip(s, 60))).size > 1 ? said : null;
+      };
+      const said = apart(true, true) || apart(false, true) || apart(false, false);
+      if (said) group.forEach((item, i) => {
+        item.fullContext = said[i];
+        item.context = clip(said[i], 60);
+      });
+    }
+  };
   const cardsOf = (group) => {
     const twins = new Map();
     for (const item of group) {
@@ -261,13 +272,12 @@
     if (!card) return '';
     for (let e = item.el.parentElement; labels && e; e = e === card ? null : e.parentElement) {
       const label = labelOf(e);
-      if (label) return clip(label, 60);
+      if (label) return label;
     }
     const own = () => item.name ? squash(seen(card).replace(pattern(item.name, true, 'giu'), ' ')) : seen(card);
     const row = rows && card.matches(LINES);
-    const text = firstSeen(card.querySelectorAll(HEADINGS)) || (row && own()) ||
+    return firstSeen(card.querySelectorAll(HEADINGS)) || (row && own()) ||
       firstSeen([...card.querySelectorAll('a[href]')].filter((a) => a !== item.el)) || (row ? '' : own());
-    return clip(text, 60);
   };
   const bytes = (n) => n < 1000 ? `${n} B` : `${(n / 1000).toFixed(1)} kB`;
   const data = (url) => url.length <= 60 ? url
@@ -345,28 +355,58 @@
     }
     return text;
   };
+  const prefix = (text, at = 0) => {
+    let sample = '';
+    for (let i = at; i < text.length && sample.length < 40; i++)
+      if (!/\\s/.test(text[i])) sample += text[i];
+    return sample.toLowerCase();
+  };
+  const following = (root, h) => {
+    const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    walk.currentNode = h;
+    let sample = '';
+    for (let i = 0; i < 200 && sample.length < 40; i++) {
+      const node = walk.nextNode();
+      if (!node) break;
+      const parent = node.parentElement;
+      if (!h.contains(node) && parent.tagName !== 'TEXTAREA' && drawn(parent, false)) sample += prefix(node.data);
+    }
+    return sample.slice(0, 40);
+  };
+  // A contents list can repeat every heading on a line of its own.
+  const headingAt = (text, at, heading, h, root) => {
+    const after = following(root, h);
+    let first = -1, beside;
+    for (let i = text.indexOf(heading, at); i >= 0; i = text.indexOf(heading, i + 1)) {
+      if (i && text[i - 1] !== '\\n') continue;
+      const end = i + heading.length;
+      const rest = text.slice(end, lineEnd(text, end));
+      if (rest.trim() && bare(rest) !== (beside ??= bare(besides(h)))) continue;
+      if (first < 0) first = i;
+      if (!after || prefix(text, end).startsWith(after)) return i;
+    }
+    return first;
+  };
+  const lineEnd = (text, i) => {
+    const end = text.indexOf('\\n', i);
+    return end < 0 ? text.length : end;
+  };
   const reading = () => {
     const root = main();
     const text = root ? code(root.innerText, root) : '';
     const pieces = [], headings = [];
     let at = 0, length = 0;
     const put = (piece) => { pieces.push(piece); length += piece.length; };
-    const lineEnd = (i) => { const end = text.indexOf('\\n', i); return end < 0 ? text.length : end; };
-    for (const h of root ? [...root.querySelectorAll('h1, h2, h3, h4, h5, h6')].slice(0, 400) : []) {
+    for (const h of root ? root.querySelectorAll('h1, h2, h3, h4, h5, h6') : []) {
       const heading = squash(h.innerText);
       if (!heading) continue;
-      const alone = (i) => {
-        const rest = text.slice(i + heading.length, lineEnd(i));
-        return (i === 0 || text[i - 1] === '\\n') && (!rest.trim() || bare(rest) === bare(besides(h)));
-      };
-      let i = text.indexOf(heading, at);
-      while (i >= 0 && !alone(i)) i = text.indexOf(heading, i + 1);
+      const i = headingAt(text, at, heading, h, root);
       if (i < 0) continue;
       const level = Number(h.tagName[1]);
       put(text.slice(at, i));
       headings.push({offset: length, level, text: heading});
       put(`${'#'.repeat(level)} ${heading}`);
-      at = lineEnd(i);
+      at = lineEnd(text, i);
     }
     put(text.slice(at));
     return {text: pieces.join(''), headings};
@@ -562,10 +602,11 @@
       }
       if (o.include === 'elements' || o.include === 'both') pack(out, list, o.from, o.budget);
       if (o.include === 'text' || o.include === 'both') {
-        const from = Math.max(part.start, o.offset);
-        out.text = doc.text.slice(from, Math.min(part.end, from + o.textLimit));
+        const from = cut(doc.text, Math.max(part.start, o.offset));
+        const to = cut(doc.text, Math.min(part.end, from + o.textLimit));
+        out.text = doc.text.slice(from, to);
         out.offset = from;
-        out.next = from + o.textLimit < part.end ? from + o.textLimit : null;
+        out.next = to < part.end ? to : null;
       }
       if (o.include === 'outline') { out.outline = outline(doc, o.budget); out.elementCount = list.length; }
       if (doc) out.textLength = doc.text.length;
