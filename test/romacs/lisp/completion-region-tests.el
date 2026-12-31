@@ -429,7 +429,7 @@
     (with-current-buffer (car shown)
       (should (= (count-lines 1 (point-max)) 4))
       (should (string-search "1–4/6" (buffer-string)))
-      (should (string-search "air  Return a list of names …" (buffer-string)))
+      (should (string-search "air  Return a list of names in order" (buffer-string)))
       (forward-line 3)
       (let* ((gap (text-property-not-all (point) (pos-eol) 'display nil))
              (used (string-width (buffer-substring (point) gap))))
