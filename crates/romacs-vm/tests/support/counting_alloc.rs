@@ -13,7 +13,10 @@ pub struct Counting;
 /// Allocations and reallocations made, by every thread.
 static ALLOCS: AtomicUsize = AtomicUsize::new(0);
 /// Bytes live.
-static LIVE: AtomicUsize = AtomicUsize::new(0);
+pub static LIVE: AtomicUsize = AtomicUsize::new(0);
+/// The most bytes live at once, by every thread, since a test last stored
+/// what was live here.
+pub static PEAK: AtomicUsize = AtomicUsize::new(0);
 
 thread_local! {
     static TRACKING: Cell<bool> = const { Cell::new(false) };
@@ -52,8 +55,9 @@ pub fn measure_with_bytes<T>(f: impl FnOnce() -> T) -> (T, usize, usize, isize, 
 /// SHRANK bytes free.
 fn counted(grew: usize, shrank: usize) {
     ALLOCS.fetch_add(1, Relaxed);
-    LIVE.fetch_add(grew, Relaxed);
+    // What was freed goes first: a block that moved was never live twice.
     LIVE.fetch_sub(shrank, Relaxed);
+    PEAK.fetch_max(LIVE.fetch_add(grew, Relaxed) + grew, Relaxed);
     // A thread's locals may be gone as it exits: then it counts nothing.
     let _ = TRACKING.try_with(|on| {
         if on.get() {
