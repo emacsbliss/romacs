@@ -15,7 +15,8 @@ static ALLOCS: AtomicUsize = AtomicUsize::new(0);
 /// Bytes live.
 pub static LIVE: AtomicUsize = AtomicUsize::new(0);
 /// The most bytes live at once, by every thread, since a test last stored
-/// what was live here.
+/// what was live here. That reset needs no other thread allocating at the
+/// time: a peak it reaches between the test's load and store is lost.
 pub static PEAK: AtomicUsize = AtomicUsize::new(0);
 
 thread_local! {
@@ -55,9 +56,10 @@ pub fn measure_with_bytes<T>(f: impl FnOnce() -> T) -> (T, usize, usize, isize, 
 /// SHRANK bytes free.
 fn counted(grew: usize, shrank: usize) {
     ALLOCS.fetch_add(1, Relaxed);
-    // What was freed goes first: a block that moved was never live twice.
-    LIVE.fetch_sub(shrank, Relaxed);
-    PEAK.fetch_max(LIVE.fetch_add(grew, Relaxed) + grew, Relaxed);
+    // One step, so a block that moved is never live twice, nor gone while
+    // another thread's allocation sets the peak.
+    let change = grew.wrapping_sub(shrank);
+    PEAK.fetch_max(LIVE.fetch_add(change, Relaxed).wrapping_add(change), Relaxed);
     // A thread's locals may be gone as it exits: then it counts nothing.
     let _ = TRACKING.try_with(|on| {
         if on.get() {
