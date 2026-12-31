@@ -634,7 +634,7 @@ does not need."
 
 (defun romacs-agent-browser--after-acts (pages end poll &optional cleanup)
   "Defer POLL with CLEANUP behind this caller's earlier acts on PAGES.
-END includes the wait.  With nil END close immediately if possible."
+END includes the wait.  With nil END run immediately if possible."
   (let* ((caller (and romacs-mcp-serving (romacs-agent-browser--caller)))
          (ahead (and caller (cl-loop for w in romacs-agent-browser--watches
                                      when (and (memq (car w) pages) (equal (plist-get (cdr w) :caller) caller))

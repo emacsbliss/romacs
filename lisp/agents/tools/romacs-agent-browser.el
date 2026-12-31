@@ -606,9 +606,12 @@ On interruption report only keys whose key-down was never sent."
 (defun romacs-agent-browser--show-tool (arguments)
   "Show the page ARGUMENTS name to the user."
   (let ((page (romacs-agent-browser--page arguments)))
-    (romacs-agent-browser--show page)
-    (romacs-agent-browser--answer-object page (romacs-agent-browser--state page) (romacs-agent-browser--head page)
-                                         nil nil nil nil)))
+    (romacs-agent-browser--after-acts
+     (list page) nil
+     (lambda ()
+       (romacs-agent-browser--show page)
+       (list (romacs-agent-browser--answer-object
+              page (romacs-agent-browser--state page) (romacs-agent-browser--head page) nil nil nil nil))))))
 
 (defun romacs-agent-browser--screenshot (arguments)
   "A PNG of what the page ARGUMENTS name shows: its file."
