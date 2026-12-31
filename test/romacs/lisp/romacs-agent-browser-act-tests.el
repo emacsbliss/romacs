@@ -186,7 +186,7 @@
     (let* ((fill (vector (vector (ref "First") "Ada") (vector (ref "Day") "tomorrow") (vector (ref "Last") "Li")))
            (err (should-error (act "fill" fill "action" "click" "ref" (ref "Send")) :type 'user-error))
            (message (error-message-string err)))
-      (should (string-match-p (format "set.*%d.*not done.*%d.*click" (ref "First") (ref "Last")) message))
+      (should (string-match-p (format "Already sent: fill %d.*not done.*%d.*click" (ref "First") (ref "Last")) message))
       (should (string-match-p "YYYY-MM-DD" message)))))
 
 (provide 'romacs-agent-browser-act-tests)

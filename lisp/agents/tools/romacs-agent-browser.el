@@ -113,7 +113,7 @@ page id to the agent that opened it (`romacs-agent-browser--caller').")
          (steps (append (mapcar name left) (and action (not acted) (list action))))
          (rest (if done steps (cdr steps))))
     (when steps
-      (concat (if done (format "Already set: %s" (mapconcat name done ", "))
+      (concat (if done (format "Already sent: %s" (mapconcat name done ", "))
                 (format "A dialog interrupted %s" (car steps)))
               (and rest (format "; not done: %s" (string-join rest ", ")))))))
 
@@ -747,8 +747,8 @@ the files it downloaded (downloads), its mail links (mailto), and the focused co
 If a ref passes focus elsewhere, the error names the new focus. \
 fill, set first: [ref, value] pairs, in order: text for a field (replaces its text), a date, time, number or \
 color; an option's value or text for a select; true or false for a checkbox or radio. action, after: click; type \
-(replaces the field's text with text); press (text is keys in `kbd' notation, RET, TAB, <down>, C-a, sent to \
-the ref or its focused child, or omit ref to use current focus); select (by option value or text); \
+(replaces the field's text with text); press (text is keys in `kbd' notation, RET, TAB, <down>, C-a. Optional ref \
+targets the first key. Later keys follow focus); select (by option value or text); \
 upload (ref of a file input, including a hidden one, and files: absolute local file paths, no directories; \
 selection can start sending immediately). \
 dialog: accept or dismiss a confirm or prompt the act brings up on a hidden page (dismiss by default). There, alerts are \
