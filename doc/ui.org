@@ -119,6 +119,8 @@ A module says what it has.  The shared parts show it.
   While help shows, the question does not name that key.
 - Say what an answer does to the user's work, in a few words.
 - A menu under a question is dim until the question ends, however it does.
+- The completion card by the text closes when a question by key starts, and
+  none opens while one waits.  The next character typed after it opens it again.
 - Prose wraps to the card's width.  A page never ends inside a choice.
 
 ** Lists

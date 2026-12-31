@@ -8,6 +8,7 @@
 ;;; Code:
 
 (require 'romacs-complete-at-point)
+(declare-function rmc--asking-toast "rmc-card" (root))
 
 ;; Ordinary text always falls through to the source.  C-g and Escape
 ;; cancel in every phase.  A typed trigger can also choose the first row.
@@ -466,6 +467,14 @@ Only roll back our own change, even if a later change hook signals."
     (with-current-buffer (if (buffer-live-p romacs-capf--source) romacs-capf--source (current-buffer))
       (completion-in-region-mode -1))))
 
+(defun romacs-capf--asked-p (window)
+  "Whether a question by key waits on the root frame of WINDOW."
+  (and (fboundp 'rmc--asking-toast) (rmc--asking-toast (romacs-chrome-root-frame window))))
+
+(defun romacs-capf-make-way ()
+  "Close the card if a question by key waits on its root frame."
+  (when (and romacs-capf--source (romacs-capf--asked-p romacs-capf--window)) (romacs-capf-cancel)))
+
 (defun romacs-capf--close ()
   (with-current-buffer (if (buffer-live-p romacs-capf--source) romacs-capf--source (current-buffer))
     (romacs-capf--hooks nil)
@@ -601,6 +610,11 @@ Only roll back our own change, even if a later change hook signals."
                               #'romacs-capf-mouse-wheel))
 
 (defun romacs-capf--begin (start end table pred)
+  "Open a card for START to END, unless a question waits for the next key."
+  (unless (romacs-capf--asked-p (selected-window))
+    (romacs-capf--open start end table pred)))
+
+(defun romacs-capf--open (start end table pred)
   (if romacs-capf--source (romacs-capf-cancel)
     (when completion-in-region-mode (completion-in-region-mode -1)))
   (when (minibuffer--completions-visible)
