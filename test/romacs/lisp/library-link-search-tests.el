@@ -123,6 +123,14 @@
       (execute-kbd-macro (kbd "C-c C-l x.org TAB RET RET"))
       (should (equal "<https://x.org/a>" (buffer-string))))))
 
+(ert-deftest library-link-search-every-stored ()
+  "A matching stored link must not vanish because others match before it."
+  (library-link-pick-tests--catalog
+    (library-link-pick-tests--draft 'romacs-markdown-mode)
+    (let ((org-stored-links '(("https://a.test" "Seminar notes") ("https://b.test" "Sequences")
+                              ("https://c.test" "Worked examples") ("https://d.test" "Exercises"))))
+      (library-link-search-tests--insert "s C-n C-n C-n" "[Exercises](https://d.test)"))))
+
 (ert-deftest library-link-search-padded-prefix ()
   "A prefix with outer spaces opens the same picker as a bare prefix."
   (library-link-pick-tests--catalog
