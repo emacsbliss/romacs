@@ -27,6 +27,43 @@ fn cost(h: &mut Harness, steps: u32, stream: &str) -> u64 {
     cost_of(|| h.send(stream)) / u64::from(steps)
 }
 
+/// What a character typed on a line of its own costs to send.
+fn typed(h: &mut Harness) -> u64 {
+    h.capture();
+    let count = || romacs_vm::host::instruction_count().unwrap();
+    let steps = (0..STEPS).map(|_| {
+        h.send("x\x08");
+        let before = count();
+        assert!(h.capture().is_some());
+        count() - before
+    });
+    steps.sum::<u64>() / u64::from(STEPS)
+}
+
+/// A picture of the rows given that shows nothing on a terminal made narrow:
+/// it starts past the edge, or another covers the ten columns it has there.
+#[test]
+fn a_keystroke_does_not_pay_for_cells_a_narrow_terminal_hides() {
+    for left in [40, 30] {
+        let hidden = |rows: usize| {
+            let mut h = terminal();
+            h.dimensions(200, 300);
+            h.send(&format!("\x1b[1;{}H{}", left + 1, block(200 - left, rows, 7, ",C=1")));
+            h.dimensions(40, 300);
+            if left < 40 {
+                h.send(&format!("\x1b[1;{}H{}", left + 1, block(40 - left, rows, 7, ",C=1")));
+            }
+            h.send("\x1b[H");
+            let sent = h.capture().unwrap().pixels.uploads.len();
+            assert_eq!(sent, usize::from(left < 40), "only what is seen is sent");
+            typed(&mut h)
+        };
+        let (few, many) = (hidden(10), hidden(300));
+        // It looks once at each row, and at the ten columns.
+        assert!(many < few * 6, "from column {left}: {few} instructions for 10 rows, then {many}");
+    }
+}
+
 /// Which pictures a session has to have changes with them and with the lines
 /// that are kept, not with a character or a new line.
 #[test]
@@ -134,6 +171,33 @@ fn a_full_terminal_shows_pictures_in_text_for_what_others_cost() {
     eprintln!("instructions a picture: {direct:?} at the cursor, {text:?} in text");
     assert!(text[1] * 2 < direct[1] * 3, "{text:?} in text, {direct:?} at the cursor");
     assert!(text[1] * 10 < text[0] * 11, "{text:?} as the history grows");
+}
+
+/// Text that fills the table, and lines that wait for the image 6.
+fn covered_by_text(lines: u32) -> Harness {
+    let mut h = terminal();
+    let text: String = (0..lines).map(|n| super::text::line(5, n % 200, 80) + "\r\n").collect();
+    let waiting = (super::text::line(6, 0, 1) + "\r\n").repeat(lines as usize);
+    h.send(&(super::text::image(5, 80, 200, 1) + &super::text::image(6, 1, 1, 1).replace("a=T,U=1", "a=t")));
+    h.send(&(text + &waiting));
+    h.capture();
+    h
+}
+
+/// Each may change what all that text shows, but it is read once, for all of
+/// them, when a session gets it.
+#[test]
+fn a_placement_for_text_does_not_look_for_the_text() {
+    let place = |image: u32| format!("\x1b_Gq=2,a=p,U=1,i={image},p=2,c=1,r=1\x1b\\").repeat(2_000);
+    for image in [5, 6] {
+        let [few, many] = [10, 819].map(|lines| {
+            let mut h = covered_by_text(lines);
+            let spent = cost(&mut h, 2_000, &place(image));
+            (spent, cost_of(|| drop(h.capture())))
+        });
+        eprintln!("image {image}: instructions a command and to publish: {few:?}, then {many:?}");
+        assert!(many.0 * 2 < few.0 * 3, "image {image}: {} instructions a command, then {}", few.0, many.0);
+    }
 }
 
 /// A line may name another missing image in each of its cells.

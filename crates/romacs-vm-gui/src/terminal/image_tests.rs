@@ -450,6 +450,17 @@ fn uppercase_deletes_free_only_the_selected_images() {
 }
 
 #[test]
+fn refused_uploads_and_idless_continuations_are_silent() {
+    let mut h = Harness::new();
+    for header in ["q=2,a=t,i=7,f=32,s=10000,v=5000", "a=T,f=100", "a=t,f=24,s=1,v=4"] {
+        h.send(&format!("\x1b_G{header},m=1;AAAA\x1b\\"));
+        h.send(&"\x1b_Gm=1;AAAA\x1b\\".repeat(3));
+        h.send("\x1b_Gm=0;AAAA\x1b\\");
+        assert!(h.replies.try_recv().is_err(), "{header}");
+    }
+}
+
+#[test]
 fn chunk_deadline_follows_progress() {
     let h = Harness::new();
     let mut side = lock(&h.tap.shared);

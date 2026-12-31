@@ -557,6 +557,15 @@ fn a_program_interrupted_inside_a_command_leaves_nothing_behind() {
 }
 
 #[test]
+fn a_clear_takes_only_the_rows_it_clears() {
+    let mut h = terminal();
+    h.send(&format!("{}\x1b[2J", block(4, 30, 1, "")));
+    let seen = Seen::of(&mut h);
+    let cells: usize = cells_by_raster(&seen).values().sum();
+    assert_eq!((seen.extent(), cells), (None, 24));
+}
+
+#[test]
 fn natural_size_is_exact_when_an_image_is_placed_again() {
     let mut h = terminal();
     h.send(&sent("q=2,a=t,i=1,f=32,s=35,v=30", &picture(35, 30, 4, paint)));
