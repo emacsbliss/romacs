@@ -470,6 +470,17 @@ can go elsewhere too.  So can the mode of a draft that comes back unsent."
         (should-not message-romacs-mail-pending-draft)
         (should-not (local-variable-p 'warm-restart-text-elsewhere))))))
 
+(ert-deftest romacs-agent-mail-lifecycle-the-last-hook-changes-no-way ()
+  "What `message-header-hook' leaves is held to what a mail must be."
+  (romacs-agent-mail-lifecycle-tests--with romacs-agent-mail-lifecycle-tests--work
+    (let ((message-header-hook (list (lambda () (goto-char (point-min)) (insert "X-Message-SMTP-Method: smtp localhost 1\n")))))
+      (should-not (string-search "SMTP-Method" (apply #'romacs-agent-mail-lifecycle-tests--wire romacs-agent-mail-lifecycle-tests--mail))))
+    (let ((message-header-hook (list (lambda () (message-remove-header "To")))))
+      (dolist (dry '(t :false))
+        (should (string-search "no recipients" (apply #'romacs-agent-mail-lifecycle-tests--refused "mail_send" "dry_run" dry
+                                                      romacs-agent-mail-lifecycle-tests--mail)))))
+    (should-not (directory-files-recursively dir "\\.eml\\'"))))
+
 (ert-deftest romacs-agent-mail-lifecycle-what-is-sent-is-what-was-composed ()
   "A hook that goes to another draft as a mail is encoded, or writes one, has
 neither that sent nor this one twice, and a dry run asks the daemon nothing."

@@ -356,13 +356,16 @@ sends one or is done for one that went.  A question is refused as an error."
       (mml-secure-bcc-is-safe)
       (when (and (mml-secure-is-encrypted-p 'anywhere) (not (mml-secure-is-encrypted-p)))
         (user-error "This message has a <#secure tag, but is not going to be encrypted"))
-      (save-restriction
-        (message-narrow-to-headers)
-        (message-remove-header "X-Message-SMTP-Method"))
       (romacs-agent-mail--check-recipients)
       (setq-local message-send-mail-partially-limit nil
                   message-send-mail-real-function
-                  (lambda () (setq spool (romacs-mail-send-spool-buffer (current-buffer)))))
+                  (lambda ()
+                    ;; `message-header-hook' ran since.
+                    (save-restriction
+                      (message-narrow-to-headers)
+                      (message-remove-header "X-Message-SMTP-Method"))
+                    (romacs-agent-mail--check-recipients)
+                    (setq spool (romacs-mail-send-spool-buffer (current-buffer)))))
       (let ((message-options message-options))
         (message-options-set-recipient)
         (message-send-mail)))
