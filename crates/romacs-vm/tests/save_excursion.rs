@@ -113,7 +113,8 @@ fn check_beside(source: &str, expected: &str) {
 }
 
 /// `backtrace-eval` swaps the excursion's state with the current one, so its
-/// record names the window selected in the body after the first inspection.
+/// record names the window selected in the body after the first inspection,
+/// which itself sees the window's point as it was when the excursion began.
 /// The body's end still restores the window the excursion began in.
 #[test]
 fn debugger_swaps_keep_the_window_the_excursion_began_in() {
@@ -121,12 +122,12 @@ fn debugger_swaps_keep_the_window_the_excursion_began_in() {
         (fset 'ex-body (lambda ()
           (save-excursion
             (goto-char 5) (select-window ex-b) (goto-char 5)
-            (setq ex-during (backtrace-eval '(progn (garbage-collect) (point)) 0 'ex-body) ex-after (point))
+            (setq ex-during (backtrace-eval '(progn (garbage-collect) (list (point) (window-point ex-a))) 0 'ex-body) ex-after (point))
             (set-window-point ex-a 4)
             (setq ex-second (backtrace-eval '(list (point) (window-point ex-a)) 0 'ex-body))
             (throw 'leave 42))))
         (list (catch 'leave (ex-body)) ex-during ex-after ex-second (point) (window-point ex-a) (eq ex-b (selected-window))))",
-        "(42 2 5 (2 4) 2 2 t)");
+        "(42 (2 2) 5 (2 4) 2 2 t)");
 }
 
 /// An excursion in a hidden buffer inside a shown one's, both left by a
@@ -175,14 +176,12 @@ fn a_parked_excursion_restores_its_window_under_another_selection() {
     ] {
         let mut vm = Vm::new();
         beside(&mut vm);
-        let step = vm.run_turn(TurnId(1), &format!("(save-excursion (goto-char 5) (sleep-for 0.01) {woken})")).unwrap();
-        let Step::Waiting(Wait::Poll { fds, .. }) = &step else { panic!("the body's wait parks its turn: {step:?}") };
-        let woke = Woke::Polled(vec![0; fds.len()]);
+        let step = vm.run_turn(TurnId(1), &format!("(save-excursion (goto-char 5) (condition-case nil (sleep-for 60) (quit nil)) {woken})")).unwrap();
+        assert!(matches!(step, Step::Waiting(Wait::Poll { .. })), "the body's wait parks its turn: {step:?}");
         let before = vm.heap_stats().collections;
         eval_display(&mut vm, &format!("(progn (select-window ex-b) (goto-char 6) {meanwhile} (garbage-collect))")).unwrap();
         assert!(vm.heap_stats().collections > before, "it collected");
-        std::thread::sleep(std::time::Duration::from_millis(20));
-        assert_eq!(vm.resume_turn(TurnId(1), woke).unwrap(), Step::Done);
+        assert_eq!(vm.resume_turn(TurnId(1), Woke::Quit).unwrap(), Step::Done);
         assert_eq!(
             eval_display(&mut vm, "(list (window-point ex-a) (buffer-name (window-buffer ex-a)) (window-point ex-b) (eq ex-b (selected-window)))").as_deref(),
             Ok(expected), "{woken} {meanwhile}");

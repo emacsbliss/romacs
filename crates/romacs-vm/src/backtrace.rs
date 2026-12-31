@@ -319,6 +319,8 @@ impl Backtrace {
     }
     /// The `save-excursion` of MARKER ends: drop its record, and any newer
     /// one an abandoned body left. The window it began in, or nil.
+    /// Excursions end innermost first: ending an older one drops the newer
+    /// ones' windows.
     pub fn excursion_end(&mut self, marker: Value) -> Value {
         let Some(at) = self.excursions.iter().rposition(|e| e.marker == marker) else { return Value::NIL };
         let shown = self.excursions[at].shown;
