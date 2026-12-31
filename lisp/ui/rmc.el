@@ -296,10 +296,10 @@ That it is, or no more, is said first, and laid out if its room changed then."
   "Lay out PROMPT and CHOICES by the overlays OVER and END, and return that.
 HOW is as in `rmc--question', or `under' for its words alone, dim; REFUSED as
 in `rmc--refuse'."
-  (let* ((room (rmc--prompt-room prompt)) (under (eq how 'under)) (nameless (rmc--nameless-p choices))
-         (cut (and nameless (rmc--cut-in room prompt choices)))
+  (let* ((room (rmc--prompt-room prompt)) (under (eq how 'under)) (how (if under 'alone how)) (nameless (rmc--nameless-p choices))
+         (cut (and nameless (rmc--cut-in room prompt choices how)))
          (said (rmc--at-edge (rmc--refuse (cond (cut) (nameless (concat (rmc--number prompt) (propertize " " 'cursor t)))
-                                                (t (rmc--question-in room prompt choices (if under 'alone how))))
+                                                (t (rmc--question-in room prompt choices how)))
                                           (and (not under) refused)
                                           (minibuffer-contents) (car room))))
          (said (if under (rmc--dim said) said))
@@ -383,7 +383,7 @@ With CHOICES without names only that key is new, and only where PROMPT is cut."
        (define-key map (vector key)
                    (if (rmc--nameless-p choices)
                        `(menu-item "" ,(lambda () (interactive) (funcall show t))
-                                   :filter ,(lambda (command) (if (rmc--cut-in (rmc--prompt-room prompt) prompt choices) command (lookup-key keys (vector key)))))
+                                   :filter ,(lambda (command) (if (apply #'rmc--fits-p prompt `(,@(rmc--prompt-room prompt) t)) (lookup-key keys (vector key)) command)))
                      (lambda () (interactive)
                        (if (rmc--hides-p (rmc--question prompt choices (rmc--prompt-room prompt)) prompt choices) (funcall show t)
                          (funcall refuse)))))))

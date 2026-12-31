@@ -99,16 +99,16 @@ Descriptions keep to COLUMNS as in `rmc--choice-lines'."
     (append (rmc--choice-lines choices columns) (and choices (or prompt text) '(""))
             (and prompt (split-string prompt "\n")) (and prompt text '("")) lines)))
 
-(defun rmc--card-rows (lines columns &optional whole)
-  "LINES as rows of at most COLUMNS.
+(defun rmc--card-rows (lines columns &optional whole most)
+  "LINES as rows of at most COLUMNS, of each line the first MOST if not nil.
 A file name too long for one loses its start unless WHOLE."
-  (mapcan (lambda (line) (romacs-layer--toast-line (romacs-layer--untab line) columns nil whole)) lines))
+  (mapcan (lambda (line) (romacs-layer--toast-line (romacs-layer--untab line) columns most whole)) lines))
 
 (defun rmc--fits-p (text columns rows &optional height buffer whole)
   "Whether ROWS rows of COLUMNS hold TEXT, and HEIGHT pixels if not nil.
 It is painted as in BUFFER, with its file names WHOLE as in `rmc--card-rows'.
 No room is too low for a single row."
-  (let ((laid (rmc--card-rows (split-string text "\n") columns whole)))
+  (let ((laid (rmc--card-rows (split-string text "\n") columns whole (1+ rows))))
     (and (not (length> laid rows))
          (or (not height) (length= laid 1) (<= (romacs-layer--painted-height laid buffer) height)))))
 

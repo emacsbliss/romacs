@@ -170,15 +170,15 @@ Where they do not fit it has the key of their help alone, whose card has them."
 Only such a question can be measured and cut by them."
   (seq-every-p (lambda (property) (not (text-property-not-all 0 (length prompt) property nil prompt))) '(display invisible category)))
 
-(defun rmc--cut-in (room prompt choices)
+(defun rmc--cut-in (room prompt choices &optional how)
   "PROMPT, whose CHOICES have no names, cut to ROOM, or nil where that has it all.
 It has the keys of the choices and of the help, as in `rmc-read-key', and its
-text cursor as in `rmc--question'."
+text cursor as in `rmc--question', whose HOW says if the help's key is one."
   (unless (apply #'rmc--fits-p prompt `(,@room t))
     (let ((prompt (copy-sequence prompt)))
-      (if (rmc--keys-lost-p prompt choices) (rmc--question-in room (rmc--without-keys prompt choices) choices nil)
+      (if (rmc--keys-lost-p prompt choices) (rmc--question-in room (rmc--without-keys prompt choices) choices how)
         (rmc--dress prompt)
-        (let ((cut (rmc--cut-to-keys prompt (cadr (assq 'help choices)) choices room)))
+        (let ((cut (rmc--cut-to-keys prompt (and (memq how '(nil full)) (cadr (assq 'help choices))) choices room)))
           (concat (string-remove-suffix
                    rmc--cursor-room
                    (string-join (rmc--card-rows (split-string (concat (string-trim-right cut) rmc--cursor-room) "\n") (car room)) "\n"))

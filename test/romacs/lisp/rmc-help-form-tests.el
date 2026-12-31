@@ -339,7 +339,7 @@ at the last key."
 
 ;; Red when the minibuffer cuts a question's start off, or lays out one that it holds.
 (ert-deftest rmc-minibuffer-question-is-cut-as-one-by-key ()
-  (let* ((help-char ?\C-h) (noninteractive nil) (rmc-tests--rows 60) (max-mini-window-height 2) read asked
+  (let* ((help-char ?\C-h) (noninteractive nil) (rmc-tests--rows 60) (max-mini-window-height 2) read asked helped
          (rmc-tests--asker #'read-char-choice) (whole (concat (string-join (make-list 20 "tide") " ") " changed; edit anyway?"))
          (ask (lambda (question keys)
                 (cl-letf* (((symbol-function 'romacs-popup-room) (lambda (_) '(36 . 30))) (reader (symbol-function 'read-char-from-minibuffer))
@@ -347,13 +347,18 @@ at the last key."
                   (pcase-let ((`(,answer ,_ ,(and during `((,_ ,_ ,_ ,said) . ,_)) ,_) (rmc-tests--ask keys question '(?y ?n))))
                     (should (eq answer ?n))
                     (should (equal (pop read) question))
-                    (setq asked said)
+                    (setq asked said helped (nth 3 (nth 1 during)))
                     (rmc-tests--plain (or (car (nth 2 (car (last during)))) "")))))))
     (dolist (help-form '(nil "Within"))
       (should (rmc--says-p (funcall ask (concat whole " (y or n) ") [f8 ?\C-h f8 ?n]) whole))
-      (should (string-match-p "\\`tide [^…]*…[^…]*edit[ \n]anyway\\?[ \n]+(y or n) C-h" asked)))
-    (funcall ask (concat whole " ") [f8 ?n])
+      (should (string-match-p "\\`tide [^…]*…[^…]*edit[ \n]anyway\\?[ \n]+(y or n) C-h" asked))
+      ;; The card that shows says what turns it.
+      (should (string-match-p "anyway\\?[ \n]+(y or n)[ |]*\\'" helped)))
+    (funcall ask (concat whole " ") [f8 ?\C-h f8 ?n])
     (should (string-match-p "\\`tide [^…]*…[^…]*edit[ \n]anyway\\?[ |]+[ \n]*y · n · C-h" asked))
+    (should (string-match-p "anyway\\?[ |]+[ \n]*y · n[ |]*\\'" helped))
+    ;; Nor does one that another is asked over: the keys are that one's.
+    (should-not (string-search "C-h" (rmc--cut-in '(36 2 nil nil) (concat whole " (y or n) ") '((?y) (?n) (help ?\C-h . cut)) 'alone)))
     ;; One that has its room is as its reader shows it.
     (funcall ask "Edit it? (y or n) " [f8 ?n])
     (should (string-match-p "\\`Edit it\\? (y or n) *|?\\'" asked))))
@@ -390,12 +395,18 @@ at the last key."
 
 ;; Red when a question's cost grows with text that no toast shows.
 (ert-deftest rmc-key-question-measures-what-can-show ()
-  (let ((wrap (symbol-function 'romacs-layer--toast-line)) (measured 0))
+  (let ((wrap (symbol-function 'romacs-layer--toast-line)) (width (symbol-function 'romacs-layer--toast-width)) (measured 0) (long (make-string 32000 ?x)))
     (cl-letf (((symbol-function 'romacs-layer--toast-area) (lambda () '(0 0 420 50 40)))
               ((symbol-function 'romacs-layer--toast-line)
                (lambda (line &rest args) (cl-incf measured (length line)) (apply wrap line args))))
-      (rmc--cut-to-keys (concat (make-string 32000 ?x) "? (y or n) ") ?\C-h)
-      (should (< 0 measured 10000)))))
+      (rmc--cut-to-keys (concat long "? (y or n) ") ?\C-h)
+      (should (< 0 measured 10000)))
+    ;; In the minibuffer the whole is tried first, by no more than its first rows.
+    (setq measured 0)
+    ;; SMELL(test-stub): it counts what the real one is given.
+    (cl-letf (((symbol-function 'romacs-layer--toast-width) (lambda (text) (cl-incf measured (length text)) (funcall width text))))
+      (should (rmc--cut-in '(40 2 nil nil) (concat long "? (y or n) ") '((?y) (?n) (help ?\C-h . cut))))
+      (should (< 0 measured 500000)))))
 
 ;; Red when a toast that fails as it shows leaves its question on the screen.
 (ert-deftest rmc-key-question-whose-toast-fails-is-gone ()
