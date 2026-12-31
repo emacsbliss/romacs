@@ -157,5 +157,31 @@
       (should (equal name "a"))
       (should (equal answer "go")))))
 
+;; Red when the card's keys count as a rebinding: every pane then makes its key hints anew at each letter.
+(ert-deftest completion-question-card-keys-are-no-rebinding ()
+  (completion-question-tests--with-source
+    (cl-flet ((rebound (keys) (let ((was (romacs--keymap-generation)))
+                                (execute-kbd-macro keys)
+                                (should shown)
+                                (- (romacs--keymap-generation) was)))
+              (where () (concat (where-is-internal #'romacs-capf-accept (list overriding-terminal-local-map) t))))
+      (insert "a")
+      (completion-at-point)
+      ;; The keys do change, and are found: Return takes a row once one is chosen.
+      (should-not (eq (key-binding "\r") #'romacs-capf-accept))
+      (should (equal (where) "\t"))
+      (should (= (rebound (kbd "C-n")) 0))
+      (should (eq (key-binding "\r") #'romacs-capf-accept))
+      (should (equal (where) "\r"))
+      (should (= (rebound "l") 0))
+      (should-not (eq (key-binding "\r") #'romacs-capf-accept))
+      (romacs-capf-cancel)
+      (erase-buffer)
+      (setq-local romacs-agent-log--session (romacs-agent--make :harness 'codex :provider "codex" :cwd "/first/")
+                  romacs-agent-composer--chat (current-buffer))
+      (romacs-agent-complete-ui-setup)
+      (should (equal (mapcar #'rebound '("/" "c" "o")) '(0 0 0)))
+      (should (eq (key-binding "\r") #'romacs-capf-accept)))))
+
 (provide 'completion-question-tests)
 ;;; completion-question-tests.el ends here

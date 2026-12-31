@@ -135,10 +135,15 @@ the card closed meanwhile.  So this one stays, and then binds nothing.")
          (extra (plist-get romacs-capf--properties :romacs-map))
          (map (if (and base (cdr extra)) (make-composed-keymap extra base) base)))
     (unless (equal map (keymap-parent romacs-capf--map))
-      (let ((on (keymap-parent romacs-capf--map)))
-        (set-keymap-parent romacs-capf--map map)
-        (cond ((not map) (internal-pop-keymap romacs-capf--map 'overriding-terminal-local-map))
-              ((not on) (internal-push-keymap romacs-capf--map 'overriding-terminal-local-map)))))))
+      ;; A search has put it aside if it has keys and is not in force.
+      (let ((aside (and (keymap-parent romacs-capf--map) (not (memq romacs-capf--map overriding-terminal-local-map)))))
+        ;; `set-keymap-parent' counts as a rebinding: every pane would make its
+        ;; key hints anew at each letter.  Pushed again, it is a new stack to
+        ;; `where-is-internal', which would else give the keys it had.
+        (setcdr romacs-capf--map map)
+        (internal-pop-keymap romacs-capf--map 'overriding-terminal-local-map)
+        (when (and map (not aside))
+          (internal-push-keymap romacs-capf--map 'overriding-terminal-local-map))))))
 
 (defun romacs-capf--selected-p ()
   (and (eq (selected-window) romacs-capf--window) (eq (window-buffer) romacs-capf--source)))
