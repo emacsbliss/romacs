@@ -65,7 +65,7 @@ checks only Codex sessions and opens a browser login only when needed.
 (add-hook 'romacs-agent-before-launch-functions #'my-check-login)
 #+end_src
 
-Use ~call-process~ only for a quick local check. A blocking login holds up
+Use =call-process= only for a quick local check. A blocking login holds up
 the caller. For a slow operation, return a dedicated subprocess as above.
 Romacs takes over its sentinel and continues on exit code 0. Signalling
 an error or returning a process that fails stops the launch and shows
