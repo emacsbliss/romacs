@@ -126,11 +126,11 @@ Leave DESCRIPTION blank to show the file path."
 (defun romacs-media-inline--display (overlay window video &optional label)
   (let* ((caption (overlay-get overlay 'romacs-media-caption))
          ;; Reserve a widescreen box until the decoder reports the aspect ratio.
-         (surface (and (or video caption)
+         (surface (and (or video caption (overlay-get overlay 'romacs-media-reserve))
                        (apply #'romacs-media-inline--surface window (or video '(nil 16 9)))))
          (width (plist-get (cdr surface) :width))
          (display (cond (video surface)
-                        (caption `(space :width (,width) :height (,(plist-get (cdr surface) :height))))
+                        (surface `(space :width (,width) :height (,(plist-get (cdr surface) :height))))
                         (t label))))
     (when caption
       (let ((padding (/ (- (window-body-width window t) width) 2)))
@@ -149,6 +149,11 @@ Leave DESCRIPTION blank to show the file path."
            (video (and surface (> width 0) (list surface width height))))
       (with-current-buffer buffer
         (if video (romacs-media-bar-status status overlay) (romacs-media-bar-close)))
+      (when (and (overlay-get overlay 'romacs-media-reserve)
+                 (or video
+                     (and (> (or (alist-get 'time status) 0) 0)
+                          (not (member (alist-get 'audio status) '(nil "no" "auto"))))))
+        (overlay-put overlay 'romacs-media-reserve nil))
       (unless (equal video (overlay-get overlay 'romacs-media-video))
         (overlay-put overlay 'follow-link (and video #'ignore))
         (overlay-put overlay 'keymap (and video romacs-media-bar-map))
@@ -169,6 +174,9 @@ Leave DESCRIPTION blank to show the file path."
     (add-hook 'window-buffer-change-functions #'romacs-media-inline--resize nil t)
     (add-hook 'before-change-functions #'romacs-media-inline--check nil t)
     (overlay-put overlay 'modification-hooks '(romacs-media-inline--edited))
+    (when (and (derived-mode-p 'org-mode) (file-name-absolute-p source)
+               (string-suffix-p ".mp4" source t))
+      (overlay-put overlay 'romacs-media-reserve t))
     (when (and centered (string-suffix-p ".mp4" source t))
       (overlay-put overlay 'romacs-media-caption (buffer-substring beg end))
       (overlay-put overlay 'after-string "\n")
