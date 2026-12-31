@@ -538,34 +538,40 @@ document.querySelector('div').hidden=false},450)</script>"))
 
 (ert-deftest romacs-agent-browser-sections-ignore-the-contents-list-on-cef ()
   (romacs-agent-browser-tests--on-cef
-      '(("guide.html" . "<main><nav><p>Usage</p><p>Options</p></nav>
-<h2>Usage</h2><p>Run the command.</p><h2>Options</h2><p>Settings</p></main>"))
+      '(("guide.html" . "<meta charset=utf-8><main lang=el>
+<nav><p><a href=#u>Usage</a></p><p><a href=#f>Files</a></p></nav>
+<nav><p><a href=#u>Usage</a></p><p><a href=#f>Files</a></p></nav>
+<h2 id=u>Usage</h2><section><h3>Options</h3><div style='display:contents'>Run the command.</div>
+<p style='text-transform:uppercase'>Γρήγορη εκκίνηση</p></section><h2 id=f>Files</h2><p>Paths</p></main>"))
     (let* ((open (romacs-agent-browser-tests--call #'romacs-agent-browser--open "url" (funcall url "guide.html")))
            (page (gethash "page" open))
            (usage (lambda ()
                     (gethash "text" (romacs-agent-browser-tests--call #'romacs-agent-browser--snapshot
                                                                      "page" page "section" "Usage"))))
            (before (funcall usage)))
-      (romacs-agent-browser-tests--value page "document.querySelector('main').append(document.querySelector('nav'))")
+      (romacs-agent-browser-tests--value page "document.querySelector('main').append(...document.querySelectorAll('nav'))")
       (dolist (text (list before (funcall usage)))
-        (should (equal (string-trim text) "## Usage\n\nRun the command."))))))
+        (should (equal (string-trim text) "## Usage\n### Options\nRun the command.\n\nΓΡΗΓΟΡΗ ΕΚΚΙΝΗΣΗ"))))))
 
-(ert-deftest romacs-agent-browser-sections-use-rendered-text-on-cef ()
+(ert-deftest romacs-agent-browser-outline-skips-hidden-twins-on-cef ()
   (romacs-agent-browser-tests--on-cef
-      '(("guide.html" . "<meta charset=utf-8><body lang=el><nav><p>Usage</p><p>Options</p></nav>
-<h2>Usage</h2><div id=bodyText style='display:contents'>Run the command.</div>
-<h2>Options</h2><p>Settings</p>"))
+      '(("guide.html" . "<div><h1 hidden>Usage</h1><h2 style='display:inline'>Usage</h2> <a href=#e>edit</a></div>
+<p>Run the command.</p>"))
     (let* ((open (romacs-agent-browser-tests--call #'romacs-agent-browser--open "url" (funcall url "guide.html")))
-           (page (gethash "page" open))
-           (usage (lambda ()
-                    (split-string (gethash "text" (romacs-agent-browser-tests--call
-                                                   #'romacs-agent-browser--snapshot "page" page "section" "Usage"))
-                                  "\n" t)))
-           (contents (funcall usage)))
-      (romacs-agent-browser-tests--value
-       page "bodyText.style.cssText='text-transform:uppercase'; bodyText.textContent='Γρήγορη εκκίνηση'")
-      (should (equal (list contents (funcall usage))
-                     '(("## Usage" "Run the command.") ("## Usage" "ΓΡΗΓΟΡΗ ΕΚΚΙΝΗΣΗ")))))))
+           (page (gethash "page" open)))
+      (should (equal (gethash "outline" open) "0 @0 ## Usage"))
+      (should (equal (gethash "text" (romacs-agent-browser-tests--call #'romacs-agent-browser--snapshot
+                                                                      "page" page "section" 0))
+                     "## Usage\nedit\n\nRun the command.")))))
+
+(ert-deftest romacs-agent-browser-code-viewer-expands-in-place-on-cef ()
+  (romacs-agent-browser-tests--on-cef
+      '(("example.html" . "<h2>Intro</h2><p>long code one</p><h2>Example</h2>
+<div><div>long code one</div><textarea readonly>long code one\nmore lines</textarea></div>"))
+    (let* ((open (romacs-agent-browser-tests--call #'romacs-agent-browser--open "url" (funcall url "example.html")))
+           (read (romacs-agent-browser-tests--call #'romacs-agent-browser--snapshot
+                                                   "page" (gethash "page" open) "include" "text")))
+      (should (equal (gethash "text" read) "## Intro\n\nlong code one\n\n## Example\nlong code one\nmore lines")))))
 
 (defun romacs-agent-browser-tests--page-cpu (page)
   "Seconds spent on PAGE's renderer thread."

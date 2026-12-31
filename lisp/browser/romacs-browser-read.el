@@ -323,118 +323,107 @@
     out.elementCount = list.length;
     out.next_from = at < list.length ? at : null;
   };
-  const bare = (s) => s.replace(/[\\s\\[\\]|()]/g, '');
-  const besides = (h) => h.parentElement ?
-    [...h.parentElement.querySelectorAll('a, button')].filter((x) => !h.contains(x)).map(textOf).join('') : '';
   const main = () => {
     const root = document.querySelector('main, [role=main]');
     return root && (root.innerText || '').trim().length > 200 ? root : document.body;
   };
+  // Emit each heading at its position in the output, including any pending separator.
+  const output = () => {
+    const pieces = [], headings = [];
+    let length = 0, gap = '';
+    const separate = (s) => {
+      if (s && (!gap || gap === ' ' || s.length > gap.length)) gap = s;
+    };
+    const put = (text, level = 0) => {
+      if (!text) return;
+      if (length && gap) { pieces.push(gap); length += gap.length; }
+      if (level) {
+        headings.push({text, level, offset: length});
+        text = '#'.repeat(level) + ' ' + text;
+      }
+      pieces.push(text);
+      length += text.length;
+      gap = '';
+    };
+    return {separate, put, done: () => ({text: pieces.join(''), headings})};
+  };
+  const TITLES = 'h1, h2, h3, h4, h5, h6';
   const viewer = (area, first, root) => {
     let box = area.parentElement;
     for (let hops = 0; box && box !== root && hops < 4; hops++, box = box.parentElement) {
       const shown = box.innerText;
-      if (shown.includes(first)) {
-        return !box.querySelector('h1, h2, h3, h4, h5, h6') && shown.length <= 2 * area.value.length + 400 ?
-          shown.trim() : '';
-      }
+      if (shown.includes(first))
+        return !box.querySelector(TITLES) && shown.length <= 2 * area.value.length + 400 ? box : null;
     }
-    return '';
   };
-  const code = (text, root) => {
+  const sources = (root) => {
+    const titles = new Set(root.querySelectorAll(TITLES)), views = new Map(), tail = [];
     for (const area of root.querySelectorAll('textarea[readonly], textarea[aria-readonly=true]')) {
       const value = area.value;
       if (!value.trim()) continue;
       const first = value.split('\\n').map((l) => l.trim()).find((l) => l.length > 8);
-      const shown = first ? viewer(area, first, root) : '';
-      const i = shown ? text.indexOf(shown) : -1;
-      text = i >= 0 ? text.slice(0, i) + value + text.slice(i + shown.length)
-        : text.includes(first || value.trim()) ? text : `${text}\\n\\n${value}`;
+      const box = first && viewer(area, first, root);
+      if (box) views.set(box, value);
+      else tail.push([first || value.trim(), value]);
     }
-    return text;
+    const branches = new Set();
+    for (const el of [...titles, ...views.keys()])
+      for (let p = el.parentElement; p && !branches.has(p); p = p.parentElement) branches.add(p);
+    return {titles, views, branches, tail};
   };
-  // Index line starts once. A title can prefix a line with an adjacent edit link.
-  const headingLines = (root, text) => {
-    const start = {};
-    const entries = Array.from(root.querySelectorAll('h1, h2, h3, h4, h5, h6'), (h) => {
-      const title = squash(h.innerText);
-      let node = start;
-      for (let i = 0; i < title.length; i++) node = (node[title[i]] ??= {});
-      node.lines ??= [];
-      return {h, title, lines: node.lines};
-    });
-    if (!entries.length) return [];
-    for (let end = text.length; end > 0;) {
-      const at = text.lastIndexOf('\\n', end - 1) + 1;
-      let node = start;
-      for (let i = at; i < end; i++) {
-        node = node[text[i]];
-        if (!node) break;
-        if (node.lines) node.lines.push(at);
-      }
-      end = at - 1;
+  // Only text directly on a path to a heading or code viewer lacks its own innerText.
+  const direct = (node, out) => {
+    const css = getComputedStyle(node.parentElement);
+    if (css.visibility !== 'visible') return;
+    let text = node.data;
+    const collapse = !/pre|break-spaces/.test(css.whiteSpace);
+    if (collapse) {
+      text = text.replace(/[ \\t\\n\\r]+/g, ' ');
+      if (text.startsWith(' ')) out.separate(' ');
+      text = text.replace(/^ | $/g, '');
     }
-    return entries;
-  };
-  const prefix = (text, at = 0) => {
-    let sample = '';
-    for (let i = at; i < text.length && sample.length < 40; i++)
-      if (!/\\s/.test(text[i])) sample += text[i];
-    return sample;
-  };
-  // Sample the next rendered sibling, as innerText sees it in the document.
-  const following = (root, h) => {
-    let node = h;
-    for (let i = 0; i < 200 && node !== root; i++) {
-      if (!node.nextSibling) { node = node.parentNode; continue; }
-      node = node.nextSibling;
-      if (node.nodeType === Node.ELEMENT_NODE && !drawn(node, false) && getComputedStyle(node).display !== 'contents') continue;
-      const sample = prefix(node.nodeType === Node.TEXT_NODE ? node.data : node.innerText || '');
-      if (sample) return sample;
+    if (css.textTransform === 'uppercase' || css.textTransform === 'lowercase') {
+      const lang = node.parentElement.closest('[lang]')?.lang?.match(/^[a-z]{2,3}(?=-|$)/i)?.[0] || 'und';
+      text = css.textTransform === 'uppercase' ? text.toLocaleUpperCase(lang) : text.toLocaleLowerCase(lang);
     }
-    return '';
+    out.put(text);
+    if (collapse && /[ \\t\\n\\r]$/.test(node.data)) out.separate(' ');
   };
-  // Try the contents entry and the heading. On a miss keep the first candidate.
-  const headingAt = (text, at, root, {h, title, lines}) => {
-    while (lines.length && lines.at(-1) < at) lines.pop();
-    let first = -1, beside, after;
-    for (let n = lines.length - 1; n >= 0; n--) {
-      const i = lines[n], end = i + title.length;
-      const rest = text.slice(end, lineEnd(text, end));
-      if (rest.trim() && bare(rest) !== (beside ??= bare(besides(h)))) {
-        if (first < 0) lines.pop();
-        continue;
-      }
-      if (first < 0 && !n) return i;
-      after ??= following(root, h);
-      if (prefix(text, end).startsWith(after)) return i;
-      if (first >= 0) break;
-      first = i;
-    }
-    return first;
-  };
-  const lineEnd = (text, i) => {
-    const end = text.indexOf('\\n', i);
-    return end < 0 ? text.length : end;
+  const boundary = (el, display) => {
+    if (display === 'contents' || display.startsWith('inline') || el instanceof SVGElement) return '';
+    if (display === 'table-cell') return '';
+    return el.tagName === 'P' && display === 'block' ? '\\n\\n' : '\\n';
   };
   const reading = () => {
-    const root = main();
-    const text = root ? code(root.innerText, root) : '';
-    const pieces = [], headings = [];
-    let at = 0, length = 0;
-    const put = (piece) => { pieces.push(piece); length += piece.length; };
-    for (const entry of root ? headingLines(root, text) : []) {
-      const {h, title: heading} = entry;
-      const i = headingAt(text, at, root, entry);
-      if (i < 0) continue;
-      const level = Number(h.tagName[1]);
-      put(text.slice(at, i));
-      headings.push({offset: length, level, text: heading});
-      put(`${'#'.repeat(level)} ${heading}`);
-      at = lineEnd(text, i);
+    const root = main(), out = output();
+    if (!root) return out.done();
+    const {titles, views, branches, tail} = sources(root);
+    const stack = [root];
+    while (stack.length) {
+      const el = stack.pop();
+      if (typeof el === 'string') { out.separate(el); continue; }
+      if (el.nodeType === Node.TEXT_NODE) { direct(el, out); continue; }
+      if (el.nodeType !== Node.ELEMENT_NODE) continue;
+      const style = getComputedStyle(el), display = style.display;
+      if (display === 'none' || (el === root && display !== 'contents' && !el.checkVisibility())) continue;
+      if (display === 'table-cell' && el.previousElementSibling) out.put('\\t');
+      const title = titles.has(el), gap = title ? '\\n' : boundary(el, display);
+      out.separate(gap);
+      if (title) out.put(squash(el.innerText), Number(el.tagName[1]));
+      else if (views.has(el)) out.put(views.get(el));
+      else if (branches.has(el) && style.contentVisibility !== 'hidden' && !(el.tagName === 'DETAILS' && !el.open)) {
+        if (gap) stack.push(gap);
+        for (let child = el.lastChild; child; child = child.previousSibling) stack.push(child);
+        continue;
+      } else if (el.tagName === 'BR') out.put('\\n');
+      else if (el instanceof SVGElement) {
+        for (const t of el.querySelectorAll('text')) if (drawn(t, false)) out.put(t.textContent);
+      } else out.put(el.innerText);
+      out.separate(gap);
     }
-    put(text.slice(at));
-    return {text: pieces.join(''), headings};
+    const doc = out.done();
+    for (const [first, value] of tail) if (!doc.text.includes(first)) doc.text += '\\n\\n' + value;
+    return doc;
   };
   const pattern = (words, word, flags) => {
     const quoted = words.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&');
