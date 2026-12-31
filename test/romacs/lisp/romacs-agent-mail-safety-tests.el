@@ -212,6 +212,97 @@ it makes a header, changes nothing there and leaves nothing undone here."
                                                         romacs-mail-send--kind)))))
               (global-flyspell-mode (if flyspell 1 -1)))))))))
 
+(ert-deftest romacs-agent-mail-safety-a-draft-without-its-mode-is-none ()
+  "One that a hook gave another mode is refused, and not left."
+  (romacs-agent-mail-safety-tests--with
+    (let ((message-setup-hook (list #'fundamental-mode)))
+      (dolist (tool '(("mail_draft" "show" :false) ("mail_send") ("mail_send" "dry_run" t)))
+        (ert-info ((format "%S" tool) :prefix "Call: ")
+          (let ((answer (apply #'romacs-agent-mail-safety-tests--call (car tool) "to" "a@example.org" "body" "Text." (cdr tool))))
+            (should (eq 'error (car-safe answer)))
+            (should (string-search "fundamental-mode" (cadr answer))))
+          (should romacs-agent-mail-safety-tests--made)
+          (should-not (cl-some #'buffer-live-p romacs-agent-mail-safety-tests--made))
+          (should-not romacs-agent-mail-safety-tests--asked)
+          (setq romacs-agent-mail-safety-tests--made nil))))))
+
+(ert-deftest romacs-agent-mail-safety-a-mode-ends-with-its-draft ()
+  "Where a hook kills a new draft and goes to another, that one gets no mode."
+  (dolist (how '(mode tool))
+    (ert-info ((symbol-name how) :prefix "Made by: ")
+      (romacs-agent-mail-safety-tests--with
+        (let* ((mine (progn (romacs-mail-compose "b@example.org" "Mine") (set-buffer-modified-p nil) (current-buffer)))
+               (state (lambda () (list (buffer-local-value 'major-mode mine)
+                                       ;; A window that showed the one killed shows this.
+                                       (cl-remove-if (lambda (local) (memq (car-safe local) '(buffer-display-count buffer-display-time)))
+                                                     (buffer-local-variables mine))
+                                       (romacs-agent-mail-safety-tests--state mine))))
+               (before (funcall state)) (killed nil)
+               (answer (with-temp-buffer
+                         (let ((change-major-mode-hook (list (lambda ()
+                                                               (push (current-buffer) killed)
+                                                               (set-buffer mine)
+                                                               (kill-buffer (car killed))))))
+                           (if (eq how 'tool) (romacs-agent-mail-safety-tests--call "mail_draft" "to" "a@example.org" "show" :false)
+                             (with-current-buffer (generate-new-buffer "*new*")
+                               (condition-case failure (message-mode) (error (list 'error (cadr failure))))))))))
+          (should (equal '(error "Selecting deleted buffer") answer))
+          (should (length= killed 1))
+          (should-not (buffer-live-p (car killed)))
+          (should (equal before (funcall state)))
+          (should (buffer-local-value 'romacs-mail-send--transport-mode mine)))))))
+
+(ert-deftest romacs-agent-mail-safety-a-form-letter-is-asked-for-by-its-own-recipient ()
+  "Also where a hook of its mode goes to another draft."
+  (romacs-agent-mail-safety-tests--with
+    (let* ((mine (romacs-agent-mail-safety-tests--mine)) (before (romacs-agent-mail-safety-tests--state mine)) (asked nil)
+           (message-mode-hook (list (car (romacs-agent-mail-safety-tests--strays mine)))))
+      (insert (string-replace "a@" "one@" romacs-agent-mail-safety-tests--text) message-form-letter-separator
+              (string-replace "a@" "two@" romacs-agent-mail-safety-tests--text))
+      (cl-letf (((symbol-function 'y-or-n-p) (lambda (prompt) (push prompt asked) nil)))
+        (save-window-excursion (message-send-form-letter)))
+      (should (length= asked 2))
+      (should (string-search "one@example.org" (cadr asked)))
+      (should (string-search "two@example.org" (car asked)))
+      (should-not (memq mine romacs-agent-mail-safety-tests--seen))
+      (should (equal before (romacs-agent-mail-safety-tests--state mine))))))
+
+(ert-deftest romacs-agent-mail-safety-a-mail-is-encrypted-to-whom-it-goes ()
+  "The keys are of the sender and recipients that `message-header-hook' leaves.
+A Bcc that would show is asked about, once, whether the hook adds it or has
+the mail encrypted that had it, and by hand as by a tool."
+  (dolist (how '(tool hand))
+    (pcase-dolist (`(,bcc ,encrypts) '((nil draft) (nil hook) (draft draft) (draft hook) (hook draft) (hook hook)))
+      (ert-info ((format "%s, Bcc of the %s, encrypted by the %s" how bcc encrypts) :prefix "Sent by: ")
+        (romacs-agent-mail-safety-tests--with
+          (let* ((keyed nil) (asked nil) (sent nil) (secure (lambda () (mml-secure-message-encrypt-pgpmime 'dontsign)))
+                 (romacs-mail-accounts (cons '("Home" :address "home@example.org" :smtp "smtp.example.org:587") romacs-mail-accounts))
+                 (mml-encrypt-alist `(("pgpmime" ,(lambda (&rest _)
+                                                    (push (list (message-options-get 'message-sender) (message-options-get 'message-recipients)) keyed)
+                                                    (goto-char (point-min)) (insert "Content-Type: text/x-keyed\n\n"))
+                                       list)))
+                 (message-header-hook (list (lambda ()
+                                              (romacs-agent-mail-safety-tests--put "From" "home@example.org")
+                                              (romacs-agent-mail-safety-tests--put "To" "c@example.org")
+                                              (when (eq bcc 'hook) (romacs-agent-mail-safety-tests--put "Bcc" "d@example.org"))
+                                              (when (eq encrypts 'hook) (save-restriction (widen) (funcall secure)))))))
+            (if (eq how 'tool)
+                (let ((answer (romacs-agent-mail-safety-tests--call
+                               "mail_send" "to" "a@example.org" "bcc" (if (eq bcc 'draft) "d@example.org" :null)
+                               "body" "Text." "encrypt" (if (eq encrypts 'draft) t :false))))
+                  (when (eq 'error (car-safe answer)) (setq asked (cdr answer)))
+                  (setq sent romacs-agent-mail-safety-tests--asked))
+              (romacs-mail-compose "a@example.org" "Plans" (and (eq bcc 'draft) '(("Bcc" . "d@example.org"))))
+              (when (eq encrypts 'draft) (funcall secure))
+              (setq-local message-send-mail-function (lambda () (push (buffer-string) sent)))
+              (cl-letf (((symbol-function 'yes-or-no-p) (lambda (prompt) (push prompt asked) t)))
+                (message-send)))
+            (should (length= asked (if bcc 1 0)))
+            (when bcc (should (string-search "Bcc" (car asked))))
+            (if (and bcc (eq how 'tool)) (progn (should-not sent) (should-not keyed))
+              (should (length= sent 1))
+              (should (equal `(("home@example.org" ,(if bcc "c@example.org, d@example.org" "c@example.org"))) keyed)))))))))
+
 (ert-deftest romacs-agent-mail-safety-a-citation-stays-in-its-draft ()
   "What cites an original writes in the draft alone, wherever the user's
 functions for it go."
@@ -320,6 +411,69 @@ times at most and only while the call waits."
                (funcall (nth 2 (pop romacs-agent-mail-safety-tests--asked)) nil (romacs-mail--error "closed" "Closed"))
                (should (string-search "Closed" (cadr (should-error (funcall (nth 1 call)) :type 'user-error))))))
             (should-not romacs-agent-mail-safety-tests--asked)))))))
+
+(ert-deftest romacs-agent-mail-safety-the-folders-are-those-of-the-daemon-there-is ()
+  "Mail can come to a new folder while the daemon is gone, and nothing tells of
+it: what was read from it before is not known any more."
+  (dolist (tool '(("mail_search" "account" "Work") ("mail_tag" "account" "Work" "action" "flag" "dry_run" t) ("mail_status")))
+    (ert-info ((car tool) :prefix "Tool: ")
+      (let ((pipes nil))
+        (unwind-protect
+            (romacs-agent-mail-safety-tests--with
+              (let* ((connect (lambda ()
+                                (push (make-pipe-process :name "mail-daemon" :buffer nil :noquery t :sentinel #'ignore) pipes)
+                                (setq romacs-mail--conn (romacs-mail--conn-make :rpc (romacs-agent-rpc-make (car pipes)) :ready t))))
+                     (read-as (lambda (&rest folders)
+                                (romacs-agent-mail-safety-tests--reply
+                                 "tags" (romacs-mcp--object "tags" (vector (romacs-mcp--object "tag" "work" "threads" (length folders)))
+                                                            "folders" (vconcat folders)))))
+                     (romacs-mail--tags-conn nil))
+                (funcall connect)
+                (romacs-mail-known-tags)
+                (funcall read-as "Work/Inbox")
+                (should (equal '(("work") ("Work/Inbox")) (list (romacs-mail-known-tags) (romacs-mail-known-folders))))
+                (should-not romacs-agent-mail-safety-tests--asked)
+                (delete-process (car pipes))
+                (should-not (romacs-mail-folders-current-p))
+                (should-not (romacs-mail-known-folders))
+                (funcall connect)
+                (should-not (romacs-mail-known-folders))
+                (let ((call (apply #'romacs-agent-mail-safety-tests--call tool)))
+                  (funcall read-as "Work/Inbox" "Work/New")
+                  (should (equal '("Work/Inbox" "Work/New") (romacs-mail-known-folders)))
+                  (pcase-let ((`(,method ,params ,reply) (pop romacs-agent-mail-safety-tests--asked)))
+                    (if (equal method "search")
+                        (should (string-search "folder:Work/New" (or (gethash "query" params) (gethash "change" params))))
+                      (should (equal "status" method))
+                      (funcall reply (romacs-mcp--object) nil)
+                      (let ((status (car (funcall (nth 1 call)))))
+                        (should (equal ["Work/Inbox" "Work/New"] (gethash "folders" status)))
+                        (should (equal "[{\"tag\":\"work\",\"threads\":2}]" (json-serialize (gethash "tags" status))))))))
+                (should-not romacs-agent-mail-safety-tests--asked)
+                ;; Others that look for the tags find them read, until the next daemon.
+                (romacs-mail-known-tags)
+                (should-not romacs-agent-mail-safety-tests--asked)
+                (funcall connect)
+                (romacs-mail-known-tags)
+                (romacs-mail-known-tags)
+                (should (equal '("tags") (mapcar #'car romacs-agent-mail-safety-tests--asked)))))
+          (mapc #'delete-process pipes))))))
+
+(ert-deftest romacs-agent-mail-safety-a-body-is-as-long-as-was-asked ()
+  "None of it is also a length, and one below that is refused."
+  (romacs-agent-mail-safety-tests--with
+    (let ((read (lambda (body most)
+                  (let ((call (romacs-agent-mail-safety-tests--call "mail_read" "message" "a@example.org" "max_body_chars" most)))
+                    (romacs-agent-mail-safety-tests--reply
+                     "show" (romacs-mcp--object "messages" (vector (romacs-mcp--object "mail" "a@example.org" "body" body))))
+                    (let ((message (aref (gethash "messages" (car (funcall (nth 1 call)))) 0)))
+                      (mapcar (lambda (key) (gethash key message)) '("body" "body_length" "body_truncated")))))))
+      (should (equal '("" 5 t) (funcall read "Hello" 0)))
+      (should (equal '("" 0 :false) (funcall read "" 0)))
+      (should (equal '("H" 5 t) (funcall read "Hello" 1)))
+      (should (equal '("Hello" 5 :false) (funcall read "Hello" 5)))
+      (should (string-search "max_body_chars" (cadr (romacs-agent-mail-safety-tests--call "mail_read" "message" "a@example.org" "max_body_chars" -1))))
+      (should-not romacs-agent-mail-safety-tests--asked))))
 
 (defun romacs-agent-mail-safety-tests--put (header value)
   "Have HEADER be VALUE, or gone when nil, as `message-header-hook' finds it."

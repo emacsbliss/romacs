@@ -27,8 +27,6 @@
 (declare-function message-buffer-name "message" (type &optional to group))
 (declare-function message-send-mail "message" (&optional _))
 (declare-function message-fix-before-sending "message" ())
-(declare-function message-options-set-recipient "message" ())
-(declare-function mml-secure-bcc-is-safe "mml-sec" ())
 (declare-function mml-secure-is-encrypted-p "mml-sec" (&optional tag-present))
 (declare-function message-goto-body "message" (&optional interactive))
 (declare-function message-fetch-field "message" (header &optional not-all))
@@ -215,7 +213,9 @@ It is to ARGUMENTS or answers ORIG-MSG.  No window changes."
         ("compose" (set-buffer (romacs-agent-mail--compose-new arguments)))
         (_ (user-error "Unknown compose mode %S; expected compose, reply, reply_all, or forward" mode)))
       (unless (eq (current-buffer) draft)
-        (user-error "Another draft, %s, came in the way of this one; nothing was done" (buffer-name))))))
+        (user-error "Another draft, %s, came in the way of this one; nothing was done" (buffer-name)))
+      (unless (derived-mode-p 'message-mode)
+        (user-error "The new draft is in `%s', not `message-mode', as a hook left it; nothing was done" major-mode)))))
 
 (defun romacs-agent-mail--build-compose (mode arguments &optional orig-msg)
   "Create a styled `message-mode' buffer for MODE, ARGUMENTS, and ORIG-MSG.
@@ -361,7 +361,6 @@ sends one or is done for one that went.  A question is refused as an error."
       (save-current-buffer (message-mode))
       (message-fix-before-sending)
       (message-run-hook 'message-send-hook)
-      (mml-secure-bcc-is-safe)
       (when (and (mml-secure-is-encrypted-p 'anywhere) (not (mml-secure-is-encrypted-p)))
         (user-error "This message has a <#secure tag, but is not going to be encrypted"))
       (romacs-agent-mail--check-recipients)
@@ -376,9 +375,7 @@ sends one or is done for one that went.  A question is refused as an error."
                                      :headers (romacs-agent-mail--summary-headers t)
                                      :policy (romacs-agent-mail--recipient-policy (current-buffer))
                                      :spool (romacs-mail-send-spool-buffer (current-buffer))))))
-      (let ((message-options message-options))
-        (message-options-set-recipient)
-        (message-send-mail)))
+      (let ((message-options message-options)) (message-send-mail)))
     sent))
 
 (defun romacs-agent-mail--encode-to-spool (buf)

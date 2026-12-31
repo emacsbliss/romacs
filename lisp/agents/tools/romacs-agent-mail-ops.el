@@ -36,6 +36,7 @@
 (declare-function romacs-mail-folders-current-p "romacs-mail-bridge" ())
 (declare-function romacs-mail-known-folders "romacs-mail-bridge" ())
 (declare-function romacs-mail-tags-refresh "romacs-mail-find" (&optional done))
+(declare-function romacs-mail-tags-and-folders "romacs-mail-bridge" ())
 (declare-function romacs-mail-view-context "romacs-mail-bridge" (buffer))
 
 (defvar romacs-mail-accounts)
@@ -209,29 +210,36 @@ Never loads `romacs-mail' when it is not already loaded."
               "key" (or (plist-get entry :key) :null)))
            romacs-mail-saved-searches)))
 
+(defun romacs-agent-mail--read-tags (on-ok on-err)
+  "Have the session read its tags and folders anew, then call ON-OK, or ON-ERR."
+  (romacs-mail-tags-refresh
+   (lambda (err)
+     (if err (funcall on-err (romacs-agent-mail--err-text err))
+       (condition-case failure (funcall on-ok)
+         ((error quit) (funcall on-err (error-message-string failure))))))))
+
 (defun romacs-agent-mail--status (_arguments)
   "Return accounts, index stats, tags, folders, saved searches, and active view."
-  (require 'romacs-mail)
+  (require 'romacs-mail-bridge)
+  (require 'romacs-mail-find)
   (romacs-agent-mail--defer
    romacs-agent-mail--rpc-timeout
    (lambda (resolve reject)
-     (let ((status-res :pending)
-           (tags-res :pending))
+     (let ((status-res :pending) (tags-read nil))
        (cl-flet ((finish ()
-                   (when (and (not (eq status-res :pending)) (not (eq tags-res :pending)))
-                     (let ((view (romacs-agent-mail--live-context)))
+                   (when (and tags-read (not (eq status-res :pending)))
+                     (pcase-let ((view (romacs-agent-mail--live-context)) (`(,tags ,folders) (romacs-mail-tags-and-folders)))
                        (funcall resolve
                                 (romacs-mcp--object
                                  "accounts" (romacs-agent-mail--merge-accounts status-res)
                                  "index" (or (and (hash-table-p status-res) (gethash "index" status-res)) :null)
-                                 "tags" (or (and (hash-table-p tags-res) (gethash "tags" tags-res)) [])
-                                 "folders" (or (and (hash-table-p tags-res) (gethash "folders" tags-res)) [])
+                                 "tags" (vconcat (cl-loop for (tag . threads) in tags
+                                                          collect (romacs-mcp--object "tag" tag "threads" threads)))
+                                 "folders" (vconcat folders)
                                  "saved_searches" (romacs-agent-mail--saved-searches)
                                  "view" (or (and view (gethash "active" view)) :null)))))))
          (romacs-agent-mail--rpc "status" nil (lambda (r) (setq status-res r) (finish)) reject)
-         (romacs-agent-mail--rpc
-          "tags" (romacs-agent-rpc-object "utc_offset" (romacs-agent-mail--utc-offset))
-          (lambda (r) (setq tags-res r) (finish)) reject))))))
+         (romacs-agent-mail--read-tags (lambda () (setq tags-read t) (finish)) reject))))))
 
 ;;;; mail_search
 

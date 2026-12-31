@@ -4381,7 +4381,6 @@ It should typically alter the sending method in some way or other."
   (message-update-smtp-method-header)
   (message-fix-before-sending)
   (message-run-hook 'message-send-hook)
-  (mml-secure-bcc-is-safe)
   (when message-confirm-send
     (or (y-or-n-p "Send message? ")
 	(keyboard-quit)))
@@ -4861,6 +4860,9 @@ NEWS when it is posted too."
 	  (erase-buffer)
 	  (with-current-buffer mailbuf
 	    (message--complete-mail-headers news)
+	    ;; Its hook can change to whom the mail goes and that it is encrypted.
+	    (mml-secure-bcc-is-safe)
+	    (message-options-set-recipient)
 	    (setq options message-options))
 	  (setq message-options options)
 	  ;; Avoid copying text props (except hard newlines).
@@ -8127,7 +8129,7 @@ Header and body are separated by `mail-header-separator'."
       (setq buff (generate-new-buffer "*mail - form letter*"))
       (with-current-buffer buff
 	(insert text)
-	(message-mode)
+	(save-current-buffer (message-mode))
 	(setq to (message-fetch-field "To"))
 	(switch-to-buffer buff)
 	(when force

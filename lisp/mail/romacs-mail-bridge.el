@@ -22,6 +22,8 @@
 (declare-function romacs-mail-show "romacs-mail-show" (thread-id &optional query single terms))
 
 (defvar romacs-mail--folders)
+(defvar romacs-mail--tag-counts)
+(defvar romacs-mail--tags-conn)
 (defvar romacs-mail--tags-read)
 (defvar romacs-mail--tags-old)
 (defvar romacs-mail-show--message-id)
@@ -46,13 +48,19 @@ Compare it by `eq': what a daemon numbers is its own, and another's differs."
   (and (romacs-mail-connected-p) romacs-mail--conn))
 
 (defun romacs-mail-folders-current-p ()
-  "Non-nil when the folders were read, and no mail changed since."
-  (and (boundp 'romacs-mail--folders) (> romacs-mail--tags-read romacs-mail--tags-old)))
+  "Non-nil when the daemon there is now said the folders, and no mail changed.
+What changed while there was none is not told once it is there again."
+  (and (boundp 'romacs-mail--folders) (> romacs-mail--tags-read romacs-mail--tags-old)
+       (eq romacs-mail--tags-conn (romacs-mail-connection))))
+
+(defun romacs-mail-tags-and-folders ()
+  "Return (TAGS FOLDERS) as last read, each tag as (TAG . THREADS)."
+  (list romacs-mail--tag-counts romacs-mail--folders))
 
 (defun romacs-mail-known-folders ()
   "Return cached daemon mail folders list, or nil when not fetched yet.
-Nil too when mail changed since, until they were read anew: it can be in a
-folder that is new."
+Nil too when mail changed since, or the daemon was gone, until they were read
+anew: it can be in a folder that is new."
   (and (romacs-mail-folders-current-p) romacs-mail--folders))
 
 (defun romacs-mail-decode-body (msg &optional no-decrypt)

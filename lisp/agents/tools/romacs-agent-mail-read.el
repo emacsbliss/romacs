@@ -158,7 +158,7 @@ SHOW-P requests one reply beside the user."
                (limit (plist-get opts :limit))
                (`(,page ,total ,next) (romacs-agent-mail-core-page
                                        msgs matches (plist-get opts :unread-only) offset limit))
-               (cap (max 1 (or (plist-get opts :max-body) (if (length= page 1) 32000 8000))))
+               (cap (or (plist-get opts :max-body) (if (length= page 1) 32000 8000)))
                (decrypt (plist-get opts :decrypt))
                (messages (romacs-agent-mail--read-slice page cap decrypt (and (null (cdr msgs)) show-p))))
     (romacs-mcp--object
@@ -215,6 +215,8 @@ SHOW-P requests one reply beside the user."
                      :max-body (romacs-mcp-arg arguments "max_body_chars"))))
     (unless (member mode '("messages" "tree"))
       (user-error "mode must be \"messages\" or \"tree\""))
+    (when (< (or (plist-get opts :max-body) 0) 0)
+      (user-error "max_body_chars must not be negative"))
     (romacs-agent-mail--defer
      romacs-agent-mail--rpc-timeout
      (lambda (resolve reject waiting-p)
