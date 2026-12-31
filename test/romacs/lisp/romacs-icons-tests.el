@@ -359,6 +359,49 @@
            (funcall is "nf-md-trash_can_outline" "topic has 2 commits HEAD lacks")))
       (delete-file file))))
 
+(defvar romacs-agent-log--end)          ; Of the chat's own file.
+
+(ert-deftest romacs-icons-questions-that-lose-work-say-so ()
+  "Killing a modified buffer, leaving with one, and taking an agent's turns back."
+  (require 'rmc)
+  (require 'romacs-agent-menu)
+  (let* ((asked nil) (files nil) (ask (lambda (question &rest _) (push question asked) t))
+         (is (lambda (name words)
+               (let ((question (pop asked)))
+                 (should (romacs-icons-tests--is (substring question 0 1) name))
+                 (should (string-search words question))))))
+    (romacs-icons-tests--shown
+     (with-temp-buffer
+       (insert "unsaved")
+       (setq buffer-file-name "/nowhere/unsaved" romacs-agent-log--end (point-max))
+       (goto-char (point-min))
+       (cl-letf (((symbol-function 'read-multiple-choice) (lambda (question &rest _) (push question asked) '(?n "no")))
+                 ((symbol-function 'save-some-buffers) #'ignore)
+                 ((symbol-function 'kill-emacs) (lambda (&rest _) (error "Left")))
+                 ((symbol-function 'yes-or-no-p) (lambda (question) (push question asked) nil))
+                 ((symbol-function 'y-or-n-p) ask) ((symbol-function 'message) #'ignore)
+                 ((symbol-function 'run-at-time) (lambda (_ _ function) (funcall function)))
+                 ;; SMELL(test-stub): the question is what is tested, no session runs.
+                 ((symbol-function 'romacs-agent-menu--session) #'ignore)
+                 ((symbol-function 'romacs-agent-log-turns-here) (lambda () 4))
+                 ((symbol-function 'romacs-agent-log-turns-text) #'ignore)
+                 ;; SMELL(test-stub): with a checkpoint and without, no repository behind it.
+                 ((symbol-function 'romacs-agent-diff--checkpoints) (lambda (_) files))
+                 ((symbol-function 'romacs-agent-rollback) (lambda (_ _ then &rest _) (funcall then '(:clobbered ("a.txt"))))))
+         (kill-buffer--possibly-save (current-buffer))
+         (funcall is "nf-md-trash_can_outline" "modified; kill anyway?")
+         (save-buffers-kill-emacs)
+         (funcall is "nf-md-trash_can_outline" "exit anyway?")
+         (romacs-agent-chat-rollback)
+         (funcall is "nf-md-trash_can_outline" "Restore them anyway?")
+         (funcall is "nf-md-robot" "its conversation only?")
+         (setq files '((4 start)))
+         (romacs-agent-chat-rollback)
+         (pop asked)
+         (funcall is "nf-md-trash_can_outline" "and its files?"))
+       (set-buffer-modified-p nil)
+       (setq buffer-file-name nil)))))
+
 (ert-deftest romacs-icons-a-notice-leads-with-its-kind-while-icons-show ()
   "An error has the icon of errors, and none where the options say so."
   (require 'romacs-layer)
