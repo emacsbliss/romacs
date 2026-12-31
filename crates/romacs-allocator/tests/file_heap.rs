@@ -335,13 +335,16 @@ fn racing_forks() {
     ASK.store(ask_write.as_raw_fd(), Ordering::Relaxed);
     ANSWER.store(answer_read.as_raw_fd(), Ordering::Relaxed);
     let published = OnceLock::new();
+    let before = file_heap::stats().mapped;
     let child_ok = std::thread::scope(|scope| {
         let forker = scope.spawn(|| {
             MODE.store(ALLOCATE, Ordering::Relaxed);
             fork(|_| inherited() && published.get().is_some_and(|fresh: &Vec<u8>| fresh.len() == 64 * MB && all(fresh, 0x42))).ok()
         });
         read_byte(&ask_read);
-        let fresh = vec![0x42u8; 64 * MB];
+        // More room than earlier scenarios freed at one place, or no span would be mapped for it.
+        let mut fresh = Vec::with_capacity(512 * MB);
+        fresh.resize(64 * MB, 0x42);
         PROBE_AT.store(fresh.as_ptr() as usize, Ordering::Relaxed);
         published.set(fresh).expect("one block");
         write_byte(&answer_write);
@@ -349,6 +352,7 @@ fn racing_forks() {
     });
     let fresh = published.into_inner().expect("the writer's block");
     assert!(file_heap::owns(fresh.as_ptr() as usize), "the block is the writer's");
+    assert!(file_heap::stats().mapped >= before + 512 * MB, "the block took a fresh span");
     assert!(child_ok, "the child of a fork made while the writer mapped a fresh span");
 
     // The writer's fork that nobody asked to be lazy shows its child the heap
