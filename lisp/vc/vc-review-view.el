@@ -134,15 +134,20 @@ recorded its files at the commit ROW is at."
 
 ;;; Column layout
 
+(defun vc-review--count-mark (role mark face)
+  "ROLE's icon, or MARK without icons, in FACE.  A glyph, wider than its
+column, takes a space after it."
+  (concat (or (vc-icon role face) (propertize mark 'face face)) (and (romacs-icons-p 'vc) " ")))
+
 (defun vc-review-count-widths (rows)
   "The widths (AHEAD . BEHIND) of the ahead and behind parts of ROWS' counts
 cells: each its widest, at least one column for the ahead part."
-  (let ((ahead 1) (behind 0))
+  (let ((ahead 1) (behind 0) (mark (string-width (vc-review--count-mark 'vc-ahead "+" nil))))
     (dolist (row rows (cons ahead behind))
       (when (and (numberp (plist-get row :ahead)) (> (plist-get row :ahead) 0))
-        (setq ahead (max ahead (1+ (length (number-to-string (plist-get row :ahead)))))))
+        (setq ahead (max ahead (+ mark (length (number-to-string (plist-get row :ahead)))))))
       (when (and (numberp (plist-get row :behind)) (> (plist-get row :behind) 0))
-        (setq behind (max behind (1+ (length (number-to-string (plist-get row :behind))))))))))
+        (setq behind (max behind (+ mark (length (number-to-string (plist-get row :behind))))))))))
 
 (defun vc-review--count-width (widths)
   "The columns a counts cell of WIDTHS (`vc-review-count-widths') takes."
@@ -206,7 +211,7 @@ PROGRESS is zero when absent and OWNER is nil when absent."
 aligned in WIDTH columns; blank when COUNT is zero."
   (let* ((face (vc-review--face row face))
          (text (if (> count 0)
-                   (concat (or (vc-icon role face) (propertize mark 'face face))
+                   (concat (vc-review--count-mark role mark face)
                            (propertize (number-to-string count) 'face face))
                  "")))
     (concat (make-string (max 0 (- width (string-width text))) ?\s) text)))

@@ -202,7 +202,15 @@
     (should (equal widths '(5 . 5)))
     ;; Every cell as wide, each part right-aligned, behind in one column.
     (should (equal (mapcar #'string-width cells) '(11 11 11)))
-    (should (equal (mapcar #'substring-no-properties cells) '("  +13 -1013" "+1104      " "    ≡      ")))))
+    (should (equal (mapcar #'substring-no-properties cells) '("  +13 -1013" "+1104      " "    ≡      "))))
+  ;; A glyph, wider than its column, keeps a space before its count.
+  (let* ((romacs-icons-mode t) (romacs-icons-ascii nil) (romacs-icons-surfaces '(vc))
+         (romacs-icons-source 'romacs) (romacs-icons--font t)
+         (row '(:ahead 13 :behind 1013))
+         (widths (vc-review-count-widths (list row '(:ahead 1104 :behind 0)))))
+    (should (equal widths '(6 . 6)))
+    (should (string= (vc-review--counts row widths)
+                     (concat "  " (vc-icon 'vc-ahead) " 13 " (vc-icon 'vc-behind) " 1013")))))
 
 ;;; Temp repositories
 
