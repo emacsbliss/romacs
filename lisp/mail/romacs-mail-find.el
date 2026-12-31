@@ -63,7 +63,6 @@ field stays where it is from one to the other.  A subject of 75 is whole there."
 ;;; Tags and folders the index has
 
 (defvar romacs-mail--tag-counts nil "Alist of (TAG . THREADS) for every tag, as the daemon's `tags' last said.")
-
 (defvar romacs-mail--folders nil "Every folder `folder:' takes, as the daemon's `tags' last said.")
 (defvar romacs-mail--tags-conn nil "The connection to the daemon that said so.")
 (defvar romacs-mail--tags-asked 0 "The last reading of the tags and folders asked for, each by its number.")
