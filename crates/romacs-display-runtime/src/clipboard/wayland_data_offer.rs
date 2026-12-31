@@ -10,12 +10,14 @@ use super::wayland_data_control::{Bound, bind};
 use crate::wayland_guest::Guest;
 use romacs_display_protocol::Selection;
 
-use std::io::Write as _;
+use std::io::{ErrorKind, Write as _};
 use std::sync::Arc;
 
+use rustix::event::{PollFd, PollFlags, poll};
+use wayland_backend::client::WaylandError;
 use wayland_client::globals::GlobalListContents;
 use wayland_client::protocol::{wl_registry, wl_seat};
-use wayland_client::{Connection, Dispatch, QueueHandle, delegate_noop, event_created_child};
+use wayland_client::{Connection, Dispatch, DispatchError, EventQueue, QueueHandle, delegate_noop, event_created_child};
 use wayland_protocols::ext::data_control::v1::client::{
     ext_data_control_device_v1, ext_data_control_manager_v1, ext_data_control_offer_v1, ext_data_control_source_v1,
 };
@@ -80,36 +82,53 @@ fn send(mut to: std::fs::File, text: Arc<str>) {
     }
 }
 
+/// Serve QUEUE's pastes until the display goes.
+fn serve(mut queue: EventQueue<Serving>, connection: &Connection) {
+    loop {
+        match queue.blocking_dispatch(&mut Serving) {
+            Ok(_) => {}
+            // The whole display shares one socket, and a frame can fill it.
+            Err(DispatchError::Backend(WaylandError::Io(err))) if err.kind() == ErrorKind::WouldBlock => {
+                let _ = poll(&mut [PollFd::new(&connection.backend().poll_fd(), PollFlags::OUT)], None);
+            }
+            Err(err) => {
+                tracing::warn!("the clipboard's text is served no more: {err}");
+                return;
+            }
+        }
+    }
+}
+
 /// Offers text as this session's selections, and serves it to who pastes.
 pub(super) struct DataControlOwner {
     connection: Connection,
     handle: QueueHandle<Serving>,
     manager: ext_data_control_manager_v1::ExtDataControlManagerV1,
     device: ext_data_control_device_v1::ExtDataControlDeviceV1,
+    clipboard: Option<ext_data_control_source_v1::ExtDataControlSourceV1>,
+    primary: Option<ext_data_control_source_v1::ExtDataControlSourceV1>,
 }
 
 impl DataControlOwner {
     /// Bind data-control on GUEST's display and start serving, or `Ok(None)`
-    /// as for `bind`. The thread serves until the display goes.
+    /// as for `bind`.
     pub(super) fn connect(guest: &Guest) -> Result<Option<Self>, String> {
-        let Some(Bound { mut queue, manager, seat }) = bind::<Serving>(guest)? else {
+        let Some(Bound { queue, manager, seat }) = bind::<Serving>(guest)? else {
             return Ok(None);
         };
         let handle = queue.handle();
         let device = manager.get_data_device(&seat, &handle, ());
         std::thread::Builder::new().name("romacs-clipboard-owner".to_owned())
-            .spawn(move || loop {
-                if let Err(err) = queue.blocking_dispatch(&mut Serving) {
-                    tracing::warn!("the clipboard's text is served no more: {err}");
-                    return;
-                }
+            .spawn({
+                let connection = guest.connection().clone();
+                move || serve(queue, &connection)
             })
             .map_err(|err| format!("failed to start the clipboard owner: {err}"))?;
-        Ok(Some(Self { connection: guest.connection().clone(), handle, manager, device }))
+        Ok(Some(Self { connection: guest.connection().clone(), handle, manager, device, clipboard: None, primary: None }))
     }
 
     /// Make TEXT the SELECTION, or leave it empty.
-    pub(super) fn set_text(&self, selection: Selection, text: Option<&str>) -> Result<(), String> {
+    pub(super) fn set_text(&mut self, selection: Selection, text: Option<&str>) -> Result<(), String> {
         let source = text.map(|text| {
             let source = self.manager.create_data_source(&self.handle, Arc::from(text));
             for mime in TextMime::OFFERED {
@@ -117,9 +136,19 @@ impl DataControlOwner {
             }
             source
         });
-        match selection {
-            Selection::Clipboard => self.device.set_selection(source.as_ref()),
-            Selection::Primary => self.device.set_primary_selection(source.as_ref()),
+        let last = match selection {
+            Selection::Clipboard => {
+                self.device.set_selection(source.as_ref());
+                std::mem::replace(&mut self.clipboard, source)
+            }
+            Selection::Primary => {
+                self.device.set_primary_selection(source.as_ref());
+                std::mem::replace(&mut self.primary, source)
+            }
+        };
+        // A compositor without PRIMARY ignores the offer and never cancels it.
+        if let Some(last) = last {
+            last.destroy();
         }
         super::wayland_data_control::flush(&self.connection)
     }

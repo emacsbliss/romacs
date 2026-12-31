@@ -424,7 +424,7 @@ struct WaylandClipboard {
     /// Offers and images when this compositor has no data-control; text is
     /// then the library's.
     wl_paste: wl_paste::WlPaste,
-    /// Where the data-control reader binds, when it first reads.
+    /// Where data-control binds, at its first use.
     display: OwnedDisplayHandle,
 }
 
