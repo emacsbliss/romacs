@@ -513,7 +513,17 @@
   const STATES = [...SHOWING, 'class', 'disabled', 'value', 'aria-expanded', 'aria-pressed',
                   'aria-checked', 'aria-selected', 'aria-disabled'];
   let mutations = 0, inputs = 0, last = performance.now();
-  for (const event of ['input', 'change']) addEventListener(event, () => inputs++, true);
+  const received = new WeakSet();
+  addEventListener('change', () => inputs++, true);
+  addEventListener('input', (event) => {
+    inputs++;
+    received.add(event.composedPath()[0]);
+  }, true);
+  // Nested editors send input to the editing host. Native fields send it to themselves.
+  const inputTarget = (el) => {
+    if (!field(el)) while (parent(el)?.isContentEditable) el = parent(el);
+    return el;
+  };
   const loaded = performance.getEntriesByType('navigation')[0];
   if (loaded && loaded.loadEventEnd > 0) last = loaded.loadEventEnd;
   new MutationObserver((records) => {
@@ -682,12 +692,13 @@
     ready(ref, keys) {
       const el = elementOf(ref);
       if (!el) return {gone: true};
+      if (!keys) received.delete(inputTarget(el));
       return refusal(el, keys) || (keys ? {} : {line: lineOf(el, true)});
     },
-    state(ref, text) {
+    state(ref) {
       const el = elementOf(ref);
       if (!el) return {gone: true};
-      const left = accepts(el, false) || el.value === text ? null : focused() || 'nothing';
+      const left = accepts(el, false) || received.has(inputTarget(el)) ? null : focused() || 'nothing';
       return {line: lineOf(el, true), left};
     },
     head,
@@ -700,7 +711,7 @@
   return token;
 })()"
   "The read world's functions, installed once in it as
-`window.__romacsRead': `read', `act', `state' and `head'.  Returns the
+`window.__romacsRead': `read', `act', `ready', `state' and `head'.  Returns the
 world's token, which its callers check it still has.")
 
 (provide 'romacs-browser-read-script)

@@ -28,7 +28,7 @@
 (require 'romacs-browser-read-script)
 
 (defconst romacs-browser--read-world
-  (list "romacs-read" "__romacsRead" romacs-browser--read-script)
+  (list "romacs-read-2" "__romacsRead" romacs-browser--read-script)
   "The read world, as `romacs-browser-world-call' takes it.")
 
 (defvar romacs-browser--read-refs (make-hash-table)
@@ -105,10 +105,11 @@ Refusals give :error with :focus or :options, missing refs give :gone."
 Return :gone or :error on failure, or the field's :line before typing."
   (romacs-browser--read-call page nil nil "ready" ref (if keys t :false)))
 
-(defun romacs-browser-read-state (page ref text)
-  "Return PAGE's REF as :line after typing TEXT, or :gone.
-If REF lost focus and does not hold TEXT, :left says where focus went."
-  (romacs-browser--read-call page nil nil "state" ref text))
+(defun romacs-browser-read-state (page ref)
+  "Return PAGE's REF as :line after typing, or :gone.
+If REF lost focus and received no input since the last readiness check,
+:left says where focus went."
+  (romacs-browser--read-call page nil nil "state" ref))
 
 (defun romacs-browser-read-head (page &optional timeout focus)
   "PAGE's :url and :title as its document says them, the document's

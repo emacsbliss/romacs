@@ -34,7 +34,7 @@
 (declare-function romacs-browser-read-upload "romacs-browser-read" (page ref files))
 (declare-function romacs-browser-read-act "romacs-browser-read" (page ref action &optional value))
 (declare-function romacs-browser-read-ready "romacs-browser-read" (page ref keys))
-(declare-function romacs-browser-read-state "romacs-browser-read" (page ref text))
+(declare-function romacs-browser-read-state "romacs-browser-read" (page ref))
 (declare-function romacs-browser-url-from-input "romacs-browser-url" (input))
 (declare-function romacs-browser-show-page-in-buffer "romacs-browser-show" (buffer))
 (declare-function romacs-browser-downloads-destination "romacs-browser-downloads" (plist))
@@ -496,9 +496,9 @@ The page can still move focus in the milliseconds between this check and input."
     (when (plist-get did :type)
       (let ((before (plist-get (romacs-agent-browser--ready page target) :line)))
         (romacs-browser-call page "Input.insertText" (list :text value) 5)
-        (setq did (romacs-browser-read-state page target value))
+        (setq did (romacs-browser-read-state page target))
         (when (and (plist-get did :left) (equal (plist-get did :line) before))
-          (user-error "Element %s shows no change. Focus moved during input to %s. Check that field"
+          (user-error "Element %s shows no change. Focus moved during input to %s. Check the page before trying again"
                       target (plist-get did :left)))))
     (or (plist-get did :line) (format "%d (gone)" target))))
 
@@ -744,7 +744,7 @@ from (next_from: a position in the list, not a ref, where the rest start, of ele
 is in and the page settled: its url and title, changed (url, content, fields or nothing), each field's line as it \
 was set (fields, before any following action), pages it opened (opened), the dialogs it answered (dialogs), \
 the files it downloaded (downloads), its mail links (mailto), and the focused control after a press (focus), if any. \
-If a ref passes focus elsewhere, the error names the new focus. Focus can shift during input. \
+If a ref passes focus elsewhere, the error names the new focus. \
 fill, set first: [ref, value] pairs, in order: text for a field (replaces its text), a date, time, number or \
 color; an option's value or text for a select; true or false for a checkbox or radio. action, after: click; type \
 (replaces the field's text with text); press (text is keys in `kbd' notation, RET, TAB, <down>, C-a, sent to \

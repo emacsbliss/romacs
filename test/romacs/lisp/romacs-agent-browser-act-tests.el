@@ -64,6 +64,16 @@
     (let ((err (should-error (act "action" "type" "ref" (ref "Code") "text" "x") :type 'user-error)))
       (should (string-match-p "read-only" (error-message-string err))))))
 
+(ert-deftest romacs-agent-browser-refill-formatted-card-on-cef ()
+  (romacs-agent-browser-tests--on-form
+      "<input name=Card oninput='this.value=this.value.replace(/(.{4})(?=.)/g, &quot;$1 &quot;);cvc.focus()'>
+<input id=cvc name=CVC><button onclick='paid.push(cvc.value)'>Pay</button>
+<script>const paid=[]</script>"
+    (dolist (code '("12" "123"))
+      (act "fill" (vector (vector (ref "Card") "4242424242424242") (vector (ref "CVC") code))
+           "action" "click" "ref" (ref "Pay")))
+    (should (equal (romacs-agent-browser-tests--value page "paid.join()") "12,123"))))
+
 (ert-deftest romacs-agent-browser-focus-leaves-during-input-on-cef ()
   (romacs-agent-browser-tests--on-form
       "<input name=Code value=old onbeforeinput='event.preventDefault();nextField.focus()'><input id=nextField name=Next>"
