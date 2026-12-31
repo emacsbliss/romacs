@@ -465,7 +465,7 @@ else none.  The turn failing, or its harness ending, gives none."
                        (cond ((not (eq (romacs-agent-renew--holder session) token))
                               (remove-hook 'romacs-agent-event-functions waiter))
                              ((not (eq seen session)))
-                             ((and (eq (plist-get event :type) 'input) (equal (plist-get event :own) "renew-note"))
+                             ((and (eq (romacs-agent--own-type seen event) 'input) (equal (plist-get event :own) "renew-note"))
                               (setq asked t))
                              ((and (eq (plist-get event :type) 'done)
                                    (not (and asked (equal (romacs-agent-own-turn session) "renew-note")))))

@@ -162,11 +162,12 @@ answer not handled leaves its session starting)."
 
 (defun romacs-agent--apply-attachment-record (session process record)
   "Handle RECORD from PROCESS, one of SESSION's attachment connections."
-  (let ((notes-only (process-get process 'notes-only)) (lease (process-get process 'lease)))
+  (let* ((notes-only (process-get process 'notes-only)) (lease (process-get process 'lease))
+         (own (or (null lease) (romacs-agent--leased-p session lease))))
     (pcase (romacs-agent--attachment-record-kind record notes-only)
-      ;; Sent before another took its place.
-      ((and 'journal (guard lease) (guard (not (romacs-agent--leased-p session lease))))
-       (romacs-agent--record session record lease))
+      ;; Sent before another took its place: only what its run did counts.
+      ((and 'journal (guard (not own))) (romacs-agent--record session record lease))
+      ((and (or 'storage-gap 'refused) (guard (not own))))
       ('journal
        (unless (or notes-only (romacs-agent-caught-up session)) (romacs-agent--answer-gap session record))
        (unless notes-only (romacs-agent--kept session process))
@@ -193,11 +194,12 @@ answer not handled leaves its session starting)."
          (romacs-agent--raise session (list :type 'error :text "another server is attached"))))
       ('unexpected-notes-host
        ;; End the notes host so it releases the lock for the supervisor.
-       (when (eq (romacs-agent-connection session) process)
+       (when (and own (eq (romacs-agent-connection session) process))
          (setf (romacs-agent-connection session) nil))
        (delete-process process)
-       (run-at-time 0.1 nil #'romacs-agent--attach session romacs-agent--launch-tries nil (process-get process 'note-retry)
-                    (romacs-agent--lease session)))
+       (when own
+         (run-at-time 0.1 nil #'romacs-agent--attach session romacs-agent--launch-tries nil
+                      (process-get process 'note-retry) lease)))
       ('attached (romacs-agent--supervisor-attached session process record)))))
 
 (defun romacs-agent--filter-lines (process until)

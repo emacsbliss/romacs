@@ -422,10 +422,11 @@ to it.  Signal once another launch, or a stop, came in one of its waits."
         (setf (romacs-agent-unit session) unit)
         ;; It numbers its records from now on: notes wait for it to attach.
         (puthash (romacs-agent-id session) last romacs-agent--launched)
-        (romacs-agent--manifest session argv)
         (setf (romacs-agent-restored-tools session) nil)
-        ;; Its host can have sent its note as soon as it ran.
-        (when (romacs-agent--leased-p session lease) (romacs-agent--run-launched session))))))
+        ;; Its host can have sent its note as soon as it ran, and be stopped:
+        ;; the write below lets another turn read the one, or do the other.
+        (when (romacs-agent--leased-p session lease) (romacs-agent--run-launched session t))
+        (romacs-agent--manifest session argv)))))
 
 (defun romacs-agent--launch-under (session lease argv &rest more)
   "Launch SESSION's harness on ARGV and MORE, as `romacs-agent--launch' takes

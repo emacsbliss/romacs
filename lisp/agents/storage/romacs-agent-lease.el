@@ -146,10 +146,12 @@ or a quit before anything was told, the lease before it stands again."
           (unless (romacs-agent-lease-ended last) (setf (romacs-agent-lease-shadow last) nil))
           (puthash session last romacs-agent--leases))))))
 
-(defun romacs-agent--run-launched (session)
-  "SESSION's next run has its host: its records are awaited."
-  (when (romacs-agent--preparing-p session)
-    (setf (romacs-agent-lease-phase (romacs-agent--lease session)) 'awaited)))
+(defun romacs-agent--run-launched (session &optional started)
+  "SESSION's next run has its host: its records are awaited.
+STARTED says the host was seen to start: a stop come meanwhile has it to end."
+  (let ((lease (romacs-agent--lease session)))
+    (when (or (romacs-agent--preparing-p session) (and started (eq (romacs-agent-lease-phase lease) 'failed)))
+      (setf (romacs-agent-lease-phase lease) 'awaited))))
 
 (defun romacs-agent--void-run (session)
   "SESSION is stopped: a run still prepared is not started."
@@ -210,13 +212,15 @@ It is when either is not known: an older host's name says nothing."
   "Whether RECORD, a run's note, is of the run SESSION launched.
 One that names no run is when it comes after FLOOR, the last seq as it was
 launched, or when none is known.  With a launch that failed, a host that
-sends its records runs one another editor launched."
-  (let ((run (gethash "hostRun" (gethash "note" record))) (lease (romacs-agent--lease session)))
+sends its records runs one another editor launched.  One that names the
+run launched is its own even before that launch has returned."
+  (let* ((run (gethash "hostRun" (gethash "note" record))) (lease (romacs-agent--lease session))
+         (own (and (romacs-agent--minted-run run) (equal run (romacs-agent-lease-host-run lease)))))
     (pcase (romacs-agent-lease-phase lease)
       ('awaited (if (romacs-agent--minted-run run) (romacs-agent--host-awaited-p session run)
                   (or (not (integerp floor)) (> (or (gethash "seq" record) 0) floor))))
-      ('failed (not (eq session romacs-agent--journal-replay)))
-      ('preparing nil)
+      ('failed (or own (not (eq session romacs-agent--journal-replay))))
+      ('preparing own)
       (_ (> (or (gethash "seq" record) 0) (if (integerp floor) floor 0))))))
 
 (defun romacs-agent--before-run (session record floor)
