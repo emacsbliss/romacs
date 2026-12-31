@@ -567,7 +567,7 @@ On interruption report only keys whose key-down was never sent."
                        (or (plist-get (cdr watch) :until-start) most-positive-fixnum)))))
 
 (defun romacs-agent-browser--act (arguments)
-  "Reserve the page for the fills and action in ARGUMENTS, then report their effects."
+  "Reserve the page for ARGUMENTS, then report the effects of the act."
   (let* ((page (romacs-agent-browser--page arguments))
          (action (romacs-mcp-arg arguments "action"))
          (ref (romacs-mcp-arg arguments "ref"))
