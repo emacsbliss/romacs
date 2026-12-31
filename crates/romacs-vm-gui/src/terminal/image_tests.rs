@@ -433,10 +433,11 @@ fn replacement_charges_writer_and_reader_until_each_releases_its_pixels() {
     let descriptor =
         romacs_vm::TerminalRaster { key: replacement.pixels.uploads[0].key, width: 10000, height: 4000, rgba: vec![] };
     too_big.uploads.push(std::sync::Arc::new(descriptor));
-    assert!(projection.pixel_bytes(&too_big, false).is_err());
+    assert!(projection.has_room(&too_big, false).is_err());
     too_big.retired.clone_from(&replacement.pixels.retired);
-    assert_eq!(projection.pixel_bytes(&too_big, false), Ok(160_000_000));
-    let live = projection.pixel_bytes(&replacement.pixels, false).unwrap();
+    assert!(projection.has_room(&too_big, false).is_ok());
+    projection.has_room(&replacement.pixels, false).unwrap();
+    let live = replacement.pixels.uploads[0].rgba.len();
     let (_, new) = projection.apply(roundtrip(replacement)).unwrap();
     let overlap = new.uploads[0].rgba.len() + old.uploads[0].rgba.len();
     assert_eq!((live, overlap), (8 << 20, 16 << 20));

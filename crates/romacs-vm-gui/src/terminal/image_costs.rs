@@ -94,14 +94,22 @@ fn what_is_written_after_a_gallery_does_not_pay_for_it() {
             h.send(&(block(2, 1, u8::try_from(picture % 250).unwrap(), "") + "\r\n"));
         }
         h.send("$ ");
-        let typed = typed(&mut h);
-        let count = || romacs_vm::host::instruction_count().unwrap();
-        let before = count();
-        for _ in 0..STEPS {
-            h.send("one more line\r\n");
-            assert!(h.capture().is_some());
-        }
-        [typed, (count() - before) / u64::from(STEPS)]
+        let mut projection = Projection::default();
+        projection.apply(roundtrip(h.capture().unwrap())).unwrap();
+        let mut step = |input: &str| {
+            let count = || romacs_vm::host::instruction_count().unwrap();
+            let mut total = 0;
+            for _ in 0..STEPS {
+                h.send(input);
+                let before = count();
+                let damage = h.capture().unwrap();
+                projection.has_room(&damage.pixels, damage.base == 0).unwrap();
+                projection.apply(damage).unwrap();
+                total += count() - before;
+            }
+            total / u64::from(STEPS)
+        };
+        [step("x\x08"), step("one more line\r\n")]
     };
     let (none, many) = (after(0), after(4_000));
     eprintln!("instructions a character and a line: {none:?} without pictures, {many:?} after 4,000");
