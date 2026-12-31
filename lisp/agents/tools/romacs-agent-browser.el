@@ -23,6 +23,7 @@
 (declare-function romacs-browser-own-page "romacs-browser" (page buffer))
 (declare-function romacs-browser-close-page "romacs-browser" (page))
 (declare-function romacs-browser-call "romacs-browser" (page method &optional params timeout))
+(declare-function romacs-browser-user-gesture "romacs-browser" (page timeout))
 (declare-function romacs-browser-json "romacs-browser" (value))
 (declare-function romacs-browser-answer "romacs-browser" (prompt ok &optional values))
 (declare-function romacs-browser-page-buffer "romacs-browser" (page))
@@ -623,11 +624,13 @@ result as one, waiting TIMEOUT seconds at most."
 (defun romacs-agent-browser--eval (arguments)
   "The value of the page's script ARGUMENTS give."
   (let* ((page (romacs-agent-browser--page arguments))
+         (deadline (+ (float-time) 10))
+         (_ (romacs-browser-user-gesture page 10))
          (reply (romacs-agent-browser--call
                  page "Runtime.evaluate"
                  (romacs-mcp--object "expression" (romacs-mcp-arg arguments "expression")
                                      "returnByValue" t "awaitPromise" t "userGesture" t)
-                 10))
+                 (max 0.01 (- deadline (float-time)))))
          (thrown (gethash "exceptionDetails" reply))
          (result (gethash "result" reply)))
     (when thrown

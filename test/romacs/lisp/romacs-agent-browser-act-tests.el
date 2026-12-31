@@ -7,6 +7,7 @@
 
 (defvar romacs-browser-adblock-lists)
 (defvar romacs-browser-adblock--sent)
+(defvar romacs-browser-download-directory)
 
 (defmacro romacs-agent-browser-tests--on-form (html &rest body)
   "Open HTML on CEF and run BODY with its page, refs and actions."
@@ -20,6 +21,34 @@
                  (act (&rest args) (apply #'romacs-agent-browser-tests--call #'romacs-agent-browser--act
                                           "page" page args)))
          ,@body))))
+
+(ert-deftest romacs-agent-browser-one-download-per-click-on-cef ()
+  "Three clicks save three files.  The page sees no extra input and cannot save a fourth."
+  (romacs-agent-browser-tests--on-form
+      "<button onclick='save()'>Save</button>
+<script>
+let events = [], n = 0;
+for (const type of ['pointerdown','pointerup','mousedown','mouseup','click','keydown','keyup'])
+  addEventListener(type, () => events.push(type), true);
+function save() {
+  const a = document.createElement('a');
+  a.href = 'data:text/plain,hello';
+  a.download = ++n + '.txt';
+  a.click();
+}
+</script>"
+    (let ((romacs-browser-download-directory (expand-file-name "saved" dir)))
+      (dolist (name '("1.txt" "2.txt" "3.txt"))
+        (act "action" "click" "ref" (ref "Save"))
+        (ert-info (name)
+          (should (romacs-agent-browser-tests--until
+                   (lambda () (file-exists-p (expand-file-name name romacs-browser-download-directory)))))))
+      (let ((reply (romacs-browser-call page "Runtime.evaluate" '(:expression "save(); events.join()" :returnByValue t) 5)))
+        (should (equal (plist-get (plist-get reply :result) :value) "click,click,click")))
+      (let ((until (+ (float-time) 1))
+            (fourth (expand-file-name "4.txt" romacs-browser-download-directory)))
+        (romacs-agent-browser-tests--until (lambda () (or (file-exists-p fourth) (> (float-time) until))))
+        (should-not (file-exists-p fourth))))))
 
 (ert-deftest romacs-agent-browser-refused-input-stays-out-of-the-focused-field-on-cef ()
   (romacs-agent-browser-tests--on-form
