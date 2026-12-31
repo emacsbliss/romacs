@@ -45,10 +45,11 @@
 ;;;; What a menu says: its rows
 
 (cl-defstruct (romacs-click-menu-row (:constructor romacs-click-menu--row))
-  "A row: KIND `item', `submenu', `back', `title' or `rule'.  An item's CONTENT is
-its value, a submenu's its keymap; its PATH, the events that lead to it.
+  "A row: KIND `item', `submenu', `back', `title' or `rule'.  A keymap row
+keeps its command or submenu in CONTENT and returns the events in PATH.
+For a list menu PATH is nil and CONTENT is the value to return.
 ANSWER is the character that chooses it, or nil."
-  kind label content command path keys on help (enabled t) answer)
+  kind label content path keys on help (enabled t) answer)
 
 (defun romacs-click-menu--ask (form)
   "The value of FORM, a menu item's property; nil when it signals."
@@ -74,7 +75,7 @@ ANSWER is the character that chooses it, or nil."
   (let ((map (and definition (keymapp definition) (indirect-function definition)))
         (state (cdr-safe (plist-get properties :button))))
     (romacs-click-menu--row
-     :kind (if map 'submenu 'item) :label label :command definition :content (or map path) :path path
+     :kind (if map 'submenu 'item) :label label :content (or map definition) :path path
      :keys (and (not map) (romacs-click-menu--keys definition properties))
      :on (and state (romacs-click-menu--ask state))
      :help (let ((help (romacs-click-menu--ask (plist-get properties :help)))) (and (stringp help) help))
@@ -158,6 +159,10 @@ nobody can choose, or a rule, \"--\" or nil."
   (propertize (string-join (delq nil (list (romacs-click-menu-row-keys row)
                                            (and (romacs-click-menu-row-on row) (alist-get 'on romacs-click-menu-glyphs)))) " ")
               'face (if (romacs-click-menu-row-enabled row) 'romacs-popup-key 'romacs-click-menu-disabled)))
+
+(defun romacs-click-menu-row-command (row)
+  "The binding at ROW's path, nil for a literal menu value."
+  (and (romacs-click-menu-row-path row) (romacs-click-menu-row-content row)))
 
 (defun romacs-click-menu--icon-entry (row)
   "Role of an anonymous submenu or action, by event, independent of its label."
@@ -417,7 +422,7 @@ when ORIGIN, what they are about, is gone or shows another buffer."
 
 (defun romacs-click-menu--take (row)
   "Choose ROW, an item, which closes the menu."
-  (setq romacs-click-menu--choice (list (romacs-click-menu-row-content row)))
+  (setq romacs-click-menu--choice (list (or (romacs-click-menu-row-path row) (romacs-click-menu-row-content row))))
   (romacs-popup-dismiss (current-buffer)))
 
 (defun romacs-click-menu-quit ()
