@@ -4,6 +4,8 @@
 (require 'ert)
 (require 'romacs-mail-find)
 (require 'romacs-complete)
+(let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
+  (require 'romacs-mail-buffer-test-support))
 
 (ert-deftest romacs-mail-find-completes-address-group-members ()
   "An address replaces just the member at point, keeping the group and its key."
@@ -142,34 +144,35 @@ delimiters, and mid-query terms do not."
 (ert-deftest romacs-mail-find-prefix-ret-drills-down-and-compose-has-no-space ()
   "RET on prompt submits typed text; <down> RET on a prefix stays open;
 Compose recipient completion adds no trailing space."
-  (require 'romacs-mail-address)
-  (let ((people (make-hash-table :test #'equal)))
-    (puthash (cons "from" "An")
-             (vector (romacs-agent-rpc-object "name" "Ann" "address" "ax@example.org"))
-             people)
-    (cl-letf (((symbol-function 'frame-creation-function) #'romacs--create-frame))
-      (unwind-protect
-          (progn
-            (romacs-complete-mode 1)
-            (let ((executing-kbd-macro t) (unread-command-events (listify-key-sequence "fr\r")))
-              (should (equal (romacs-mail-find-read-query "Find: ") "fr")))
-            (minibuffer-with-setup-hook (lambda () (setq romacs-mail-find--people people))
-              (let ((executing-kbd-macro t)
-                    (unread-command-events (listify-key-sequence (vconcat "fr" [down ?\r] "An" [down ?\r]))))
-                (should (equal (romacs-mail-find-read-query "Find: ") "from:ax@example.org")))))
-        (romacs-complete-mode -1))))
-  (with-temp-buffer
-    (let* ((names (make-hash-table :test #'equal))
-           (minibuffer-completion-table (romacs-mail-address--table names))
-           (minibuffer-completion-predicate nil)
-           (completion-styles '(romacs-mail-find--style)))
-      (setq romacs-mail-find--people (make-hash-table :test #'equal))
-      (puthash (cons nil "An") (vector (romacs-agent-rpc-object "name" "Ann" "address" "ax@example.org"))
-               romacs-mail-find--people)
-      (insert "An")
-      (romacs-complete--update)
-      (romacs-complete-insert)
-      (should (equal (buffer-string) "ax@example.org")))))
+  (romacs-mail-test-buffers--excursion
+    (require 'romacs-mail-address)
+    (let ((people (make-hash-table :test #'equal)))
+      (puthash (cons "from" "An")
+               (vector (romacs-agent-rpc-object "name" "Ann" "address" "ax@example.org"))
+               people)
+      (cl-letf (((symbol-function 'frame-creation-function) #'romacs--create-frame))
+        (unwind-protect
+            (progn
+              (romacs-complete-mode 1)
+              (let ((executing-kbd-macro t) (unread-command-events (listify-key-sequence "fr\r")))
+                (should (equal (romacs-mail-find-read-query "Find: ") "fr")))
+              (minibuffer-with-setup-hook (lambda () (setq romacs-mail-find--people people))
+                (let ((executing-kbd-macro t)
+                      (unread-command-events (listify-key-sequence (vconcat "fr" [down ?\r] "An" [down ?\r]))))
+                  (should (equal (romacs-mail-find-read-query "Find: ") "from:ax@example.org")))))
+          (romacs-complete-mode -1))))
+    (with-temp-buffer
+      (let* ((names (make-hash-table :test #'equal))
+             (minibuffer-completion-table (romacs-mail-address--table names))
+             (minibuffer-completion-predicate nil)
+             (completion-styles '(romacs-mail-find--style)))
+        (setq romacs-mail-find--people (make-hash-table :test #'equal))
+        (puthash (cons nil "An") (vector (romacs-agent-rpc-object "name" "Ann" "address" "ax@example.org"))
+                 romacs-mail-find--people)
+        (insert "An")
+        (romacs-complete--update)
+        (romacs-complete-insert)
+        (should (equal (buffer-string) "ax@example.org"))))))
 
 (provide 'romacs-mail-find-tests)
 ;;; romacs-mail-find-tests.el ends here

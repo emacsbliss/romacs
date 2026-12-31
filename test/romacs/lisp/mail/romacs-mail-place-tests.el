@@ -559,9 +559,10 @@ A new command is one of these, or goes there with its reason."
   (list (lambda (body) (romacs-mail-tests--with-daemon #'romacs-mail-tests--default-handler (funcall body)))
         (lambda (body) (romacs-mail-wire-test--run nil (lambda (wire) (romacs-mail-wire-test--greet wire) (funcall body))))
         (lambda (body) (romacs-mail-identity-tests--with romacs-mail-identity-tests--mine (funcall body)))
+        (lambda (body) (romacs-mail-e2e--with-seeded-tree root (funcall body)))
         (lambda (body) (romacs-mail-test-buffers--with-drafts (ignore dir) (funcall body))))
-  "What calls a function with the fake daemon, the wire, the real daemon and
-the drafts of a restart.")
+  "What calls a function with the fake daemon, the wire, the real daemon, a
+tree on that and the drafts of a restart.")
 
 (defun romacs-mail-place-tests--draft (save)
   "Write a message, in its file too if SAVE, and return its buffer."
@@ -595,6 +596,7 @@ the drafts of a restart.")
             (let ((before (romacs-mail-place-tests--session dir)))
               (dolist (fixture romacs-mail-place-tests--fixtures)
                 (let ((noninteractive nil)) (should-error (funcall fixture hook) :type 'user-error))
+                (romacs-mail-test-buffers--should-refuse fixture)
                 (should-not called)
                 (should (memq timer timer-list))
                 (should (equal before (romacs-mail-place-tests--session dir))))))

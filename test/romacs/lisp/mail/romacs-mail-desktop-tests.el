@@ -570,9 +570,10 @@ of it then stays, whatever is heard, until it is asked for again."
       (should (= (window-point) (point))))))
 
 (ert-deftest romacs-mail-desktop-a-preview-is-not-saved ()
-  (with-temp-buffer
-    (romacs-mail-search-mode)
-    (should-not (romacs-desktop-view-save nil))))
+  (romacs-mail-test-buffers--excursion
+    (with-temp-buffer
+      (romacs-mail-search-mode)
+      (should-not (romacs-desktop-view-save nil)))))
 
 ;;; Tree
 

@@ -678,11 +678,12 @@ of it; the send was asked of the last one, and only the user repeats it."
 
 (ert-deftest romacs-mail-identity-a-list-needs-no-other-view ()
   "The first list of a session shows its rows, or why it has none."
-  (with-temp-buffer
-    (should (equal 0 (apply #'call-process (expand-file-name invocation-name invocation-directory) nil t nil "-Q" "--batch"
-                            (append (mapcan (lambda (dir) (list "-L" dir)) (copy-sequence load-path))
-                                    '("-l" "romacs-mail-search" "--eval"
-                                      "(or (and (fboundp 'romacs-mail-desktop-show-rows) (fboundp 'romacs-mail-desktop-refused)) (kill-emacs 1))")))))))
+  (romacs-mail-test-buffers--excursion
+    (with-temp-buffer
+      (should (equal 0 (apply #'call-process (expand-file-name invocation-name invocation-directory) nil t nil "-Q" "--batch"
+                              (append (mapcan (lambda (dir) (list "-L" dir)) (copy-sequence load-path))
+                                      '("-l" "romacs-mail-search" "--eval"
+                                        "(or (and (fboundp 'romacs-mail-desktop-show-rows) (fboundp 'romacs-mail-desktop-refused)) (kill-emacs 1))"))))))))
 
 (ert-deftest romacs-mail-identity-an-upgrade-that-ends-early-is-told ()
   "At once, and it is not begun again and again."

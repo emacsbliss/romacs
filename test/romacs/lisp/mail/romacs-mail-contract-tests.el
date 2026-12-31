@@ -7,6 +7,8 @@
 (require 'cl-lib)
 (require 'romacs-agent-rpc)
 (require 'romacs-mail)
+(let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
+  (require 'romacs-mail-buffer-test-support))
 
 (defun romacs-mail-contract--wait (predicate)
   "Pump socket output until PREDICATE succeeds or three seconds elapse."
@@ -24,36 +26,37 @@
 
 (defun romacs-mail-contract--serve (accept body)
   "Run BODY with a private listener calling ACCEPT for each new peer."
-  (let* ((romacs-mail--conn nil)
-         (romacs-mail--was-connected nil)
-         (romacs-mail--autostart-timer nil)
-         (romacs-mail--reconnect-timer nil)
-         (romacs-mail--reconnect-delay 5.0)
-         (romacs-mail--replaced nil)
-         (romacs-mail-accounts nil)
-         (romacs-mail-status-functions nil)
-         (timer-list nil)
-         (undo-auto-current-boundary-timer nil)
-         (timer-idle-list nil)
-         (existing (buffer-list))
-         (runtime (make-temp-file "rmail" t))
-         (process-environment (cons (concat "XDG_RUNTIME_DIR=" runtime) process-environment))
-         (owned nil))
-    (unwind-protect
-        (progn
-          (let ((server (romacs-mail-contract--listen
-                         (lambda (_server peer _event)
-                           (push (cons peer (process-buffer peer)) owned)
-                           (funcall accept peer)))))
-            (push (cons server (process-buffer server)) owned))
-          (romacs-mail-connect)
-          (funcall body))
-      (romacs-mail-disconnect)
-      (pcase-dolist (`(,process . ,buffer) owned)
-        (when (process-live-p process) (delete-process process))
-        (when (and (buffer-live-p buffer) (not (memq buffer existing)))
-          (kill-buffer buffer)))
-      (delete-directory runtime t))))
+  (romacs-mail-test-buffers--excursion
+    (let* ((romacs-mail--conn nil)
+           (romacs-mail--was-connected nil)
+           (romacs-mail--autostart-timer nil)
+           (romacs-mail--reconnect-timer nil)
+           (romacs-mail--reconnect-delay 5.0)
+           (romacs-mail--replaced nil)
+           (romacs-mail-accounts nil)
+           (romacs-mail-status-functions nil)
+           (timer-list nil)
+           (undo-auto-current-boundary-timer nil)
+           (timer-idle-list nil)
+           (existing (buffer-list))
+           (runtime (make-temp-file "rmail" t))
+           (process-environment (cons (concat "XDG_RUNTIME_DIR=" runtime) process-environment))
+           (owned nil))
+      (unwind-protect
+          (progn
+            (let ((server (romacs-mail-contract--listen
+                           (lambda (_server peer _event)
+                             (push (cons peer (process-buffer peer)) owned)
+                             (funcall accept peer)))))
+              (push (cons server (process-buffer server)) owned))
+            (romacs-mail-connect)
+            (funcall body))
+        (romacs-mail-disconnect)
+        (pcase-dolist (`(,process . ,buffer) owned)
+          (when (process-live-p process) (delete-process process))
+          (when (and (buffer-live-p buffer) (not (memq buffer existing)))
+            (kill-buffer buffer)))
+        (delete-directory runtime t)))))
 
 (defun romacs-mail-contract--peer (peer record)
   "Return the RPC for PEER and RECORD each (method . id) it receives."
@@ -101,32 +104,35 @@ Record writes, toasts and hooks in EVENTS."
             ,@body))))))
 
 (ert-deftest romacs-mail-contract-fixture-preserves-draft-and-autostart ()
-  (let* ((draft (generate-new-buffer "*unsent mail*"))
-         (timer (run-at-time 600 nil #'ignore))
-         (original (copy-sequence timer))
-         (romacs-mail--autostart-timer timer)
-         peer-buffer)
-    (unwind-protect
-        (progn
-          (with-current-buffer draft
-            (insert "Unsent draft")
-            (set-buffer-modified-p t))
-          (should (memq timer timer-list))
-          (let ((undo-auto-current-boundary-timer nil))
-            (romacs-mail-contract--with-daemon
-              (should-not romacs-mail--autostart-timer)
-              (setq peer-buffer (process-buffer (romacs-agent-rpc-process fake-peer))))
-            (should-not undo-auto-current-boundary-timer))
-          (should-not (buffer-live-p peer-buffer))
-          (should (buffer-live-p draft))
-          (with-current-buffer draft
-            (should (buffer-modified-p))
-            (should (equal (buffer-string) "Unsent draft")))
-          (should (eq romacs-mail--autostart-timer timer))
-          (should (equal timer original))
-          (should (memq timer timer-list)))
-      (cancel-timer timer)
-      (when (buffer-live-p draft) (kill-buffer draft)))))
+  (romacs-mail-test-buffers--excursion
+    (let* ((draft (generate-new-buffer "*unsent mail*"))
+           (timer (run-at-time 600 nil #'ignore))
+           (original (copy-sequence timer))
+           (romacs-mail--autostart-timer timer)
+           peer-buffer)
+      (unwind-protect
+          (progn
+            (romacs-mail-test-buffers--should-refuse
+             (lambda (body) (romacs-mail-contract--with-daemon (funcall body))))
+            (with-current-buffer draft
+              (insert "Unsent draft")
+              (set-buffer-modified-p t))
+            (should (memq timer timer-list))
+            (let ((undo-auto-current-boundary-timer nil))
+              (romacs-mail-contract--with-daemon
+                (should-not romacs-mail--autostart-timer)
+                (setq peer-buffer (process-buffer (romacs-agent-rpc-process fake-peer))))
+              (should-not undo-auto-current-boundary-timer))
+            (should-not (buffer-live-p peer-buffer))
+            (should (buffer-live-p draft))
+            (with-current-buffer draft
+              (should (buffer-modified-p))
+              (should (equal (buffer-string) "Unsent draft")))
+            (should (eq romacs-mail--autostart-timer timer))
+            (should (equal timer original))
+            (should (memq timer timer-list)))
+        (cancel-timer timer)
+        (when (buffer-live-p draft) (kill-buffer draft))))))
 
 (defun romacs-mail-contract--ask (method record)
   "Report each answer to METHOD through RECORD, including its error kind."

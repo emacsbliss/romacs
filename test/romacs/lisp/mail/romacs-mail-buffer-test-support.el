@@ -5,9 +5,13 @@
 ;; A mail fixture opens views and drafts, and ends all there are once it is
 ;; done.  In a session that is in use they could be its user's, so there it
 ;; refuses before it does a thing.  In batch the process is the test's.
+;;
+;; So a test that opens a view or a draft, prompts, connects, starts a process
+;; or writes a file is all inside one, its own files included.
 
 ;;; Code:
 
+(require 'ert)
 (require 'message)
 (require 'romacs-mail)
 (require 'romacs-mail-search)
@@ -49,6 +53,13 @@ Only in a process of its own, where no buffer is a user's."
     (unwind-protect (funcall body)
       (when undo-auto-current-boundary-timer (cancel-timer undo-auto-current-boundary-timer))
       (romacs-mail-test-buffers--kill))))
+
+(defun romacs-mail-test-buffers--should-refuse (fixture)
+  "Fail unless FIXTURE, called with a body, refuses before it makes a file.
+There is no directory for one, so the error would be `file-missing'."
+  (let ((noninteractive nil) (temporary-file-directory "/nonexistent/")
+        (process-environment (cons "ROMACS_TEST_RUNTIME_ROOT=/nonexistent" process-environment)))
+    (should-error (funcall fixture (lambda (&rest _) (ert-fail "The body ran"))) :type 'user-error)))
 
 (defmacro romacs-mail-test-buffers--excursion (&rest body)
   "Run BODY as `romacs-mail-test-buffers--call' does, then restore the windows."
