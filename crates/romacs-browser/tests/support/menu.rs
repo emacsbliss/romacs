@@ -13,7 +13,7 @@ const PAGE: &str = r#"<!doctype html><style>
 * { margin:0; border:0; padding:0; font:20px/40px monospace }
 body>* { display:block; width:350px; height:40px } iframe {height:100px}
 </style><div oncontextmenu="event.preventDefault(); window.stoppedHere=true">site</div>
-<div id=shadow></div><img src=/image.svg><iframe id=child src=/field></iframe><iframe id=ad></iframe><input id=main value=main>
+<div id=shadow></div><img src=/image.svg><iframe id=child src=/field></iframe><iframe id=ad></iframe><input id=main value=main><input id=other value=other><input id=pw type=password value=secret>
 <script>
 shadow.attachShadow({mode:'closed'}).innerHTML='<a href=/shadow>shadow link</a>';
 function load(frame,url) {
@@ -150,6 +150,23 @@ fn check_focus_guards(s: &mut Session) {
     let moved = select(s);
     assert_eq!(script(s, "ad.contentDocument.querySelector('a').focus();true"), true);
     refused(s, moved);
+    // Same-frame focus moves (another input and a password field) must also refuse.
+    for (id, value) in [("other", "keep"), ("pw", "secret")] {
+        assert_eq!(script(s, &format!("main.value='fresh';main.focus();main.select();{id}.value='{value}';true")), true);
+        let serial = menu(s, 340).serial;
+        assert_eq!(script(s, &format!("{id}.focus();{id}.select();true")), true);
+        act(s, &json!({"serial": serial, "delete": true}), false);
+        act(s, &json!({"serial": serial, "paste": "wrong"}), false);
+        assert_eq!(script(s, &format!("{id}.value")), value);
+        assert_eq!(script(s, "main.value"), "fresh");
+    }
+    // Right-clicking an unfocused field and editing after losing host focus still works.
+    assert_eq!(script(s, "main.value='';other.focus();true"), true);
+    let serial = menu(s, 340).serial;
+    s.send(&Request::Focus { page: 1, focused: false });
+    act(s, &json!({"serial": serial, "paste": "fresh"}), true);
+    assert_eq!(script(s, "main.value"), "fresh");
+    s.send(&Request::Focus { page: 1, focused: true });
 }
 
 #[test]

@@ -60,7 +60,6 @@
   "Whether EVENT ends the pending click."
   (and (consp event) (not (plist-get romacs-browser--click :released))
        (not (memq 'down (event-modifiers event)))
-       (not (memq 'drag (event-modifiers event)))
        (eq (event-basic-type event) (event-basic-type (plist-get romacs-browser--click :event)))))
 
 (defun romacs-browser--menu-input (event)
@@ -186,8 +185,7 @@ Any other press revokes a menu still awaited and arms none."
   "Return the active click targets of this buffer's live page, or error."
   (unless (and romacs-browser-clicked
                (eq (plist-get romacs-browser-clicked :page) romacs-browser-page)
-               (romacs-browser--live-p)
-               (or (null romacs-browser--click) (romacs-browser--click-valid-p romacs-browser--click)))
+               (romacs-browser--click-valid-p romacs-browser--click))
     (user-error "This page has no active menu"))
   romacs-browser-clicked)
 
