@@ -211,7 +211,29 @@ Nil is for no card.  Fail if one shows while a question waits."
           (should (= (buffer-local-value 'romacs-complete--total romacs-capf--card) 3))
           (should (equal (car (romacs-capf--candidate)) row))
           (execute-kbd-macro (kbd "RET"))
-          (should (equal (buffer-string) (concat row " "))))))))
+          (should (equal (buffer-string) (concat row " ")))))
+      ;; One that cannot be had leaves no list that holds Return, and another's list stays.
+      (dolist (other '(nil t))
+        (romacs-capf-cancel)
+        (erase-buffer)
+        (local-set-key "\r" #'newline)
+        (setq rows '(("@bet" "Indexing files…" ignore)))
+        (execute-kbd-macro "@bet")
+        (should shown)
+        (let* ((romacs-agent-complete-sources romacs-agent-complete-sources)
+               (completion-in-region-mode-hook
+                (lambda () (when (and other completion-in-region-mode)
+                             (setq other nil)
+                             (completion-region-offer 1 '(("other" "")) #'ignore nil))))
+               (replaced other)
+               (completion-question-tests--waiting
+                (lambda () (if other (setq rows late)
+                             (setq romacs-agent-complete-sources (list (cons ?@ (lambda (&rest _) (error "No source")))))))))
+          (execute-kbd-macro [f9 ?\r])
+          (should (equal (and romacs-capf--source (car (romacs-capf--candidate))) (and replaced "other")))
+          (unless replaced
+            (execute-kbd-macro (kbd "RET"))
+            (should (equal (buffer-string) "@bet\n"))))))))
 
 ;; Red when a list that has no room after the question still has the user's Return.
 (ert-deftest completion-question-gives-no-list-back-without-room ()

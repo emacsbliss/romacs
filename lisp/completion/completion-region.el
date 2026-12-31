@@ -521,7 +521,10 @@ offered them has it show what came meanwhile (`completion-region-offer')."
         (with-current-buffer (window-buffer)
           (let ((completion-extra-properties properties) (completion-in-region-mode-predicate predicate) (completion--provider provider))
             (apply #'romacs-capf--open `(,@args ,restore)))
-          (when-let* ((romacs-capf--source) (refresh (plist-get properties :romacs-refresh))) (funcall refresh)))))))
+          ;; Not over a card that a hook put in its place; one that cannot be refreshed closes.
+          (when-let* (((eq properties romacs-capf--properties)) (refresh (plist-get properties :romacs-refresh)))
+            (condition-case err (funcall refresh)
+              ((error quit) (romacs-capf-cancel) (signal (car err) (cdr err))))))))))
 
 (defun romacs-capf--make-way ()
   "Close the card, as something else asks: after a question it is back."
