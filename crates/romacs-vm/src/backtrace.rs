@@ -118,16 +118,18 @@ pub(super) struct Activation {
     args: Arguments,
     pub dynamic: usize,
 }
-/// A `save-excursion` in progress, for `backtrace-eval`'s unrewind (GNU
-/// `SPECPDL_UNWIND_EXCURSION`): its marker, the selected window when it
-/// showed the marker's buffer (else nil), and where it was made, as the
-/// activation count and the binding depth then. The pair orders it against
+/// A `save-excursion` in progress: its marker, the window it began in, for
+/// its end, the window `backtrace-eval` swaps with the current one (GNU
+/// `SPECPDL_UNWIND_EXCURSION`), and where it was made, as the activation
+/// count and the binding depth then. Either window is the selected one when
+/// it showed the marker's buffer, else nil. The pair orders it against
 /// both: one made in a caller just before a call is outside the callee's
 /// entry even at the same binding depth. The point is the merged stack's
 /// (`Cursor`).
 #[derive(romacs_snapshot::Snapshot)]
 pub(super) struct Excursion {
     pub marker: Value,
+    shown: Value,
     pub window: Value,
     pub at: Cursor,
     pub dynamic: usize,
@@ -267,6 +269,7 @@ impl Backtrace {
         }
         for excursion in &mut self.excursions {
             visit(&mut excursion.marker);
+            visit(&mut excursion.shown);
             visit(&mut excursion.window);
         }
     }
@@ -312,14 +315,17 @@ impl Backtrace {
     /// A `save-excursion` begins at AT, at binding depth DYNAMIC: record
     /// MARKER and WINDOW there.
     pub fn excursion_begin(&mut self, marker: Value, window: Value, at: Cursor, dynamic: usize) {
-        self.excursions.push(Excursion { marker, window, at, dynamic });
+        self.excursions.push(Excursion { marker, shown: window, window, at, dynamic });
     }
     /// The `save-excursion` of MARKER ends: drop its record, and any newer
-    /// one an abandoned body left.
-    pub fn excursion_end(&mut self, marker: Value) {
-        if let Some(at) = self.excursions.iter().rposition(|e| e.marker == marker) {
-            self.excursions.truncate(at);
-        }
+    /// one an abandoned body left. The window it began in, or nil.
+    /// Excursions end innermost first: ending an older one drops the newer
+    /// ones' windows.
+    pub fn excursion_end(&mut self, marker: Value) -> Value {
+        let Some(at) = self.excursions.iter().rposition(|e| e.marker == marker) else { return Value::NIL };
+        let shown = self.excursions[at].shown;
+        self.excursions.truncate(at);
+        shown
     }
 }
 /// One step of `backtrace-eval`'s unrewind, in the order the stack made
@@ -737,18 +743,7 @@ impl Vm {
         if buffer == Value::NIL || !self.live_buffer_value(buffer) {
             return Ok(());
         }
-        self.restore_excursion_data(marker)?;
-        let selected = self.selected_window_value()?;
-        if window != Value::NIL && window != selected
-            && matches!(self.object_if(window), Some(crate::data::Object::Window(w)) if w.live() && w.buffer == buffer)
-        {
-            // The point restored, clipped to the accessible portion.
-            let here = self.save_excursion_data()?;
-            let point = self.window(window)?.point;
-            let set = self.set_marker_object(point, here, buffer).map(drop);
-            self.set_marker_object(here, Value::NIL, Value::NIL)?;
-            set?;
-        }
-        Ok(())
+        let buffer = self.restore_excursion_data(marker)?;
+        self.restore_excursion_window(window, buffer)
     }
 }
