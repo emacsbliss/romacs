@@ -326,6 +326,8 @@ heading, where another marked all of that directory."
                       (should (equal (aref merged slot) (aref own slot)))))))
               (let ((hit (face-attributes-as-vector 'match))
                     (current (face-attributes-as-vector '(hl-line match))))
+                (when (equal (face-background 'default nil t) "#000000")
+                  (should (>= (romacs-color-contrast (aref hit 10) (face-background 'romacs-list-row nil t)) 1.3)))
                 (should (equal (aref current 9) (aref hit 9)))
                 (should (equal (aref current 10) (face-background 'hl-line nil t)))
                 (dolist (pair (list hit current))

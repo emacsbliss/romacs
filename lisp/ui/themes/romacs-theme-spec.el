@@ -161,6 +161,12 @@ or white does, if any colour does."
   (or (>= (min (romacs-color-contrast "#000000" a) (romacs-color-contrast "#000000" b)) 4.5)
       (>= (min (romacs-color-contrast "#ffffff" a) (romacs-color-contrast "#ffffff" b)) 4.5)))
 
+(defun romacs-theme--list-match (get)
+  "Lift a hit above a list's row, keeping readable letters under Hl-Line."
+  (let* ((hit (funcall get 'bg-match))
+         (fill (romacs-color--floor-on hit (list (funcall get 'bg)) 1.8)))
+    (if (romacs-theme--shared-aa-p fill (funcall get 'bg-highlight)) fill hit)))
+
 (defun romacs-theme--match-ink (get &optional tint)
   "First accent distinct from GET's text after flooring on every row.
 When trying a selection TINT, return nil if it leaves no such colour."
@@ -244,6 +250,7 @@ glass and the row.  GET reads a slot."
     (bg-search mix bg yellow 0.35)
     (bg-search-current mix bg accent 0.5)
     (bg-match mix bg accent 0.3)
+    (bg-list-match call romacs-theme--list-match)
     (bg-paren mix bg magenta 0.5)
     (diff-add mix bg green 0.2)
     (diff-remove mix bg red 0.2)
