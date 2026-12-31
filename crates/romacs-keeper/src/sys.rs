@@ -133,28 +133,61 @@ pub(crate) fn signal_process(fd: BorrowedFd<'_>, pid: i32, signal: rustix::proce
     Ok(rustix::process::kill_process(pid, signal)?)
 }
 
-/// Send SIGNAL by number (0, or one rustix does not name) to the process
-/// FD names.
+/// Send any signal number, including a zero probe, to a signed kill(2)
+/// target. Negative numbers retain the kernel's group semantics.
+///
+/// # Errors
+/// Returns the kernel's refusal.
+#[expect(unsafe_code, reason = "kill by number: see the SAFETY comment")]
+pub fn kill(pid: i32, signal: i32) -> io::Result<()> {
+    // SAFETY: kill takes two integers, no memory of this process.
+    // UNSAFE(rustix makes a signal it does not name only by an unsafe constructor)
+    os(unsafe { libc::kill(pid, signal) }).map(drop)
+}
+
+/// The scope of a signal sent through a pidfd.
+#[derive(Clone, Copy)]
+pub enum PidfdTarget {
+    Process,
+    Group,
+}
+
+/// Signal the process FD names or its group by number, including a zero probe.
+///
+/// # Errors
+/// Returns the kernel's refusal, including EINVAL for groups before Linux 6.9.
 #[cfg(target_os = "linux")]
 #[expect(unsafe_code, reason = "pidfd_send_signal by number: see the SAFETY comment")]
-pub(crate) fn signal_process_by_number(fd: BorrowedFd<'_>, _pid: i32, signal: i32) -> io::Result<()> {
+pub fn pidfd_send_signal(fd: BorrowedFd<'_>, signal: i32, target: PidfdTarget) -> io::Result<()> {
     use std::os::fd::AsRawFd;
-    // SAFETY: the call takes integers and a null siginfo, no memory of
-    // this process.
-    // UNSAFE(rustix makes a signal it does not name only by an unsafe constructor)
-    let result = unsafe { libc::syscall(libc::SYS_pidfd_send_signal, fd.as_raw_fd(), signal, std::ptr::null::<libc::siginfo_t>(), 0) };
+    // PIDFD_SIGNAL_PROCESS_GROUP (linux/pidfd.h).
+    let flags: libc::c_uint = match target {
+        PidfdTarget::Process => 0,
+        PidfdTarget::Group => 1 << 2,
+    };
+    // SAFETY: the call takes integers and a null siginfo, no memory of this process.
+    // UNSAFE(rustix's pidfd_send_signal takes no flags and only named signals)
+    let result = unsafe { libc::syscall(libc::SYS_pidfd_send_signal, fd.as_raw_fd(), signal, std::ptr::null::<libc::siginfo_t>(), flags) };
     if result < 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
+}
+
+/// # Errors
+/// Always returns ENOSYS. A Darwin exit watch is not a pidfd.
+#[cfg(target_os = "macos")]
+pub fn pidfd_send_signal(_fd: BorrowedFd<'_>, _signal: i32, _target: PidfdTarget) -> io::Result<()> {
+    Err(io::Error::from_raw_os_error(libc::ENOSYS))
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn signal_process_by_number(fd: BorrowedFd<'_>, _pid: i32, signal: i32) -> io::Result<()> {
+    pidfd_send_signal(fd, signal, PidfdTarget::Process)
 }
 
 /// Send SIGNAL by number to PID, which FD watches, as [`signal_process`].
 #[cfg(target_os = "macos")]
-#[expect(unsafe_code, reason = "kill by number: see the SAFETY comment")]
 pub(crate) fn signal_process_by_number(fd: BorrowedFd<'_>, pid: i32, signal: i32) -> io::Result<()> {
     if pid <= 0 || exited(fd) { return Err(io::Error::from_raw_os_error(libc::ESRCH)); }
-    // SAFETY: kill takes two integers, no memory of this process.
-    // UNSAFE(rustix makes a signal it does not name only by an unsafe constructor)
-    let result = unsafe { libc::kill(pid, signal) };
-    if result < 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
+    kill(pid, signal)
 }
 
 /// The pending change of state of the child FD names, without waiting.
@@ -417,27 +450,19 @@ pub(crate) fn pty_slave(master: &OwnedFd) -> io::Result<OwnedFd> {
     Ok(rustix::fs::open(name.as_c_str(), OFlags::RDWR | OFlags::NOCTTY | OFlags::CLOEXEC, Mode::empty())?)
 }
 
-/// The calling thread's errno.
-///
-/// # Safety
-/// None beyond the call's own; callable between fork and exec.
-// UNSAFE(std reads errno only through io::Error, which a forked child should not build)
+/// The calling thread's errno, readable between fork and exec.
 #[cfg(target_os = "linux")]
 #[expect(unsafe_code, reason = "reading errno in a forked child: see the SAFETY comment")]
-pub(crate) unsafe fn errno() -> i32 {
+pub(crate) fn errno() -> i32 {
     // SAFETY: the C library's errno location is valid for the thread.
     // UNSAFE(std reads errno only through io::Error, which a forked child should not build)
     unsafe { *libc::__errno_location() }
 }
 
-/// The calling thread's errno.
-///
-/// # Safety
-/// None beyond the call's own; callable between fork and exec.
-// UNSAFE(std reads errno only through io::Error, which a forked child should not build)
+/// The calling thread's errno, readable between fork and exec.
 #[cfg(target_os = "macos")]
 #[expect(unsafe_code, reason = "reading errno in a forked child: see the SAFETY comment")]
-pub(crate) unsafe fn errno() -> i32 {
+pub(crate) fn errno() -> i32 {
     // SAFETY: the C library's errno location is valid for the thread.
     // UNSAFE(std reads errno only through io::Error, which a forked child should not build)
     unsafe { *libc::__error() }
