@@ -80,11 +80,15 @@ the stopped turn's end; :seq, the last end before the new harness's;
 :from, what ran it; :item, its continuation until
 queued; :timer, which gives up.")
 
+(defun romacs-agent--going-on-p (session)
+  "Whether SESSION's stopped turn goes on elsewhere: it is not failed."
+  (and (gethash session romacs-agent--going-on) t))
+
 (defun romacs-agent--partial-ends-p (session)
   "Whether SESSION still lacks the evidence to report its result: it is
 read back, or its stopped turn goes on elsewhere."
   (or (gethash session romacs-agent--ends-partial) (romacs-agent--recovering-ends-p session)
-      (and (gethash session romacs-agent--going-on) t)))
+      (romacs-agent--going-on-p session)))
 
 (defun romacs-agent--ends-unknown-p (session)
   "Whether SESSION's turn ends are not all known yet: still replayed
