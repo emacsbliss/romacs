@@ -70,9 +70,11 @@ unsafe extern "C" {
 /// The C library's `pthread_atfork`, defined here as the library itself
 /// defines it, in the program, so that a test can make it fail.
 // SAFETY: the name and signature are the C library's own; the definition
-// it replaces is that library's weak one, which makes this same call.
+// it replaces is that library's weak one, which makes this same call. The
+// caller owes what that one asks: handlers fit to run at any fork, for good.
+// UNSAFE(the C library's symbol is the one place where its refusal can be played without a hook in the allocator)
 #[unsafe(no_mangle)]
-extern "C" fn pthread_atfork(prepare: Handler, parent: Handler, child: Handler) -> c_int {
+unsafe extern "C" fn pthread_atfork(prepare: Handler, parent: Handler, child: Handler) -> c_int {
     if REFUSE_HANDLERS.load(Ordering::Relaxed) {
         return libc::ENOMEM;
     }
@@ -88,9 +90,10 @@ const UFFDIO_REGISTER: c_ulong = 0xc020_aa00;
 /// one request fail; every other request goes to the kernel as it was.
 // SAFETY: the name is the C library's own and the three fixed arguments are
 // how every caller here passes its variadic ones; the system call is the
-// one the library's function makes.
+// one the library's function makes. The caller owes an ARG that REQUEST may use.
+// UNSAFE(the C library's symbol is the one place where the kernel's refusal can be played without a hook in the allocator)
 #[unsafe(no_mangle)]
-extern "C" fn ioctl(fd: c_int, request: c_ulong, arg: *mut c_void) -> c_int {
+unsafe extern "C" fn ioctl(fd: c_int, request: c_ulong, arg: *mut c_void) -> c_int {
     if request == UFFDIO_REGISTER && REFUSE_WATCH.load(Ordering::Relaxed) {
         // SAFETY: the calling thread's own errno.
         unsafe { *libc::__errno_location() = libc::ENOMEM };
@@ -189,7 +192,10 @@ fn reaped(pid: Option<rustix::process::Pid>) -> bool {
 
 fn fork(body: impl FnOnce(&dyn Fn()) -> bool) -> Child {
     let (wait, go) = std::io::pipe().unwrap();
-    // SAFETY: fork takes no argument; the child leaves by `_exit` below.
+    // SAFETY: the child of a process with other threads runs BODY, which
+    // allocates and takes locks. The allocator's fork handlers leave its own
+    // usable there, no other thread holds one of std's that BODY wants, and
+    // the child leaves by `_exit` below.
     let pid = unsafe { libc::fork() };
     if pid == 0 {
         // The child holds no way to say `go`: should the parent die, the wait ends too.
