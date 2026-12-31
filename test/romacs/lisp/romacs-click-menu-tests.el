@@ -28,15 +28,32 @@
       (should (string-prefix-p " Copy" sparse)))))
 
 (ert-deftest romacs-menus-danger-before-loading-the-view ()
-  "The startup menus must warn even before the first bookmark or VC operation."
-  (with-temp-buffer
-    (should (zerop (call-process
-                    (expand-file-name invocation-name invocation-directory) nil t nil "-Q" "--batch" "--eval"
-                    (prin1-to-string
-                     '(dolist (command '(vc-revert vc-revert-or-delete-revision bookmark-delete bookmark-delete-all
-                                         process-menu-delete-process))
-                        (unless (get command 'romacs-danger) (princ (symbol-name command)) (terpri)))))))
-    (should (equal (buffer-string) ""))))
+  "Audit even nested menus before loading the libraries behind their actions."
+  (let ((audit
+         '(let ((maps (make-hash-table :test 'eq)) commands)
+            (mapatoms
+             (lambda (symbol)
+               (when (and (boundp symbol) (keymapp (symbol-value symbol)))
+                 (dolist (sub (accessible-keymaps (symbol-value symbol)))
+                   (puthash (cdr sub) t maps)))))
+            (dolist (map (hash-table-keys maps))
+              (map-keymap
+               (lambda (_ item)
+                 ;; Read the declared command without running a menu filter.
+                 (let ((command (cond ((eq (car-safe item) 'menu-item) (nth 2 item))
+                                      ((stringp (car-safe item)) (keymap--menu-item-binding item)))))
+                   (when (and command (symbolp command)) (push command commands))))
+               map))
+            (unless commands (error "No startup menus found"))
+            (dolist (command (delete-dups commands))
+              (when (and (memq (romacs-icons-command-role command t) '(delete danger commit-revert))
+                         (not (eq command 'comint-delete-output)) ; Only clears displayed output.
+                         (not (get command 'romacs-danger)))
+                (princ (symbol-name command)) (terpri))))))
+    (with-temp-buffer
+      (should (zerop (call-process (expand-file-name invocation-name invocation-directory)
+                                   nil t nil "-Q" "--batch" "--eval" (prin1-to-string audit))))
+      (should (equal (buffer-string) "")))))
 
 (defun romacs-menus-test--commands ()
   "Commands in registered menus, including generated views and attached submenus."
@@ -79,7 +96,8 @@
   (let ((exceptions '(bookmark-bmenu-delete bookmark-bmenu-delete-backwards bookmark-bmenu-delete-all ; Flags only.
                       recentf-list-remove ; Leaves the file alone.
                       eshell-delete-output)) ; Clears displayed output.
-        (other '(vc-ops-abort vc-git-stash-delete vc-git-stash-delete-at-point romacs-agent-chat-rollback
+        (other '(process-menu-delete-process ; A regular binding in the process list, with the process icon.
+                 vc-ops-abort vc-git-stash-delete vc-git-stash-delete-at-point romacs-agent-chat-rollback
                  message-kill-buffer image-dired-do-flagged-delete epa-delete-keys
                  dired-do-delete dired-do-flagged-delete bookmark-bmenu-execute-deletions
                  delete-file delete-directory)))
