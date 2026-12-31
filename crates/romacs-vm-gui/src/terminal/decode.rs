@@ -30,9 +30,12 @@ pub(super) struct Image {
 }
 
 fn rgba_size(width: u32, height: u32, most: u64) -> Result<usize> {
+    let sides = 1..=MAX_SIDE;
+    if !sides.contains(&width) || !sides.contains(&height) {
+        return Err(LIMIT);
+    }
     let size = 4 * u64::from(width) * u64::from(height);
-    let bounded = size > 0 && width.max(height) <= MAX_SIDE && size <= most;
-    if bounded { usize::try_from(size).map_err(|_| LIMIT) } else { Err(LIMIT) }
+    if size <= most { usize::try_from(size).map_err(|_| LIMIT) } else { Err(LIMIT) }
 }
 
 impl Encoding {

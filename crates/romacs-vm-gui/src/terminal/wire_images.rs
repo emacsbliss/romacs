@@ -7,7 +7,7 @@ use std::sync::Arc;
 use romacs_record::{Error, Reader, Writer};
 use romacs_vm::{TerminalImageKey as Key, TerminalImages, TerminalRaster};
 
-use super::kitty::{LIMIT, MAX_IMAGES, MAX_TERMINAL_IMAGE_BYTES};
+use super::kitty::{MAX_IMAGES, MAX_TERMINAL_IMAGE_BYTES};
 use super::proto::{count, kind};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -20,16 +20,11 @@ pub struct Slice {
 /// Bytes of a raster on the wire. Its sides may be up to 10,000 even though
 /// a helper stores at most 8,192: a session must still accept what a helper
 /// from before an upgrade holds, or refusing it freezes the terminal.
-pub(super) fn raster_bytes(width: u32, height: u32) -> Result<usize, &'static str> {
-    if !(1..=10_000).contains(&width) || !(1..=10_000).contains(&height) {
-        return Err(LIMIT);
-    }
-    width
-        .checked_mul(height)
-        .and_then(|n| n.checked_mul(4))
-        .map(|n| n as usize)
-        .filter(|&n| n <= MAX_TERMINAL_IMAGE_BYTES)
-        .ok_or(LIMIT)
+pub(super) fn raster_bytes(width: u32, height: u32) -> Option<usize> {
+    let sides = 1..=10_000;
+    (sides.contains(&width) && sides.contains(&height))
+        .then(|| 4 * width as usize * height as usize)
+        .filter(|&bytes| bytes <= MAX_TERMINAL_IMAGE_BYTES)
 }
 
 pub(super) fn write(mut w: Writer, images: &[Slice]) -> Writer {
@@ -102,7 +97,7 @@ impl Pixels {
         for _ in 0..count {
             let key = unique(reader, &mut keys)?;
             let (width, height) = (reader.u32()?, reader.u32()?);
-            let len = raster_bytes(width, height).map_err(|_| Error::Truncated)?;
+            let len = raster_bytes(width, height).ok_or(Error::Truncated)?;
             budget = budget.checked_sub(len).ok_or(Error::Truncated)?;
             self.uploads.push(Arc::new(TerminalRaster { key, width, height, rgba: Vec::new() }));
         }
@@ -111,7 +106,7 @@ impl Pixels {
 
     pub(super) fn push(&mut self, index: &mut usize, bytes: &[u8]) -> Result<(), Error> {
         let raster = self.uploads.get_mut(*index).and_then(Arc::get_mut).ok_or(Error::Truncated)?;
-        let len = raster_bytes(raster.width, raster.height).map_err(|_| Error::Truncated)?;
+        let len = raster_bytes(raster.width, raster.height).ok_or(Error::Truncated)?;
         if bytes.is_empty() || bytes.len() > len - raster.rgba.len() {
             return Err(Error::Truncated);
         }

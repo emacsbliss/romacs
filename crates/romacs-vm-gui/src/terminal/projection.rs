@@ -558,19 +558,13 @@ impl Projection {
             return Ok(());
         }
         let retired: HashSet<_> = pixels.retired.iter().copied().collect();
-        if !reset
-            && (retired.iter().any(|key| !self.rasters.contains_key(key))
-                || pixels.uploads.iter().any(|raster| self.rasters.contains_key(&raster.key)))
-        {
-            return Err(());
-        }
         let stay = (!reset)
             .then(|| self.rasters.iter().filter(|(key, _)| !retired.contains(key)).map(|(_, &sides)| sides))
             .into_iter()
             .flatten();
         let incoming = pixels.uploads.iter().map(|raster| [raster.width, raster.height]);
         let (bytes, count) = stay.chain(incoming).try_fold((0usize, 0usize), |(bytes, count), [w, h]| {
-            let size = raster_bytes(w, h).map_err(drop)?;
+            let size = raster_bytes(w, h).ok_or(())?;
             Ok((bytes.checked_add(size).ok_or(())?, count + 1))
         })?;
         (bytes <= kitty::MAX_TERMINAL_IMAGE_BYTES && count <= kitty::MAX_IMAGES).then_some(()).ok_or(())
