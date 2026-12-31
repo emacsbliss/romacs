@@ -23,6 +23,7 @@
 (require 'romacs-menu)
 (require 'romacs-truncate)
 (require 'romacs-ui)
+(require 'romacs-ui-card)
 
 (defvar romacs--kbd-macro-events)
 
@@ -281,7 +282,8 @@ its items ask about the buffer, they ask of that one.")
   "Put the selection on the row at point."
   (unless (overlayp romacs-click-menu--selection)
     (setq romacs-click-menu--selection (make-overlay (point) (point)))
-    (overlay-put romacs-click-menu--selection 'face 'romacs-click-menu-row))
+    (overlay-put romacs-click-menu--selection 'romacs-block
+                 (romacs-ui-box :id 'current :face 'romacs-click-menu-row :radius 5)))
   (if (romacs-click-menu--here)
       (move-overlay romacs-click-menu--selection (pos-bol) (min (point-max) (1+ (pos-eol))))
     (delete-overlay romacs-click-menu--selection)))

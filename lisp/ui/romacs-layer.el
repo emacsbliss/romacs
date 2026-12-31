@@ -510,6 +510,13 @@ If the pane would hide the newest message, the messages use the whole frame."
     (when (romacs-layer--toast-place root pane messages (not (equal pane whole)))
       (romacs-layer--toast-place root whole messages))))
 
+(defun romacs-layer--question-start (root top margin)
+  "Keep a question clear of a visible prompt and its count on ROOT."
+  (let ((host (romacs--minibuffer-host root)))
+    (+ margin (if (and host (frame-visible-p host))
+                  (max top (+ (cdr (frame-position host)) (window-pixel-height (minibuffer-window root))))
+                top))))
+
 (cl-defun romacs-layer--toast-place (root area toasts &optional elsewhere)
   "Place TOASTS in AREA of ROOT, from its top right.
 With ELSEWHERE, return t at once if a message, the first, has no room there."
@@ -542,7 +549,7 @@ With ELSEWHERE, return t at once if a message, the first, has no room there."
         ;; With no room under a prompt the question goes over it, at the top,
         ;; if its help has two rows there.  Else that shows above it.
         (when (romacs-layer--question-p toast)
-          (let ((lowest (- (romacs-chrome-bottom root (romacs--minibuffer-host root)) margin height (* 2 border))) (start (+ area-top margin)))
+          (let ((lowest (- (romacs-chrome-bottom root (romacs--minibuffer-host root)) margin height (* 2 border))) (start (romacs-layer--question-start root area-top margin)))
             (when (> top lowest)
               (setq top (if (>= (- lowest start) (* 2 (+ margin (frame-char-height root)))) start
                           (nth 1 (romacs-layer--clamp 0 top width height border root)))))))

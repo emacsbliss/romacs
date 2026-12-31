@@ -503,6 +503,7 @@ is replaced, after confirmation."
 The buffer visits no file, makes no auto-save and is never carried
 by a session image."
   (setq-local buffer-auto-save-file-name nil
+              romacs-preview-private t
               backup-inhibited t)
   (auto-save-mode -1)
   ;; Text taken out of the buffer (a kill, a copy, a register) is a secret.

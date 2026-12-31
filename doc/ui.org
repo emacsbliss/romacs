@@ -175,6 +175,10 @@ A module says what it has.  The shared parts show it.
   or =completing-read-multiple= for several from the same table.
 - The panel opens on a line boundary where it can.  The prompt stays put
   as results change and the count stays at the far edge while it fits.
+- On a wide frame =C-c C-p= toggles the preview beside the rows.  Set
+  =romacs-complete-file-preview= for future readers.  Private buffers
+  (=romacs-preview-private=) and names matching =romacs-complete-private-files=
+  show only their heading.
 - “No match” replaces the count only when the search has finished.
 - Each reader hears about a failure once per cause.
 - Long names shift only their own =annotation-function= or =affixation-function=

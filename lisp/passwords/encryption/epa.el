@@ -872,11 +872,10 @@ For example:
 	 (epa-display-error context)
 	 (signal error)))
       (message "Decrypting...done")
-      (setq plain (decode-coding-string
-		   plain
-		   (or coding-system-for-read
-		       (get-text-property start 'epa-coding-system-used)
-		       'undecided)))
+      (let ((coding (or coding-system-for-read
+                        (get-text-property start 'epa-coding-system-used)
+                        'undecided)))
+        (setq plain (propertize (decode-coding-string plain coding) 'romacs-secret t)))
       (if make-buffer-function
 	  (with-current-buffer (funcall make-buffer-function)
 	    (let ((inhibit-read-only t))

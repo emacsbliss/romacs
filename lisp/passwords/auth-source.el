@@ -2187,8 +2187,8 @@ point is moved into the passwords (see `authinfo-hide-elements').
 
 \\{authinfo-mode-map}"
   (font-lock-add-keywords nil authinfo--keywords)
-  (setq-local comment-start "#")
-  (setq-local comment-end "")
+  (setq-local comment-start "#" comment-end ""
+              romacs-preview-private t)
   (when authinfo-hide-elements
     (authinfo--hide-passwords (point-min) (point-max))
     (reveal-mode)))

@@ -78,6 +78,7 @@ It inherits from `minibuffer-local-map'."
   "<remap> <forward-paragraph>" #'romacs-complete-next-group
   "<remap> <exit-minibuffer>" #'romacs-complete-directory-enter
   "<remap> <kill-ring-save>" #'romacs-complete-save
+  "C-c C-p" #'romacs-complete-toggle-preview
   "C-c C-v" #'romacs-complete-play-preview
   "M-RET" #'romacs-complete-exit-input
   ;; Romacs: fido's M-j too: exit with the input as typed.
@@ -90,6 +91,9 @@ It inherits from `minibuffer-local-map'."
 (defvar romacs-complete--locals
   '((scroll-margin . 0)
     (romacs-complete--panel-columns . nil)
+    (romacs-complete--provider . nil)
+    (romacs-complete--preview-limit . nil)
+    (romacs-complete--list-columns . nil)
     (romacs-complete--input-hints (romacs-complete-exit-input . "use typed text"))
     (completion-auto-help . nil)
     ;; Romacs: the layer grows with the input, never the frame's windows.
@@ -133,12 +137,12 @@ is nobody's does not.  A reader opened in this one is waited for."
     (cancel-timer romacs-complete--late)
     (setq romacs-complete--late nil)))
 
-(defun romacs-complete--update (&optional interruptible)
+(defun romacs-complete--update (&optional interruptible refresh)
   "Update state, optionally INTERRUPTIBLE: when input waits, later."
   (pcase-let (((and input `(,str . ,pt)) (romacs-complete--query)))
     (romacs-complete--late-off)
     (cond
-     ((equal romacs-complete--input input))
+     ((and (not refresh) (equal romacs-complete--input input)))
      ((and romacs-complete--panel-columns interruptible (input-pending-p)) (romacs-complete--update-late))
      (t
       ;; Romacs: no redisplay before the candidates are computed (vertico
@@ -208,8 +212,12 @@ When the message overlay goes away, restore the count at once."
       (when (and romacs-complete--count-ov (not romacs-complete--caret))
         (let ((reader (current-buffer)) (caret (list cursor-type)))
           (when (rmc-after-question (lambda () (romacs-complete--go-on reader caret)))
+            (romacs-complete--preview-stop)
             (setq romacs-complete--caret caret)
             (setq-local cursor-type nil)
+            (when romacs-complete-count-hint
+              (setq romacs-complete-count-hint nil)
+              (romacs-complete--display-count))
             (when (if romacs-complete--candidates (romacs-complete--given) (romacs-complete--unmatched-p))
               (with-selected-window window (romacs-complete--lay-out)))))))))
 
@@ -223,6 +231,15 @@ Its caret is its own even if the mode is off by now."
         (with-selected-window window (romacs-complete--exhibit))))))
 (add-hook 'romacs-layer-question-hook #'romacs-complete--question)
 
+(defun romacs-complete--toggle-hint ()
+  "The preview key on input glass, only for readers with a provider."
+  (when-let* (romacs-complete--provider
+              (hint (romacs-key-hints '((romacs-complete-toggle-preview . "preview")) 'romacs-complete-note))
+              ((not (string-empty-p hint))))
+    (let ((line (copy-sequence hint)))
+      (put-text-property 0 (next-single-property-change 0 'face line) 'face 'romacs-input-key line)
+      line)))
+
 (defun romacs-complete--exhibit-now ()
   "Exhibit completion UI."
   (romacs-complete--protect
@@ -230,12 +247,30 @@ Its caret is its own even if the mode is off by now."
      (let ((buffer-undo-list t)) ;; Overlays affect point position and undo list!
        (romacs-complete--update 'interruptible)
        (romacs-complete--prompt-selection)
+       (setq romacs-complete-count-hint (romacs-complete--toggle-hint))
        (romacs-complete--display-count)
        ;; Romacs: as many rows as the panel has room for, below the
        ;; input as it wraps at the panel's width.
        (romacs--resize-mini-window)
        (romacs-complete--lay-out)
        (romacs-complete--preview romacs-complete--layer)))))
+
+(defun romacs-complete-toggle-preview ()
+  "Toggle previews for this and subsequent readers."
+  (interactive nil minibuffer-mode)
+  (let ((shown (window-live-p romacs-complete--preview-window)))
+    (customize-set-variable 'romacs-complete-file-preview (not romacs-complete-file-preview))
+    (romacs-complete--preview-resize)
+    (unless (or shown (window-live-p romacs-complete--preview-window))
+      (message (if romacs-complete--provider "No room for a preview" "No preview for this list")))))
+
+(defun romacs-complete-choice (&optional refresh)
+  "Return the current candidate, including edits typed just before this key.
+With REFRESH, ask the table again and keep the selected position."
+  (let ((at romacs-complete--index))
+    (romacs-complete--update nil refresh)
+    (when refresh (romacs-complete--goto at))
+    (romacs-complete--candidate)))
 
 (defun romacs-complete-refresh (minibuffer)
   "Refresh a pending completion in MINIBUFFER or a source buffer.
@@ -270,7 +305,6 @@ Under another prompt the minibuffer refreshes once that is left."
                 romacs-complete--reader-map (current-local-map)
                 romacs-complete--input-face (face-remap-add-relative 'default 'romacs-complete-name)
                 romacs-complete--input t
-                romacs-complete--file-preview romacs-complete-file-preview
                 romacs-complete--count-ov (make-overlay (point-min) (point-min) nil t t))
     ;; Romacs: the prompt's label recedes; the input is what the panel shows.
     (let ((inhibit-read-only t))
@@ -571,6 +605,8 @@ Restore the outer panel before its minibuffer becomes current again."
              (romacs-complete--prompt-record romacs-complete--layer mini))
            (romacs-complete--show candidates (min (length romacs-complete--lines) (romacs-complete--rows))
                                   (romacs-complete--marked-line))
+           (when romacs-complete--preview-limit
+             (romacs-complete--preview-open romacs-complete--layer))
            (romacs-complete--preview romacs-complete--layer)))
         (_ (romacs-floater-hide-frame romacs-complete--layer :keep-focus t))))))
 

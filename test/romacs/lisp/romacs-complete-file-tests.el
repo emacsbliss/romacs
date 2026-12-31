@@ -111,4 +111,229 @@
       (set-file-modes dir #o700)
       (delete-directory dir t))))
 
+(ert-deftest romacs-complete-top-keeps-the-first-tall-line-whole ()
+  (with-temp-buffer
+    ;; SMELL(test-stub): the batch frame has no pixel layout to query.
+    (cl-letf (((symbol-function 'romacs-complete--row-cut)
+               (lambda (_edge &optional above) (if above 25 19)))
+              ((symbol-function 'frame-char-height) (lambda () 25)))
+      (should (= (romacs-complete--snap-top 68 68) 87)))
+    (should (= (romacs-complete--snap-top 68 68) 87))))
+
+(ert-deftest romacs-complete-top-stays-over-a-banner ()
+  (with-temp-buffer
+    ;; SMELL(test-stub): the batch frame has no pixel layout to query.
+    (cl-letf (((symbol-function 'romacs-complete--row-cut)
+               (lambda (_edge &optional above) (if above 50 710))))
+      (should (= (romacs-complete--snap-top 93 68) 93)))))
+
+(defun romacs-complete-file-tests--preview ()
+  (let (text)
+    (romacs-complete--buffer-preview (buffer-name) 80 18 (lambda (s) (setq text s)))
+    text))
+
+(ert-deftest romacs-complete-preview-keeps-gaps-without-revealing-text ()
+  (with-temp-buffer
+    (insert "New agent" (propertize " " 'display '(space :width (40))) "a"
+            (propertize "hidden" 'display "  ") "Browser"
+            (propertize " " 'display '(space :align-to (- right 2))) "b"
+            (propertize "hidden" 'display '((margin left-margin) " ")) "Mail"
+            (propertize "secret" 'display "Button"))
+    (should (string-suffix-p "New agent a  Browser b Mail" (romacs-complete-file-tests--preview)))))
+
+(ert-deftest romacs-complete-preview-keeps-one-gap-across-faces ()
+  (with-temp-buffer
+    (insert "Before" (propertize "abc" 'display '(space :width 5)) "after")
+    (put-text-property 8 9 'face 'bold)
+    (should (string-suffix-p "Before after" (romacs-complete-file-tests--preview)))))
+
+(ert-deftest romacs-complete-directory-preview-matches-the-row-icon ()
+  (let ((romacs-icons-mode t) (romacs-icons--font t) (romacs-icons-ascii nil)
+        (romacs-icons-source 'romacs) (romacs-icons-surfaces '(completion)))
+    (should (string-prefix-p (concat (romacs-icons-for-completion 'file "/") "/  Directory")
+                             (romacs-complete--file-snapshot "/" '(directory) 48 10)))
+    (let ((icon (romacs-icons-for-completion 'file "menus/")))
+      (should (string-prefix-p (concat icon "menus")
+                               (romacs-complete--file-snapshot "/ui/menus" '(directory "menu.el") 48 10))))))
+
+(ert-deftest romacs-complete-preview-omits-marked-spans ()
+  (with-temp-buffer
+    (insert "Before " (propertize "private-value" 'romacs-secret t) " after")
+    (should (string-search "Before  after" (romacs-complete-file-tests--preview)))))
+
+(ert-deftest romacs-complete-preview-refuses-a-marked-snapshot ()
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (let ((romacs-complete--preview-window (selected-window))
+            (romacs-complete--preview-state (list (current-buffer) "a" 80 20)))
+        (insert "previous")
+        (romacs-complete--preview-draw romacs-complete--preview-state (propertize "private" 'romacs-secret t))
+        (should (zerop (buffer-size)))))))
+
+(ert-deftest romacs-complete-preview-omits-decrypted-buffers ()
+  (require 'plstore)
+  (require 'epa-hook)
+  (dolist (owner '(plstore epa org-crypt))
+    (with-temp-buffer
+      (pcase owner
+        ('plstore (plstore-mode))
+        ('epa (setq-local epa-file--decrypted t))
+        ('org-crypt (setq-local org-crypt--decrypted t)))
+      (insert "private-value")
+      (should-not (string-search "private-value" (romacs-complete-file-tests--preview))))))
+
+(ert-deftest romacs-complete-preview-checks-the-target-of-an-open-symlink ()
+  (let* ((dir (make-temp-file "picker" t))
+         (file (expand-file-name ".netrc" dir))
+         (alias (expand-file-name "alias.txt" dir)))
+    (unwind-protect
+        (progn
+          (with-temp-file file (insert "machine example.org password private-value"))
+          (make-symbolic-link file alias)
+          (with-current-buffer (find-file-noselect alias t)
+            (unwind-protect
+                (should-not (string-search "private-value" (romacs-complete-file-tests--preview)))
+              (kill-buffer))))
+      (delete-directory dir t))))
+
+(ert-deftest romacs-complete-keep-private-text-out-of-previews ()
+  (require 'org)
+  (require 'auth-source)
+  (require 'romacs-pass)
+  (let ((buffer (romacs-pass--edit-buffer "example/test")))
+    (unwind-protect
+        (with-current-buffer buffer
+          (romacs-pass--edit-fill buffer "private-value\n")
+          (should-not (string-match-p "private-value" (romacs-complete-file-tests--preview))))
+      (kill-buffer buffer)))
+  (with-temp-buffer
+    (insert "machine example.org login me password private-value\n")
+    (authinfo-mode)
+    (should-not (string-match-p "private-value" (romacs-complete-file-tests--preview))))
+  (with-temp-buffer
+    (org-mode)
+    (insert "* Heading\nfolded text\n* Next\n")
+    (goto-char 1)
+    (org-overview)
+    (overlay-put (make-overlay 3 10) 'display "Label")
+    (let ((text (romacs-complete-file-tests--preview)))
+      (should (string-match-p "Next" text))
+      (should-not (string-match-p "Heading\\|folded text" text)))))
+
+(ert-deftest romacs-complete-file-quoted-preview ()
+  (let* ((dir (file-name-as-directory (make-temp-file "picker" t)))
+         (default-directory dir)
+         (file (concat dir "a$b.txt")))
+    (unwind-protect
+        (progn
+          (with-temp-file file (insert "on disk"))
+          (with-current-buffer (find-file-noselect file)
+            (unwind-protect
+                (progn
+                  (insert "unsaved")
+                  (let ((romacs-complete--metadata '(metadata (category . file))) seen)
+                    (romacs-complete--preview-provider)
+                    (let ((name (car (completion-file-name-table (concat dir "a") nil t))))
+                      (funcall romacs-complete--provider (concat "/nowhere/" dir name)
+                               80 18 (lambda (s) (setq seen s))))
+                    (should (string-match-p "unsaved" (or seen "")))))
+              (set-buffer-modified-p nil)
+              (kill-buffer))))
+      (delete-directory dir t))))
+
+(ert-deftest romacs-complete-preview-keeps-line-breaks ()
+  (let ((text "- one\n- two\n\n| a | b |\n| c | d |\n"))
+    (should (equal text (romacs-complete-preview-prose text)))))
+
+(ert-deftest romacs-complete-private-files-need-no-read ()
+  (dolist (name '(".authinfo" ".netrc" ".env.local" "id_ed25519" "client.key" "client.pem" "notes.gpg"
+                  "id_ed25519_sk" "id_ecdsa_sk" ".git-credentials" ".pgpass" ".my.cnf" ".aws/credentials"
+                  ".ssh/id_work" "#.authinfo#" "client.key~" "client.key.~3~" ".aws/#credentials#"))
+    (let (text romacs-complete--preview-job)
+      (unwind-protect
+          (progn
+            (romacs-complete-preview-file name 48 10 (lambda (s) (setq text s)))
+            (should-not romacs-complete--preview-job)
+            (should (string-search (file-name-nondirectory name) text)))
+        (romacs-complete--preview-stop)))))
+
+(ert-deftest romacs-complete-command-preview-leaves-room-for-the-key ()
+  (with-temp-buffer
+    (let ((romacs-complete--candidates ["add-change-log-entry-other-window"])
+          (romacs-complete--metadata '(metadata (category . command)
+                                               (affixation-function . read-extended-command--affixation)))
+          (romacs-complete--preview-limit 18) (romacs-complete--total 1) (romacs-complete--index 0)
+          (romacs-icons-mode t) (romacs-icons--font t) (romacs-icons-ascii nil)
+          (romacs-icons-source 'romacs) (romacs-icons-surfaces '(completion)))
+      ;; One column for the right margin, one for the end of the line.
+      (let ((row (car (romacs-complete--panel-lines (- (romacs-complete--list-width 140) 2)))))
+        (should (string-search "add-change-log-entry-other-window" row))
+        (should (string-search "C-x 4 a" row))))))
+
+(ert-deftest romacs-complete-preview-pages-follow-the-selection ()
+  "Scrolling in both directions and replacing the names must agree with a fresh page."
+  (with-temp-buffer
+    (let ((romacs-complete--metadata '(metadata (category . file)))
+          (romacs-complete--candidates ["a" "ax" "b" "c" "cx" "d"])
+          (romacs-complete--total 6))
+      (dolist (start '(0 1 4 3 0))
+        (setq romacs-complete--index (1+ start))
+        (let ((page (romacs-complete--preview-page start 2 40)))
+          (should (= (car page) 1))
+          (should (equal (cdr page)
+                         (let (romacs-complete--page)
+                           (cdr (romacs-complete--preview-page start 2 40)))))))
+      (setq romacs-complete--candidates ["ax" "cx"] romacs-complete--total 2)
+      (should (string-match-p "cx\n" (nth 3 (romacs-complete--preview-page 0 2 40)))))))
+
+(ert-deftest romacs-complete-placement-old-preview-cannot-replace-new ()
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (let ((romacs-complete--preview-window (selected-window))
+            (romacs-complete--preview-state (list (current-buffer) "a" 80 20)))
+        (romacs-complete--preview-draw romacs-complete--preview-state "new")
+        ;; Back at the same name after going elsewhere.
+        (romacs-complete--preview-draw (copy-sequence romacs-complete--preview-state) "old")
+        (should (equal (buffer-string) "new"))))))
+
+(ert-deftest romacs-complete-file-previews-an-open-image ()
+  (require 'image-mode)
+  (let ((file (make-temp-file "picker" nil ".svg"
+                              "<svg xmlns='http://www.w3.org/2000/svg' width='50' height='20'/>"))
+        romacs-complete--preview-job result)
+    (unwind-protect
+        (with-current-buffer (find-file-noselect file)
+          (unwind-protect
+              (let ((major-mode 'image-mode) (image-transform-resize nil))
+                (image-toggle-display-image)
+                (romacs-complete-preview-file file 48 10 (lambda (s) (setq result s)))
+                (when romacs-complete--preview-job (isolate-await romacs-complete--preview-job))
+                (should (eq (car-safe result) 'image))
+                (set-buffer-modified-p t)
+                (should (stringp (romacs-complete-file-tests--preview))))
+            (set-buffer-modified-p nil)
+            (kill-buffer)))
+      (delete-file file))))
+
+(ert-deftest romacs-complete-file-image-fits-pane ()
+  "Constrain both axes and let the image keep its own aspect ratio."
+  (let ((file (make-temp-file "picker" nil ".svg"
+                              "<svg xmlns='http://www.w3.org/2000/svg' width='1600' height='800'/>")))
+    (unwind-protect
+        (dolist (size '((20 . 60) (60 . 8)))
+          (let* ((frame (selected-frame))
+                 (image (romacs-complete--image file 'svg frame (car size) (cdr size)))
+                 (props (cdr image))
+                 (width (* (car size) (frame-char-width frame)))
+                 (height (* (1- (cdr size)) (frame-char-height frame))))
+            (should (<= 1 (plist-get props :max-width) width))
+            (should (<= 1 (plist-get props :max-height) height))
+            (should-not (or (plist-get props :width) (plist-get props :height)))
+            (when (display-graphic-p)
+              (pcase-let ((`(,w . ,h) (image-size image t)))
+                (should (and (<= w width) (<= h height) (<= (abs (- w (* 2 h))) 1)))))))
+      (delete-file file))))
+
 ;;; romacs-complete-file-tests.el ends here
