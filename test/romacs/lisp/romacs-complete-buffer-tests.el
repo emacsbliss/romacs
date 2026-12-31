@@ -168,6 +168,8 @@
           (romacs-complete--goto i)
           (let ((lines (romacs-complete--panel-lines)) title)
             (should (= (length lines) 5))
+            (when (< i 3)
+              (should (equal (car (last lines)) "\n")))
             (should (equal (get-text-property 0 'romacs-complete-index
                                              (nth romacs-complete--current-line lines)) i))
             (dolist (line lines)
