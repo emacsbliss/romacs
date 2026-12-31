@@ -539,8 +539,8 @@ fn raw_poll(set: &mut [libc::pollfd], millis: i32) -> i32 {
     };
     // HOST(block): poll_millis meters waits and treats zero timeout as a pure query.
     // UNSAFE(rustix's poll takes borrowed descriptors; these are numbers polled across threads)
-    // SAFETY: poll reads and writes the set's count entries. A descriptor
-    // closed meanwhile answers POLLNVAL and reaches no memory through it.
+    // SAFETY: the exclusive slice holds count live entries, the only memory
+    // poll reads or writes. A descriptor is a number to it, never a pointer.
     unsafe { libc::poll(set.as_mut_ptr(), count, millis) }
 }
 
