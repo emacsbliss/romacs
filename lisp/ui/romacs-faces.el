@@ -83,15 +83,17 @@ in the theme's accent.")
 (defface romacs-complete-match '((t :inherit romacs-layer-glow :weight bold))
   "Matched letters in completion and search results.")
 
+(defface romacs-list-match '((t :inherit match :weight bold))
+  "Filled hit in a line of search results.")
+
 (defun romacs-faces-remap-matches (faces &optional filled)
   "Use the shared match face for FACES in this list, keeping user overrides.
-FILLED reverses the colours so hits stand out in long lines of text."
-  (dolist (face faces)
-    (unless (or (get face 'face-modified) (assq 'user (get face 'theme-face))
-                (assq face face-remapping-alist))
-      (let ((entry (list face 'romacs-complete-match)))
-        (when filled (nconc entry (list '(:inverse-video t))))
-        (setq-local face-remapping-alist (cons entry face-remapping-alist))))))
+FILLED gives hits a background so they stand out in long lines."
+  (let ((role (if filled 'romacs-list-match 'romacs-complete-match)))
+    (dolist (face faces)
+      (unless (or (get face 'face-modified) (assq 'user (get face 'theme-face))
+                  (assq face face-remapping-alist))
+        (setq-local face-remapping-alist (cons (list face role) face-remapping-alist))))))
 
 (defface romacs-complete-prompt '((t :inherit shadow))
   "Face of a completing prompt's label and count in the panel: the input
