@@ -166,7 +166,7 @@ impl Screen {
 fn fill_rows(damage: &mut GridDamage, rows: Vec<super::rows::ChangedRow>, grid: &mut Grid<Cell>, images: &Images) {
     let mut moves = Vec::new();
     for row in rows {
-        let slices = images.row(damage.alternate, row.id);
+        let slices = images.row(damage.alternate, row.id, grid.columns());
         let minimum = slices.last().map_or(0, |slice| slice.column + 1);
         if !slices.is_empty() {
             damage.images.insert(row.id, slices);
@@ -188,7 +188,7 @@ impl Publisher {
         compose(&mut self.alternate.reflow, lineage.alternate);
     }
 
-    fn pixels(&mut self, images: &Images) -> Pixels {
+    fn pixels(&mut self, images: &Images, columns: usize) -> Pixels {
         if !images.has_placements() && self.announced.is_empty() {
             return Pixels::default();
         }
@@ -196,7 +196,7 @@ impl Publisher {
         let visible = |alt, id| if alt { alternate.contains(id) } else { primary.contains(id) };
         let mut current = HashSet::new();
         let mut uploads = Vec::new();
-        for raster in images.placed_rasters(visible) {
+        for raster in images.placed_rasters(columns, visible) {
             if current.insert(raster.key) && !self.announced.contains(&raster.key) {
                 uploads.push(raster.clone());
             }
@@ -220,6 +220,7 @@ impl Publisher {
         images: &mut Images,
     ) -> Option<Damage> {
         let mut grids = Vec::with_capacity(2);
+        let columns = primary.columns();
         if (!active_alt || self.primary.published)
             && let Some(damage) = self.primary.capture(primary, false, history, images)
         {
@@ -232,7 +233,7 @@ impl Publisher {
         }
         let one_shot = state.clipboard.is_some() || !state.side.notifications.is_empty() || !state.side.completions.is_empty();
         let meta_changed = one_shot || self.metadata.as_ref() != Some(&state);
-        let pixels = self.pixels(images);
+        let pixels = self.pixels(images, columns);
         if grids.is_empty() && !meta_changed && pixels.retired.is_empty() && pixels.uploads.is_empty() {
             return None;
         }

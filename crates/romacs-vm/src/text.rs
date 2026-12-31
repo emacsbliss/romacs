@@ -209,6 +209,18 @@ pub(crate) fn char_start_in(bytes: &[u8], base: usize, end: usize) -> usize {
     base + i
 }
 
+/// Flip the multibyte flag of an all-ASCII store buffer in O(1), sharing
+/// its text chunks, property runs, and markers without copying.
+pub(crate) fn recode_ascii_store(store: &StoreBuf, multibyte: bool) -> Result<StoreBuf> {
+    debug_assert!(store.text().is_ascii());
+    let mut next = store.clone();
+    let mut whole = next.whole();
+    let how = if multibyte { romacs_store::Recode::Decode } else { romacs_store::Recode::Unibyte };
+    next.apply(romacs_store::Op::SetMultibyte(how), &mut whole)
+        .map_err(|_| "store recode failed".to_owned())?;
+    Ok(next)
+}
+
 /// STORE's property runs once TO has moved each byte offset. A run left with
 /// no length goes, so a character joined from several bytes keeps its first
 /// byte's properties (ledger/divergences/STORE-RECODE-PROPS.md).
@@ -319,7 +331,12 @@ impl Text {
     }
     /// A new multibyte text from a store PIECE.
     pub(crate) fn from_piece(piece: &Piece) -> Self {
-        Self::of(TextBody::from_store(StoreBuffer::new(piece, true)))
+        Self::from_store(StoreBuffer::new(piece, true))
+    }
+    /// A new multibyte text from a multibyte store buffer.
+    pub(crate) fn from_store(store: StoreBuf) -> Self {
+        debug_assert!(store.text().is_multibyte());
+        Self::of(TextBody::from_store(store))
     }
     /// An empty text, a new buffer's.
     pub(crate) fn empty() -> Self {
@@ -407,6 +424,21 @@ impl Text {
     /// the octet indices that grew, for the caller's anchors.
     pub(crate) fn decode_binary(b: &crate::bytes::ByteBuffer) -> Result<(Self, Vec<usize>)> {
         Self::multibyte_from_bytes(b, true)
+    }
+
+    /// O(1) multibyte view of an all-ASCII unibyte buffer, reusing its
+    /// store's text chunks, property runs, and markers without copying.
+    pub(crate) fn from_ascii_bytes(b: &crate::bytes::ByteBuffer) -> Result<Self> {
+        let store = recode_ascii_store(b.store(), true)?;
+        let mut text = Self::from_store(store);
+        text.point = b.point;
+        text.state = b.state.clone();
+        text.syntax_table = b.syntax_table;
+        text.category_table = b.category_table;
+        text.restriction = b.restriction.clone();
+        text.had_intervals = b.has_intervals();
+        text.has_uninterned_key = b.has_uninterned_key;
+        Ok(text)
     }
 
     /// Only FLAG t joins a run of octets into a single character.  For

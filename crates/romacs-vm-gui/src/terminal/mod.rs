@@ -2,8 +2,15 @@
 //! projection, and the GUI session's `TerminalHost` implementation.
 
 mod commands;
+mod decode;
+mod draft;
+#[cfg_attr(not(test), expect(dead_code, reason = "placeholders will ask for a virtual placement"))]
+mod geometry;
 mod images;
 mod kitty;
+mod placements;
+mod scale;
+mod store;
 mod tap;
 mod wire_images;
 pub mod helper;

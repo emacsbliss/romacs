@@ -82,6 +82,9 @@ jobs:
             cargo test --locked -p romacs-vm --test live_image -- --test-threads=1 || exit
           } 2>&1 | tee "$log" || exit
           if grep -E 'skipped:|^test result: ok\. 0 passed' "$log"; then exit 1; fi
+          cargo test --locked -p romacs-vm --test all -- --exact savejourney::filename_case_beside_a_huge_directory \
+            2>&1 | tee "$log"
+          grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$log"
       - name: Clean workspace artifacts before saving cache
         if: steps.cargo-cache.outputs.cache-hit != 'true'
         run: cargo clean --workspace --locked
@@ -113,7 +116,7 @@ jobs:
           key: v1-cargo-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/**/Cargo.toml') }}
           restore-keys: |
             v1-cargo-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}-
-      - name: Test the Lisp compiler's processes
+      - name: Test the Lisp compiler's processes and batch startup
         shell: bash
         run: |
           log="$RUNNER_TEMP/compiler-tests.log"
@@ -121,16 +124,27 @@ jobs:
             cargo test --locked -p romacs-vm-gui --test all -- "$tests" 2>&1 | tee "$log"
             grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$log"
           done
-      - name: Test file watches and ACLs from Lisp
+          for name in batch_command_line::batch_startup_beside_a_huge_directory \
+                      batch_command_line::batch_prepares_one_world_for_every_locale_in_an_existing_store; do
+            cargo test --locked -p romacs-vm-gui --test all -- --exact "$name" 2>&1 | tee "$log"
+            grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$log"
+          done
+      - name: Test file watches, case folding and ACLs from Lisp
         run: |
           target/debug/romacs-vm-gui -Q --batch -l ert \
             -l test/romacs/lisp/file-notify-native-tests.el \
+            -l test/romacs/lisp/file-name-case-fold-tests.el \
             -l test/romacs/lisp/file-acl-native-tests.el -f ert-run-tests-batch-and-exit
       # Runs here rather than in linux so romacs-display-runtime reuses the editor's GPU/PDF build.
       # Selecting both packages keeps Cargo's resolved dependency features aligned with romacs-vm-gui.
-      - name: Test X11 clipboard selections
+      - name: Test measured page clicks and X11 clipboard selections
         shell: bash
         run: |
+          log="$RUNNER_TEMP/pointer-tests.log"
+          cargo test --locked -p romacs-vm-gui -p romacs-display-runtime --lib -- --exact \
+            native::pointer_tests::pointer_beside_a_measured_page_is_on_its_row_and_in_a_margin_is_not \
+            --test-threads=1 2>&1 | tee "$log"
+          grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$log"
           log="$RUNNER_TEMP/clipboard-tests.log"
           bin=$(cargo test --locked --no-run --message-format=json \
             -p romacs-vm-gui -p romacs-display-runtime --lib |

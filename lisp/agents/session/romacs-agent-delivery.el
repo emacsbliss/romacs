@@ -13,6 +13,7 @@
 
 (require 'cl-lib)
 (require 'romacs-agent-core)
+(require 'romacs-agent-delivery-state)
 (require 'romacs-agent-drivers)
 (require 'romacs-agent-journal)
 (require 'romacs-agent-relay)
@@ -37,13 +38,13 @@ Writing still waits for the new run."
 
 (defun romacs-agent--results-p (item)
   "Whether ITEM delivers delegated tasks' results: its text is theirs."
-  (and (cl-some (lambda (m) (plist-get m :wake)) (romacs-agent-item-messages item)) t))
+  (romacs-agent--result-messages-p (romacs-agent-item-messages item)))
 
 (defun romacs-agent--turn-under-way-p (session)
   "Whether SESSION's records, or the message written last, have a turn
 under way: a new turn waits for its end."
-  (or (memq (romacs-agent-state session) '(running waiting-approval))
-      (> (or (romacs-agent-input-seq session) 0) (romacs-agent-completed-seq session))))
+  (romacs-agent--delivery-turn-p (romacs-agent-state session) (romacs-agent-input-seq session)
+                                 (romacs-agent-completed-seq session)))
 
 (defun romacs-agent--steerable-p (session)
   "Whether SESSION's harness takes a message into the turn under way: its
@@ -91,8 +92,9 @@ the turn it was sent into.  The driver decides when it can steer."
   (or (romacs-agent--per-turn-p session)
       (not (romacs-agent--turn-under-way-p session))
       (and (or (romacs-agent--background-waiting-p session)
-               (and (eq (romacs-agent-state session) 'running) (romacs-agent--results-p item))
-               (eql (romacs-agent-item-turn item) (romacs-agent-turns session)))
+               (romacs-agent--steer-candidate-p
+                (romacs-agent-state session) (romacs-agent-item-messages item)
+                (romacs-agent-item-turn item) (romacs-agent-turns session)))
            (not (romacs-agent--compact-command-p (romacs-agent-item-text item)
                                                   (romacs-agent-item-own item) (romacs-agent-item-messages item)))
            (not (romacs-agent--matching-skills session (romacs-agent-item-skills item)))
@@ -240,7 +242,7 @@ attachments.  Its draft id named with another is another draft
 \(`conflict'); with another kind, the same, its text gone already."
   (secure-hash 'sha1 (encode-coding-string
                       (let ((print-length nil) (print-level nil))
-                        (prin1-to-string (list session-id (plist-get intent :text) (plist-get intent :attachments))))
+                        (prin1-to-string (romacs-agent--draft-key session-id intent)))
                       'utf-8)))
 
 (defun romacs-agent--draft-written (id)
@@ -397,9 +399,11 @@ Its echo may arrive before the send returns."
       (error
        ;; A replacement can already have replayed the line.  Leave its
        ;; reserved group to replay instead of rolling back a failed send.
-       (cond ((romacs-agent--echoed-p) nil)
-             ((eq connection (romacs-agent-connection session)) (signal (car err) (cdr err)))
-             (t 'interrupted))))))
+       (pcase (romacs-agent--write-error-action (romacs-agent--echoed-p)
+                                                (eq connection (romacs-agent-connection session)))
+         ('confirmed nil)
+         ('raise (signal (car err) (cdr err)))
+         ('interrupted 'interrupted))))))
 
 (defun romacs-agent--written (unsure)
   "The items being written (`romacs-agent--writing') are: `written',
