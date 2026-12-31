@@ -285,16 +285,20 @@ page does, a download's where it goes too."
        (memq (plist-get plist :type) romacs-agent-browser--hidden-questions)
        t))
 
-(defun romacs-agent-browser--save (plist)
-  "Save the download a page's question PLIST asks about where the user's
-downloads go, without asking or telling the user: its start tells it
-\(`romacs-agent-browser--hear')."
+(defun romacs-agent-browser--save (page plist)
+  "Save PAGE's download PLIST quietly or tell the agent why it was refused."
   (require 'romacs-browser-downloads)
-  (let* ((id (plist-get plist :download))
-         (file (let ((romacs-browser-download-prompt nil)) (romacs-browser-downloads-destination plist))))
+  (let ((id (plist-get plist :download))
+        (prompt (plist-get plist :prompt)))
     (romacs-browser-downloads-quietly id)
-    (unless (ignore-errors (romacs-browser-answer (plist-get plist :prompt) t (list file)) t)
-      (romacs-browser-downloads-release id))))
+    (condition-case err
+        (let ((file (let ((romacs-browser-download-prompt nil)) (romacs-browser-downloads-destination plist))))
+          (romacs-browser-answer prompt t (list file)))
+      ((error quit)
+       (condition-case nil
+           (romacs-browser-answer prompt nil)
+         ((error quit) (romacs-browser-downloads-release id)))
+       (romacs-agent-browser--tell page :questions (concat "Download refused: " (error-message-string err)))))))
 
 (defun romacs-agent-browser--claim-question (page plist)
   "Answer PAGE's question PLIST when PAGE answers it itself, as the act
@@ -303,7 +307,7 @@ act waiting on PAGE then waits a moment for a load to start, not more."
   (when (romacs-agent-browser--answers-p page plist)
     (let ((watch (cl-find page romacs-agent-browser--watches :key #'car)))
       (if (eq (plist-get plist :type) 'download)
-          (romacs-agent-browser--save plist)
+          (romacs-agent-browser--save page plist)
         (let ((ok (romacs-agent-browser--question-answer plist (plist-get (cdr watch) :question)))
               (text (or (plist-get (cdr watch) :answer-text) (plist-get plist :default) "")))
           (ignore-errors
