@@ -258,8 +258,8 @@ there, each LINE pixels, whole ones unless that is a float, between EDGES
 pixels of its own.  QUESTION and
 PROMPT, one in the card's way that waits or nil, are boxes; ROOM is the (TOP
 . BOTTOM) between the frame's chrome, whose end it keeps off.  QUESTION is
-never covered.  Where
-neither side has two rows clear of PROMPT, the card goes over PROMPT."
+never covered.  Where neither side has all ROWS clear of PROMPT, the card goes
+over PROMPT, where there is more room."
   (pcase-let* ((`(,_ ,top ,_ ,bottom) question) (`(,ceiling . ,floor) room)
                (`(,_ ,start ,_ ,end) (or prompt (list 0 0 0 0)))
                ;; Below a prompt under the question, else right by the question.
@@ -270,13 +270,14 @@ neither side has two rows clear of PROMPT, the card goes over PROMPT."
                (over (lambda (ceiling) (funcall fit (- top rmc--card-gap ceiling))))
                (clear-under (funcall under edge))
                (clear-over (funcall over (if (< top start) ceiling (max ceiling end))))
-               (clear (max clear-under clear-over))
-               (by (lambda (most) (if (>= clear-under clear-over) `(t ,most . ,edge) `(nil ,most . ,top)))))
+               (most-under (funcall under bottom))
+               ;; Over the chrome for two rows at most.
+               (most-over (max (funcall over ceiling) (min least (funcall over 0)))))
     (cond ((<= rows clear-under) `(t ,clear-under . ,edge))
-          ((>= clear least) (funcall by clear))
-          ((>= (funcall under bottom) least) `(t ,least . ,bottom))
-          ((>= (funcall over 0) least) `(nil ,least . ,top))
-          ((>= clear 1) (funcall by 1)))))
+          ((<= rows clear-over) `(nil ,clear-over . ,top))
+          ((< (max most-under most-over) 1) nil)
+          ((>= (floor most-under) (floor most-over)) `(t ,most-under . ,bottom))
+          (`(nil ,most-over . ,top)))))
 
 (defun rmc--says-p (question prompt)
   "Whether QUESTION, in rows of its own, begins with all of PROMPT."

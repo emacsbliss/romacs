@@ -665,19 +665,24 @@ The card is back as its own question is read on, however the other ended."
   (pcase-dolist (`(,top ,bottom ,prompt ,floor ,rows ,place)
                  '((121 191 nil 690 2 (t 18 . 191))
                    (121 191 (15 68 635 113) 690 40 (t 18 . 191))
-                   ;; No side has two rows clear of the prompt: over it.
+                   ;; No side has all rows clear of the prompt: over it, where there is more room.
                    (121 191 (15 68 635 113) 230 9 (nil 2 . 121))
                    (121 166 (15 68 635 113) 230 2 (nil 2 . 121))
-                   (55 100 (15 120 635 165) 230 9 (t 2 . 100))
+                   (55 100 (15 120 635 165) 230 9 (t 4 . 100))
                    ;; The prompt is below the question: below both.
                    (55 100 (390 104 1010 149) 690 3 (t 20 . 149))
-                   ;; Above the question where that is clear of it.
-                   (250 320 (15 68 635 113) 330 9 (nil 4 . 250))
+                   ;; Above the question where that is clear of it, or has all there is.
+                   (250 320 (15 68 635 113) 330 4 (nil 4 . 250))
+                   (250 320 (15 68 635 113) 330 9 (nil 7 . 250))
                    (250 320 nil 330 9 (nil 7 . 250))
-                   ;; Too low a frame for two rows, then for one.
+                   ;; Too low a frame for two rows, then for one but over the header, then for any.
                    (55 125 nil 192 9 (t 1 . 125))
-                   (55 125 nil 160 9 nil)))
-    (should (equal (rmc--card-place (list 200 top 624 bottom) prompt (cons 43 floor) 24 25 rows) place))))
+                   (55 125 nil 160 9 (nil 1 . 55))
+                   (35 105 nil 140 9 nil)))
+    (should (equal (rmc--card-place (list 200 top 624 bottom) prompt (cons 43 floor) 24 25 rows) place)))
+  ;; Part of a row more is no reason to go over the header.
+  (dolist (floor '(156 164))
+    (should (pcase (rmc--card-place '(514 54 934 99) nil (cons 42 floor) 30 25.0 6) (`(t ,most . 99) (<= 1 most 2))))))
 
 (ert-deftest rmc-help-that-cannot-show-leaves-nothing ()
   "The question is still answered, and no buffer or hook stays."
