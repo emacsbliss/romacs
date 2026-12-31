@@ -540,6 +540,9 @@ fn a_query_is_about_a_small_image() {
         let replies: Vec<_> = h.replies.try_iter().collect();
         assert!(replies.len() == 2 && replies.iter().all(|reply| reply.contains(status)), "{replies:?}");
     }
+    // What is no PNG has no size to be too large.
+    h.send(&sent("a=q,i=1,f=100", &[b'A'; 32]));
+    assert!(h.replies.try_recv().unwrap().contains("EINVAL"));
 }
 
 #[test]
