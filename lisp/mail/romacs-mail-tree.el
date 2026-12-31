@@ -701,7 +701,6 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
   "g" ("Refresh" romacs-mail-tree-refresh)
   "?" ("Keys" romacs-mail-tree-help)
   "q" ("Close view" quit-window))
-(keymap-set romacs-mail-tree-mode-map "<remap> <romacs-mail-tree-mode-map-popup>" #'romacs-mode-menu)
 (put 'romacs-mail-tree-toggle-subtree :advertised-binding [9])
 (keymap-set romacs-mail-tree-mode-map "l" #'romacs-mail-tree-filter)
 (keymap-set romacs-mail-tree-mode-map "<remap> <isearch-forward>" #'isearch-forward)

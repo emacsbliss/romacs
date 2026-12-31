@@ -587,19 +587,19 @@
   "Mode menus compose the active view keys over native bindings."
   (romacs-evil-views-tests--with (dired status)
     (romacs-set-editing-style 'vim)
-    (let (shown)
-      (cl-letf (((symbol-function 'keymap-popup) (lambda (map) (setq shown map))))
+    (let ((romacs-mode-menu--modes (cons (make-hash-table) (cdr romacs-mode-menu--modes))))
+      (romacs-mode-menu-register 'vc-status-mode (define-keymap "z" #'ignore))
+      (cl-letf (((symbol-function 'keymap-popup) #'identity))
         (with-current-buffer status
-          (call-interactively (key-binding "h"))
-          (should (eq (keymap-lookup shown "k") 'previous-line))
-          (should (eq (keymap-lookup shown "x") 'vc-status-discard)))
+          (let ((shown (call-interactively (key-binding "h"))))
+            (should (eq (keymap-lookup shown "k") 'previous-line))
+            (should (eq (keymap-lookup shown "x") 'vc-status-discard))))
         (with-current-buffer dired
-          (setq shown nil)
-          (call-interactively (key-binding " m"))
-          (should (keymapp shown))
-          (should (eq (keymap-lookup shown "j") 'dired-next-line))
-          (should (eq (keymap-lookup shown "k") 'dired-previous-line))
-          (should (eq (keymap-lookup shown "C-x C-q") 'dired-toggle-read-only)))))))
+          (let ((shown (call-interactively (key-binding " m"))))
+            (should (keymapp shown))
+            (should (eq (keymap-lookup shown "j") 'dired-next-line))
+            (should (eq (keymap-lookup shown "k") 'dired-previous-line))
+            (should (eq (keymap-lookup shown "C-x C-q") 'dired-toggle-read-only))))))))
 
 (defvar romacs-evil-views-tests--minor-mode nil
   "Test minor mode used to verify native collision preservation.")
