@@ -6,9 +6,23 @@
 (require 'gnosis)
 (declare-function romacs-media-inline "romacs-media-inline" (&optional stop))
 (declare-function romacs-media-inline-local-links "romacs-media-inline" ())
-(declare-function romacs-media-inline-cycle "romacs-media-inline" (links))
+(declare-function romacs-media-inline-cycle "romacs-media-inline" (links &optional centered))
 (defvar gnosis-review--display-buffer)
 (defvar romacs-input-mode-hook)
+(defvar gnosis-agent-eval-mode-hook)
+
+(defun gnosis-review-media--question (text)
+  "Fontify raw local questions containing media links, leaving rendered TEXT alone."
+  (if (and (string-search "[[media:" text)
+           (not (text-property-not-all 0 (length text) 'htmlize-link nil text)))
+      (let ((gnosis-latex-preview nil)) (gnosis--org-fontify text))
+    text))
+
+(defun gnosis-review-media--image-path (text)
+  "Return the legacy file link from TEXT unless it is an MP4."
+  (when (string-match "\\[file:\\(.*?\\)\\]" text)
+    (let ((path (match-string 1 text)))
+      (unless (string-suffix-p ".mp4" path t) path))))
 
 (defun gnosis-review-media--available-p ()
   "Return playable spans in the current review, without opening files."
@@ -25,7 +39,7 @@ prompt and p during self grading or feedback."
   (with-current-buffer (or gnosis-review--display-buffer (current-buffer))
     (let ((links (or (gnosis-review-media--available-p)
                      (user-error "No visible media in this review"))))
-      (romacs-media-inline-cycle links))))
+      (romacs-media-inline-cycle links gnosis-center-content))))
 
 (defun gnosis-review-media--stop ()
   (when (featurep 'romacs-media-inline) (romacs-media-inline t)))
@@ -35,28 +49,34 @@ prompt and p during self grading or feedback."
 
 (defun gnosis-review-media--read-string (prompt answer)
   "Read a typed ANSWER with a playback hint in PROMPT for visible media."
-  (gnosis--read-string-with-input-method
-   (if (gnosis-review-media--available-p)
-       (concat (string-remove-suffix ": " prompt)
-               (substitute-command-keys
-                "\\<gnosis-review-media--map> · \\[gnosis-review-play-media] play: "))
-     prompt)
-   answer))
+  (if (not (gnosis-review-media--available-p))
+      (gnosis--read-string-with-input-method prompt answer)
+    (unwind-protect
+        (gnosis--read-string-with-input-method
+         (concat (string-remove-suffix ": " prompt)
+                 (substitute-command-keys
+                  "\\<gnosis-review-media--map> · \\[gnosis-review-play-media] play: "))
+         answer)
+      (gnosis-review-media--stop))))
 
 (defun gnosis-review-media--setup ()
   "Extend just this answer reader's local map."
   (when (and (buffer-live-p gnosis-review--display-buffer)
-             (with-current-buffer gnosis-review--display-buffer
-               (gnosis-review-media--available-p)))
+             ;; Multiline response mode starts before the question is rendered.
+             (or (derived-mode-p 'gnosis-agent-eval-mode)
+                 (with-current-buffer gnosis-review--display-buffer
+                   (gnosis-review-media--available-p))))
     (use-local-map (make-composed-keymap gnosis-review-media--map (current-local-map)))))
 
-(defun gnosis-review-media--ask (reader id)
-  "Enable playback in READER's prompts for ID until the answer or quit."
+(defun gnosis-review-media--ask (reader argument)
+  "Enable playback while READER handles ARGUMENT, a thema ID or local session."
   (let ((buffer (current-buffer))
+        (gnosis-agent-eval-mode-hook (cons #'gnosis-review-media--setup
+                                          (bound-and-true-p gnosis-agent-eval-mode-hook)))
         (minibuffer-setup-hook (cons #'gnosis-review-media--setup minibuffer-setup-hook))
         (romacs-input-mode-hook (cons #'gnosis-review-media--setup
                                       (bound-and-true-p romacs-input-mode-hook))))
-    (unwind-protect (funcall reader id)
+    (unwind-protect (funcall reader argument)
       (when (buffer-live-p buffer)
         (with-current-buffer buffer (gnosis-review-media--stop))))))
 

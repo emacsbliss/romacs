@@ -577,6 +577,7 @@ structural strings, not authored text; insert them without inheriting
 inline properties.  When SEPARATOR is non-nil, append its independently
 managed geometry after the section.  Formatting must finish before calling
 this function, so its callbacks cannot partially replace an owned view."
+  (gnosis-review-media--stop)
   (funcall validate)
   (goto-char (point-max))
   (insert before text (or after ""))
@@ -595,7 +596,8 @@ this function, so its callbacks cannot partially replace an owned view."
   "Display STR as keimenon."
   (with-current-buffer (or gnosis-review--display-buffer gnosis-review-buffer-name)
     (let* ((validate (gnosis-review--display-validator))
-           (text (gnosis-review--format-string str)))
+           (local (and gnosis-review--state (gnosis-review-state-agent-review gnosis-review--state)))
+           (text (gnosis-review--format-string (if local (gnosis-review-media--question str) str))))
       (funcall validate)
       (gnosis-review--enable-layout)
       (erase-buffer)
@@ -617,8 +619,7 @@ when non-nil, before returning to or continuing work in that destination."
   (let ((buffer (or gnosis-review--display-buffer
                     (get-buffer gnosis-review-buffer-name)
                     gnosis-review-buffer-name))
-        (image-path (and (string-match "\\[file:\\(.*?\\)\\]" keimenon)
-			 (match-string 1 keimenon))))
+        (image-path (gnosis-review-media--image-path keimenon)))
     (when image-path
       (setq validate (or validate
                          (with-current-buffer buffer (gnosis-review--display-validator))))
@@ -2407,9 +2408,7 @@ CLOZES is a list of possible correct answers.
 
 Returns a cons; ='(position . user-input) if correct,
 ='(nil . user-input) if incorrect."
-  (let* ((user-input (or user-input
-                         (gnosis-review-media--read-string
-                          "Answer: " (car clozes))))
+  (let* ((user-input (or user-input (gnosis-review-media--read-string "Answer: " (car clozes))))
          (position (gnosis-answer-cloze-position
                     user-input clozes #'gnosis-compare-strings)))
     (cons position user-input)))
@@ -2647,7 +2646,8 @@ This is a helper function for `gnosis-review-session'."
   "Review the bounded remaining queue in review STATE.
 Return STATE after completion."
   (cond
-   ((gnosis-review-state-agent-review state) (gnosis-agent-review--run state))
+   ((gnosis-review-state-agent-review state)
+    (gnosis-review-media--ask #'gnosis-agent-review--run state))
    ((null (gnosis-review-state-remaining state))
     (message "No themata for review.") state)
    (t

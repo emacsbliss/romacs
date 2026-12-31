@@ -57,6 +57,80 @@
           (gnosis-review-play-media)
           (should-not romacs-media-inline--overlay))))))
 
+(ert-deftest gnosis-review-media-legacy-movie-does-not-open-as-image ()
+  (with-temp-buffer
+    (let ((gnosis-review--display-buffer (current-buffer)))
+      (cl-letf (((symbol-function 'find-file-other-window)
+                 (lambda (path) (ert-fail (list "Unexpected movie visit" path)))))
+        (gnosis-display-image "Question [[file:lesson.MP4][Watch]]" #'ignore)))))
+
+(ert-deftest gnosis-review-media-typed-return-restores-question-layout ()
+  (gnosis-test-with-db
+    (let ((file (expand-file-name "front.mp4" gnosis-dir))
+          (gnosis-review-basic-input 'typed) (register-alist nil)
+          (render (symbol-function 'gnosis-display-basic-answer))
+          (padding (lambda () (seq-some (lambda (ov) (overlay-get ov 'before-string))
+                                        (overlays-at 2))))
+          before)
+      (write-region "" nil file nil 'silent)
+      (gnosis-test--add-basic-thema
+       (concat "Which shape? " (org-link-make-string (concat "media:" file) "Watch"))
+       "circle" nil "" 222)
+      (save-window-excursion
+        (with-temp-buffer
+          (switch-to-buffer (current-buffer))
+          (gnosis-mode)
+          (gnosis-test-content--state 'due)
+          (cl-letf (((symbol-function 'display-graphic-p) #'always)
+                    ((symbol-function 'romacs-media-client-open)
+                     (lambda (_ ready status _)
+                       (funcall ready 17)
+                       (funcall status '((width . 640) (height . 360)))))
+                    ((symbol-function 'romacs-input-read-string)
+                     (lambda (&rest _)
+                       (setq before (funcall padding))
+                       (should before)
+                       (gnosis-review-play-media)
+                       (should romacs-media-inline--overlay)
+                       "circle"))
+                    ((symbol-function 'gnosis-display-basic-answer)
+                     (lambda (&rest args)
+                       (should-not romacs-media-inline--overlay)
+                       (apply render args))))
+            (should (car (cadr (gnosis-review--display-thema 222))))
+            (should-not romacs-media-inline--overlay)
+            (should (equal-including-properties before (funcall padding)))))))))
+
+(ert-deftest gnosis-review-media-local-response-binding ()
+  (require 'gnosis-agent-review)
+  (gnosis-test-with-db
+    (let ((gnosis-review-buffer-name (generate-new-buffer-name "*Recall movie*"))
+          (file (expand-file-name "layers.mp4" gnosis-dir))
+          played)
+      (write-region "" nil file nil 'silent)
+      (cl-letf (((symbol-function 'gnosis-agent--schedule) #'ignore)
+                ((symbol-function 'display-graphic-p) #'always)
+                ((symbol-function 'romacs-media-client-open)
+                 (lambda (path &rest _) (setq played path)))
+                ((symbol-function 'recursive-edit)
+                 (lambda ()
+                   (should (derived-mode-p 'gnosis-agent-eval-mode))
+                   (should (eq (key-binding (kbd "C-c C-c")) 'gnosis-agent-eval-submit))
+                   (call-interactively (key-binding (kbd "C-c C-p")))
+                   (throw 'answered played))))
+        (gnosis-agent-start-review-session
+         :goal "Recognize shapes" :source "Test"
+         :questions (vector (list :id "q" :question (org-link-make-string (concat "media:" file) "Watch")
+                                  :reference-answer "Cubes" :rubric "Require the shape"
+                                  :hints [] :parathema nil :tags [] :source "Test")))
+        (let ((review (gnosis-review--setup-buffer nil 'practice)))
+          (unwind-protect
+              (with-current-buffer review
+                (setq gnosis-review--state (gnosis-review--read-session))
+                (should (equal file (catch 'answered (gnosis-review-session gnosis-review--state))))
+                (should-not romacs-media-inline--overlay))
+            (kill-buffer review)))))))
+
 (ert-deftest gnosis-review-media-typed-prompt-advertises-its-key ()
   (gnosis-test-with-db
     (gnosis-test--add-basic-thema "Q [[media:/missing.mp4][Look]]" "circle" nil "" 222)
