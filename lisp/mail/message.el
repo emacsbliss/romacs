@@ -1275,7 +1275,7 @@ It is a vector of the following headers:
 [number subject from date id references chars lines xref extra].")
 (defvar message-newsreader nil)
 (defvar message-mailer nil)
-(defvar message-sent-message-via nil)
+(defvar-local message-sent-message-via nil)
 (defvar message-send-actions nil
   "A list of actions to be performed upon successful sending of a message.")
 (defvar message-return-action nil
@@ -2031,7 +2031,7 @@ Nil is for a `message-send-mail-function' that tells later whether it went.")
 (defvar message-bogus-system-names "\\`localhost\\.\\|\\.local\\'"
   "The regexp of bogus system names.")
 
-(defvar message-encoded-mail-cache nil
+(defvar-local message-encoded-mail-cache nil
   "After sending a message, the encoded version is cached in this variable.")
 
 (autoload 'gnus-extract-address-components "gnus-util")
