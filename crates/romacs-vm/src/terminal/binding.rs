@@ -72,6 +72,8 @@ impl PendingEvents {
     }
 }
 
+// SMELL(wide-struct): Keep one record per terminal: every publication
+// updates it whole and closing drops it whole.
 #[derive(romacs_snapshot::Snapshot)]
 pub(crate) struct TerminalBinding {
     pub(crate) buffer: Value,

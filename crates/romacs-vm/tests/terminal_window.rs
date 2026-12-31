@@ -50,10 +50,12 @@ fn terminal() -> (Vm, Host) {
 }
 
 /// The program prints TEXT on a grid of COLUMNS, its cursor at the end.
-fn print(vm: &mut Vm, host: &Host, columns: u16, text: &str) {
+fn print(vm: &mut Vm, host: &Host, columns: u16, text: &str) { print_at(vm, host, columns, text, text.len()); }
+
+fn print_at(vm: &mut Vm, host: &Host, columns: u16, text: &str, cursor: usize) {
     let mut state = host.0.borrow_mut();
     state.revision += 1;
-    state.batch = Some(TerminalBatch { columns, ..TerminalBatch::full(state.revision, text, text.len(), 0) });
+    state.batch = Some(TerminalBatch { columns, ..TerminalBatch::full(state.revision, text, cursor, 0) });
     drop(state);
     assert!(vm.poll_terminal_output().unwrap());
 }
@@ -88,6 +90,21 @@ fn a_cursor_out_of_the_window_is_followed_and_let_go() {
         assert_ne!(show(&mut vm, 800), "0", "THE_CURSOR_STAYS_IN_VIEW");
         print(&mut vm, &host, 80, &format!("top\n{}", "y".repeat(78)));
         assert_eq!(show(&mut vm, 800), "0", "THE_LEFT_EDGE_COMES_BACK");
+    }
+}
+
+/// The cursor moves back in a line longer than the grid. What it is on would
+/// be cut at the window's edge if the left edge came back too early.
+#[test]
+fn a_character_at_the_right_edge_is_never_cut_under_the_cursor() {
+    for (width, at, on) in [(800, 80, "x"), (795, 79, "x"), (800, 79, "漢")] {
+        let (mut vm, host) = terminal();
+        let columns = u16::try_from(width / 10).unwrap();
+        let line = format!("{}{on}{}", "x".repeat(at), "x".repeat(10));
+        print(&mut vm, &host, columns, &line);
+        assert_ne!(show(&mut vm, width), "0");
+        print_at(&mut vm, &host, columns, &line, at);
+        assert_ne!(show(&mut vm, width), "0", "{on} at {at} in {width}");
     }
 }
 

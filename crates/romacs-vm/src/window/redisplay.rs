@@ -110,7 +110,7 @@ impl Vm {
         let margin = self.buffer_variable(buffer, "hscroll-margin")?.integer_value().unwrap_or(0);
         let step = self.buffer_variable(buffer, "hscroll-step")?;
         let step = Step::of(step.integer_value(), match self.object_if(step) { Some(Object::Float(f)) => Some(*f), _ => None });
-        let new = if self.shows_grid_edge(window, buffer, place.line_x, width) {
+        let new = if self.shows_grid_edge(window, buffer, &place, width, column) {
             viewport.min_hscroll
         } else {
             step.position(viewport, place, current_line, width, column, margin)

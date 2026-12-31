@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use crate::coordinates::{ByteOffset, CharOffset};
 use crate::data::Object;
 use crate::{Value, Vm};
+use romacs_layout_input::PointPlace;
 use super::binding::SavedView;
 use romacs_display_protocol::px;
 
@@ -257,12 +258,14 @@ impl Vm {
         Ok(())
     }
 
-    /// Whether WINDOW shows the live terminal in BUFFER from its left edge. It
-    /// does while point, `LINE_X` pixels into its line, fits WIDTH, and until
-    /// lines from a wider grid are replaced.
-    pub(crate) fn shows_grid_edge(&self, window: Value, buffer: Value, line_x: f32, width: u32) -> bool {
+    /// Whether WINDOW, WIDTH pixels of COLUMN each, shows the live terminal in
+    /// BUFFER from its left edge. It does while what is at point, at PLACE,
+    /// surely fits, even two cells wide, and until lines from a wider grid are
+    /// replaced.
+    pub(crate) fn shows_grid_edge(&self, window: Value, buffer: Value, place: &PointPlace, width: u32, column: u32) -> bool {
+        let end = place.line_x + if place.at_eol { 0.0 } else { px::of(2 * column) };
         self.terminal_binding_for_buffer(buffer).is_some_and(|b| {
-            b.was_running && !b.away.contains(&window) && (line_x <= px::of(width) || b.shown_columns > b.size.columns)
+            b.was_running && !b.away.contains(&window) && (end <= px::of(width) || b.shown_columns > b.size.columns)
         })
     }
 
