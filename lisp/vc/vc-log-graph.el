@@ -136,6 +136,8 @@ text does."
   (lines (make-vector 1024 nil)) (count 0) done error parse (now (float-time)) pending
   (lanes []) filtered origins (width #'ignore) (positions (make-hash-table :test 'equal)))
 
+(defvar-local vc-log-graph--mark nil "The marked commit's id, or nil.")
+
 (defun vc-log-graph--feed-add (feed lines)
   "Route each of LINES once, leaving the display fields for page reads.
 Keep only the open lanes between batches.  Jumping to the end costs
@@ -147,6 +149,8 @@ the same as reading the first page."
       (setq vector (vconcat vector (make-vector (- (max need (* 2 (length vector))) (length vector)) nil)))
       (setf (vc-log-graph--feed-lines feed) vector))
     (dolist (line lines)
+      (when (and vc-log-graph--mark (equal vc-log-graph--mark (car line)))
+        (puthash vc-log-graph--mark count (vc-log-graph--feed-positions feed)))
       (let ((step (vc-log-lanes-step (vc-log-graph--feed-lanes feed) (car line) (cadr line)
                                      (vc-log-graph--feed-filtered feed))))
         (setf (vc-log-graph--feed-lanes feed) (car step))
@@ -293,7 +297,6 @@ every ref's name besides."
 (defvar-local vc-log-graph--stops nil "What stops the backend calls under way.")
 (defvar-local vc-log-graph--fitted nil "Whether the id column fits the listing's first commit.")
 (defvar-local vc-log-graph--to-end nil "Whether the log goes to its end once it is read whole.")
-(defvar-local vc-log-graph--mark nil "The marked commit's id, or nil.")
 (defvar-local vc-log-graph--mark-overlay nil "The overlay showing the marked commit's line.")
 
 (defconst vc-log-graph--hints
@@ -488,8 +491,10 @@ further down the log, the older, whatever a filter shows; or a
   (let* ((row (vc-log-graph--commit))
          (mark (or vc-log-graph--mark (user-error "No commit is marked")))
          (line (vc-log-graph--find vc-log-graph--feed mark))
-         (older-mark (if (null line) (user-error "The marked commit is not in this log")
-                       (> line (aref row 5)))))
+         (older-mark (cond (line (> line (aref row 5)))
+                           ((vc-log-graph--feed-done vc-log-graph--feed)
+                            (user-error "The marked commit is not in this log"))
+                           (t (user-error "Still reading the log for the marked commit")))))
     (if older-mark (cons mark (aref row 0)) (cons (aref row 0) mark))))
 
 (defun vc-log-graph-show-marked ()
@@ -540,9 +545,12 @@ or nil with no commit marked."
 
 (defun vc-log-graph--inspector-window ()
   "Return a visible window showing this log's commit inspector, or nil."
-  (when-let* ((root vc-log-graph--root)
-              (buf (get-buffer (vc-commit-buffer-name root))))
-    (get-buffer-window buf)))
+  (when vc-log-graph--root
+    (seq-find (lambda (window)
+                (let ((buf (window-buffer window)))
+                  (and (eq (buffer-local-value 'major-mode buf) 'vc-commit-mode)
+                       (equal vc-log-graph--root (buffer-local-value 'vc-commit--root buf)))))
+              (window-list))))
 
 (defun vc-log-graph--preview-room ()
   "Whether this log has room to open the inspector automatically."
@@ -697,13 +705,19 @@ without the rows between; any command meanwhile stays where it is."
 ;;; Opening a log
 
 (defun vc-log-graph--buffer-name (root title)
-  "The name of the log of ROOT called TITLE."
-  (let* ((name (format "Log · %s%s" (file-name-nondirectory (directory-file-name root))
-                       (if (member title '("log" "head")) "" (concat " · " title))))
-         (buffer (get-buffer name)))
-    (if (or (not buffer) (equal (buffer-local-value 'vc-log-graph--root buffer) root))
-        name
-      (format "%s <%s>" name (abbreviate-file-name root)))))
+  "Reuse the log of ROOT called TITLE, including a view awaiting restore."
+  (or (cl-loop for buffer in (buffer-list)
+               when (and (eq (buffer-local-value 'major-mode buffer) 'vc-log-graph-mode)
+                         (with-current-buffer buffer
+                           (let ((recipe (romacs-desktop-view-recipe)))
+                             (and (equal root (or vc-log-graph--root (caar recipe)))
+                                  (equal title (or vc-log-graph--title (plist-get (cdr recipe) :title)))))))
+               return (buffer-name buffer))
+      (let ((name (format "Log · %s%s" (file-name-nondirectory (directory-file-name root))
+                          (if (member title '("log" "head")) "" (concat " · " title)))))
+        (if (get-buffer name)
+            (generate-new-buffer-name (format "%s <%s>" name (abbreviate-file-name root)))
+          name))))
 
 ;;;###autoload
 (defun vc-log-graph-show (root scope &optional title)

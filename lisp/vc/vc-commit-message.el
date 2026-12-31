@@ -139,20 +139,26 @@ Only trailing trailer paragraphs at the end of BODY are separated into
                 (concat "  " (propertize date 'face 'vc-commit-date))
               ""))))
 
+(defun vc-commit--literal-line-p (line)
+  "Whether LINE has structure that reflow could damage."
+  (or (string-match-p "\\b\\(?:https?\\|ftp\\)://\\|  \\|[\t|]" line)
+      (string-match-p "\\`\\(?:[ >#({;$•]\\|[-+*] \\|[=~-]\\{3\\}\\|[[:word:]-]+: \\)" line)
+      (string-match-p "\\`\\(?:[[:alpha:]])\\|[0-9]+[.)]?\\|[[:word:]]+ -[^ ]+\\) " line)))
+
 (defun vc-commit-unfill (text)
-  "Join hard-wrapped prose in TEXT.  Keep structured paragraphs intact."
+  "Join only hard-wrapped prose in TEXT.  Keep structured paragraphs intact."
   (let (fence)
     (mapconcat
      (lambda (paragraph)
-       (let ((literal fence))
-         (dolist (line (split-string paragraph "\n"))
-           (cond ((and fence (string-prefix-p fence line)) (setq fence nil))
-                 (fence)
-                 ((string-match "\\`\\(```+\\|~~~+\\)" line)
-                  (setq fence (match-string 1 line) literal t))
-                 ((or (string-match-p "\\`\\(?:[ \t>|#({]\\|[-+*] \\|[0-9]+[.)] \\|[[:word:]-]+: \\)" line)
-                      (string-suffix-p "  " line))
-                  (setq literal t))))
+       (let ((literal fence) (lines (split-string paragraph "\n")))
+         (while lines
+           (let ((line (pop lines)))
+             (cond ((and fence (string-prefix-p fence line)) (setq fence nil))
+                   (fence)
+                   ((string-match "\\`\\(```+\\|~~~+\\)" line)
+                    (setq fence (match-string 1 line) literal t))
+                   ((or (and lines (< (string-width line) 55)) (vc-commit--literal-line-p line))
+                    (setq literal t)))))
          (if literal paragraph (string-replace "\n" " " paragraph))))
      (split-string text "\n\n") "\n\n")))
 

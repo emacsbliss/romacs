@@ -50,12 +50,20 @@
                            'display display text)))
     (propertize text 'vc-commit-file (plist-get file :file) 'romacs-tiles (list :min 1 :max 1))))
 
+(defconst vc-commit--preview-limit 32
+  "Maximum number of files laid out automatically on a change of selection.")
+
 (defun vc-commit--files (files width)
-  "Draw FILES in WIDTH columns using the same scale as a change view."
+  "Draw a bounded preview of FILES in WIDTH columns.  RET opens the full change."
   (when files
-    (let ((rows (vc-file-rows files)))
+    (let* ((shown (seq-take files vc-commit--preview-limit))
+           (more (- (length files) (length shown)))
+           (rows (vc-file-rows shown)))
       (setf (vc-file-rows-layout rows) (vc-file-rows-layout-in rows width))
-      (mapconcat (lambda (file) (vc-commit--file-row file rows)) files "\n"))))
+      (concat (mapconcat (lambda (file) (vc-commit--file-row file rows)) shown "\n")
+              (when (> more 0)
+                (propertize (format "\n%d more %s" more (if (= more 1) "file" "files"))
+                            'face 'link 'help-echo "Open the full change"))))))
 
 (defun vc-commit--byline (info now width)
   "Show INFO's author and age at NOW, adding detail when it fits WIDTH."
@@ -176,12 +184,14 @@ NOW is the listing time.  HIGHLIGHT marks matching message text."
   (setq vc-commit--error nil)
   (vc-request 'vc-commit--reading #'vc-commit--came
               vc-commit--backend 'commit-info vc-commit--root vc-commit--id)
-  (vc-commit--render))
+  (if (and vc-commit--reading (> (buffer-size) 0))
+      (force-mode-line-update)
+    (vc-commit--render)))
 
 (defun vc-commit-open-change ()
   "Open the inspected commit's full diff in `vc-change-show'."
   (interactive nil vc-commit-mode)
-  (unless vc-commit--id (user-error "No commit loaded"))
+  (unless vc-commit--info (user-error "No commit loaded"))
   (let* ((parent (car (plist-get vc-commit--info :parents)))
          (subject (or (plist-get vc-commit--info :subject) ""))
          (title (string-trim (concat (vc-change-short vc-commit--id) " " subject))))
@@ -215,11 +225,15 @@ NOW is the listing time.  HIGHLIGHT marks matching message text."
               word-wrap t))
 
 (defun vc-commit-buffer-name (root)
-  "Return the commit inspector buffer name for worktree ROOT."
-  (let* ((name (concat "Commit · " (file-name-nondirectory (directory-file-name root))))
-         (buffer (get-buffer name)))
-    (if (or (not buffer) (equal (buffer-local-value 'vc-commit--root buffer) root)) name
-      (format "%s <%s>" name (abbreviate-file-name root)))))
+  "Reuse the inspector of worktree ROOT regardless of its buffer name."
+  (or (cl-loop for buffer in (buffer-list)
+               when (and (eq (buffer-local-value 'major-mode buffer) 'vc-commit-mode)
+                         (equal (buffer-local-value 'vc-commit--root buffer) root))
+               return (buffer-name buffer))
+      (let ((name (concat "Commit · " (file-name-nondirectory (directory-file-name root)))))
+        (if (get-buffer name)
+            (generate-new-buffer-name (format "%s <%s>" name (abbreviate-file-name root)))
+          name))))
 
 (defun vc-commit--display (buffer)
   "Display BUFFER beside a wide log and below a narrower one."
@@ -248,7 +262,7 @@ in the caller's window.  LOG supplies parent links.  Return the buffer."
         (vc-commit-mode))
       (let ((same (and (equal vc-commit--root root)
                        (equal vc-commit--id id)
-                       vc-commit--info))
+                       (or vc-commit--info vc-commit--reading)))
             (marked (and (eq log vc-commit--log) (equal vc-commit--highlight highlight))))
         (unless (eq log vc-commit--log)
           (setq-local line-prefix (and (buffer-live-p log) (buffer-local-value 'line-prefix log))
@@ -263,7 +277,7 @@ in the caller's window.  LOG supplies parent links.  Return the buffer."
                (setq vc-commit--info nil)
                (vc-commit-refresh))
               ;; Drawn as it is, it keeps where its window was scrolled to.
-              ((not marked) (vc-commit--render)))))
+              ((and (not marked) vc-commit--info) (vc-commit--render)))))
     (if select
         (pop-to-buffer buffer)
       (vc-commit--display buffer))

@@ -14,6 +14,25 @@
         (push (cdr step) rows)
         (setq state (car step))))))
 
+(ert-deftest vc-log-views-survive-their-namesake-closing ()
+  (require 'vc-log-graph)
+  (let* ((x "/x/repo/") (y "/y/repo/") (buffers nil))
+    (unwind-protect
+        (progn
+          (dolist (root (list x y))
+            (with-current-buffer (generate-new-buffer (vc-log-graph--buffer-name root "head"))
+              (push (current-buffer) buffers)
+              (vc-log-graph-mode)
+              (setq vc-log-graph--root root vc-log-graph--title "head"))
+            (with-current-buffer (generate-new-buffer (vc-commit-buffer-name root))
+              (push (current-buffer) buffers)
+              (vc-commit-mode)
+              (setq vc-commit--root root)))
+          (mapc #'kill-buffer (nthcdr 2 buffers))
+          (should (eq (get-buffer (vc-log-graph--buffer-name y "head")) (cadr buffers)))
+          (should (eq (get-buffer (vc-commit-buffer-name y)) (car buffers))))
+      (mapc (lambda (b) (when (buffer-live-p b) (kill-buffer b))) buffers))))
+
 (ert-deftest vc-log-lanes-joins-and-roots ()
   ;; A shared ancestor gets one lane.  A second root has no incoming edge.
   (should (equal (vc-log-lanes-tests--walk '((m a b) (b c) (a c) (c d) (d) (e)))

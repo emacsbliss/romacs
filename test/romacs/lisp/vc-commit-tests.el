@@ -9,6 +9,24 @@
 
 ;;;; Pure parsing and formatting
 
+(ert-deftest vc-commit-keeps-commands-tables-and-short-lines ()
+  ;; Forgejo 5940dc17fd and f796548225, Emacs f63bcf2dfeb and 0f715f9c154.
+  (let ((long (make-string 64 ?a)))
+    (dolist (text (list "Title\n=====" "---\n*Sponsored by Kithara Software GmbH*"
+                        "1 class Foo\n2 {\n3     /**" ";; Local Variables:\n;; End:"
+                        "perl -p -i -e 's#gt-gap-y-0#tw-gap-y-0#g'   web_src/js/**/* templates/**/*\nperl -p -i -e 's#gt-gap-y-1#tw-gap-y-0.5#g' web_src/js/**/* templates/**/*"))
+      (should (equal (vc-commit-unfill text) text)))
+    (dolist (prefix '("a) " "• " "$ " ";; " "1 " "https://" "name | " "name  " "---"))
+      (let ((text (concat prefix long "\nnext")))
+        (should (equal (vc-commit-unfill text) text))))))
+
+(ert-deftest vc-commit-large-change-has-a-bounded-preview ()
+  (let* ((files (cl-loop for i below 1000 collect (list :file (format "file-%d" i) :status 'added)))
+         (text (vc-commit-format-view (list :files files) 0 nil 60)))
+    (should (string-search "file-0" text))
+    (should-not (string-search "file-999" text))
+    (should (string-search "968 more files" text))))
+
 (ert-deftest vc-commit-type-follows-real-parents-and-explicit-prefixes ()
   (should (eq (vc-commit-type "Fix the build" '("a" "b")) 'commit-merge))
   (should (eq (vc-commit-type "fix(log)!: Keep the subject aligned") 'commit-fix))
