@@ -256,7 +256,9 @@ impl Helper {
         let Some(entry) = self.pages.get_mut(&page).filter(|entry| entry.dirty) else { return };
         entry.dirty = false;
         let document = (entry.video.current != entry.video.sent).then_some(entry.video.current);
+        let navigation = Push::Navigation { page, count: entry.loads.navigations, error: entry.loads.error.clone() };
         let push = Push::State { page, state: entry.state.clone() };
+        self.push(&navigation);
         if let Some(document) = document && self.send(&Push::Document { page, document }).is_ok()
             && let Some(entry) = self.pages.get_mut(&page) {
             entry.video.sent = document;
