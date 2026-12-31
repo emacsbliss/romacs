@@ -16,6 +16,7 @@
 (require 'romacs-agent-delivery-state)
 (require 'romacs-agent-drivers)
 (require 'romacs-agent-journal)
+(require 'romacs-agent-lease)
 (require 'romacs-agent-relay)
 (require 'romacs-agent-state)
 
@@ -72,6 +73,8 @@ or writing the stop marker failed."
        (not (plist-get (romacs-agent-limited session) :moving))
        (not (romacs-agent-pending-selection session))
        (not (romacs-agent-cancelled session))
+       (not (romacs-agent--check-error session))
+       (not (romacs-agent--checking-p session))
        (if (romacs-agent--per-turn-p session)
            ;; Its last run retired: its supervisor gone.
            (not (or (process-live-p (romacs-agent-connection session))

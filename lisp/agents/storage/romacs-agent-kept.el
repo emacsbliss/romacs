@@ -219,14 +219,14 @@ ended session replays no event that would."
         (puthash (romacs-agent-id session) session romacs-agent--sessions)
         (romacs-agent--index session)
         (condition-case err
-            (unless (romacs-agent--load-ring session manifest)
+            (unless (and (not (gethash "beforeLaunch" manifest)) (romacs-agent--load-ring session manifest))
               (romacs-agent--load-rest session manifest))
           ((error quit)
            (romacs-agent--unpublish session)
            (signal (car err) (cdr err))))
         ;; Its supervisor died with no editor there to see it.  One dead
         ;; since long, its socket gone, is told to nobody.
-        (when untold (romacs-agent--end-dead-run session))
+        (when (and untold (not (gethash "beforeLaunch" manifest))) (romacs-agent--end-dead-run session))
         session))))
 
 (defun romacs-agent--unpublish (session)
@@ -348,7 +348,7 @@ query finds it.  Non-nil when handled."
 (defun romacs-agent--load-rest (session manifest)
   "SESSION, made from MANIFEST and its kept state back: attached when its
 supervisor runs, else its journal read on here."
-  (if (romacs-agent--supervisor-listens-p session)
+  (if (and (not (gethash "beforeLaunch" manifest)) (romacs-agent--supervisor-listens-p session))
       (progn
         ;; A refusal can precede even the end of load.  Defer recovery
         ;; until catch-up, the end of the run or the last retry.
@@ -378,6 +378,8 @@ supervisor runs, else its journal read on here."
               (romacs-agent--read-journal session (lambda (record) (romacs-agent--record-from-disk session record))
                                           (romacs-agent-journal-start session))))))
       (romacs-agent--unsupervised session))
+    (when-let* ((status (gethash "beforeLaunch" manifest)))
+      (romacs-agent--restore-check session status))
     ;; A cancelled or settled one's goes nowhere.
     ;; Nor one a journaled renewal, a switch to another harness say, replaces.
     (when (and (romacs-agent-pending-selection session) (not (romacs-agent-renewing session))

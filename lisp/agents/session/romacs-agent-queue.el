@@ -295,6 +295,12 @@ A ring may prune an input but never lowers its request counter."
          (signal (car err) (cdr err)))))))
 
 (defun romacs-agent--dispatch-one (session)
+  "Check a per-turn launch before claiming a message in SESSION."
+  (if-let* ((ready (romacs-agent--ready-turn session)))
+      (funcall ready)
+    (romacs-agent--dispatch-next session)))
+
+(defun romacs-agent--dispatch-next (session)
   "Send or discard the next eligible item.  Return non-nil on progress:
 an item written, or taken out of the queue.  A renewal's prompt let go
 is none: in no queue, it would be the next item again.
@@ -303,16 +309,21 @@ wait (its validator), so nothing takes it out of the queue or changes it
 meanwhile; unwritten, it is let go again."
   (let* ((romacs-agent--dispatch-connection (romacs-agent-connection session))
          (next (romacs-agent--next-item session)))
-    (when next
-      (when (memq next (romacs-agent-queue session))
-        (setf (romacs-agent-item-held next) 'sending))
-      (unwind-protect
-          (cond ((not (romacs-agent--wanted-item-p session next)) (romacs-agent--dequeue session next))
-                ((romacs-agent--encodable-p next)
-                 (catch 'defer-input (romacs-agent--send-queue-group session next) t))
-                (t (prog1 (romacs-agent--dequeue session next)
-                     (romacs-agent--raise session (list :type 'error :text "A message was not sent: its text is not UTF-8")))))
-        (when (eq (romacs-agent-item-held next) 'sending) (setf (romacs-agent-item-held next) nil))))))
+    (if (and next romacs-agent-before-launch-functions (romacs-agent--per-turn-p session)
+             (not (eq session (car romacs-agent--approved-turn))))
+        (condition-case err
+            (progn (romacs-agent--checked-turn session #'romacs-agent--dispatch-next) nil)
+          (error (when (eq next romacs-agent--admitting-item) (signal (car err) (cdr err)))))
+      (when next
+        (when (memq next (romacs-agent-queue session))
+          (setf (romacs-agent-item-held next) 'sending))
+        (unwind-protect
+            (cond ((not (romacs-agent--wanted-item-p session next)) (romacs-agent--dequeue session next))
+                  ((romacs-agent--encodable-p next)
+                   (catch 'defer-input (romacs-agent--send-queue-group session next) t))
+                  (t (prog1 (romacs-agent--dequeue session next)
+                       (romacs-agent--raise session (list :type 'error :text "A message was not sent: its text is not UTF-8")))))
+          (when (eq (romacs-agent-item-held next) 'sending) (setf (romacs-agent-item-held next) nil)))))))
 
 (defun romacs-agent--stale-tools-p (session)
   "Whether SESSION's surviving harness needs fresh tool discovery.
@@ -357,6 +368,8 @@ Resume a stranded harness before writing any queued message."
                                     (setf (romacs-agent-dispatch session) 'busy)))))
                  (romacs-agent--raise session (list :type 'error :text (error-message-string err))))
              (setf (romacs-agent-dispatch session) nil)))))
+
+(setq romacs-agent--dispatch-turn-function #'romacs-agent--dispatch)
 
 ;; Messages from other sessions that wait for a new turn go in one turn
 ;; (romacs#405): a turn each, a lane with a backlog would read its
@@ -471,7 +484,12 @@ one's starts a turn."
   "Attach or resume SESSION for a newly submitted user message.
 A stopped harness resumes once gone.  Internal messages alone never
 restart an ended harness."
-  (cond ((romacs-agent--per-turn-p session))
+  (cond ((romacs-agent--checking-p session))
+        ((romacs-agent--check-error session)
+         (when (and romacs-agent--admitting-item (romacs-agent-item-user romacs-agent--admitting-item)
+                    (not (romacs-agent-cancelled session)))
+           (romacs-agent-resume session t)))
+        ((romacs-agent--per-turn-p session))
         ((romacs-agent-stopped session)
          (cond ((process-live-p (romacs-agent-connection session)) (romacs-agent--finish-reap session t))
                ((or (gethash (romacs-agent-unit session) romacs-agent--unit-stops)

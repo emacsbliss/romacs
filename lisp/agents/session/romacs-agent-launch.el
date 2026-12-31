@@ -217,7 +217,11 @@ on whatever becomes of this server."
     (let ((coding-system-for-write 'utf-8-unix))
       (write-region text nil input nil 'silent))
     (set-file-modes input #o600)
-    (romacs-agent--begin-run session (lambda () (romacs-agent--launch-turn session input images)))))
+    (if (eq session (car romacs-agent--approved-turn))
+        (progn
+          (romacs-agent--check-launch session (cdr romacs-agent--approved-turn))
+          (romacs-agent--launch-turn session input images))
+      (romacs-agent--begin-run session (lambda () (romacs-agent--launch-turn session input images))))))
 
 (defun romacs-agent--launch-turn (session input images)
   "Launch SESSION's per-turn harness on the file INPUT and its IMAGES.
@@ -631,7 +635,7 @@ resumed, for a MESSAGE when non-nil (`romacs-agent-resume'); a per-turn
 harness goes on with its next message.  One a worker folds still goes on
 once it is folded."
   (when message (romacs-agent--check-message-worktree session))
-  (pcase (romacs-agent--continuation session)
+  (pcase (unless (romacs-agent--check-error session) (romacs-agent--continuation session))
     ('attached (when (and message (romacs-agent--records-ended-p session t))
                  (romacs-agent--check-resume session)
                  (romacs-agent--relaunch session nil t)))
@@ -666,13 +670,15 @@ configuration directory its instance had when it started: the harness
 keeps the conversation there.  MESSAGE, non-nil, says it is resumed for a
 message about to go: a turn its end cut is over, and the message is the
 first it reads.  Else it takes that turn up again, where it can."
-  (when (process-live-p (romacs-agent-connection session))
-    (user-error "Session %s is still attached" (romacs-agent-title session)))
-  (when (romacs-agent--per-turn-p session)
-    (user-error "Session %s continues with its next message" (romacs-agent-title session)))
-  ;; Resumed already, waiting for its move: that launch drains the queue.
-  (unless (gethash (romacs-agent-id session) romacs-agent--resuming)
-    (romacs-agent--resume-now session (or message (romacs-agent--message-resume-p session)))))
+  (unless (or (romacs-agent--checking-p session) (gethash (romacs-agent-id session) romacs-agent--resuming))
+    (when (process-live-p (romacs-agent-connection session))
+      (user-error "Session %s is still attached" (romacs-agent-title session)))
+    (let ((retry (romacs-agent--check-error session)))
+      (when retry (romacs-agent--retry-check session))
+      (cond ((not (romacs-agent--per-turn-p session))
+             (romacs-agent--resume-now session (or message (romacs-agent--message-resume-p session))))
+            (retry (funcall romacs-agent--dispatch-turn-function session))
+            (t (user-error "Session %s continues with its next message" (romacs-agent-title session)))))))
 
 (defun romacs-agent--check-resume (session)
   "Check SESSION's worktree, configuration directory and launch companions."
@@ -759,6 +765,7 @@ is moved."
      session
      (lambda ()
        (romacs-agent--set-resuming session nil)
+       (when romacs-agent-before-launch-functions (romacs-agent--check-resume session))
        (romacs-agent--read-on-from-seen session)
        (let ((process-environment environment))
          ;; A conversation that never began (its first run never started) is

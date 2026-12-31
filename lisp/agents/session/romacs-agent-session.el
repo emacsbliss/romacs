@@ -123,6 +123,14 @@ Should that signal, no supervisor is left unattached."
    session
    (lambda ()
      (let ((lease (romacs-agent--lease session)))
+       (when romacs-agent-before-launch-functions
+         (condition-case err
+             (progn
+               (romacs-agent--manifest session nil)
+               (when launched (funcall launched) (setq launched nil)))
+           ((error quit)
+            (when (romacs-agent--leased-p session lease) (romacs-agent--launch-failed session err))
+            (signal (car err) (cdr err)))))
        (romacs-agent--launch-attempt
         session
         (lambda ()
@@ -181,10 +189,10 @@ THREAD itself as their id."
                          :imported (list :path transcript :size (file-attribute-size (cdr info)))))
           (if (romacs-agent--per-turn-p session)
               (romacs-agent--manifest session nil)
-            (let ((argv (romacs-agent--argv session t)))
+            (let ((argv (unless romacs-agent-before-launch-functions (romacs-agent--argv session t))))
               ;; Its supervisor's from here.
               (setq dir nil)
-              (romacs-agent--first-launch session (lambda () argv))))
+              (romacs-agent--first-launch session (lambda () (or argv (romacs-agent--argv session t))))))
           (setq dir nil)
           (when (romacs-agent--per-turn-p session)
             (romacs-agent--set-run-state session 'idle)
@@ -342,6 +350,21 @@ a restart before the turn end could be recorded."
 It reads ended, not detached: its supervisor, stopped too, journals no end.
 REAPED: its task is done and it only sleeps (`romacs-agent-reaped-p'); it
 reads idle, and its next message resumes it."
+  (cond
+   ((romacs-agent--check-error session)
+    (romacs-agent--revoke session)
+    (romacs-agent-watch-stop session))
+   ((romacs-agent--checking-p session)
+    (let ((lease (romacs-agent--lease session)))
+      (romacs-agent--attempt-over session)
+      (unwind-protect
+          (progn (romacs-agent--revoke session) (romacs-agent-watch-stop session))
+        (when (romacs-agent--leased-p session lease)
+          (romacs-agent--fail-check session "Stopped during a before-launch check")))))
+   (t (romacs-agent--stop-run session reaped))))
+
+(defun romacs-agent--stop-run (session reaped)
+  "Stop SESSION's supervisor, marking REAPED when put to sleep."
   (romacs-agent--void-run session)
   (condition-case err
       (if reaped (romacs-agent--set-stopped session 'reaped)

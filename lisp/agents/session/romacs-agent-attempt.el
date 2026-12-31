@@ -15,6 +15,10 @@
 (require 'romacs-agent-lease)
 (require 'romacs-agent-late)
 (require 'romacs-agent-attach)
+(require 'romacs-agent-journal)
+(require 'romacs-agent-ends)
+(require 'subr-x)
+(require 'romacs-agent-preparation)
 
 (defvar romacs-agent--attempts (make-hash-table :test #'eq :weakness 'key)
   "Each session launching to its attempt, (TOKEN TIMER RAN): TIMER the
@@ -47,7 +51,8 @@ and its deadline has not ended it."
   "SESSION's launch attempt is over: its deadline disarmed."
   (when-let* ((attempt (gethash session romacs-agent--attempts)))
     (when (timerp (nth 1 attempt)) (cancel-timer (nth 1 attempt)))
-    (remhash session romacs-agent--attempts)))
+    (remhash session romacs-agent--attempts)
+    (romacs-agent--cancel-check (car attempt))))
 
 (defun romacs-agent--attempt-ended (session event)
   "Its launch failed (EVENT): SESSION's attempt is over.  A run of it began:
@@ -66,15 +71,21 @@ failed.  A run that began and never came up is said failed and left
 running: stopped here, its queue would resume it at once, and it may yet
 come up."
   (when (romacs-agent--attempt-current-p session token)
-    (let ((ran (nth 2 (gethash session romacs-agent--attempts))))
-      (romacs-agent--attempt-over session)
-      (when-let* ((how (romacs-agent--overdue-launch (romacs-agent-state session) ran)))
-        (romacs-agent--set-resuming session nil)
-        (romacs-agent--unstarted
-         session (format (if (eq how 'silent) "its harness began but did not come up within %s s of its launch: stop it to try again"
-                           "no run of its harness began within %s s of its launch")
-                         romacs-agent-start-deadline)
-         (eq how 'silent))))))
+    (if (romacs-agent--checking-p session)
+        (romacs-agent--fail-check session (format "Before-launch check timed out after %s s" romacs-agent-start-deadline))
+      (romacs-agent--launch-due session))))
+
+(defun romacs-agent--launch-due (session)
+  "End SESSION's overdue launch."
+  (let ((ran (nth 2 (gethash session romacs-agent--attempts))))
+    (romacs-agent--attempt-over session)
+    (when-let* ((how (romacs-agent--overdue-launch (romacs-agent-state session) ran)))
+      (romacs-agent--set-resuming session nil)
+      (romacs-agent--unstarted
+       session (format (if (eq how 'silent) "its harness began but did not come up within %s s of its launch: stop it to try again"
+                         "no run of its harness began within %s s of its launch")
+                       romacs-agent-start-deadline)
+       (eq how 'silent)))))
 
 (defun romacs-agent--unstarted (session why &optional running)
   "End SESSION unstarted and failed, WHY its reason: shown in its view,
@@ -92,11 +103,94 @@ sent through another host, unless its supervisor is RUNNING."
   (when (eq (romacs-agent-state session) 'starting)
     (romacs-agent--unstarted session (format "its supervisor could not start: %s" (error-message-string err)))))
 
+(put 'romacs-agent--save-check 'romacs-lint-cost '(wait . "writes the session manifest"))
+(defun romacs-agent--save-check (session status)
+  "Keep SESSION's check STATUS in its manifest, or fail before launching."
+  (romacs-agent--manifest-put session "beforeLaunch" (or status :null))
+  (let ((manifest (romacs-agent--manifest-of session)))
+    (unless (and manifest (equal (gethash "beforeLaunch" manifest) status))
+      (error "Could not save before-launch status for %s" (romacs-agent-title session)))))
+
+(defun romacs-agent--fail-check (session why)
+  "Retire SESSION's checks before reporting WHY.  Hold for explicit retry."
+  (let ((lease (romacs-agent--lease session)))
+    (romacs-agent--set-resuming session nil)
+    (setf (romacs-agent-lease-check-error lease) why)
+    (romacs-agent--attempt-over session)
+    (when (romacs-agent--leased-p session lease)
+      (romacs-agent--void-run session)
+      (romacs-agent--unstarted session why)
+      (when (romacs-agent--leased-p session lease)
+        (with-demoted-errors "Cannot keep check failure: %S"
+          (romacs-agent--save-check session (concat "held:" why)))))))
+
+(defun romacs-agent--restore-check (session status)
+  "Restore SESSION's interrupted or already reported check from STATUS."
+  (romacs-agent--set-run-state session 'starting)
+  (if (equal status "checking")
+      (romacs-agent--fail-check session "Romacs stopped during a before-launch check.  Resume to try again.")
+    ;; There is no host record for this end.  Restore it without raising
+    ;; it again: the parent's receipt must still count after a restart.
+    (let ((why (string-remove-prefix "held:" status)))
+      (setf (romacs-agent-lease-check-error (romacs-agent--lease session)) why)
+      (romacs-agent--apply-unstarted-event session (list :seq (1+ (romacs-agent-seq session)) :text why)))))
+
+(defun romacs-agent--check-current-p (session lease token)
+  "Whether TOKEN may still complete SESSION's checks under LEASE."
+  (and (romacs-agent--attempt-current-p session token)
+       (romacs-agent--leased-p session lease) (romacs-agent--checking-p session)
+       (not (romacs-agent-cancelled session))))
+
+(defvar romacs-agent--dispatch-turn-function nil
+  "Function to let the queue dispatch a checked per-turn launch.")
+
+(defun romacs-agent--ready-turn (session)
+  "SESSION's one approved per-turn dispatch, if ready."
+  (when (romacs-agent--checking-p session)
+    (let ((token (car (gethash session romacs-agent--attempts))))
+      (when (functionp (cdr token))
+        (let ((next (cdr token)))
+          (setcdr token nil)
+          (lambda () (romacs-agent--attempted session token nil next)))))))
+
+(defun romacs-agent--checks-passed (session lease token launch)
+  "Complete SESSION's checks under LEASE for TOKEN before LAUNCH.
+A per-turn launch must reselect its prompt inside queue dispatch."
+  (let ((go (lambda ()
+              (when (romacs-agent--check-current-p session lease token)
+                (romacs-agent--save-check session nil)
+                (when (romacs-agent--check-current-p session lease token)
+                  (setf (romacs-agent-lease-phase lease) 'preparing)
+                  (funcall launch))))))
+    (if (not (romacs-agent--per-turn-p session)) (funcall go)
+      (setcdr token go)
+      (funcall romacs-agent--dispatch-turn-function session))))
+
+(defun romacs-agent--prepare-launch (session token checks launch)
+  "Run CHECKS before LAUNCH for SESSION's attempt TOKEN."
+  (let ((lease (romacs-agent--lease session)))
+    (setf (romacs-agent-lease-phase lease) 'checking)
+    (setcdr token 'checking)
+    (romacs-agent--save-check session "checking")
+    (romacs-agent--owe-input session nil)
+    (romacs-agent--set-stopped session nil)
+    (when (romacs-agent--check-current-p session lease token)
+      (romacs-agent--run-launch-checks
+       session token checks
+       (lambda () (romacs-agent--checks-passed session lease token launch))
+       (lambda (next)
+         (when (romacs-agent--check-current-p session lease token)
+           (romacs-agent--attempted session token nil next)))))))
+
 (defun romacs-agent--launch-attempt (session launch)
-  "Call LAUNCH, which launches SESSION, as one launch attempt with a
-deadline (`romacs-agent-start-deadline', from the launch:
-`romacs-agent--attempted')."
-  (romacs-agent--attempted session (romacs-agent--attempt session) t launch))
+  "Check and LAUNCH SESSION under a single `romacs-agent-start-deadline'."
+  (let ((token (romacs-agent--attempt session)))
+    (romacs-agent--attempted
+     session token t
+     (lambda ()
+       (if-let* ((checks (and romacs-agent-before-launch-functions (romacs-agent--launch-checks))))
+           (romacs-agent--prepare-launch session token checks launch)
+         (funcall launch))))))
 
 (defun romacs-agent--attempted (session token now launch)
   "Call LAUNCH, SESSION's launch attempt TOKEN, unless the attempt is over
@@ -106,14 +200,52 @@ supervisor that never came up does: no attach is left to, and what waits
 for its start would wait for ever.  NOW, called from where the attempt
 began: the error then reaches that caller too."
   (when (romacs-agent--attempt-current-p session token)
-    ;; Its deadline from now, the launch's start.
-    (setf (nth 1 (gethash session romacs-agent--attempts))
-          (run-at-time romacs-agent-start-deadline nil #'romacs-agent--attempt-due session token))
+    (when now
+      (setf (nth 1 (gethash session romacs-agent--attempts))
+            (run-at-time romacs-agent-start-deadline nil #'romacs-agent--attempt-due session token)))
     (condition-case err (funcall launch)
       ((error quit)
        ;; One replaced as it was launched has no say in the next.
-       (when (romacs-agent--attempt-current-p session token) (romacs-agent--launch-failed session err))
+       (when (romacs-agent--attempt-current-p session token)
+         (if (romacs-agent--checking-p session)
+             (romacs-agent--fail-check session (error-message-string err))
+           ;; An asynchronous check returned from `romacs-agent--begin-run'
+           ;; before the launch could fail.  Retire its lease here too.
+           (romacs-agent--void-run session)
+           (romacs-agent--launch-failed session err)))
        (when now (signal (car err) (cdr err)))))))
+
+(defvar romacs-agent--approved-turn nil
+  "Session and lease whose checks approved one per-turn dispatch.")
+
+(defun romacs-agent--checked-turn (session dispatch)
+  "Check SESSION before its next turn, then DISPATCH once from the queue."
+  (let ((previous (romacs-agent-state session)))
+    (romacs-agent--begin-run
+     session
+     (lambda ()
+       (let ((lease (romacs-agent--lease session)))
+         (romacs-agent--set-run-state session 'starting)
+         (romacs-agent--launch-attempt
+          session
+          (lambda ()
+            (let ((romacs-agent--approved-turn (cons session lease)))
+              (romacs-agent--set-run-state session previous)
+              (unwind-protect (funcall dispatch session)
+                ;; Its head can be gone, held or invalid.  Only a real
+                ;; launch takes over this attempt and changes its phase.
+                (when (and (romacs-agent--leased-p session lease)
+                           (romacs-agent--preparing-p session))
+                  (romacs-agent--attempt-over session)
+                  (romacs-agent--void-run session)))))))))))
+
+(defun romacs-agent--retry-check (session)
+  "Release SESSION's failed check for a user retry, even if the hook is gone."
+  (let ((lease (romacs-agent--lease session)))
+    (romacs-agent--save-check session nil)
+    (unless (romacs-agent--leased-p session lease)
+      (user-error "Session was resumed meanwhile"))
+    (setf (romacs-agent-lease-check-error lease) nil)))
 
 (provide 'romacs-agent-attempt)
 ;;; romacs-agent-attempt.el ends here
