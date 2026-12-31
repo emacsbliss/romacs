@@ -20,7 +20,7 @@
          (romacs-browser-page-functions nil) (romacs-browser-popup-claim-functions nil)
          (romacs-browser-dialogs-claim-functions nil) (romacs-browser-mailto-claim-functions nil)
          (romacs-mcp--deferred nil) (now 10.0) (state '(:url "u" :title "A"))
-         (sent nil) (effect nil))
+         (sent nil) (effect nil) (result '(:opens t :line "set")))
      (cl-letf (((symbol-function 'float-time) (lambda (&rest _) now))
                ((symbol-function 'romacs-browser-page-buffer) (lambda (_) (current-buffer)))
                ((symbol-function 'romacs-browser-page-state) (lambda (_) state))
@@ -31,7 +31,7 @@
                 (lambda (page ref _action &rest _)
                   (push (cons page ref) sent)
                   (when effect (funcall effect))
-                  '(:opens t :line "set"))))
+                  result)))
        ,@body)))
 
 (defun romacs-agent-browser-line--click (ref &optional page)
@@ -272,6 +272,20 @@
         (funcall (nth 3 click))
         (should-not romacs-agent-browser--watches)))))
 
+(ert-deftest romacs-agent-browser-a-download-is-told-once-while-it-runs ()
+  "An interruption after page death ends the download without reporting it twice."
+  (let ((romacs-agent-browser--late (make-hash-table))
+        (romacs-agent-browser--last (make-hash-table))
+        (romacs-agent-browser--owners (make-hash-table))
+        (romacs-agent-browser--downloads (make-hash-table))
+        (romacs-agent-browser--watches nil))
+    (puthash 6 "agent" romacs-agent-browser--owners)
+    (romacs-agent-browser--hear 6 'download '(:download 1 :path "/d/a" :status progress))
+    (romacs-agent-browser--hear 6 'dead nil)
+    (romacs-agent-browser--hear 6 'download '(:download 1 :path "/d/a" :status interrupted))
+    (should (equal (gethash 6 romacs-agent-browser--late) '("download: /d/a")))
+    (should (hash-table-empty-p romacs-agent-browser--downloads))))
+
 (ert-deftest romacs-agent-browser-line-a-late-download-belongs-to-its-click ()
   "The accepted file keeps its click's budget and never becomes the next act's."
   (romacs-agent-browser-line--with-page
@@ -311,6 +325,28 @@
     (romacs-agent-browser--hear 1 'download '(:download 8 :status interrupted :path ""))
     (should (equal (romacs-agent-browser--take-late 1) '("after browser_open: download interrupted: /d/b")))
     (should (hash-table-empty-p romacs-agent-browser--downloads))))
+
+(ert-deftest romacs-agent-browser-line-a-click-can-precede-its-download-prompt ()
+  "A click that requested a download must say so before CEF offers the file."
+  (romacs-agent-browser-line--with-page
+    (let ((romacs-mcp--active '(:peer journey)))
+      (setq now 9.0 state '(:url "u" :loading t))
+      (let ((open (romacs-agent-browser-line--loading-open)))
+        (setq now 10.0 state '(:url "u" :loading nil))
+        (should (funcall (nth 1 open)))
+        (funcall (nth 3 open)))
+      (setq result '(:downloads t))
+      (let* ((click (romacs-agent-browser-line--click 3))
+             (answer (progn (setq now 12.01) (car (funcall (nth 1 click))))))
+        (funcall (nth 3 click))
+        (romacs-agent-browser--hear 1 'download '(:download 4 :status complete :path "/d/a"))
+        (let ((next (romacs-agent-browser-line--click 4)))
+          (setq now 14.1)
+          (should (equal (gethash "earlier" (car (funcall (nth 1 next))))
+                         "after browser_act click 3: download: /d/a"))
+          (funcall (nth 3 next)))
+        (should (equal (gethash "note" answer) "Download requested. It has not begun yet"))
+        (should-not (gethash "downloads" answer))))))
 
 (provide 'romacs-agent-browser-line-tests)
 ;;; romacs-agent-browser-line-tests.el ends here

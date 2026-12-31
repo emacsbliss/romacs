@@ -267,7 +267,8 @@ even if the page STATE still says loading at NOW."
            (if (< now until) until 'late))
           ((or session began (plist-get watch :popped)
                (and before (not (equal before (plist-get state :url))))) nil)
-          ((< now (or (plist-get watch :until-start) 0)) (plist-get watch :until-start)))))
+          ((< now (or (plist-get watch :until-start) 0)) (plist-get watch :until-start))
+          ((eq (plist-get watch :download-request) 'requested) 'requested))))
 
 (defconst romacs-agent-browser--asking "The page asks the user, who answers in Romacs")
 
@@ -279,6 +280,7 @@ even if the page STATE still says loading at NOW."
           (gone "The page crashed, or its browser ended: open it again")
           ((plist-get watch :asked)
            (concat romacs-agent-browser--asking ": " (plist-get watch :asked)))
+          ((eq verdict 'requested) "Download requested. It has not begun yet")
           ((eq verdict 'downloading)
            (concat "Download started. Still downloading to " (mapconcat #'cdr (plist-get watch :saving) ", ")))
           ((eq verdict 'late) (format "Still loading after %d s" romacs-agent-browser--load-seconds)))))

@@ -323,20 +323,6 @@ no list of types; the handler still takes an object."
     (should (equal (mapcar (lambda (one) (gethash "type" one)) (gethash "anyOf" (gethash "items" pair)))
                    '("number" "string" "boolean")))))
 
-(ert-deftest romacs-agent-browser-a-download-is-told-once-while-it-runs ()
-  "An interruption after page death ends the download without reporting it twice."
-  (let ((romacs-agent-browser--late (make-hash-table))
-        (romacs-agent-browser--last (make-hash-table))
-        (romacs-agent-browser--owners (make-hash-table))
-        (romacs-agent-browser--downloads (make-hash-table))
-        (romacs-agent-browser--watches nil))
-    (puthash 6 "agent" romacs-agent-browser--owners)
-    (romacs-agent-browser--hear 6 'download '(:download 1 :path "/d/a" :status progress))
-    (romacs-agent-browser--hear 6 'dead nil)
-    (romacs-agent-browser--hear 6 'download '(:download 1 :path "/d/a" :status interrupted))
-    (should (equal (gethash 6 romacs-agent-browser--late) '("download: /d/a")))
-    (should (hash-table-empty-p romacs-agent-browser--downloads))))
-
 (ert-deftest romacs-agent-browser-what-comes-late-is-told-apart ()
   "A page's events go to the answer a tool waits on it for; with none,
 to its next answer, as what came after its last; the user's own pages
@@ -951,7 +937,7 @@ again, in a dialog or known by its card, is found again."
   "An agent's journey on its hidden page; no question of its page reaches
 the user's dialogs, which in batch answer unasked and tell nothing, so
 the test records each that would be asked."
-  (let ((asked nil))
+  (let ((asked nil) (romacs-mcp--active '(:peer journey)))
     (cl-letf (((symbol-function 'romacs-browser-dialogs--settle)
                (lambda (page plist) (push (list page (plist-get plist :type) (plist-get plist :message)) asked))))
       (romacs-agent-browser-tests--journey))
@@ -1049,14 +1035,23 @@ the test records each that would be asked."
           (should (equal (gethash "changed" routed) "url")))
         (let* ((romacs-browser-download-directory (expand-file-name "saved/" dir))
                (romacs-browser-download-prompt t)
-               (saved (funcall act "action" "click" "ref" (romacs-agent-browser-tests--ref lines "link save"))))
-          (should (equal (gethash "downloads" saved) (expand-file-name "saved/saved.txt" dir)))
+               (ref (romacs-agent-browser-tests--ref lines "link save"))
+               (file (expand-file-name "saved/saved.txt" dir))
+               (saved (funcall act "action" "click" "ref" ref))
+               (path (gethash "downloads" saved))
+               (note (gethash "note" saved))
+               (pending (equal note (concat "Download started. Still downloading to " file))))
+          (ert-info ((format "Save returned %S" (json-serialize saved)))
+            (if path (should (equal path file))
+              (should (or pending (equal note "Download requested. It has not begun yet")))))
           (should (romacs-agent-browser-tests--until
-                   (lambda () (file-exists-p (expand-file-name "saved/saved.txt" dir)))))
+                   (lambda () (and (file-exists-p file) (or path (gethash page romacs-agent-browser--late))))))
           (let ((fetched (romacs-agent-browser-tests--call #'romacs-agent-browser--navigate
                                                            "page" page "url" "data:application/octet-stream,bytes")))
             (should (string-prefix-p (expand-file-name "saved/" dir) (gethash "downloads" fetched)))
-            (should-not (gethash "earlier" fetched))))
+            (should (equal (gethash "earlier" fetched)
+                           (unless path
+                             (format "after browser_act click %d: download%s: %s" ref (if pending " complete" "") file))))))
         (let ((asked (funcall act "action" "click" "ref" (romacs-agent-browser-tests--ref lines "button ask") "dialog" "accept")))
           (should (equal (gethash "dialogs" asked) "confirm: Sure? (accepted)"))
           (should (equal (gethash "title" asked) "yes")))

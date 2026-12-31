@@ -253,6 +253,7 @@ page does, a download's where it goes too."
   (require 'romacs-browser-downloads)
   (let ((id (plist-get plist :download))
         (prompt (plist-get plist :prompt)))
+    (when watch (romacs-agent-browser--put watch :download-request 'answered))
     (romacs-browser-downloads-quietly id)
     (condition-case err
         (let ((file (let ((romacs-browser-download-prompt nil)) (romacs-browser-downloads-destination plist))))
@@ -516,6 +517,7 @@ lines of the fields it set, and :note."
     (romacs-agent-browser--put
      watch :routes (plist-get did :routes) :new-document (plist-get did :loads)
      :fields (append (nreverse fields) (plist-get did :fields))
+     :download-request (or (plist-get (cdr watch) :download-request) (and (plist-get did :downloads) 'requested))
      :not-sent (eq asked 'not-sent)
      :note (or (plist-get did :note) (and asked (romacs-agent-browser--stopped-note left action acted asked)))
      :until-start (min (+ (float-time) (romacs-agent-browser--act-start action did asked))
