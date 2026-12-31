@@ -256,8 +256,10 @@
             (romacs-mcp-deferred-finish-function nil) (romacs-mcp-deferred-expected-error nil))
         (should-error (funcall poll) :type 'user-error)
         (funcall romacs-mcp-deferred-finish-function t))
+      (romacs-agent-before-launch-tests--record child (romacs-mcp--object "type" "title" "title" "Later"))
       (romacs-agent--unpublish child)
       (setq child (romacs-agent--load dir))
+      (should (= (romacs-agent-seq child) 1))
       (should-not (romacs-agent-tools--any-wanted-p child))
       (should-not started))))
 
@@ -311,6 +313,108 @@
       (funcall cancel)
       (should (equal answers '("Login denied")))
       (should-not started))))
+
+(ert-deftest romacs-agent-before-launch-stop-before-checks-is-final ()
+  (romacs-agent-before-launch-tests--with
+    (let ((child (romacs-agent--create :id (romacs-agent--uuid) :harness 'claude
+                                       :provider "claude" :cwd root :title "Stop" :state 'ended))
+          (checked nil) (stopped nil))
+      (romacs-agent--manifest child '("old"))
+      (let ((romacs-agent-before-launch-functions (list (lambda (_) (setq checked t))))
+            (romacs-agent-event-functions
+             (cons (lambda (s e)
+                     (when (and (not stopped) (eq (plist-get e :type) 'changed))
+                       (setq stopped t)
+                       (romacs-agent-stop s)))
+                   romacs-agent-event-functions)))
+        (cl-letf (((symbol-function 'romacs-agent--stop-harness) #'ignore))
+          (should-error (romacs-agent-resume child))))
+      (should stopped)
+      (should (romacs-agent-stopped child))
+      (should-not checked)
+      (should-not started))))
+
+(ert-deftest romacs-agent-before-launch-selection-changes-during-login ()
+  (romacs-agent-before-launch-tests--with
+    (let* (models
+           (romacs-agent-before-launch-functions
+            (list (lambda (s)
+                    (push (plist-get (romacs-agent-options s) :model) models)
+                    (unless (car models)
+                      (setq login (make-process :name "login" :command '("cat") :connection-type 'pipe :noquery t))))))
+           (session (romacs-agent-before-launch-tests--turn root)))
+      (cl-letf (((symbol-function 'romacs-agent--note) #'ignore))
+        (romacs-agent-send session "work")
+        (romacs-agent-select session "new" nil)
+        (romacs-agent-before-launch-tests--finish login))
+      (should (equal models '("new" nil)))
+      (should (equal started (list session)))
+      (should-not (romacs-agent-queue session)))))
+
+(ert-deftest romacs-agent-before-launch-turn-synchronous-refusal-returns-draft ()
+  (romacs-agent-before-launch-tests--with
+    (let ((session (romacs-agent-before-launch-tests--turn root))
+          (romacs-agent-before-launch-functions (list #'ignore)))
+      (cl-letf (((symbol-function 'romacs-agent--check-session-config)
+                 (lambda (_) (user-error "Config disappeared"))))
+        (should-error (romacs-agent-send session "work" nil nil nil nil t) :type 'user-error))
+      (should-not (romacs-agent-queue session))
+      (should-not (romacs-agent--preparing-p session))
+      (should-not started))))
+
+(ert-deftest romacs-agent-before-launch-delegate-veto-answered-then-retried ()
+  (romacs-agent-before-launch-tests--with
+    (let* ((parent (romacs-agent-before-launch-tests--turn root))
+           (id (romacs-agent-id parent)) child
+           (romacs-agent-before-launch-functions (list (lambda (s) (setq child s) (user-error "Denied"))))
+           (romacs-mcp-deferred-finish-function nil) (romacs-mcp-deferred-expected-error nil))
+      (cl-letf (((symbol-function 'romacs-mcp-check-instance) #'ignore)
+                ((symbol-function 'romacs-agent-tools--caller) (lambda () id)))
+        (let* ((args (romacs-mcp--object "cwd" root "task" "go" "target" (romacs-mcp--object "provider" "claude")))
+               (poll (cadr (romacs-agent-tools--delegate args))))
+          (should-error (funcall poll) :type 'user-error)
+          (funcall romacs-mcp-deferred-finish-function t)
+          (should-not (romacs-agent-tools--any-wanted-p child))))
+      (should-not started)
+      (let ((romacs-agent-before-launch-functions nil))
+        (romacs-agent-tools--tell child "try again"))
+      (should (equal started (list child)))
+      (should (equal (romacs-agent-item-text (car (last (romacs-agent-queue child)))) "try again")))))
+
+(ert-deftest romacs-agent-before-launch-chat-keeps-the-refusal ()
+  (require 'romacs-agent-log)
+  (romacs-agent-before-launch-tests--with
+    (let ((romacs-agent-before-launch-functions (list (lambda (_) (user-error "Refresh refused")))) child)
+      (should-error (romacs-agent-start root "work" nil "codex" nil (lambda (s) (setq child s))))
+      (dotimes (_ 2)
+        (let ((chat (romacs-agent-log-chat child)))
+          (unwind-protect
+              (with-current-buffer chat
+                (should (= (how-many "Refresh refused" (point-min) (point-max)) 1)))
+            (kill-buffer chat)))
+        (romacs-agent--unpublish child)
+        (setq child (romacs-agent--load (romacs-agent-dir child)))))))
+
+(defun romacs-agent-before-launch-tests--record (session note)
+  "Give SESSION a journaled NOTE after the launch failed."
+  (let ((record (romacs-mcp--object "seq" 1 "time" (float-time) "note" note)))
+    (write-region (concat (romacs-agent--json record) "\n") nil
+                  (expand-file-name "journal.jsonl" (romacs-agent-dir session)) nil 'silent)))
+
+(ert-deftest romacs-agent-before-launch-restored-renewal-respects-veto ()
+  (romacs-agent-before-launch-tests--with
+    (let ((count 0) child)
+      (let ((romacs-agent-before-launch-functions
+             (list (lambda (_) (cl-incf count) (user-error "Login required")))))
+        (should-error (romacs-agent-start root "work" nil "claude" nil (lambda (s) (setq child s))))
+        (romacs-agent-before-launch-tests--record
+         child (romacs-mcp--object "type" "renew" "from" "a" "to" "b" "brief" "B"))
+        (romacs-agent--unpublish child)
+        (setq child (romacs-agent--load (romacs-agent-dir child)))
+        (should (romacs-agent-renewing child))
+        (romacs-agent-renew--restored)
+        (should (= count 1))
+        (should-not started)))))
 
 (provide 'romacs-agent-before-launch-tests)
 ;;; romacs-agent-before-launch-tests.el ends here

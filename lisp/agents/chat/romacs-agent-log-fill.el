@@ -12,6 +12,7 @@
 
 (require 'cl-lib)
 (require 'subr-x)
+(require 'romacs-agent-lease)
 (require 'romacs-agent-log-ahead)
 (require 'romacs-agent-log-core)
 (require 'romacs-agent-log-foot)
@@ -591,7 +592,9 @@ With SKIP-IMPORT, omit the import already reported as a gap."
               ;; Even an Earlier link on its own advances the transcript end.
               (when (and note (= (point-min) romacs-agent-log--end)
                          (not (romacs-agent--live-host-p session)))
-                (romacs-agent-log--note '(:journal t) note)))
+                (romacs-agent-log--note '(:journal t) note))
+              (when-let* ((why (romacs-agent--check-error session)))
+                (romacs-agent-log-draw session (list :type 'unstarted :text why))))
             (romacs-agent-log--sync-asks session))
           (cdr page))))
 

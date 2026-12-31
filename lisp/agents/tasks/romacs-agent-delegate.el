@@ -176,10 +176,11 @@ with resume it goes on with that conversation of the instance's
                               :effort (or (gethash "reasoningEffort" options) (gethash "effort" options))
                               :role (gethash "role" arguments) :parent parent :request request :wake wake))
          (start (lambda (cwd &rest worktree)
-                  (romacs-agent-start
-                   cwd (romacs-agent-tools--order
-                        (romacs-agent-tools--brief (gethash "role" arguments) (gethash "task" arguments)) delegating)
-                   (gethash "title" arguments) provider (append start-options worktree))))
+                  (let ((romacs-agent--defer-check-error t))
+                    (romacs-agent-start
+                     cwd (romacs-agent-tools--order
+                          (romacs-agent-tools--brief (gethash "role" arguments) (gethash "task" arguments)) delegating)
+                     (gethash "title" arguments) provider (append start-options worktree)))))
          (answer (lambda (child &optional prompted)
                    (romacs-agent-tools--delegated child arguments arrived prompted)))
          (known (and request (romacs-agent-requested parent request)))
@@ -225,11 +226,13 @@ nothing if the caller delegated it and refused otherwise."
           (user-error "Conversation %s names no directory it was held in: it cannot be resumed" thread))
         (unless (romacs-agent-tools--same-directory-p (plist-get item :cwd) cwd)
           (user-error "Conversation %s was held in %s: give that directory as cwd" thread (plist-get item :cwd)))
-        (let ((child (romacs-agent-import harness thread (plist-get item :path) (expand-file-name cwd)
-                                          (or (gethash "title" arguments) (plist-get item :title) (romacs-agent--short thread))
-                                          (plist-get instance :name) config-dir
-                                          (romacs-agent--instance-options instance options))))
-          (romacs-agent-tools--tell child (romacs-agent-tools--order (gethash "task" arguments) parent))
+        (let* ((romacs-agent--defer-check-error t)
+               (child (romacs-agent-import harness thread (plist-get item :path) (expand-file-name cwd)
+                                           (or (gethash "title" arguments) (plist-get item :title) (romacs-agent--short thread))
+                                           (plist-get instance :name) config-dir
+                                           (romacs-agent--instance-options instance options))))
+          (unless (romacs-agent--check-error child)
+            (romacs-agent-tools--tell child (romacs-agent-tools--order (gethash "task" arguments) parent)))
           child)))))
 
 (defconst romacs-agent-tools--row-result 300

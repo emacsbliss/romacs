@@ -379,10 +379,11 @@ supervisor runs, else its journal read on here."
                                           (romacs-agent-journal-start session))))))
       (romacs-agent--unsupervised session))
     (when-let* ((status (gethash "beforeLaunch" manifest)))
-      (romacs-agent--restore-check session status))
+      (romacs-agent--restore-check session status (gethash "beforeLaunchSeq" manifest)))
     ;; A cancelled or settled one's goes nowhere.
     ;; Nor one a journaled renewal, a switch to another harness say, replaces.
-    (when (and (romacs-agent-pending-selection session) (not (romacs-agent-renewing session))
+    (when (and (not (romacs-agent--check-error session))
+               (romacs-agent-pending-selection session) (not (romacs-agent-renewing session))
                (romacs-agent--goes-on-p session))
       (romacs-agent--settle session)))
   ;; Replayed already, unless attached (its replay ends `attached').

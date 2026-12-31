@@ -1,6 +1,10 @@
 ;;; romacs-agent-preparation.el --- Checks before starting an agent harness -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
+;;; Commentary:
+;; Run launch checks in order.  A subprocess hands control back to
+;; the editor until its sentinel can resume the same attempt.
+
 ;;; Code:
 
 (defvar romacs-agent-before-launch-functions nil

@@ -101,20 +101,28 @@ Interactively, open the chat without sending an initial prompt."
                      :title (or title (file-name-nondirectory (directory-file-name (expand-file-name cwd))))
                      :title-auto (null title)))))
     (when known (funcall known session))
-    (let ((prompt (and prompt (not (string-empty-p prompt)) prompt)))
-      (if (romacs-agent--per-turn-p session)
-          ;; No harness runs until a prompt starts a turn.
-          (progn (romacs-agent--set-run-state session 'idle)
-                 (romacs-agent--changed session)
-                 (romacs-agent--manifest session nil)
-                 (when prompt (romacs-agent-send session prompt)))
-        (romacs-agent--first-launch
-         session (lambda () (romacs-agent--argv session nil))
-         ;; Its first prompt goes once its harness is ready.  Queued before
-         ;; attaching, which may find the harness ended already.
-         (lambda () (when prompt (romacs-agent-send session prompt))))))
+    (condition-case err (romacs-agent--start-prompt session prompt)
+      ((error quit)
+       (when (and (called-interactively-p 'any) (romacs-agent--check-error session))
+         (romacs-agent-show session))
+       (signal (car err) (cdr err))))
     (when (called-interactively-p 'any) (romacs-agent-show session))
     session))
+
+(defun romacs-agent--start-prompt (session prompt)
+  "Start SESSION with its optional first PROMPT."
+  (let ((prompt (and prompt (not (string-empty-p prompt)) prompt)))
+    (if (romacs-agent--per-turn-p session)
+        ;; No harness runs until a prompt starts a turn.
+        (progn (romacs-agent--set-run-state session 'idle)
+               (romacs-agent--changed session)
+               (romacs-agent--manifest session nil)
+               (when prompt (romacs-agent-send session prompt)))
+      (romacs-agent--first-launch
+       session (lambda () (romacs-agent--argv session nil))
+       ;; Its first prompt goes once its harness is ready.  Queued before
+       ;; attaching, which may find the harness ended already.
+       (lambda () (when prompt (romacs-agent-send session prompt)))))))
 
 (defun romacs-agent--first-launch (session argv &optional launched)
   "Launch new SESSION on what ARGV gives, and attach it once LAUNCHED is called.
@@ -127,7 +135,8 @@ Should that signal, no supervisor is left unattached."
          (condition-case err
              (progn
                (romacs-agent--manifest session nil)
-               (when launched (funcall launched) (setq launched nil)))
+               (when launched (funcall launched) (setq launched nil))
+               (romacs-agent--check-launch session lease))
            ((error quit)
             (when (romacs-agent--leased-p session lease) (romacs-agent--launch-failed session err))
             (signal (car err) (cdr err)))))
@@ -224,7 +233,7 @@ Romacs is resuming THREAD.  Once started, the supervisor owns it."
   (let ((id (romacs-agent--import-id harness config-dir thread))
         (existing (romacs-agent--conversation harness config-dir thread)))
     (if existing
-        (romacs-agent--continue existing)
+        (romacs-agent--continue existing nil t)
       (romacs-agent--import-create id harness thread transcript cwd title provider config-dir options))))
 
 (defun romacs-agent--check-fork (session)

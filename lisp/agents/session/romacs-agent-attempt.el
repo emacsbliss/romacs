@@ -104,9 +104,9 @@ sent through another host, unless its supervisor is RUNNING."
     (romacs-agent--unstarted session (format "its supervisor could not start: %s" (error-message-string err)))))
 
 (put 'romacs-agent--save-check 'romacs-lint-cost '(wait . "writes the session manifest"))
-(defun romacs-agent--save-check (session status)
-  "Keep SESSION's check STATUS in its manifest, or fail before launching."
-  (romacs-agent--manifest-put session "beforeLaunch" (or status :null))
+(defun romacs-agent--save-check (session status &optional seq)
+  "Keep SESSION's check STATUS and failure SEQ, or fail before launching."
+  (romacs-agent--manifest-put session "beforeLaunch" (or status :null) "beforeLaunchSeq" (or seq :null))
   (let ((manifest (romacs-agent--manifest-of session)))
     (unless (and manifest (equal (gethash "beforeLaunch" manifest) status))
       (error "Could not save before-launch status for %s" (romacs-agent-title session)))))
@@ -122,10 +122,10 @@ sent through another host, unless its supervisor is RUNNING."
       (romacs-agent--unstarted session why)
       (when (romacs-agent--leased-p session lease)
         (with-demoted-errors "Cannot keep check failure: %S"
-          (romacs-agent--save-check session (concat "held:" why)))))))
+          (romacs-agent--save-check session (concat "held:" why) (romacs-agent-lease-end-seq lease)))))))
 
-(defun romacs-agent--restore-check (session status)
-  "Restore SESSION's interrupted or already reported check from STATUS."
+(defun romacs-agent--restore-check (session status seq)
+  "Restore SESSION's interrupted or already reported check from STATUS and SEQ."
   (romacs-agent--set-run-state session 'starting)
   (if (equal status "checking")
       (romacs-agent--fail-check session "Romacs stopped during a before-launch check.  Resume to try again.")
@@ -133,7 +133,7 @@ sent through another host, unless its supervisor is RUNNING."
     ;; it again: the parent's receipt must still count after a restart.
     (let ((why (string-remove-prefix "held:" status)))
       (setf (romacs-agent-lease-check-error (romacs-agent--lease session)) why)
-      (romacs-agent--apply-unstarted-event session (list :seq (1+ (romacs-agent-seq session)) :text why)))))
+      (romacs-agent--apply-unstarted-event session (list :seq (or seq (1+ (romacs-agent-seq session))) :text why)))))
 
 (defun romacs-agent--check-current-p (session lease token)
   "Whether TOKEN may still complete SESSION's checks under LEASE."
@@ -151,7 +151,7 @@ sent through another host, unless its supervisor is RUNNING."
       (when (functionp (cdr token))
         (let ((next (cdr token)))
           (setcdr token nil)
-          (lambda () (romacs-agent--attempted session token nil next)))))))
+          (lambda () (romacs-agent--attempted session token 'dispatch next)))))))
 
 (defun romacs-agent--checks-passed (session lease token launch)
   "Complete SESSION's checks under LEASE for TOKEN before LAUNCH.
@@ -169,6 +169,7 @@ A per-turn launch must reselect its prompt inside queue dispatch."
 (defun romacs-agent--prepare-launch (session token checks launch)
   "Run CHECKS before LAUNCH for SESSION's attempt TOKEN."
   (let ((lease (romacs-agent--lease session)))
+    (romacs-agent--check-launch session lease)
     (setf (romacs-agent-lease-phase lease) 'checking)
     (setcdr token 'checking)
     (romacs-agent--save-check session "checking")
@@ -192,28 +193,34 @@ A per-turn launch must reselect its prompt inside queue dispatch."
            (romacs-agent--prepare-launch session token checks launch)
          (funcall launch))))))
 
+(defvar romacs-agent--defer-check-error nil
+  "Non-nil when delegation will answer for the child's failure to launch.")
+
 (defun romacs-agent--attempted (session token now launch)
   "Call LAUNCH, SESSION's launch attempt TOKEN, unless the attempt is over
 \(its deadline passed, another began).  An error or a quit in it ends
 SESSION unstarted and failed, saying why, while it is `starting', as a
 supervisor that never came up does: no attach is left to, and what waits
 for its start would wait for ever.  NOW, called from where the attempt
-began: the error then reaches that caller too."
+began (t) or in its approved queue dispatch (`dispatch'): the caller
+handles any error there too."
   (when (romacs-agent--attempt-current-p session token)
-    (when now
+    (when (eq now t)
       (setf (nth 1 (gethash session romacs-agent--attempts))
             (run-at-time romacs-agent-start-deadline nil #'romacs-agent--attempt-due session token)))
     (condition-case err (funcall launch)
       ((error quit)
        ;; One replaced as it was launched has no say in the next.
        (when (romacs-agent--attempt-current-p session token)
+         (romacs-agent--set-resuming session nil)
          (if (romacs-agent--checking-p session)
              (romacs-agent--fail-check session (error-message-string err))
            ;; An asynchronous check returned from `romacs-agent--begin-run'
            ;; before the launch could fail.  Retire its lease here too.
            (romacs-agent--void-run session)
            (romacs-agent--launch-failed session err)))
-       (when now (signal (car err) (cdr err)))))))
+       (when (and now (not (and romacs-agent--defer-check-error (romacs-agent--check-error session))))
+         (signal (car err) (cdr err)))))))
 
 (defvar romacs-agent--approved-turn nil
   "Session and lease whose checks approved one per-turn dispatch.")
@@ -237,7 +244,9 @@ began: the error then reaches that caller too."
                 (when (and (romacs-agent--leased-p session lease)
                            (romacs-agent--preparing-p session))
                   (romacs-agent--attempt-over session)
-                  (romacs-agent--void-run session)))))))))))
+                  (romacs-agent--void-run session)
+                  (when (and (romacs-agent-pending-selection session) romacs-agent--settle-function)
+                    (funcall romacs-agent--settle-function session))))))))))))
 
 (defun romacs-agent--retry-check (session)
   "Release SESSION's failed check for a user retry, even if the hook is gone."

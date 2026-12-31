@@ -629,13 +629,15 @@ forking; one still held was never written and the new one takes its place."
                  (romacs-agent--check-resume session)))
       ('resume (romacs-agent--check-resume session)))))
 
-(defun romacs-agent--continue (session &optional message)
+(defun romacs-agent--continue (session &optional message retry)
   "SESSION, going on: attached to its supervisor when one runs, else
 resumed, for a MESSAGE when non-nil (`romacs-agent-resume'); a per-turn
 harness goes on with its next message.  One a worker folds still goes on
-once it is folded."
+once it is folded.  Only MESSAGE or an explicit RETRY releases a failed check."
   (when message (romacs-agent--check-message-worktree session))
-  (pcase (unless (romacs-agent--check-error session) (romacs-agent--continuation session))
+  (pcase (if (romacs-agent--check-error session)
+             (and (or message retry) 'resume)
+           (romacs-agent--continuation session))
     ('attached (when (and message (romacs-agent--records-ended-p session t))
                  (romacs-agent--check-resume session)
                  (romacs-agent--relaunch session nil t)))
