@@ -745,7 +745,7 @@ the way before it with `…' where cut, its faces kept."
 
 (defun romacs-mail-find-track-row ()
   "Follow the selected row when point, window focus or the list changes."
-  (romacs-faces-remap-matches 'romacs-mail-match)
+  (romacs-faces-remap-matches '(romacs-mail-match))
   (add-hook 'post-command-hook #'romacs-mail-find-mark-row nil t)
   (add-hook 'window-selection-change-functions #'romacs-mail-find-mark-row nil t)
   (add-hook 'romacs-list-highlight-hook #'romacs-mail-find-mark-row nil t))

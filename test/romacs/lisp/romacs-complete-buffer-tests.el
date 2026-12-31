@@ -23,6 +23,14 @@
             (should-not (equal note ink))
             (should (>= (romacs-color-contrast ink bg) 4.5))))))))
 
+(defun romacs-complete-buffer-tests--match ()
+  "A match stands out from ordinary text and reads on either list row."
+  (let ((ink (face-foreground 'romacs-complete-match nil t)))
+    (should-not (romacs-color-alike-p ink (face-foreground 'default nil t)))
+    (should (eq (face-attribute 'romacs-complete-match :weight nil t) 'bold))
+    (dolist (face '(default romacs-list-row))
+      (should (>= (romacs-color-contrast ink (face-background face nil t)) 4.5)))))
+
 (ert-deftest romacs-complete-group-contrast ()
   (require 'romacs-theme)
   (require 'romacs-popup-view)
@@ -47,8 +55,7 @@
                                                (face-background 'romacs-layer-glass nil t)) 4.5))
             (should (>= (romacs-color-contrast (face-foreground drawer nil t)
                                                (face-background 'romacs-popup-drawer-header nil t)) 4.5))
-            (should (>= (romacs-color-contrast (face-foreground 'romacs-complete-match nil t)
-                                               (face-background 'romacs-list-row nil t)) 4.5))
+            (romacs-complete-buffer-tests--match)
             (romacs-complete-buffer-tests--contrast 'romacs-layer-glass faces)
             (romacs-complete-buffer-tests--contrast 'romacs-complete-current faces))
           (dolist (surface '(romacs-layer-glass romacs-popup))

@@ -257,6 +257,19 @@ heading, where another marked all of that directory."
           (run-hooks 'post-command-hook)
           (romacs-list-select-tests--rows))))))
 
+(ert-deftest romacs-list-results-keep-custom-match ()
+  (require 'grep)
+  (let ((weight (face-attribute 'match :weight))
+        (modified (get 'match 'face-modified)))
+    (unwind-protect
+        (progn
+          (set-face-attribute 'match nil :weight 'heavy)
+          (with-temp-buffer
+            (grep-mode)
+            (should-not (assq 'match face-remapping-alist))))
+      (set-face-attribute 'match nil :weight weight)
+      (put 'match 'face-modified modified))))
+
 (ert-deftest romacs-list-result-gaps-stay-in-the-view ()
   (require 'grep)
   (require 'xref)
@@ -277,7 +290,8 @@ heading, where another marked all of that directory."
                (with-temp-buffer (insert "\n\nhit\n") (occur-engine "hit" (list (current-buffer)) out 0 nil nil nil 'match t))))))
         (goto-char (point-min))
         (let ((face (if (eq mode 'xref--xref-buffer-mode) 'xref-match 'match)))
-          (should (eq (cadr (assq face face-remapping-alist)) 'romacs-complete-match)))
+          (should (equal (cdr (assq face face-remapping-alist))
+                         '(romacs-complete-match (:inverse-video t)))))
         (dolist (text (if (eq mode 'grep-mode) '("3:hit" "4-context" "5=function") '("3:hit")))
           (search-forward text)
           (let ((start (- (point) (length text))))

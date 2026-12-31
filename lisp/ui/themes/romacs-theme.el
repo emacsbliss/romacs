@@ -240,7 +240,7 @@ derived by `romacs-theme-rules'."
     ;; as well as its neighbours (a match or annotation keeps its face).
     (romacs-complete-current :background glass-selection :extend t :foreground (text fg glass-selection))
     ;; Matches show in lists and on glass, on plain and selected rows.
-    (romacs-complete-match :foreground (text accent glass glass-selection bg selection))
+    (romacs-complete-match :foreground match-ink :weight bold)
     (romacs-complete-prompt :foreground (text fg-dim* glass))
     (completions-common-part :foreground (text accent bg selection))
     (romacs-comment :foreground (dim comment))

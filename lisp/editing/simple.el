@@ -10487,9 +10487,9 @@ The option `completions-format' controls the layout.
 
 \\{completion-list-mode-map}"
   (require 'romacs-faces)
-  (romacs-faces-remap-matches 'completions-common-part 'romacs-fzf-match
-                              'orderless-match-face-0 'orderless-match-face-1
-                              'orderless-match-face-2 'orderless-match-face-3))
+  (romacs-faces-remap-matches
+   '(completions-common-part romacs-fzf-match orderless-match-face-0
+     orderless-match-face-1 orderless-match-face-2 orderless-match-face-3)))
 
 (defun completion-list-mode-finish ()
   "Finish setup of the completions buffer.
