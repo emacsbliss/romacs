@@ -316,6 +316,7 @@ KNOWN is as `library-query-parse' takes it, by default the database's."
    (library-tests--with '("Real/B/book.pdf" "Real/B/Course/lesson.pdf") nil
     (make-symbolic-link (expand-file-name "Real" library-tests--root) (expand-file-name "Link" library-tests--root))
     (dolist (names '(("Real/B" . "Link/B/Course") ("Link/B" . "Real/B/Course")))
+      (library--do "DELETE FROM items")
       (setq library-sources (list (library-tests--source (car names)) (library-tests--source (cdr names))))
       (library-tests--refresh)
       (should (equal (library--select "SELECT source, title FROM items ORDER BY title") `((,(car names) "book") (,(cdr names) "lesson"))))))))
@@ -346,6 +347,7 @@ KNOWN is as `library-query-parse' takes it, by default the database's."
         (setq library-sources (take 1 library-sources))
         (library-tests--refresh)
         (should (assoc "B/Course/1/lesson.pdf" (items)))
+        (should-not (assoc "B/Course/1/" (items)))
         (should (equal (plist-get (library-item kept) :path) (at "B/Course/2/lesson.pdf"))))))))
 
 (ert-deftest library-keeps-what-is-the-user-s ()
@@ -424,10 +426,24 @@ KNOWN is as `library-query-parse' takes it, by default the database's."
     ;; A source of another name and type has the same items.
     (let ((library-sources `(("R" :type paper ,@(cddr (cdar library-sources))))))
       (library-tests--refresh)
-      (should (equal (mapcar #'library-count-by '(type source)) '(((paper . 3)) (("R" . 3))))))
-    (let ((library-sources nil))
-      (library-tests--refresh)
-      (should-not (library-tests--titles ""))))))
+      (should (equal (mapcar #'library-count-by '(type source)) '(((paper . 3)) (("R" . 3)))))))))
+
+(ert-deftest library-refresh-leaves-what-no-source-tells-of ()
+  "A game whose scanner is not set up must outlive a refresh, until it is forgotten."
+  (library-tests--here
+   (library-tests--with '("B/book.pdf") (list (library-tests--source "B"))
+    (cl-flet ((entry (path title)
+                (library--write-entry (library-scan-entry (list path title) '("Steam" :type game)))))
+      (entry "steam://rungameid/1" "Sekiro")
+      (entry "steam://rungameid/2" "Hades"))
+    (library-id "steam://rungameid/1")
+    (library-tests--refresh)
+    (should (equal (sort (library-tests--titles "") #'string<) '("Hades" "Sekiro" "book")))
+    (should-error (library-forget-source "B") :type 'user-error)
+    (library-forget-source "Steam")
+    (library-tests--await #'library-tests--settled-p)
+    (should (equal (sort (library-tests--titles "") #'string<) '("Sekiro" "book")))
+    (should (equal (mapcar #'car library-sources) '("B"))))))
 
 ;;;; What comes late
 

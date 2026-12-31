@@ -426,14 +426,26 @@ TAGS are those a scan gave it."
 In the order of their paths each batch changes few pages of an index."
   (mapcar #'library-scan-batch (seq-partition (sort entries :key #'car) 10)))
 
-(defun library-scan--plan (entries known failed names reads)
+(defun library-scan--owner (name path sources)
+  "The one of SOURCES that tells whether the item at PATH, of the source NAME, is.
+That is NAME, or when there is none now the one with PATH in its folder,
+the innermost.  Without either nobody can tell."
+  (or (assoc name sources)
+      (car (sort (seq-filter (lambda (source)
+                               (and (plist-get (cdr source) :folder)
+                                    (string-prefix-p (library-scan--root (cdr source)) path)))
+                             sources)
+                 :key (lambda (source) (length (library-scan--root (cdr source)))) :reverse t))))
+
+(defun library-scan--plan (entries known failed sources reads)
   "What makes KNOWN, of `library-scan--known', what ENTRIES say: (STEPS . MOVES).
 ENTRIES, by path, are of all sources at once, but for those FAILED tell
-nothing of.  NAMES are all the sources', READS `library-scan--reads'.
+nothing of.  SOURCES are all there are, READS `library-scan--reads'.
 Each step is (KIND . ARGUMENT):
 \(write . BATCH) or (gone . PATH) for an item nobody used.  MOVES, of
 `library-scan--moves', are of those kept and come after.
-An item is gone if its source was seen and no source has its path."
+An item is gone if its owner, of `library-scan--owner', was seen and no
+source has its path."
   (let ((new nil) (changed nil) (dropped nil) (gone nil) (moved (make-hash-table :test #'equal)))
     (maphash (lambda (path entry)
                (let ((item (gethash path known)))
@@ -442,11 +454,12 @@ An item is gone if its source was seen and no source has its path."
              entries)
     (maphash (lambda (path item)
                (pcase-let ((`(,source ,_ ,digest) (nthcdr 4 item)))
-                 (unless (or (null source) (gethash path entries)
-                             (cl-loop for (name _ prefix) in failed
-                                      thereis (and (equal name source) (string-prefix-p prefix path))))
+                 (when-let* ((source) ((not (gethash path entries)))
+                             (owner (car (library-scan--owner source path sources)))
+                             ((not (cl-loop for (name _ prefix) in failed
+                                            thereis (and (equal name owner) (string-prefix-p prefix path))))))
                    (cond ((null digest) (push path dropped))
-                         ((and (member source names) (not (equal digest ""))) (push (cons path digest) gone))))))
+                         ((and (equal owner source) (not (equal digest ""))) (push (cons path digest) gone))))))
              known)
     (let ((moves (library-scan--moves gone new reads)))
       (dolist (move moves) (puthash (caddr move) t moved))
@@ -527,7 +540,7 @@ with each failure reported as (NAME . WHY)."
                (database (sqlite-open file t)) (known (unwind-protect (library-scan--known database) (sqlite-close database))))
     ;; Without a source nobody told what the subjects are.
     (when sources (library-scan--retag entries known (plist-get shared :subjects)))
-    (cons (library-scan--plan entries known failed (mapcar #'car sources) reads)
+    (cons (library-scan--plan entries known failed sources reads)
           (mapcar (lambda (failure) (cons (car failure) (cadr failure))) failed))))
 
 ;;;; Handing it over

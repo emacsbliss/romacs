@@ -36,7 +36,8 @@ what they are.  A folder needs only :folder DIR.  With :depth N a folder
 that deep is one item with all it holds, and :holders are folders in it
 that only hold items.  Anything else has :scan FUNCTION, as
 library-scan.el says; it runs in a worker, which autoloads it.  An item two
-sources have is the first's.  \\[library-refresh] looks at them."
+sources have is the first's.  \\[library-refresh] looks at them.
+The items of a source taken from here stay until \\[library-forget-source]."
   :type '(repeat sexp))
 
 (defcustom library-tag-names '(("misc") ("other") ("unsorted") ("new") ("new-folder"))
@@ -244,6 +245,21 @@ ended left to write is not written: the files may have changed since."
                                        ;; One of its own: it waits while the session writes.
                                        :isolate (isolate-create :name "Library" :require '(library-scan))))
     (isolate-on-done library--scan #'library--scanned)))
+
+;;;###autoload
+(defun library-forget-source (source)
+  "Take the items of SOURCE, no longer in `library-sources', out of the Library.
+No file is touched.  What you opened, linked, tagged or added stays."
+  (interactive
+   (list (completing-read "Forget the items of: "
+                          (seq-remove (lambda (name) (or (equal name "") (assoc name library-sources)))
+                                      (mapcar #'car (library--counts "source")))
+                          nil t)))
+  (when (or (string-empty-p source) (assoc source library-sources))
+    (user-error "Not a source taken from `library-sources': %s" source))
+  ;; A scan in which it is there and has nothing.
+  (let ((library-sources (append library-sources `((,source :scan ignore)))))
+    (library-refresh)))
 
 (defun library-refreshing-p ()
   "Whether the sources are being looked at now."
