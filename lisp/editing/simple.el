@@ -5968,7 +5968,7 @@ the latter, the string is not put on the kill ring."
   (when-let* ((limit save-interprogram-paste-before-kill)
               (paste (and interprogram-paste-function
                           (funcall interprogram-paste-function))))
-    (dolist (entry (and head (kill--paste-entries paste limit)))
+    (dolist (entry (and head (plusp kill-ring-max) (kill--paste-entries paste limit)))
       (unless (and kill-do-not-save-duplicates
                    (or (equal-including-properties entry (car head))
                        (equal-including-properties entry (cadr head))))
@@ -5992,18 +5992,22 @@ may access and use elements from the kill ring directly, the STRING
 argument should still be a \"useful\" string for such uses."
   (when (or (not kill-transform-function)
             (setq string (funcall kill-transform-function string)))
-    (let ((history-delete-duplicates nil) interrupted)
+    (let ((history-delete-duplicates nil) head interrupted)
       (unless (kill--duplicate-p string)
         (when (fboundp 'menu-bar-update-yank-menu)
           (menu-bar-update-yank-menu string (and replace (car kill-ring))))
         (if (and replace kill-ring) (setcar kill-ring string)
           (add-to-history 'kill-ring string kill-ring-max t)))
-      (setq kill-ring-yank-pointer kill-ring)
+      (setq head kill-ring
+            kill-ring-yank-pointer kill-ring)
       ;; Reading the clipboard can wait, and the next key then runs: a yank
       ;; has to find this kill already.  Finish it before a quit goes on.
-      (condition-case err (kill--save-interprogram-paste kill-ring)
+      (condition-case err (kill--save-interprogram-paste head)
         (quit (setq interrupted err)))
-      (prog1 (when interprogram-cut-function
+      ;; A newer kill, or one appended to this, has published itself.
+      (prog1 (when (and interprogram-cut-function
+                        (eq head kill-ring)
+                        (or (null head) (equal string (car head))))
                (funcall interprogram-cut-function string))
         (when interrupted (signal (car interrupted) (cdr interrupted)))))))
 

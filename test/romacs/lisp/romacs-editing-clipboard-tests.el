@@ -91,6 +91,19 @@
     (should (equal yanked '("second" "first")))
     (should (equal kill-ring '("second" "external" "first")))))
 
+(ert-deftest clipboard-a-kill-that-waited-leaves-a-newer-one-published ()
+  (dolist (append '(nil t))
+    (let* ((kill-ring nil) (kill-ring-yank-pointer nil) (published nil)
+           (save-interprogram-paste-before-kill t)
+           (interprogram-cut-function (lambda (text) (push text published)))
+           (interprogram-paste-function
+            (lambda ()
+              (let ((interprogram-paste-function nil))
+                (if append (kill-append "+newer" nil) (kill-new "newer")))
+              nil)))
+      (kill-new "older")
+      (should (equal published (list (car kill-ring)))))))
+
 (ert-deftest clipboard-text-read-across-a-kill-is-older-than-it ()
   (let ((read-function (symbol-function 'romacs--clipboard-text))
         (write-function (symbol-function 'romacs--clipboard-set))
