@@ -20,6 +20,10 @@ pub struct BrowserPageState {
     pub url: String,
     pub title: String,
     pub loading: bool,
+    /// Main-frame navigations begun, including cached history restores.
+    pub navigations: u64,
+    /// Refused URL and network error, independent of the displayed address.
+    pub error: Option<(String, i64)>,
     /// 0.0 to 1.0.
     pub progress: f32,
     pub can_go_back: bool,

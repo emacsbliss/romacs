@@ -689,6 +689,8 @@ impl BrowserHost for Service {
         let events = if replies_only { mirror.take_wake().into_iter().collect() } else { mirror.take_events() };
         // A parked handler still owns the page events. Keep them pending
         // without waking our own wait. Every new push publishes and wakes.
+        // Keep this store under the mirror lock. A stale false after
+        // unlocking can hide a new reply, a race the unit test cannot see.
         self.shared.pending.store(mirror.pending(), Ordering::Release);
         events
     }

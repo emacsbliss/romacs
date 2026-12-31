@@ -49,6 +49,8 @@ enum Hosting {
 /// One page.
 struct Page {
     state: BrowserPageState,
+    /// Paired with the next State. A reader between records sees the old pair.
+    navigation: (u64, Option<(String, i64)>),
     /// The serial of its latest load (its open, a navigation, a move in its
     /// history), and the highest serial whose end the helper reported: the
     /// latest load has settled once that reaches it.
@@ -105,7 +107,7 @@ pub(crate) fn signal(fd: &OwnedFd) { let _ = rustix::io::write(fd, &1_u64.to_ne_
 
 fn page_state(state: &PageState) -> BrowserPageState {
     BrowserPageState { url: state.url.clone(), title: state.title.clone(), loading: state.loading, progress: state.progress,
-                       can_go_back: state.can_go_back, can_go_forward: state.can_go_forward, editable_focus: state.editable_focus, dead: false }
+                       can_go_back: state.can_go_back, can_go_forward: state.can_go_forward, editable_focus: state.editable_focus, ..BrowserPageState::default() }
 }
 
 impl Mirror {
@@ -113,7 +115,7 @@ impl Mirror {
     pub(crate) fn open(&mut self, page: u64, url: &str, awaiting_private: bool) {
         let hosting = if awaiting_private { Hosting::OpeningPrivate } else { Hosting::Hosted };
         let state = BrowserPageState { url: url.to_owned(), loading: true, ..BrowserPageState::default() };
-        self.pages.insert(page, Page { state, load: FIRST_LOAD, ended: 0, hosting, changed: false });
+        self.pages.insert(page, Page { state, navigation: (0, None), load: FIRST_LOAD, ended: 0, hosting, changed: false });
     }
 
     /// The serial for PAGE's next request: a new one when it starts a load
@@ -142,6 +144,9 @@ impl Mirror {
     pub(crate) fn apply(&mut self, push: Push) {
         match push {
             Push::Ready { .. } => {}
+            Push::Navigation { page, count, error } => {
+                if let Some(page) = self.pages.get_mut(&page) { page.navigation = (count, error); }
+            }
             Push::State { page, state } => self.set_state(page, &state),
             Push::Event { page, event, status, load } => self.edge(page, event, status, load),
             Push::Reply { request, ok, result } => self.answer(request, if ok { Ok(result) } else { Err(BrowserCallError::Failed(result)) }),
@@ -251,7 +256,8 @@ impl Mirror {
         if page.hosting == Hosting::Orphan { return }
         page.hosting = Hosting::Hosted;
         // A dead page stays dead whatever the helper says after.
-        page.state = BrowserPageState { dead: page.state.dead, ..page_state(state) };
+        let (navigations, error) = std::mem::take(&mut page.navigation);
+        page.state = BrowserPageState { dead: page.state.dead, navigations, error, ..page_state(state) };
         self.mark_changed(id);
         self.wake_watchers(id);
     }
@@ -410,6 +416,21 @@ mod tests {
     fn readable(fd: &OwnedFd) -> bool {
         let mut buf = [0_u8; 8];
         rustix::io::read(fd, &mut buf).is_ok()
+    }
+
+    #[test]
+    fn a_refusal_is_published_with_its_state() {
+        let mut mirror = Mirror::default();
+        mirror.open(1, "file:///a", false);
+        let refused = Some(("http://127.0.0.1/b".into(), -102));
+        mirror.apply(Push::Navigation { page: 1, count: 2, error: refused.clone() });
+        let old = mirror.state(1).unwrap();
+        assert_eq!((old.navigations, old.error), (0, None));
+        assert!(!mirror.pending());
+        mirror.apply(state("Failed", false));
+        let current = mirror.state(1).unwrap();
+        assert_eq!((current.navigations, current.error), (2, refused));
+        assert_eq!(current.url, "file:///a");
     }
 
     #[test]

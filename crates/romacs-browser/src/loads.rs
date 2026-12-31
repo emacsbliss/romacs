@@ -130,6 +130,10 @@ pub struct End {
 pub struct Loads {
     /// The newest navigation, until its document starts or it is canceled.
     waiting: Waiting,
+    /// Main-frame navigations begun, including documents restored from history.
+    pub navigations: u64,
+    /// The last main-frame refusal, until another document or navigation.
+    pub error: Option<(String, i64)>,
     /// The serial of the session's latest request.
     latest: u32,
     /// The serial of the load the main frame started last, or of a request
@@ -155,7 +159,7 @@ impl Loads {
     #[must_use]
     pub fn new(url: &str, load: u32) -> Self {
         let waiting = Waiting::Session(Request { load, target: Target::of(url), stopping: false });
-        Self { waiting, latest: load, started: 0, started_url: None, error_page: None, error_page_aborted: false, start: Start::Own }
+        Self { waiting, navigations: 0, error: None, latest: load, started: 0, started_url: None, error_page: None, error_page_aborted: false, start: Start::Own }
     }
 
     /// As [`Loads::new`], URL loading only after a blank document and its
@@ -218,7 +222,13 @@ impl Loads {
     /// CEF is about to load URL in the main frame, by a server's REDIRECT or
     /// not. Even an intercepted link names a session request for its abort.
     /// Only an accepted browse can leave the page itself waiting.
-    pub fn going(&mut self, url: &str, redirect: bool, accepted: bool) {
+    /// Return whether a new navigation began.
+    pub fn going(&mut self, url: &str, redirect: bool, accepted: bool) -> bool {
+        let began = accepted && !redirect && !self.is_blank(url) && !is_error_page(url);
+        if began {
+            self.navigations += 1;
+            self.error = None;
+        }
         if let Waiting::Session(request) = &mut self.waiting {
             if redirect || !matches!(request.target, Target::Going(_)) {
                 request.target = Target::Going(url.to_owned());
@@ -226,16 +236,26 @@ impl Loads {
         } else if accepted && !self.is_blank(url) {
             self.waiting = Waiting::Page(url.to_owned());
         }
+        began
     }
 
     /// The main frame started a load at URL: that of the request that
     /// waits, unless it goes elsewhere. An error page's own start is no
-    /// request's.
-    pub fn started(&mut self, url: &str) {
-        if self.is_blank(url) || is_error_page(url) { return }
+    /// request's. Return whether this is also the first word of the
+    /// navigation: a cached document can start with no browse callback.
+    pub fn started(&mut self, url: &str) -> bool {
+        if self.is_blank(url) || is_error_page(url) { return false }
+        let began = match &self.waiting {
+            Waiting::Page(_) => false,
+            Waiting::Session(request) => !matches!(&request.target, Target::Going(to) if to != "about:blank"),
+            Waiting::None => true,
+        };
+        if began { self.navigations += 1; }
+        self.error = None;
         self.start = Start::Own;
         if let Some(load) = self.waiting.take_matching(url, |request| request.target.may_be(url)) { self.started = load; }
         self.started_url = Some(url.to_owned());
+        began
     }
 
     /// The load of URL failed with CODE before it committed: the request
@@ -248,6 +268,7 @@ impl Loads {
             self.error_page_aborted = code == ABORTED;
             return None;
         }
+        if code != ABORTED { self.error = Some((url.to_owned(), code)); }
         if self.start == Start::Blank { self.start = Start::Own; }
         let its_own = |request: &Request| if code == ABORTED {
             request.target.named() == Some(url)
@@ -408,6 +429,53 @@ mod tests {
         loads.started(A);
         assert_eq!(loads.finished(A, 200), Some(finished(200, 1, true)));
         loads
+    }
+
+    #[test]
+    fn history_can_restore_a_document_without_a_browse() {
+        let mut loads = at_a();
+        let initial = loads.navigations;
+        loads.go(Go::Back, 2);
+        loads.destination(2, B.into());
+        loads.started(B);
+        assert_eq!(loads.navigations, initial + 1);
+        loads.started(A); // history.back() in the page
+        assert_eq!(loads.navigations, initial + 2);
+    }
+
+    #[test]
+    fn redirects_and_starts_do_not_repeat_a_browse() {
+        let mut loads = Loads::behind_blank(A, 1);
+        loads.started("about:blank");
+        loads.launch();
+        loads.going(A, false, true);
+        loads.going(B, true, true);
+        loads.started(B);
+        assert_eq!(loads.navigations, 1);
+        loads.going("mailto:x@example.invalid", false, false);
+        loads.going(A, false, true);
+        loads.going(B, false, true);
+        loads.started(B);
+        assert_eq!(loads.navigations, 3);
+    }
+
+    #[test]
+    fn a_refusal_survives_the_error_page_but_not_a_cached_back() {
+        let mut loads = at_a();
+        let initial = loads.navigations;
+        loads.going(B, false, true);
+        loads.failed(B, -102);
+        loads.started("chrome-error://chromewebdata/");
+        assert_eq!(loads.navigations, initial + 1);
+        assert_eq!(loads.error, Some((B.into(), -102)));
+        loads.started(A);
+        assert_eq!(loads.navigations, initial + 2);
+        assert_eq!(loads.error, None);
+        loads.going(B, false, true);
+        loads.failed(B, -102);
+        loads.going(A, false, true);
+        loads.failed(A, ABORTED);
+        assert_eq!(loads.error, None);
     }
 
     #[test]

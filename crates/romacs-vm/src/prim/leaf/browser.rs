@@ -228,7 +228,14 @@ impl Leaf<'_> {
 
     pub(crate) fn browser_state_plist(&mut self, state: &BrowserPageState) -> Value {
         let (url, title, progress) = (self.browser_text(&state.url), self.browser_text(&state.title), self.float(f64::from(state.progress)));
-        self.browser_plist(vec![(":url", url), (":title", title), (":loading", Value::from_bool(state.loading)), (":progress", progress),
+        let navigations = self.browser_int(i128::from(state.navigations));
+        let error = state.error.as_ref().map_or(Value::NIL, |(url, code)| {
+            let url = self.browser_text(url);
+            let code = self.browser_int(i128::from(*code));
+            self.browser_plist(vec![(":url", url), (":code", code)])
+        });
+        self.browser_plist(vec![(":navigations", navigations), (":error", error),
+                                (":url", url), (":title", title), (":loading", Value::from_bool(state.loading)), (":progress", progress),
                                 (":can-go-back", Value::from_bool(state.can_go_back)), (":can-go-forward", Value::from_bool(state.can_go_forward)),
                                 (":editable-focus", Value::from_bool(state.editable_focus)), (":dead", Value::from_bool(state.dead))])
     }
