@@ -102,7 +102,8 @@
   (dolist (romacs-icons-ascii '(t nil))
     (let ((romacs-icons-mode t) (romacs-icons-surfaces '(dired)))
       (should (equal (vc-ref-tag-words 'head "HEAD") "HEAD"))
-      (should (equal (vc-ref-tag-words 'current "beta") "beta")))))
+      (should (equal (vc-ref-tag-words 'branch "topic") "topic"))
+      (should (equal (vc-ref-tag-words 'current "beta") "* beta")))))
 
 (ert-deftest vc-log-graph-trunk-pair-before-topics ()
   (let ((tags (vc-ref-tag-fit '((branch . "topic") (branch . "beta") (head . "HEAD")
