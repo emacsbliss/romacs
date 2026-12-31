@@ -27,6 +27,7 @@ const MAX_CELL_DIMENSION: u32 = 4096;
 pub(crate) struct GeometricCellBox {
     pub(crate) width: u32,
     pub(crate) height: u32,
+    pub(crate) stroke: u32,
     pub(crate) bearing_x: i32,
     pub(crate) ascent: i32,
 }
@@ -36,6 +37,11 @@ pub(crate) struct GeometricCellBox {
 /// so a row drawn from its own origin would snap apart from the frame).
 pub(crate) fn snap_pixel(v: f32) -> f32 {
     (v + 0.5).floor()
+}
+
+/// Neighbouring cells may snap to different widths but share one pen.
+pub(super) fn stroke_width(device_width: f32) -> u32 {
+    cell_size((device_width / 8.0).round()).max(1)
 }
 
 impl GeometricCellBox {
@@ -64,6 +70,7 @@ impl GeometricCellBox {
         Some(Self {
             width,
             height,
+            stroke: stroke_width((cell.width - left_inset - right_inset) * scale),
             bearing_x: cell_offset(left - edge(cell.x)),
             ascent: cell_offset(edge(baseline) - top),
         })
@@ -91,14 +98,16 @@ pub(crate) struct GeometricBitmap {
 pub(super) struct Canvas {
     width: u32,
     height: u32,
+    stroke: u32,
     pixels: Vec<u8>,
 }
 
 impl Canvas {
-    pub(super) fn new(width: u32, height: u32) -> Self {
+    pub(super) fn new(width: u32, height: u32, stroke: u32) -> Self {
         Self {
             width,
             height,
+            stroke,
             pixels: vec![0; (width as usize).saturating_mul(height as usize)],
         }
     }
@@ -249,11 +258,10 @@ pub(super) struct StrokeMetrics {
 }
 
 impl StrokeMetrics {
-    pub(super) fn for_cell(width: u32, height: u32) -> Self {
+    pub(super) fn for_cell(canvas: &Canvas) -> Self {
+        let (width, height) = (canvas.width, canvas.height);
         let min_dim = width.min(height).max(1);
-        let light = cell_size((px::of(width) / 8.0).round())
-            .max(1)
-            .min(min_dim);
+        let light = canvas.stroke.min(min_dim);
         let heavy = (light.saturating_mul(2)).min(min_dim);
         Self {
             light,
@@ -270,16 +278,13 @@ impl StrokeMetrics {
 /// Rasterizes a supported single geometric character into a `width x height`
 /// 8-bit coverage bitmap, or returns `None` if unsupported or dimensions are invalid.
 #[must_use]
-pub(crate) fn rasterize_geometric_sprite(
-    c: char,
-    width: u32,
-    height: u32,
-) -> Option<GeometricBitmap> {
+pub(crate) fn rasterize_geometric_sprite(c: char, cell: GeometricCellBox) -> Option<GeometricBitmap> {
+    let (width, height) = (cell.width, cell.height);
     if width == 0 || height == 0 || width > MAX_CELL_DIMENSION || height > MAX_CELL_DIMENSION {
         return None;
     }
     let cp = c as u32;
-    let mut canvas = Canvas::new(width, height);
+    let mut canvas = Canvas::new(width, height, cell.stroke);
     match cp {
         0x2500..=0x257F => box_drawing::draw(cp, &mut canvas),
         0x2580..=0x259F => blocks::draw(cp, &mut canvas),

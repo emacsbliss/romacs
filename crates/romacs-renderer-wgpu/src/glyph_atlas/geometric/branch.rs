@@ -15,7 +15,7 @@ pub(super) fn draw(cp: u32, canvas: &mut Canvas) {
     }
     let ring = cp & 1 != 0;
     let (w, h) = (canvas.width(), canvas.height());
-    let metrics = StrokeMetrics::for_cell(w, h);
+    let metrics = StrokeMetrics::for_cell(canvas);
     let cx = metrics.vx_light.center_f32();
     let cy = metrics.hy_light.center_f32();
     let size = px::of(w.min(h));
@@ -37,7 +37,7 @@ pub(super) fn draw(cp: u32, canvas: &mut Canvas) {
 /// The horizontal edge passes over a live lane without joining it.
 pub(super) fn bridge(canvas: &mut Canvas) {
     let (w, h) = (canvas.width(), canvas.height());
-    let metrics = StrokeMetrics::for_cell(w, h);
+    let metrics = StrokeMetrics::for_cell(canvas);
     let (rail, edge) = (metrics.vx_light, metrics.hy_light);
     canvas.fill_rect(0, edge.start, w, edge.end, 255);
     canvas.fill_rect(rail.start, 0, rail.end, edge.start.saturating_sub(2), 255);
@@ -51,7 +51,7 @@ pub(super) fn gap(cp: u32, canvas: &mut Canvas) {
     let base = if kind < 2 { 0xF5EE } else { 0xF5F8 };
     draw(base + (kind & 1), canvas);
     let (w, h) = (canvas.width(), canvas.height());
-    let metrics = StrokeMetrics::for_cell(w, h);
+    let metrics = StrokeMetrics::for_cell(canvas);
     let rail = metrics.vx_light;
     let size = metrics.light;
     let pitch = (h.saturating_sub(w) / 4).max(size + 1);

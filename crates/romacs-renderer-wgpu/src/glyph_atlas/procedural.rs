@@ -151,6 +151,7 @@ impl WgpuGlyphAtlas {
         Some(GeometricCellBox {
             width,
             height,
+            stroke: geometric::stroke_width(cell_advance * scale),
             bearing_x: 0,
             ascent,
         })
@@ -169,8 +170,7 @@ impl WgpuGlyphAtlas {
         }
         let face = face?;
         let resolved_box = self.resolve_geometric_cell_box(face, cell_box)?;
-        let bitmap =
-            geometric::rasterize_geometric_sprite(c, resolved_box.width, resolved_box.height)?;
+        let bitmap = geometric::rasterize_geometric_sprite(c, resolved_box)?;
         Some(RasterizeResult {
             width: bitmap.width,
             height: bitmap.height,
