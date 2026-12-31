@@ -1762,8 +1762,8 @@ and `dired-compress-files-alist'."
             out-file))
           ((and (file-exists-p out-file)
                 (not (y-or-n-p
-                      (format "%s exists, overwrite?"
-                              (abbreviate-file-name out-file)))))
+                      (romacs-icons-question 'file (format "%s exists, overwrite?"
+                                                           (abbreviate-file-name out-file))))))
            (message "Compression aborted"))
           (t
            (when (zerop
@@ -1792,7 +1792,7 @@ Both at once: a name may hold a \"%o\" of its own."
 (defun dired--compress-over-p (file)
   "Whether a compressed file may go to FILE: it is new, or the user says so."
   (or (not (file-exists-p file))
-      (y-or-n-p (format "File %s already exists.  Really compress? " file))))
+      (y-or-n-p (romacs-icons-question 'file (format "File %s already exists.  Really compress? " file)))))
 
 ;;;###autoload
 (defun dired-compress-file (file)
@@ -2608,7 +2608,7 @@ Type \\`SPC' or \\`y' to overwrite file `%s',
 \\`ESC' or \\`q' to not overwrite any of the remaining files,
 \\`!' to overwrite all remaining files with no more questions.") to)))
                            (dired-query 'overwrite-query
-                                        "Overwrite `%s'?" to))))
+                                        (romacs-icons-question 'file "Overwrite `%s'?") to))))
                    ;; must determine if FROM is marked before file-creator
                    ;; gets a chance to delete it (in case of a move).
                    (actual-marker-char

@@ -310,13 +310,30 @@ FACE its hue (`romacs-icons-for-role').  A role left out has its default
                          (append roles romacs-icons-default-roles))))
          (run-hooks 'romacs-icons-refresh-hook)))
 
+(defconst romacs-icons--old-names '((vc-branch . branch) (agent-search . search) (agent-warning . warning))
+  "Roles that became one with another: (OLD . NEW), for who still asks for OLD.")
+
+(defun romacs-icons--role (name)
+  "The entry of role NAME in `romacs-icons-alist', or nil: that of its new
+name where only that has one."
+  (or (assq name romacs-icons-alist) (assq (cdr (assq name romacs-icons--old-names)) romacs-icons-alist)))
+
+(defun romacs-icons--text (entry)
+  "The string ENTRY, (NAME CODEPOINT TEXT ASCII), shows as here, or nil."
+  (cond (romacs-icons-ascii (nth 3 entry))
+        ((and (nth 1 entry) (romacs-icons-p)) (string (nth 1 entry)))
+        (t (nth 2 entry))))
+
 (defun romacs-icon-text (name)
   "The icon of role NAME (`romacs-icons-roles') as a string without a face,
 or nil where it has none here."
-  (when-let* ((entry (assq name romacs-icons-alist)))
-    (cond (romacs-icons-ascii (nth 3 entry))
-          ((and (nth 1 entry) (romacs-icons-p)) (string (nth 1 entry)))
-          (t (nth 2 entry)))))
+  (romacs-icons--text (romacs-icons--role name)))
+
+(defun romacs-icons-shipped-text (name)
+  "As `romacs-icon-text', but as Romacs has NAME, whatever the user made of
+it: for a sign that has to show something."
+  (when-let* ((entry (assq name romacs-icons-default-roles)))
+    (romacs-icons--text `(,name ,(romacs-icons--codepoint (nth 1 entry)) ,@(nthcdr 2 entry)))))
 
 (defun romacs-icon (name &optional face)
   "The icon of role NAME (`romacs-icon-text') in FACE, or nil for none."
@@ -327,7 +344,7 @@ or nil where it has none here."
   "The icon of role NAME in its own hue, or nil where it has none here and
 while icons are off (`romacs-icons-show-p')."
   (when (romacs-icons-show-p)
-    (romacs-icon name (nth 4 (assq name romacs-icons-alist)))))
+    (romacs-icon name (nth 4 (romacs-icons--role name)))))
 
 ;;;###autoload
 (defun romacs-icons-lead (name text surface)
@@ -343,18 +360,6 @@ while icons are off (`romacs-icons-show-p')."
 is on disk, `lock', `delete' for what does not come back, `agent' for what an
 agent asks or loses.  A plain yes or no has none and does not come here."
   (romacs-icons-lead kind question 'question))
-
-;;;###autoload
-(defun romacs-icons-for-package (status name face)
-  "A package's NAME in FACE after the icon of its state STATUS, a key of
-`package-menu-status-faces'; without one where icons are symbols, which no
-state has.  FACE lies under the icon's own hue: as the `face' of the name's
-button it would replace it."
-  (let ((cell (concat (and (romacs-icons-p 'list)
-                           (romacs-icons-cell (romacs-icons-for-role (intern (concat "package-" status))) 'list))
-                      name)))
-    (add-face-text-property 0 (length cell) face t cell)
-    cell))
 
 ;;;; Glyphs by name
 

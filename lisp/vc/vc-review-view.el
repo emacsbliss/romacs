@@ -269,12 +269,10 @@ listed (:progress), as `3/12' after a check icon; nil when unknown."
   (propertize (romacs-age (plist-get row :time) (plist-get row :now)) 'face 'vc-review-age))
 
 (defun vc-review--head (row role)
-  "The start of ROW's line: its ROLE icon, two columns, or indent alone.
+  "The start of ROW's line: an indent, then its ROLE icon's two columns.
 A worktree an agent works in shows the agent's icon instead."
-  (concat "  " (romacs-list-cell (vc-icon-space (if (plist-get row :owner) 'vc-agent role)
-                                                         (if (plist-get row :owner) 'vc-review-owner
-                                                           (vc-review--face row nil)))
-                                 2)))
+  (concat "  " (vc-icon-space (if (plist-get row :owner) 'vc-agent role)
+                              (if (plist-get row :owner) 'vc-review-owner (vc-review--face row nil)))))
 
 (defun vc-review--path-cell (row width)
   "ROW's worktree directory's own name in WIDTH columns, its start cut

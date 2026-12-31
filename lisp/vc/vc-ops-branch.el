@@ -74,7 +74,7 @@ commit asked about; then FINISH."
                (funcall finish (format "%s is checked out in %s: remove that worktree first"
                                        name (abbreviate-file-name (plist-get entry :worktree)))))
               ((> (or (plist-get entry :ahead) 0) 0)
-               (vc-ops-ask finish (format "%s has %s HEAD lacks; delete it anyway? " name (romacs-counted (plist-get entry :ahead) "commit"))
+               (vc-ops-ask finish (romacs-icons-question 'delete (format "%s has %s HEAD lacks; delete it anyway? " name (romacs-counted (plist-get entry :ahead) "commit")))
                            (lambda () (vc-ops--drop-branch root name (plist-get entry :id) finish))))
               (t (vc-ops-step finish root 'ops-branch-delete name finish))))))))
 
@@ -207,7 +207,7 @@ meanwhile.  Then THEN."
            (vc-ops--loose-commits
             root entry finish
             (lambda (loose)
-              (vc-ops-ask finish (funcall question (length files) loose)
+              (vc-ops-ask finish (romacs-icons-question 'delete (funcall question (length files) loose))
                           (lambda () (vc-ops--remove-as-asked root path entry files loose here finish then))))))))))))
 
 (defun vc-ops-worktree-remove (path &optional expect then)
@@ -262,7 +262,7 @@ repository; no worktree holding a directory in use is removed."
      (lambda (finish)
        (let ((drop-branch (lambda () (if branch (vc-ops--drop-branch root branch head finish) (funcall finish nil)))))
          (if (not path)
-             (vc-ops-ask finish (format "Drop %s? " aside) drop-branch)
+             (vc-ops-ask finish (romacs-icons-question 'delete (format "Drop %s? " aside)) drop-branch)
            (vc-ops--remove-step
             root path (list :branch branch :head head) here
             (lambda (dirty loose) (format "Drop %s%s? " (vc-ops--worktree-goes name dirty loose)

@@ -611,7 +611,7 @@ view.  Of a file added or deleted it goes whole as the file's change, mode too."
 change, once QUESTION is answered yes; then refresh the view.  VERB says
 it is done, KEYS go to `vc-change--apply'.  The view may be made again
 while the question waits: HUNK is what `vc-change-read-hunk' read before."
-  (when (y-or-n-p question)
+  (when (y-or-n-p (romacs-icons-question 'delete question))
     (vc-change-check-disk entry hunk)
     (if hunk (apply #'vc-change-apply-hunk entry hunk verb :reverse t keys)
       (apply #'vc-change-apply-file entry verb :reverse t keys))))

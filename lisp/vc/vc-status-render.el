@@ -99,14 +99,18 @@ another script may be drawn wider than its columns."
                           'display `(space :align-to (- right ,(string-width age))))
               (propertize age 'face 'vc-change-time)))))
 
+(defun vc-status-render--arrow-count (count role arrow face)
+  "COUNT after ROLE's icon in FACE, or nil for none.  Only without glyphs is it
+after ARROW, which the text's font may lack and another draw two columns wide."
+  (when (and (numberp count) (> count 0))
+    (concat (if (romacs-icons-p 'vc) (vc-icon-space role face) (propertize arrow 'face face))
+            (propertize (number-to-string count) 'face face))))
+
 (defun vc-status-render--ab (ahead behind)
   "Format AHEAD and BEHIND counts as colored arrow badges, or empty string."
-  (let ((parts (delq nil
-                     (list (and (numberp ahead) (> ahead 0)
-                                (propertize (format "↑%d" ahead) 'face 'vc-status-ahead))
-                           (and (numberp behind) (> behind 0)
-                                (propertize (format "↓%d" behind) 'face 'vc-status-behind))))))
-    (if parts (string-join parts " ") "")))
+  (string-join (delq nil (list (vc-status-render--arrow-count ahead 'vc-ahead "↑" 'vc-status-ahead)
+                               (vc-status-render--arrow-count behind 'vc-behind "↓" 'vc-status-behind)))
+               " "))
 
 (defun vc-status-render--label (name)
   "Format header label NAME padded to `vc-status-render--label-width'."

@@ -245,7 +245,8 @@ string, its name starts with, the most words first."
 (defun romacs-icons--command-index ()
   "The options as tables, and what was found so far, as a plist; built again
 once an option changed."
-  (let ((options (list romacs-icons-command-actions romacs-icons-command-things romacs-icons-command-owners)))
+  (let ((options (list romacs-icons-command-actions romacs-icons-command-things romacs-icons-command-owners
+                       auto-mode-alist))) ; `romacs-icons--read-command' asks it.
     (unless (and romacs-icons--command-index (cl-every #'eq options (car romacs-icons--command-index)))
       (setq romacs-icons--command-index
             (cons options
@@ -294,6 +295,13 @@ Romacs's, as nearly all is."
   (let ((role (caar (romacs-icons--starts (split-string (symbol-name name) "-")
                                           (plist-get (romacs-icons--command-index) :owners)))))
     (and (not (eq role 'romacs)) role)))
+
+(defun romacs-icons-command-declared (command)
+  "What was said of COMMAND itself, a symbol, as (ROLE . KIND), ROLE nil for
+no icon: its `romacs-icon' property, else its own name's row in
+`romacs-icons-command-actions'; nil where neither says."
+  (if-let* ((role (get command 'romacs-icon))) (list role)
+    (gethash command (plist-get (romacs-icons--command-index) :actions))))
 
 (defun romacs-icons-command-role (command &optional without-owner)
   "The role of COMMAND's icon, a symbol of `romacs-icons-roles', or nil: its

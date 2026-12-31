@@ -626,7 +626,7 @@ question the next key answers takes no other's place, and shows once."
         (timer-set-time (nth 2 up) (timer-relative-time nil romacs-layer-toast-timeout))
       (let* ((buffer (or (and (not question) (romacs-layer--toast-make-room)) (romacs-layer--toast-buffer)))
              (glyph (and kind (fboundp 'romacs-icon)
-                         (if (eq kind 'error) (romacs-icon 'error 'romacs-layer-toast-error) (romacs-icons-lead kind "" 'toast))))
+                         (if (eq kind 'error) (and (romacs-icons-show-p 'toast) (romacs-icon 'error 'romacs-layer-toast-error)) (romacs-icons-lead kind "" 'toast))))
              (glyph (and glyph (not (string-empty-p glyph)) (concat (string-trim-right glyph) " ")))
              (columns (nth 4 (romacs-layer--toast-area)))
              ;; The icon is shaped with the text in one budget; the text keeps the toast's

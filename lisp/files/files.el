@@ -2185,8 +2185,8 @@ killed."
     (user-error "Aborted"))
   (and (buffer-modified-p) buffer-file-name
        (not (yes-or-no-p
-             (format-message "Kill and replace buffer `%s' without saving it? "
-                             (buffer-name))))
+             (romacs-icons-question 'delete (format-message "Kill and replace buffer `%s' without saving it? "
+                                                            (buffer-name)))))
        (user-error "Aborted"))
   (let ((obuf (current-buffer))
 	(ofile buffer-file-name)
@@ -2709,9 +2709,9 @@ Do you want to save the file, and visit it normally instead? ")))
 			    (find-file-noselect-1 buf filename nowarn
 						  rawfile truename number))
 			(if (y-or-n-p
-			     (if rawfile "\
+			     (romacs-icons-question 'file (if rawfile "\
 Do you want to discard your changes, and visit the file literally now? " "\
-Do you want to discard your changes, and visit the file normally now? "))
+Do you want to discard your changes, and visit the file normally now? ")))
 			    (find-file-noselect-1 buf filename nowarn
 						  rawfile truename number)
 			  (error (if rawfile "File already visited non-literally"
@@ -2730,9 +2730,9 @@ You have asked to visit it normally,
 but Romacs can visit a file in only one way at a time.")
 				(file-name-nondirectory filename))))
 			  (y-or-n-p
-			   (if rawfile "\
+			   (romacs-icons-question 'file (if rawfile "\
 Do you want to revisit the file literally now? " "\
-Do you want to revisit the file normally now? ")))
+Do you want to revisit the file normally now? "))))
 			(find-file-noselect-1 buf filename nowarn
 					      rawfile truename number)
 		      (error (if rawfile "File already visited non-literally"
@@ -7131,8 +7131,8 @@ Non-file buffers need a custom `revert-buffer-function'; see
                              (recent-auto-save-p)
                              buffer-auto-save-file-name
                              (file-readable-p buffer-auto-save-file-name)
-                             (y-or-n-p "Buffer has been auto-saved recently.  \
-Revert from auto-save file? ")))
+                             (y-or-n-p (romacs-icons-question 'file "Buffer has been auto-saved recently.  \
+Revert from auto-save file? "))))
            (file-name (if auto-save-p
                           buffer-auto-save-file-name
                         buffer-file-name))

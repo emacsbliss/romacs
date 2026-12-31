@@ -41,9 +41,13 @@ tables INDEX was built from (`romacs-icons--tables').")
         romacs-icons-command-things romacs-icons-command-owners romacs-icons-roles))
 
 (defun romacs-icons--string (row)
-  "ROW's icon, (KEY GLYPH FACE) as a string, or nil for a glyph Romacs Icons lacks."
-  (when-let* ((code (romacs-icons--codepoint (nth 1 row))))
-    (propertize (string code) 'face (if (nth 2 row) (list (nth 2 row) 'romacs-icon) 'romacs-icon))))
+  "ROW's icon as a string, or nil for a glyph Romacs Icons lacks: ROW is
+\(KEY GLYPH FACE), or (KEY ROLE) for that role's glyph and hue."
+  (pcase-let* ((`(,_ ,glyph ,face) row)
+               (role (and glyph (symbolp glyph) (romacs-icons--role glyph)))
+               (face (or face (nth 4 role))))
+    (when-let* ((code (if (symbolp glyph) (nth 1 role) (romacs-icons--codepoint glyph))))
+      (propertize (string code) 'face (if face (list face 'romacs-icon) 'romacs-icon)))))
 
 (defun romacs-icons--hash (rows test)
   "ROWS' icons by key, compared with TEST; the first row for a key wins."
@@ -184,16 +188,18 @@ only whose it is."
   (or (get command 'derived-mode-parent) (gethash command (plist-get (romacs-icons--index) :modes))))
 
 (defun romacs-icons-for-command (command &optional without-owner)
-  "The icon of COMMAND, a symbol, in its face, or nil for none: that of its
-major mode, else of its role (`romacs-icons-command-role'): what it does or
+  "The icon of COMMAND, a symbol, in its face, or nil for none: what was said
+of it alone (`romacs-icons-command-declared'), else that of its major mode,
+else of its role (`romacs-icons-command-role'): what it does or
 is about, else whose it is.  WITHOUT-OWNER leaves out the last, where every
 row has the same owner, as in a view's own menu.  Nil too while icons are
 off; put it in a `romacs-icons-cell', which knows the surface.  A command
 with no icon, or a misleading one, declares its role:
 \(put \\='COMMAND \\='romacs-icon ROLE)."
   (and command (symbolp command) romacs-icons-mode
-       (or (and (not (get command 'romacs-icon)) (romacs-icons--major-mode-p command) (romacs-icons-for-mode command))
-           (when-let* ((role (romacs-icons-command-role command without-owner))) (romacs-icons-for-role role)))))
+       (if-let* ((declared (romacs-icons-command-declared command))) (romacs-icons-for-role (car declared))
+         (or (and (romacs-icons--major-mode-p command) (romacs-icons-for-mode command))
+             (romacs-icons-for-role (romacs-icons-command-role command without-owner))))))
 
 (defun romacs-icons--for-candidate (category candidate)
   "CANDIDATE's icon, of completion CATEGORY, or nil."
