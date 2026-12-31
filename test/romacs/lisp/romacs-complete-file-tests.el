@@ -132,6 +132,22 @@
     (romacs-complete--buffer-preview (buffer-name) 80 18 (lambda (s) (setq text s)))
     text))
 
+(ert-deftest romacs-complete-preview-keeps-gaps-without-revealing-text ()
+  (with-temp-buffer
+    (insert "New agent" (propertize " " 'display '(space :width (40))) "a"
+            (propertize "hidden" 'display "  ") "Browser"
+            (propertize " " 'display '(space :align-to (- right 2))) "b"
+            (propertize "hidden" 'display '((margin left-margin) " ")) "Mail"
+            (propertize "secret" 'display "Button"))
+    (should (string-suffix-p "New agent a  Browser b Mail" (romacs-complete-file-tests--preview)))))
+
+(ert-deftest romacs-complete-directory-preview-matches-the-row-icon ()
+  (let ((romacs-icons-mode t) (romacs-icons--font t) (romacs-icons-ascii nil)
+        (romacs-icons-source 'romacs) (romacs-icons-surfaces '(completion)))
+    (let ((icon (romacs-icons-for-completion 'file "menus/")))
+      (should (string-prefix-p (concat icon "menus")
+                               (romacs-complete--file-snapshot "/ui/menus" '(directory "menu.el") 48 10))))))
+
 (ert-deftest romacs-complete-preview-omits-marked-spans ()
   (with-temp-buffer
     (insert "Before " (propertize "private-value" 'romacs-secret t) " after")
