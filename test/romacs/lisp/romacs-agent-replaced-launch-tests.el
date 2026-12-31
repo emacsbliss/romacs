@@ -183,5 +183,82 @@ none and changes nothing."
            (should (eq timers armed))))))
    :state 'starting))
 
+(ert-deftest romacs-agent-replaced-one-tries-no-more ()
+  "A resume asked for before the next run is not made in it."
+  (romacs-agent-replaced-tests--call
+   (lambda (session)
+     (write-region "" nil (romacs-agent-host-socket session) nil 'silent) ; Nothing listens at it.
+     (let ((resume (symbol-function 'romacs-agent-resume)) (calls 0))
+       ;; SMELL(test-stub): a second would run a harness.
+       (cl-letf (((symbol-function 'romacs-agent-resume) (lambda (&rest args) (when (= (cl-incf calls) 1) (apply resume args)))))
+         (romacs-agent-replaced-tests--check session 'resumed '(romacs-agent--read-status . 1) nil nil
+                                             (lambda () (romacs-agent--continue session))))
+       (should (= calls 1))))
+   :state 'detached))
+
+(ert-deftest romacs-agent-replaced-launch-is-not-the-one-never-heard-of ()
+  "What a first launch given up wrote after is its own, whoever reads it: the
+next is awaited still, until its own first note."
+  (dolist (how '(disk attachment))
+    (ert-info ((format "%s" how))
+      (romacs-agent-replaced-tests--call
+       (lambda (session)
+         (romacs-agent-replaced-tests--owning
+          (lambda (own)
+            (cl-letf (((symbol-function 'run-at-time) #'ignore))
+              (let ((romacs-agent-event-functions (list #'romacs-agent--attempt-ended)) (lines nil) (run nil))
+                (romacs-agent-replaced-tests--resume session)
+                (setq lines (list (format "{\"seq\":1,\"t\":1,\"note\":{\"type\":\"run\",\"hostRun\":\"%s\"}}"
+                                          (romacs-agent--awaited-run session))
+                                  "{\"seq\":2,\"t\":2,\"exit\":1}"))
+                (romacs-agent--attempt-due session (car (gethash session romacs-agent--attempts)))
+                (should (eq (romacs-agent-state session) 'unstarted))
+                (romacs-agent-replaced-tests--leave
+                 session `(("journal.jsonl" . ,(concat (string-join lines "\n") "\n"))
+                           ("status.json" . "{\"state\":\"exited\",\"seq\":2}")))
+                (romacs-agent-replaced-tests--resume session)
+                (puthash (romacs-agent-id session) 2 romacs-agent--launched)
+                (setq run (romacs-agent--awaited-run session))
+                (if (eq how 'disk) (should-not (romacs-agent--attach session 1))
+                  (romacs-agent-replaced-tests--listen session own)
+                  (funcall own (romacs-agent--attach session 0))
+                  (romacs-agent--filter (romacs-agent-connection session) lines))
+                (should (= (romacs-agent-seq session) 2))
+                (should (eq (romacs-agent-state session) 'starting))
+                (should (equal (romacs-agent--awaited-run session) run))
+                (should-not (nth 2 (gethash session romacs-agent--attempts)))
+                (romacs-agent--record
+                 session (json-parse-string
+                          (format "{\"seq\":3,\"t\":3,\"note\":{\"type\":\"run\",\"hostRun\":\"%s\"}}" run)))
+                (should (eq (romacs-agent-lease-phase (romacs-agent--lease session)) 'begun))
+                (should (eql (plist-get (romacs-agent-driver-state session) :run) 3))
+                (should (nth 2 (gethash session romacs-agent--attempts))))))))
+       :state 'detached))))
+
+(ert-deftest romacs-agent-replaced-launch-hears-no-failing-disk-of-its-last-host ()
+  "That the host before it cannot save is no error of the run that took the
+session, and stops nothing it does."
+  (dolist (how '(attached resumed))
+    (ert-info ((format "%s" how))
+      (romacs-agent-replaced-tests--call
+       (lambda (session)
+         (romacs-agent-replaced-tests--owning
+          (lambda (own)
+            (cl-letf (((symbol-function 'run-at-time) #'ignore))
+              (romacs-agent-replaced-tests--listen session own)
+              (let ((last (romacs-agent--attach session 0)) (told nil))
+                (funcall own last)
+                (set-process-sentinel last #'ignore)
+                (delete-process last)
+                (if (eq how 'attached) (funcall own (romacs-agent--attach session 0))
+                  (romacs-agent-replaced-tests--resume session))
+                (romacs-agent--apply-driver-state session '(:compaction t))
+                (let ((romacs-agent-event-functions (list (lambda (_ event) (push event told)))))
+                  ;; Handled in the batch in which the session was taken.
+                  (romacs-agent--apply-attachment-record session last (json-parse-string "{\"storage\":\"failing\"}")))
+                (should-not told)
+                (should (eq (plist-get (romacs-agent-driver-state session) :compaction) t)))))))
+       :state 'running :seq 1 :driver-state (list :run 1)))))
+
 (provide 'romacs-agent-replaced-launch-tests)
 ;;; romacs-agent-replaced-launch-tests.el ends here

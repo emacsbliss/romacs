@@ -167,7 +167,7 @@ answer not handled leaves its session starting)."
     (pcase (romacs-agent--attachment-record-kind record notes-only)
       ;; Sent before another took its place: only what its run did counts.
       ((and 'journal (guard (not own))) (romacs-agent--record session record lease))
-      ((and (or 'storage-gap 'refused) (guard (not own))))
+      ((and (or 'storage-failing 'storage-gap 'refused) (guard (not own))))
       ('journal
        (unless (or notes-only (romacs-agent-caught-up session)) (romacs-agent--answer-gap session record))
        (unless notes-only (romacs-agent--kept session process))
