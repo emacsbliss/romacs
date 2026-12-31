@@ -86,14 +86,24 @@ in the theme's accent.")
 (defface romacs-list-match '((t :inherit match :weight bold))
   "Filled hit in a line of search results.")
 
+(defun romacs-faces--customized-p (face &optional seen)
+  "Whether the user changed FACE or a face it inherits."
+  (unless (memq face seen)
+    (or (get face 'face-modified) (assq 'user (get face 'theme-face))
+        (assq face face-remapping-alist)
+        (and (facep face)
+             (cl-loop for parent in (ensure-list (face-attribute face :inherit))
+                      thereis (romacs-faces--customized-p parent (cons face seen)))))))
+
 (defun romacs-faces-remap-matches (faces &optional filled)
   "Use the shared match face for FACES in this list, keeping user overrides.
 FILLED gives hits a background so they stand out in long lines."
-  (let ((role (if filled 'romacs-list-match 'romacs-complete-match)))
+  (let ((role (if filled 'romacs-list-match 'romacs-complete-match))
+        (remaps face-remapping-alist))
     (dolist (face faces)
-      (unless (or (get face 'face-modified) (assq 'user (get face 'theme-face))
-                  (assq face face-remapping-alist))
-        (setq-local face-remapping-alist (cons (list face role) face-remapping-alist))))))
+      (unless (romacs-faces--customized-p face)
+        (push (list face role) remaps)))
+    (setq-local face-remapping-alist remaps)))
 
 (defface romacs-complete-prompt '((t :inherit shadow))
   "Face of a completing prompt's label and count in the panel: the input

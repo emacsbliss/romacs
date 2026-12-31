@@ -317,8 +317,10 @@ given: as many as its border has under the last."
          (bounds (and source (window-pixel-edges source)))
          ;; Keep the source column for side-by-side panes.  Across a split
          ;; measure the line under the centre of the panel instead.
-         (crossed (and above bounds (not (<= (nth 1 bounds) edge (nth 3 bounds)))))
-         (window (if crossed (window-at-x-y (/ (frame-native-width) 2) edge) source))
+         (crossed (and bounds (not (<= (nth 1 bounds) edge (nth 3 bounds)))))
+         (window (if crossed
+                     (and (< 0 edge (frame-native-height)) (window-at-x-y (/ (frame-native-width) 2) edge))
+                   source))
          (y (and window (- edge (nth 1 (if crossed (window-pixel-edges window) bounds)))))
          (posn (and y (< 0 y (window-pixel-height window)) (posn-at-x-y 0 y window)))
          (in (cdr (posn-object-x-y posn))) (height (cdr (posn-object-width-height posn))))

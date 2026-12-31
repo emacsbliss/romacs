@@ -42,16 +42,16 @@ on a 1600x1000 frame with 20-pixel lines and its mode line at 900."
 (ert-deftest romacs-complete-top-clears-the-line-in-the-window-above ()
   (save-window-excursion
     (delete-other-windows)
-    (let* ((upper (selected-window))
-           (lower (split-window-below))
-           (edge (+ 5 (nth 1 (window-pixel-edges upper)))))
-      (select-window lower)
-      (cl-letf (((symbol-function 'minibuffer-selected-window) (lambda () lower))
+    (let ((upper (selected-window))
+          (edge (+ 5 (nth 1 (window-pixel-edges)))))
+      (select-window (split-window-below))
+      (cl-letf (((symbol-function 'minibuffer-selected-window) #'selected-window)
                 ((symbol-function 'posn-at-x-y)
                  (lambda (_x y window)
                    (when (eq window upper)
                      (list window 1 (cons 0 y) 0 nil 1 '(0 . 0) nil (cons 0 y) '(10 . 20))))))
-        (should (= 5 (romacs-complete--row-cut edge t)))))))
+        (should (= 5 (romacs-complete--row-cut edge t)))
+        (should (= 15 (romacs-complete--row-cut edge)))))))
 
 (ert-deftest romacs-complete-top-clears-text-once ()
   "The initial top cuts ten pixels into a line.  Previewing moves the text."

@@ -259,16 +259,23 @@ heading, where another marked all of that directory."
 
 (ert-deftest romacs-list-results-keep-custom-match ()
   (require 'grep)
-  (let ((weight (face-attribute 'match :weight))
-        (modified (get 'match 'face-modified)))
-    (unwind-protect
-        (progn
-          (set-face-attribute 'match nil :weight 'heavy)
-          (with-temp-buffer
-            (grep-mode)
-            (should-not (assq 'match face-remapping-alist))))
-      (set-face-attribute 'match nil :weight weight)
-      (put 'match 'face-modified modified))))
+  (require 'xref)
+  (require 'romacs-fzf)
+  (dolist (case '((match grep-mode match)
+                  (match xref--xref-buffer-mode xref-match)
+                  (completions-common-part completion-list-mode romacs-fzf-match)))
+    (pcase-let* ((`(,parent ,mode ,face) case)
+                 (weight (face-attribute parent :weight))
+                 (modified (get parent 'face-modified)))
+      (unwind-protect
+          (progn
+            (set-face-attribute parent nil :weight 'heavy)
+            (with-temp-buffer
+              (funcall mode)
+              (should-not (assq face face-remapping-alist))
+              (should (eq (aref (face-attributes-as-vector face) 5) 'heavy))))
+        (set-face-attribute parent nil :weight weight)
+        (put parent 'face-modified modified)))))
 
 (ert-deftest romacs-list-results-respect-a-match-only-theme ()
   (require 'grep)
