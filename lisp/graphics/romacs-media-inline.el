@@ -22,9 +22,12 @@
 (defvar-local romacs-media-inline--overlay nil)
 
 (defface romacs-media-inline-loading
-  '((t :inherit highlight :underline nil :extend nil))
-  "Tint the space reserved for a local movie while it loads."
+  '((t :inherit romacs-ui-muted :underline nil))
+  "Loading text for a local movie."
   :group 'romacs-media)
+
+(defconst romacs-media-inline--cue
+  (propertize "Loading clip…" 'face 'romacs-media-inline-loading))
 
 (defun romacs-media-inline--local-p (file)
   (not (or (string-match-p "\\`[[:alpha:]][[:alnum:]+.-]*:\\|[\r\n]" file)
@@ -130,18 +133,22 @@ Leave DESCRIPTION blank to show the file path."
 
 (defun romacs-media-inline--display (overlay window video &optional label)
   (let* ((caption (overlay-get overlay 'romacs-media-caption))
+         (loading (overlay-get overlay 'romacs-media-loading-width))
          ;; Reserve a widescreen box until the decoder reports the aspect ratio.
-         (surface (and (or video caption (overlay-get overlay 'romacs-media-reserve))
+         (surface (and (or video caption loading)
                        (apply #'romacs-media-inline--surface window (or video '(nil 16 9)))))
          (width (plist-get (cdr surface) :width))
+         (cue (and loading (< 0 loading width) romacs-media-inline--cue))
          (display (cond (video surface)
                         ;; Stretch height counts rows and truncates to pixels.
                         ;; Aim inside the target pixel and match the surface baseline.
                         (surface
-                         `(space :width (,width) :ascent 100
+                         `(space :width (,(if cue (- width loading) width)) :ascent 100
                                  :height ,(/ (+ 0.5 (plist-get (cdr surface) :height))
                                              (frame-char-height (window-frame window)))))
                         (t label))))
+    (when (and loading (not (eq cue (overlay-get overlay 'before-string))))
+      (overlay-put overlay 'before-string cue))
     (when caption
       (let ((padding (/ (- (window-body-width window t) width) 2)))
         (unless (equal padding (overlay-get overlay 'romacs-media-padding))
@@ -159,11 +166,12 @@ Leave DESCRIPTION blank to show the file path."
            (video (and surface (> width 0) (list surface width height))))
       (with-current-buffer buffer
         (if video (romacs-media-bar-status status overlay) (romacs-media-bar-close)))
-      (when (and (overlay-get overlay 'romacs-media-reserve)
+      (when (and (overlay-get overlay 'romacs-media-loading-width)
                  (or video
                      (and (> (or (alist-get 'time status) 0) 0)
                           (not (member (alist-get 'audio status) '(nil "no" "auto"))))))
-        (overlay-put overlay 'romacs-media-reserve nil)
+        (overlay-put overlay 'romacs-media-loading-width nil)
+        (overlay-put overlay 'before-string nil)
         (overlay-put overlay 'face nil))
       (unless (equal video (overlay-get overlay 'romacs-media-video))
         (overlay-put overlay 'follow-link (and video #'ignore))
@@ -185,10 +193,11 @@ Leave DESCRIPTION blank to show the file path."
     (add-hook 'window-buffer-change-functions #'romacs-media-inline--resize nil t)
     (add-hook 'before-change-functions #'romacs-media-inline--check nil t)
     (overlay-put overlay 'modification-hooks '(romacs-media-inline--edited))
-    (when (and (derived-mode-p 'org-mode) (file-name-absolute-p source)
+    (when (and (not centered) (derived-mode-p 'org-mode) (file-name-absolute-p source)
                (string-suffix-p ".mp4" source t))
-      (overlay-put overlay 'romacs-media-reserve t)
-      (overlay-put overlay 'face 'romacs-media-inline-loading))
+      (overlay-put overlay 'romacs-media-loading-width
+                   (string-pixel-width romacs-media-inline--cue (current-buffer)))
+      (overlay-put overlay 'face '(:underline nil)))
     (when (and centered (string-suffix-p ".mp4" source t))
       (overlay-put overlay 'romacs-media-caption (buffer-substring beg end))
       (overlay-put overlay 'after-string "\n")
