@@ -7,8 +7,12 @@
 ;;; Code:
 
 (require 'ert-x)
+(require 'gnosis)
+(require 'gnosis-nodes)
+(require 'romacs-link-read)
 (require 'library-ui-tests)
 (require 'romacs-agent-test-state)
+(require 'romacs-agent-test-stored)
 (require 'romacs-agent)
 (require 'romacs-agent-log)
 (require 'romacs-agent-composer)
@@ -300,7 +304,8 @@
   (when (equal (completion-metadata-get (completion-metadata "" minibuffer-completion-table nil)
                                         'category) 'romacs-link)
     (use-local-map (make-composed-keymap
-                    (define-keymap "RET" #'romacs-complete-exit "C-n" #'romacs-complete-next)
+                    (define-keymap "RET" #'romacs-complete-exit "C-n" #'romacs-complete-next
+                                   "TAB" #'romacs-complete-insert)
                     (current-local-map)))
     (add-hook 'pre-command-hook #'romacs-complete--prepare nil t)))
 
@@ -394,7 +399,7 @@
         (insert " "))
       (execute-kbd-macro (kbd "C-c C-l WP:Emacs RET wiki RET"))
       (insert " ")
-      (execute-kbd-macro (kbd "C-c C-l doc RET index RET manual RET"))
+      (execute-kbd-macro (kbd "C-c C-l doc: RET index RET manual RET"))
       (insert " ")
       (execute-kbd-macro (kbd "C-c C-l library: RET RET"))
       (should (equal (buffer-string)
@@ -404,8 +409,184 @@
       (let ((default-directory (file-name-directory library-database))
             (org-stored-links '(("https://example.org" "Public library"))))
         (make-directory "lib")
-        (execute-kbd-macro (kbd "C-c C-l lib RET RET"))
-        (should (equal (buffer-string) (format "[[library:%s][Atlas]]" (library-ui-tests--id "demo:a"))))))))
+        (execute-kbd-macro (kbd "C-c C-l lib RET"))
+        (should (equal (buffer-string) "[[https://example.org][Public library]]"))))))
+
+(defmacro library-link-pick-tests--catalog (&rest body)
+  "Run BODY with a private vault, one chat and one cited book."
+  (declare (indent 0) (debug t))
+  `(library-ui-tests--with '(("demo:renal" "Filtration atlas" :type book
+                             :place ((handler . library-link-pick-tests--visit) (page . 5))))
+     (let* ((gnosis-dir (file-name-directory library-database))
+            (gnosis-nodes-dir (expand-file-name "nodes/" gnosis-dir))
+            (gnosis-db nil) (org-id-track-globally nil)
+            (romacs-agent--sessions (make-hash-table :test #'equal))
+            (org-stored-links nil)
+            (minibuffer-setup-hook (cons #'library-link-pick-tests--complete minibuffer-setup-hook)))
+       (unwind-protect
+           (progn
+             (gnosis--ensure-db)
+             (make-directory gnosis-nodes-dir t)
+             (with-temp-file (expand-file-name "kidney.org" gnosis-nodes-dir)
+               (insert ":PROPERTIES:\n:ID: kidney\n:END:\n#+title: Filtration\n"))
+             (gnosis-nodes-refresh)
+             (puthash "renal" (romacs-agent--make :id "renal" :title "Filtration diagrams"
+                                                 :harness 'codex :provider "codex" :state 'idle)
+                      romacs-agent--sessions)
+             (romacs-agent-index-compare t)
+             ,@body)
+         (when gnosis-db (gnosis-sqlite-close gnosis-db))))))
+
+(ert-deftest library-link-pick-mixed ()
+  "A short prefix must select a note before File, then a session and a kept book."
+  (library-link-pick-tests--catalog
+    (let ((book (library-ui-tests--id "demo:renal")))
+      (dolist (mode '(org-mode romacs-markdown-mode codex))
+        (if (eq mode 'org-mode) (progn (switch-to-buffer (generate-new-buffer " *Draft*")) (org-mode))
+          (library-link-pick-tests--draft mode))
+        (let ((origin (current-buffer)))
+          (pcase-dolist (`(,keys ,link ,title)
+                         `(("" "id:kidney" "Filtration") ("C-n" "agent:renal" "Filtration diagrams")
+                           ("C-n C-n" ,(concat "library:" book) "Filtration atlas")))
+            (execute-kbd-macro (kbd (concat "C-c C-l fil " keys " RET")))
+            (should (equal (buffer-string) (if (eq mode 'org-mode) (format "[[%s][%s]]" link title)
+                                             (format "[%s](%s)" title link))))
+            (goto-char 3)
+            (if (eq mode 'org-mode) (org-open-at-point) (romacs-markdown-follow-link))
+            (pcase link
+              ("id:kidney" (should (equal (file-name-nondirectory buffer-file-name) "kidney.org")))
+              ("agent:renal" (should (equal (romacs-agent-id romacs-agent-log--session) "renal")))
+              (_ (should (equal (with-current-buffer " *Picked book*" (buffer-string)) "Page 5"))
+                 (kill-buffer " *Picked book*")))
+            (switch-to-buffer origin)
+            (erase-buffer)))))))
+
+(ert-deftest library-link-pick-new-note ()
+  "An unmatched title must require explicit selection, even from a composer."
+  (library-link-pick-tests--catalog
+    (library-link-pick-tests--draft 'codex)
+    (let ((origin (current-buffer)) (kill-ring '("saved")))
+      (execute-kbd-macro (kbd "C-c C-l glomerulus C-n C-g"))
+      (execute-kbd-macro (kbd "C-c C-l glomerulus RET C-g"))
+      (should (and (equal kill-ring '("saved")) (equal (buffer-string) "")
+                   (eq origin (current-buffer)) (= 1 (length (directory-files gnosis-nodes-dir nil "org$")))))
+      (execute-kbd-macro (kbd "C-c C-l glomerulus C-n RET"))
+      (should (eq origin (current-buffer)))
+      (should (string-match "\\[glomerulus\\](id:\\([^)]+\\))" (buffer-string)))
+      (should (equal "glomerulus" (gnosis-get 'title 'nodes `(= id ,(match-string 1 (buffer-string)))))))))
+
+(ert-deftest library-link-pick-duplicates ()
+  "Choosing the second identically titled book must retain its ID through TAB."
+  (library-link-pick-tests--catalog
+    (library-ui-tests--add '(("demo:one" "Filtration" :type book :year 2024)
+                             ("demo:two" "Filtration" :type book :year 2024)))
+    (library-link-pick-tests--draft 'romacs-markdown-mode)
+    (execute-kbd-macro (kbd "C-c C-l fil C-n C-n C-n TAB RET"))
+    (should (equal (buffer-string) (format "[Filtration](library:%s)" (library-ui-tests--id "demo:two"))))))
+
+(ert-deftest library-link-pick-source-error ()
+  "One broken source must not hide a matching note or change the search words."
+  (library-link-pick-tests--catalog
+    (let ((romacs-link-types (cons (list "bad" :group "Unavailable" :find (lambda (&rest _) (error "offline")))
+                                   romacs-link-types)))
+      (library-link-pick-tests--draft 'romacs-markdown-mode)
+      (execute-kbd-macro (kbd "C-c C-l filtr RET"))
+      (should (equal (buffer-string) "[Filtration](id:kidney)")))))
+
+(ert-deftest library-link-pick-page ()
+  "An empty stretch cannot offer creation early or let a stale page replace newer text."
+  (library-link-pick-tests--catalog
+    (library-ui-tests--add '(("demo:first" "Anatomy" :type book)))
+    (let* ((library--stretch 1)
+           (reader (make-romacs-link-read--reader :directory default-directory))
+           (buffer (current-buffer)))
+      (with-temp-buffer
+        (insert "atlas")
+        (should-not (romacs-link-read--matches reader "atlas"))
+        (should-error (romacs-link-read--validate reader "atlas") :type 'user-error)
+        (let ((old (romacs-link-read--next reader)))
+          (should old)
+          (romacs-link-read--cancel reader)
+          (funcall old reader)
+          (should (equal (caar (romacs-link-read--rows reader)) "Filtration atlas"))
+          (romacs-link-read--matches reader "anatomy")
+          (romacs-link-read--cancel reader)
+          (should (equal (caar (romacs-link-read--rows reader)) "Anatomy"))))
+      (should (eq buffer (current-buffer))))))
+
+(ert-deftest library-link-pick-recheck ()
+  "The title is current at RET, and a missing book leaves its prompt open."
+  (library-link-pick-tests--catalog
+    (library-link-pick-tests--draft 'romacs-markdown-mode)
+    (let* (stayed (minibuffer-setup-hook
+           (cons (lambda ()
+                   (use-local-map
+                    (make-composed-keymap
+                     (define-keymap
+                       "C-t" (lambda () (interactive)
+                               (sqlite-execute (library--database) "UPDATE items SET title='Revised'"))
+                       "C-d" (lambda ()
+                               (interactive)
+                               (sqlite-execute (library--database) "DELETE FROM items")
+                               (should-error (romacs-complete-exit) :type 'user-error)
+                               (setq stayed (minibuffer-contents-no-properties))))
+                     (current-local-map))))
+                 minibuffer-setup-hook)))
+      (execute-kbd-macro (kbd "C-c C-l fil C-n C-n C-t RET"))
+      (should (string-prefix-p "[Revised](library:" (buffer-string)))
+      (erase-buffer)
+      (execute-kbd-macro (kbd "C-c C-l fil C-n C-n C-d C-g"))
+      (should (equal "fil" stayed))
+      (should (equal "" (buffer-string))))))
+
+(ert-deftest library-link-pick-greek ()
+  "A reversed, unaccented query must retain the selected Greek note's ID."
+  (library-link-pick-tests--catalog
+    (dolist (name '("a" "b"))
+      (with-temp-file (expand-file-name (concat name ".org") gnosis-nodes-dir)
+        (insert ":PROPERTIES:\n:ID: " name "\n:END:\n#+title: Μνήμη και μάθηση\n")))
+    (gnosis-nodes-refresh)
+    (library-link-pick-tests--draft 'romacs-markdown-mode)
+    (execute-kbd-macro (kbd "C-c C-l μαθηση SPC ΜΝΗΜΗ C-n RET"))
+    (should (equal (buffer-string) "[Μνήμη και μάθηση](id:b)"))))
+
+(ert-deftest library-link-pick-more ()
+  "Both full pickers must start filtered, and cancellation must leave the origin alone."
+  (library-link-pick-tests--catalog
+    (library-ui-tests--add (library-ui-tests--books 4))
+    (dotimes (n 4)
+      (with-temp-file (expand-file-name (format "lecture%d.org" n) gnosis-nodes-dir)
+        (insert (format ":PROPERTIES:\n:ID: n%d\n:END:\n#+title: Lecture %d\n" n n))))
+    (gnosis-nodes-refresh)
+    (library-link-pick-tests--draft 'romacs-markdown-mode)
+    (let* ((origin (current-buffer)) (window (selected-window)) (kill-ring '("saved"))
+           (seen nil)
+           (minibuffer-setup-hook
+            (cons (lambda ()
+                    (add-hook 'pre-command-hook
+                              (lambda () (when (eq last-command-event ?\C-g)
+                                           (push (minibuffer-contents-no-properties) seen))) nil t))
+                  minibuffer-setup-hook)))
+      (dolist (words '("boo" "lec"))
+        (execute-kbd-macro (kbd (concat "C-c C-l " words " C-n C-n C-n RET C-g")))
+        (should (and (eq (selected-window) window) (eq (current-buffer) origin)
+                     (equal (buffer-string) "") (equal kill-ring '("saved")))))
+      (should (equal seen '("lec" "boo"))))))
+
+(ert-deftest library-link-pick-unloaded ()
+  "A directory-only match must not displace a recorded title, or open either chat."
+  (romacs-agent-test-with-store
+    (library-link-pick-tests--catalog
+      (cl-loop for n from 1 to 3
+               for id = (format "abcd1234-0000-0000-0000-%012d" n)
+               do (romacs-agent-test-write-row
+                   (romacs-agent--make :id id :title (if (= n 1) "Renal clearance" "Unrelated")
+                                       :harness 'codex :cwd "/tmp/clearance" :state 'ended :last-time n)))
+      (romacs-agent-index-compare t)
+      (library-link-pick-tests--draft 'romacs-markdown-mode)
+      (execute-kbd-macro (kbd "C-c C-l clearance RET"))
+      (should (equal (buffer-string) "[Renal clearance](agent:abcd1234-0000-0000-0000-000000000001)"))
+      (should (= (hash-table-count romacs-agent--sessions) 1)))))
 
 (provide 'library-link-pick-tests)
 ;;; library-link-pick-tests.el ends here

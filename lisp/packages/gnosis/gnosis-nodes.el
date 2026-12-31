@@ -273,11 +273,12 @@ requires `gnosis-nodes-db-force-sync'."
 		title)))
           lst))
 
-(cl-defun gnosis-nodes--create-file (title &optional directory extras)
+(cl-defun gnosis-nodes--create-file (title &optional directory extras hidden)
   "Create a node FILE for TITLE.
 Insert initial Org metadata if the buffer is new or empty.
 DIRECTORY: Directory where the file is created.
-EXTRAS: The template to be inserted at the start."
+EXTRAS: The template to be inserted at the start.
+Return the buffer without selecting it when HIDDEN."
   (let* ((file (expand-file-name
 		(gnosis-org--create-name
 		 title nil
@@ -294,8 +295,8 @@ EXTRAS: The template to be inserted at the start."
 	       (not gnosis-nodes-timestring))
       (if (y-or-n-p (format "Node file already exists: %s.  Visit it?"
 			    (file-name-nondirectory file)))
-	  (progn (pop-to-buffer (find-file-noselect file))
-		 (cl-return-from gnosis-nodes--create-file file))
+	  (cl-return-from gnosis-nodes--create-file
+            (if hidden (find-file-noselect file) (pop-to-buffer (find-file-noselect file)) file))
 	(user-error "Aborted: duplicate filename")))
     (make-directory (or directory gnosis-nodes-dir) t)
     (let ((buffer (find-file-noselect file)))
@@ -307,8 +308,9 @@ EXTRAS: The template to be inserted at the start."
 	  (org-id-get-create)
 	  (when extras
 	    (insert (gnosis-org-expand-headings extras)))))
-      (switch-to-buffer buffer)
-      (gnosis-nodes-mode 1))))
+      (unless hidden (switch-to-buffer buffer))
+      (with-current-buffer buffer (gnosis-nodes-mode 1))
+      buffer)))
 
 (defun gnosis-nodes-find--with-tags (&optional prompt entries)
   "Select a node title from tagged ENTRIES using PROMPT.
@@ -475,29 +477,68 @@ the appropriate template list."
   (interactive)
   (insert (gnosis-org-expand-headings (gnosis-nodes-select-template))))
 
-(defun gnosis-nodes-pick-link (&optional journal-p arg)
-  "Read or create a node and return (LINK . TITLE).
+(autoload 'gnosis-card-collection "gnosis-card")
+
+(defun gnosis-nodes--link-current (link)
+  "Check the selected LINK against its file, including edits outside Romacs."
+  (let* ((id (substring link 3))
+         (file (gnosis-get 'file 'nodes `(= id ,id)))
+         (path (and file (expand-file-name file gnosis-nodes-dir))))
+    (when (and path (file-regular-p path))
+      (when (gnosis-nodes--file-changed-p path 'nodes)
+        (gnosis-nodes-update-file path))
+      (when-let* ((title (gnosis-get 'title 'nodes `(= id ,id))))
+        (cons link title)))))
+
+(defun gnosis-nodes--link-row (row)
+  "Decode just the visible node ROW."
+  (pcase-let ((`(,id ,title ,file) (mapcar #'gnosis-sqlite--decode row)))
+    (list (concat "id:" id) title
+          (or (and-let* ((dir (file-name-directory file)))
+                (file-name-nondirectory (directory-file-name dir)))
+              (file-name-base file))
+          'library-paper)))
+
+(defun gnosis-nodes-find-links (words limit cache)
+  "Find LIMIT titles matching WORDS in the reader's CACHE.
+Keep the printed strings as stored, including the quotes for an anchored
+match.  Only the few rows shown need the Lisp reader."
+  (when-let* ((db (gnosis-card-collection t)))
+    (let* ((nodes (with-memoization (gethash 'nodes cache)
+                    (vconcat (sqlite-select db "SELECT id,title,file FROM nodes"))))
+           (hits (and words (romacs-match-rows nodes words '(1) nil nil t)))
+           (more (length> hits limit))
+           (exact (and more (concat "^" (string-replace " " "\\ " (prin1-to-string words)) "$")))
+           (first (and exact (take limit (romacs-match-rows hits exact '(1) nil nil t))))
+           (rows (take limit (delete-dups (append first (take limit hits))))))
+      (list :rows (mapcar #'gnosis-nodes--link-row rows) :accept #'gnosis-nodes--link-current
+            :create t :more (and more (lambda () (gnosis-nodes-pick-link nil nil words)))))))
+
+(defun gnosis-nodes-create-link (title &optional journal-p)
+  "Save a note named TITLE without displaying it and return (LINK . TITLE).
+With JOURNAL-P create a journal entry."
+  (let ((dir (if journal-p (gnosis-nodes--journal-dir) gnosis-nodes-dir)))
+    (with-current-buffer (gnosis-nodes--create-file title dir nil t)
+      (save-excursion
+        (save-restriction
+          (save-buffer)
+          (widen)
+          (goto-char (point-min))
+          (let ((id (or (org-id-get) (user-error "Node %s has no root ID" title))))
+            (cons (concat "id:" id) title)))))))
+
+(defun gnosis-nodes-pick-link (&optional journal-p arg initial)
+  "Read or create a node starting with INITIAL and return (LINK . TITLE).
 JOURNAL-P selects journal entries.  With ARG ask for a custom title."
   (gnosis-nodes-refresh)
   (let* ((table (if journal-p 'journal 'nodes))
-         (node (gnosis-nodes--read-node
-                "Select gnosis node: "
-                (gnosis-nodes-select '[id title file tags] table)))
+         (node (minibuffer-with-setup-hook (lambda () (when initial (insert initial)))
+                 (gnosis-nodes--read-node "Select gnosis node: "
+                                          (gnosis-nodes-select '[id title file tags] table))))
          (id (car node))
          (title (cadr node))
          (desc (if arg (read-string "Description: ") title)))
-    (unless id
-      (save-window-excursion
-        (save-excursion
-          (save-restriction
-            (gnosis-nodes--create-file
-             title (if journal-p (gnosis-nodes--journal-dir) gnosis-nodes-dir))
-            (save-buffer)
-            (widen)
-            (goto-char (point-min))
-            (setq id (org-id-get))))))
-    (unless id (user-error "Node %s has no root ID" title))
-    (cons (concat "id:" id) desc)))
+    (cons (if id (concat "id:" id) (car (gnosis-nodes-create-link title journal-p))) desc)))
 
 ;;;###autoload
 (defun gnosis-nodes-insert (arg &optional journal-p)

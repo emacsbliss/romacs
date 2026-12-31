@@ -184,8 +184,8 @@ HEIGHT is the pitch of a row.  Leave at least one row for the selection."
           (setq complete nil))))
     (append actions move complete saved)))
 
-(defun library-ui-pick--read ()
-  "Read in this screen's window.  Return (ID . WHOLE) or quit."
+(defun library-ui-pick--read (initial)
+  "Read from INITIAL in this screen's window.  Return (ID . WHOLE) or quit."
   (let ((enable-recursive-minibuffers t) (window (selected-window)) (screen (current-buffer)))
     (minibuffer-with-setup-hook
         (:append
@@ -194,7 +194,7 @@ HEIGHT is the pitch of a row.  Leave at least one row for the selection."
                        completion-category-overrides '((library-query (styles))))
            (use-local-map (make-composed-keymap library-ui-pick--map (current-local-map)))))
       (library-ui-search-read
-       "" (lambda (text at)
+       (or initial "") (lambda (text at)
             (when (buffer-live-p screen) (with-current-buffer screen (library-ui--typed text at))))
        (lambda () "Search the Library") #'library-ui-pick--keys))
     (or library-ui-pick--choice (signal 'quit nil))))
@@ -211,8 +211,8 @@ HEIGHT is the pitch of a row.  Leave at least one row for the selection."
                      (romacs-truncate (format "No matches for “%s”" text) room)))
             (and clear (not (string-empty-p text)) (concat (library-ui--muted " · ") clear)))))
 
-(defun library-ui-pick--show ()
-  "Show the results and read a choice in the selected window."
+(defun library-ui-pick--show (initial)
+  "Show results for INITIAL and read a choice in the selected window."
   (setq-local library-ui-picking t romacs-list-empty-function #'library-ui-pick--none
               desktop-save-buffer nil mode-line-format nil)
   (use-local-map (define-keymap "<down-mouse-1>" #'library-ui-pick-click "<mouse-1>" #'library-ui-pick-click
@@ -225,11 +225,11 @@ HEIGHT is the pitch of a row.  Leave at least one row for the selection."
   (add-hook 'romacs-list-highlight-hook #'library-ui-pick--scroll 90 t)
   (add-hook 'window-size-change-functions #'library-ui-pick--scroll 90 t)
   (library-ui--look-first)
-  (library-ui--show t)
-  (library-ui-pick--read))
+  (library-ui--show t initial)
+  (library-ui-pick--read initial))
 
-(defun library-ui-pick ()
-  "Search a temporary Library screen and return (LINK . TITLE), or quit."
+(defun library-ui-pick (&optional initial)
+  "Search from INITIAL and return (LINK . TITLE) from a temporary screen, or quit."
   (let ((screen (generate-new-buffer " *Pick from Library*")))
     (unwind-protect
         (progn
@@ -239,12 +239,44 @@ HEIGHT is the pitch of a row.  Leave at least one row for the selection."
                            (with-selected-window
                                (romacs-popup-drawer-display-buffer
                                 screen '((side . right) (window-width . 84) (passive . t)))
-                             (library-ui-pick--show))
-                         (save-window-excursion (switch-to-buffer screen) (library-ui-pick--show)))))
+                             (library-ui-pick--show initial))
+                         (save-window-excursion (switch-to-buffer screen) (library-ui-pick--show initial)))))
             (library-citation id whole)))
       (when (buffer-live-p screen)
         (when (display-graphic-p) (romacs-popup-hide screen))
         (kill-buffer screen)))))
+
+(defun library-ui-pick--link-row (item)
+  "One line for ITEM in the shared link prompt."
+  (let ((type (plist-get item :type)) (year (plist-get item :year)))
+    (list (concat "library:" (plist-get item :id)) (plist-get item :title)
+          (concat (library-type-get type :label) (and year (format " · %s" year)))
+          (library-ui--icon (or type 'document) 'romacs-ui-accent))))
+
+(defun library-ui-pick--link-page (words limit source anchor items)
+  "Add one stretch of SOURCE at ANCHOR to ITEMS for WORDS, up to LIMIT plus one."
+  (let* ((library--budget 0)
+         (page (romacs-rows-ask source nil anchor (1+ limit) #'ignore))
+         (found (cl-remove-duplicates (append items (mapcar #'library-row-item (plist-get page :rows)))
+                                      :key (lambda (item) (plist-get item :id)) :test #'equal :from-end t))
+         (more (length> found limit))
+         (last (and (plist-get page :more) (plist-get page :last))))
+    (list :rows (mapcar #'library-ui-pick--link-row (take limit found))
+          :accept (lambda (link) (library-citation (library-link-id (substring link 8)) t))
+          :more (and more (lambda () (library-ui-pick words)))
+          :next (and (not more) last
+                     (lambda () (library-ui-pick--link-page words limit source (cons 'after (cons nil last)) found))))))
+
+(defun library-ui-pick-find-links (words limit _cache)
+  "Start a Library search for WORDS, returning at most LIMIT citations."
+  (when (library--available-p)
+    ;; Words may include an author after the title.  Seek in the title order
+    ;; before reading the first stretch, so an exact title is never late.
+    (let* ((key (library-query-fold words))
+           (near (library--items "WHERE words>=?1 AND words < ?1 || char(1114111) ORDER BY words,path LIMIT ?2"
+                                 key (1+ limit)))
+           (exact (seq-filter (lambda (item) (equal (library-query-fold (plist-get item :title)) key)) near)))
+      (library-ui-pick--link-page words limit (library-rows (library-query words)) 'first exact))))
 
 (provide 'library-ui-pick)
 ;;; library-ui-pick.el ends here
