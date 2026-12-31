@@ -285,6 +285,33 @@ The digits stand beside the files in the list; the first is here for all."
 
 ;;; Version control
 
+(defun romacs-menus-views-research ()
+  "Return the journal menu, including its globally bound link commands."
+  (let ((links (make-sparse-keymap)))
+    (dolist (command '(romacs-link-copy romacs-link-backlinks))
+      (when-let* ((key (romacs-key-hint-key command)))
+        (define-key links key command)))
+    (romacs-menus-views--map
+     "Research"
+     '(:group "Finding"
+       romacs-agent-research-open "Open finding"
+       romacs-agent-research-add "Add finding"
+       romacs-agent-research-amend "Amend finding"
+       romacs-link-copy "Copy link"
+       romacs-link-backlinks "Backlinks"
+       :group "Journal"
+       romacs-agent-research-filter "Search"
+       romacs-agent-research-history "History"
+       romacs-agent-research-next "More results"
+       romacs-agent-research-back "Results"
+       :group "Move"
+       next-line "Next row"
+       previous-line "Previous row"
+       :group "List"
+       romacs-agent-research-refresh "Refresh"
+       quit-window "Close view")
+     (make-composed-keymap links (current-local-map)))))
+
 (defun romacs-menus-views-log ()
   "Return the current commit log's menu, in the words of VC status."
   (romacs-menus-views--map
