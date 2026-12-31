@@ -311,7 +311,7 @@
       (should (string-search (concat key " mark") (romacs-view-keys--header)))
       (dolist (map (list (romacs-mode-menu--target-keymap (romacs-mode-menu--registered-major))
                          (romacs-mode-menu--fallback-keymap)))
-        (let* ((rows (keymap-popup--collect-descriptions map))
+        (let* ((romacs-icons-mode nil) (rows (keymap-popup--collect-descriptions map))
                (text (keymap-popup--render (keymap-popup--resolve-descriptions rows map))))
           (should (string-search (concat key " / d  Mark") text)))))))
 
