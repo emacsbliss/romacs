@@ -24,6 +24,7 @@ what is kept or counted of them change."
             (romacs-agent--children (make-hash-table :test #'equal))
             (romacs-agent--summaries (make-hash-table :test #'equal))
             (romacs-agent--contacts (make-hash-table :test #'eq :weakness 'key))
+            (romacs-agent--turns-partial (make-hash-table :test #'eq :weakness 'key))
             (romacs-agent-ui--children-changed (make-hash-table :test #'eq))
             (romacs-agent-ui--children-timer nil)
             (romacs-agent-crew--versions romacs-agent-crew--versions)
