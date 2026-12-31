@@ -27,6 +27,8 @@ Only needed for .blood files."
 
 (defun romacs-bloodshot--example (source root)
   "Return the unique target of SOURCE in ROOT's examples tree."
+  (when (find-buffer-visiting source #'buffer-modified-p)
+    (user-error "Save %s before building or running it" source))
   (let* ((examples (expand-file-name "src/examples/" root))
          (relative (file-relative-name source examples))
          (case-fold-search nil))
@@ -96,7 +98,10 @@ DONE receives the completed job unless cancelled."
     (let ((file (romacs-video--source film)))
       (romacs-bloodshot--executable
        (if (string-suffix-p ".blood" file)
-           (romacs-bloodshot--example file (romacs-bloodshot--checkout))
+           (let ((target (romacs-bloodshot--example file (romacs-bloodshot--checkout))))
+             (when (file-newer-than-file-p file target)
+               (user-error "Run romacs-bloodshot-build on %s before running it" file))
+             target)
          file))))
    (t (user-error "Choose a demo or an absolute path to a trusted film"))))
 
@@ -118,8 +123,9 @@ DONE receives the completed job unless cancelled."
 
 (put 'romacs-bloodshot--run-film 'romacs-lint-cost '(process . "runs a film asynchronously"))
 
-(defun romacs-bloodshot--film-query (film settings done option)
-  (let ((job (romacs-bloodshot--film-job film settings nil done)))
+(defun romacs-bloodshot--film-query (film settings done option &optional accept)
+  (let ((job (append (romacs-bloodshot--film-job film settings nil done)
+                     (when accept (list :accept-exit accept)))))
     (romacs-bloodshot--run-film
      job (list option "--json")
      (lambda (data)
@@ -144,13 +150,19 @@ finished job unless cancelled."
 
 (put 'romacs-bloodshot-params 'romacs-lint-cost '(process . "queries film parameters"))
 
+(defun romacs-bloodshot--findings-p (code data)
+  ;; A verifier finding and a command failure both exit with status 1.
+  (and (= code 1)
+       (eq :false (plist-get (ignore-errors (romacs-bloodshot--json data)) :clean))))
+
 ;;;###autoload
 (defun romacs-bloodshot-verify (film &optional settings done)
   "Run trusted FILM's verifier and return a job with its report plist.
+A completed report with :clean set to :false contains findings.
 FILM, SETTINGS and DONE are as in `romacs-bloodshot-params'."
   (interactive (list (romacs-bloodshot--read-film) (romacs-bloodshot--read-settings)
                      #'romacs-bloodshot--show-report))
-  (romacs-bloodshot--film-query film settings done "--lint"))
+  (romacs-bloodshot--film-query film settings done "--lint" #'romacs-bloodshot--findings-p))
 
 (put 'romacs-bloodshot-verify 'romacs-lint-cost '(process . "runs the film verifier"))
 
@@ -170,11 +182,13 @@ FILM, SETTINGS and DONE are as in `romacs-bloodshot-params'."
   (unless (natnump frame) (user-error "Choose a nonnegative integer frame"))
   (let* ((path (romacs-video--output output ".png"))
          (job (romacs-bloodshot--film-job film settings path done)))
-    ;; Bloodshot 0.1.1 silently clamps --at beyond the end.
+    ;; --at silently clamps.  Layout gives the extent even for a film
+    ;; with verifier findings that the author needs to see.
     (romacs-bloodshot--run-film
-     job '("--lint" "--json")
+     job '("--dump-layout" "f0" "--json")
      (lambda (data)
-       (let ((frames (plist-get (romacs-bloodshot--json data) :frames)))
+       (let* ((timeline (plist-get (romacs-bloodshot--json data) :timeline))
+              (frames (plist-get timeline :total_frames)))
          (unless (and (integerp frames) (< frame frames))
            (error "Cannot select frame %d in a film of %S frames" frame frames))
          (romacs-bloodshot--film-export

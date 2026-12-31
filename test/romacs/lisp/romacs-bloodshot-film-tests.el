@@ -28,7 +28,8 @@
            "[ \"$1 $2 $3 $4 $5 $6\" = 'demo celadon --set lift=100ms --set lift=+50ms' ]
 shift 6
 case $1 in
-  --lint) [ \"$2\" = --json ] && echo '{\"frames\":2}' ;;
+  --lint) echo '{\"clean\":false,\"frames\":2,\"findings\":{\"total\":1}}'; exit 1 ;;
+  --dump-layout) [ \"$2 $3\" = 'f0 --json' ] && echo '{\"timeline\":{\"total_frames\":2}}' ;;
   --still) [ \"$3\" = --at ] && [ \"$5\" = --match-render ] && echo \"$4\" > \"$2\" ;;
 esac")
           (should-error (romacs-bloodshot-film-still 'celadon -1 png edits) :type 'user-error)
@@ -39,6 +40,23 @@ esac")
             (should (equal png (plist-get (romacs-bloodshot-film-tests--wait job) :result)))
             (should (equal "f1\n" (with-temp-buffer (insert-file-contents png) (buffer-string))))))
       (delete-directory dir t))))
+
+(ert-deftest romacs-bloodshot-film-verifier-findings ()
+  (let ((film (make-temp-file "film")))
+    (unwind-protect
+        (progn
+          (romacs-bloodshot-film-tests--script
+           film "[ \"$*\" = '--lint --json' ] || exit 2
+echo '{\"clean\":false,\"frames\":2,\"findings\":{\"total\":1}}'
+exit 1")
+          (let ((job (romacs-bloodshot-film-tests--wait (romacs-bloodshot-verify film))))
+            (should (eq 'done (plist-get job :status)))
+            (should (equal '(:clean :false :frames 2 :findings (:total 1))
+                           (plist-get job :result))))
+          (romacs-bloodshot-film-tests--script film "echo '{\"error\":\"bad input\"}'; exit 1")
+          (let ((job (romacs-bloodshot-film-tests--wait (romacs-bloodshot-verify film))))
+            (should (eq 'failed (plist-get job :status)))))
+      (delete-file film))))
 
 (ert-deftest romacs-bloodshot-film-explicit-build ()
   (let* ((romacs-bloodshot-checkout (make-temp-file "film checkout " t))
@@ -61,9 +79,17 @@ cp scripts/film target/layers")
           (let ((job (romacs-bloodshot-film-tests--wait (romacs-bloodshot-build source))))
             (should (equal source (plist-get job :source)))
             (should (equal target (plist-get job :result))))
+          (with-temp-buffer
+            (setq buffer-file-name source)
+            (insert "unsaved")
+            (should-error (romacs-bloodshot-build source) :type 'user-error)
+            (should-error (romacs-bloodshot-params source) :type 'user-error))
           (delete-file "scripts/bloodshot")
           (let ((job (romacs-bloodshot-film-tests--wait (romacs-bloodshot-params source))))
             (should (equal '(:params []) (plist-get job :result))))
+          (set-file-times target (seconds-to-time 100))
+          (should-error (romacs-bloodshot-params source) :type 'user-error)
+          (set-file-times target)
           (with-temp-file "src/examples/studies/layers.blood" (insert "namespace other"))
           (should-error (romacs-bloodshot-params source) :type 'user-error))
       (delete-directory romacs-bloodshot-checkout t))))
