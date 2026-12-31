@@ -267,25 +267,30 @@ page does, a download's where it goes too."
        (romacs-agent-browser--tell page :questions (concat "Download refused: " (error-message-string err)))))))
 
 (defun romacs-agent-browser--claim-question (page plist)
-  "Answer PAGE's question PLIST when PAGE answers it itself, as the act
-waiting on PAGE says, and tell it in PAGE's next answer; else nil.  An
-answered dialog shortens an act's wait for a load.  A download does not."
+  "Answer a hidden PAGE's question PLIST.  Only an act that has sent
+input may accept its dialogs.  Downloads have their own policy."
   (when (romacs-agent-browser--answers-p page plist)
-    (let ((watch (romacs-agent-browser--owner page)))
+    (let* ((watch (romacs-agent-browser--owner page))
+           (w (cdr watch)) (act (eq (plist-get w :kind) 'act))
+           (old (and act (not (eq (plist-get w :input) 'sent)))))
       (if (eq (plist-get plist :type) 'download)
           (romacs-agent-browser--save page plist watch)
-        (let ((ok (romacs-agent-browser--question-answer plist (plist-get (cdr watch) :question)))
-              (text (or (plist-get (cdr watch) :answer-text) (plist-get plist :default) "")))
+        (let* ((ok (romacs-agent-browser--question-answer plist (if old "dismiss" (plist-get w :question))))
+               (text (or (plist-get w :answer-text) (plist-get plist :default) ""))
+               (line (romacs-agent-browser--question-line plist ok text)))
           (ignore-errors
             (romacs-browser-answer (plist-get plist :prompt) ok
                                    (and ok (eq (plist-get plist :type) 'prompt) (list text))))
-          (romacs-agent-browser--tell page :questions (romacs-agent-browser--question-line plist ok text))))
-      (when watch
-        (when (and (not (eq (plist-get plist :type) 'download)) (eq (plist-get (cdr watch) :kind) 'act))
-          (romacs-agent-browser--put
-           watch :until-start (min (or (plist-get (cdr watch) :until-start) most-positive-fixnum)
-                                   (+ (float-time) romacs-agent-browser--answered-start))))
-        (romacs-mcp-deferred-wake))
+          (if old
+              (progn
+                (romacs-agent-browser--later page nil (concat "before this act: " line))
+                (when (plist-get w :retry) (romacs-agent-browser--put watch :input 'ready)))
+            (romacs-agent-browser--tell page :questions line)
+            (when act
+              (romacs-agent-browser--put watch :until-start
+                                         (min (or (plist-get w :until-start) most-positive-fixnum)
+                                              (+ (float-time) romacs-agent-browser--answered-start)))))))
+      (when watch (romacs-mcp-deferred-wake))
       t)))
 
 (defun romacs-agent-browser--hear (page type plist)
@@ -444,14 +449,22 @@ is in; the refs it gave stay."
       ('nil did)
       (_ (user-error "Element %s is no field to fill" ref)))))
 
+(defmacro romacs-agent-browser--after-input (&rest body)
+  "A refused call in BODY cannot undo the input already sent in this step."
+  `(condition-case problem
+       (progn ,@body)
+     (romacs-browser-asking
+      (signal 'romacs-browser-asking (list (cadr problem) 'partial)))))
+
 (defun romacs-agent-browser--fill-one (page ref value)
   "Set PAGE's field REF to VALUE as typing or choosing would, and return
 its elements line after, or `REF (gone)' when it went meanwhile."
   (let* ((did (romacs-agent-browser--act-on page ref 'fill value))
          (target (or (plist-get did :ref) ref)))
     (or (if (plist-get did :type)
-            (progn (romacs-browser-call page "Input.insertText" (list :text value) 5)
-                   (plist-get (romacs-browser-read-state page target) :line))
+            (romacs-agent-browser--after-input
+              (romacs-browser-call page "Input.insertText" (list :text value) 5)
+              (plist-get (romacs-browser-read-state page target) :line))
           (plist-get did :line))
         (format "%d (gone)" target))))
 
@@ -465,8 +478,9 @@ hides holds those until it is shown."
                                        :windowsVirtualKeyCode code :modifiers modifiers)
                                  (and text (list :text text :unmodifiedText text)))
                          5)
-    (romacs-browser-call page "Input.dispatchKeyEvent"
-                         (list :type "keyUp" :key key :windowsVirtualKeyCode code :modifiers modifiers) 5)))
+    (romacs-agent-browser--after-input
+      (romacs-browser-call page "Input.dispatchKeyEvent"
+                           (list :type "keyUp" :key key :windowsVirtualKeyCode code :modifiers modifiers) 5))))
 
 (defun romacs-agent-browser--files (action files)
   "Validate FILES before any field changes for ACTION."
@@ -489,10 +503,12 @@ lines of the fields it set, and :note."
               (list :note (format "Files selected: %d" (length files))))
     ("click" (romacs-agent-browser--act-on page ref 'click))
     ((or "type" "select") (list :fields (list (romacs-agent-browser--fill-one page ref text))))
-    ("press" (when ref (romacs-agent-browser--act-on page ref 'focus))
-             (dolist (press presses)
-               (romacs-agent-browser--step-page (romacs-agent-browser--owner page))
-               (romacs-agent-browser--press page press)))))
+    ("press" (if ref (romacs-agent-browser--act-on page ref 'focus)
+               (romacs-agent-browser--press page (pop presses)))
+             (romacs-agent-browser--after-input
+               (dolist (press presses)
+                 (romacs-agent-browser--step-page (romacs-agent-browser--owner page))
+                 (romacs-agent-browser--press page press))))))
 
 (defun romacs-agent-browser--input (watch left action ref text presses files)
   "Fill LEFT then perform ACTION on REF with TEXT, PRESSES and FILES for WATCH."
@@ -501,7 +517,7 @@ lines of the fields it set, and :note."
         (progn
           (let* ((before (romacs-agent-browser--head page 1)) (state (romacs-agent-browser--state page)))
             (romacs-agent-browser--put watch :before before :note nil :from (plist-get state :url)
-                                       :navigations (plist-get state :navigations)))
+                                       :navigations (plist-get state :navigations) :input 'sent))
           (while left
             (push (romacs-agent-browser--fill-one (romacs-agent-browser--step-page watch) (caar left) (cdar left)) fields)
             (pop left))
@@ -509,7 +525,11 @@ lines of the fields it set, and :note."
           (when action
             (romacs-agent-browser--step-page watch)
             (setq acted t did (romacs-agent-browser--perform page action ref text presses files))))
-      (romacs-browser-asking (setq asked (or (nth 2 problem) 'interrupted)))
+      (romacs-browser-asking
+       (setq asked (or (nth 2 problem) 'interrupted))
+       (when (and (eq asked 'not-sent) (gethash page romacs-agent-browser--opened))
+         (unless fields (romacs-agent-browser--put watch :input 'refused))
+         (setq asked 'blocked)))
       (quit
        (unless (plist-get (cdr watch) :note)
          (romacs-agent-browser--put watch :note (romacs-agent-browser--stopped-note left action nil 'quit)))
@@ -518,7 +538,8 @@ lines of the fields it set, and :note."
      watch :routes (plist-get did :routes) :new-document (plist-get did :loads)
      :fields (append (nreverse fields) (plist-get did :fields))
      :download-request (or (plist-get (cdr watch) :download-request) (and (plist-get did :downloads) 'requested))
-     :not-sent (eq asked 'not-sent)
+     :not-sent (or (eq asked 'not-sent) (and (eq asked 'partial) (not (gethash page romacs-agent-browser--opened))))
+     :interrupted (and acted (eq asked 'interrupted) action)
      :note (or (plist-get did :note) (and asked (romacs-agent-browser--stopped-note left action acted asked)))
      :until-start (min (+ (float-time) (romacs-agent-browser--act-start action did asked))
                        (or (plist-get (cdr watch) :until-start) most-positive-fixnum)))))
