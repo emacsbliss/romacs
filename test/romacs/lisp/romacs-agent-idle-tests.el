@@ -5,29 +5,39 @@
 (require 'cl-lib)
 (require 'romacs-mcp)
 
-(let ((romacs-mcp-call-function romacs-mcp-call-function)
-      (romacs-mcp-tools (copy-alist romacs-mcp-tools)))
-  (require 'romacs-agent)
-  (require 'romacs-agent-claude)
-  (require 'romacs-agent-idle))
+(require 'romacs-agent)
+(require 'romacs-agent-claude)
+(require 'romacs-agent-idle)
 
 (defmacro romacs-agent-idle-tests--with (fields &rest body)
   "BODY with `session', a live idle Claude thread of FIELDS whose last
 request, at time 1000, wrote a cache that lives an hour; `sent', what it
-is sent."
+is sent.  No observer of this editor's own sessions hears of it, nor does
+what is kept or counted of them change."
   (declare (indent 1))
-  `(let* ((romacs-agent--sessions (make-hash-table :test #'equal))
-          (romacs-agent--children (make-hash-table :test #'equal))
-          (romacs-agent-idle-compaction t)
-          (session (romacs-agent--make ,@fields :id "i" :harness 'claude :state 'idle :caught-up t
-                                       :context-used 300000 :done-seq 7
-                                       :driver-state (list :ready t :initialized t)))
-          (sent nil))
-     (puthash "i" session romacs-agent--sessions)
-     (romacs-agent--raise session '(:type cache :ttl 3600 :time 1000.0))
-     (cl-letf (((symbol-function 'process-live-p) (lambda (_) t))
-               ((symbol-function 'romacs-agent-send) (lambda (_s text &rest _) (push text sent))))
-       ,@body)))
+  ;; SMELL(test-stub): the option's tick, or a batch of rows, would run in this editor.
+  `(cl-letf (((symbol-function 'run-at-time) #'ignore))
+     (let* ((romacs-agent-event-functions nil)
+            (romacs-agent-worker-rows-functions nil)
+            (romacs-agent--held nil)
+            (romacs-agent--sessions (make-hash-table :test #'equal))
+            (romacs-agent--children (make-hash-table :test #'equal))
+            (romacs-agent--summaries (make-hash-table :test #'equal))
+            (romacs-agent--contacts (make-hash-table :test #'eq :weakness 'key))
+            (romacs-agent-ui--children-changed (make-hash-table :test #'eq))
+            (romacs-agent-ui--children-timer nil)
+            (romacs-agent-crew--versions romacs-agent-crew--versions)
+            (romacs-agent-idle--timer nil)
+            (romacs-agent-idle-compaction t)
+            (session (romacs-agent--make ,@fields :id "i" :harness 'claude :state 'idle :caught-up t
+                                         :context-used 300000 :done-seq 7
+                                         :driver-state (list :ready t :initialized t)))
+            (sent nil))
+       (puthash "i" session romacs-agent--sessions)
+       (romacs-agent--raise session '(:type cache :ttl 3600 :time 1000.0))
+       (cl-letf (((symbol-function 'process-live-p) (lambda (_) t))
+                 ((symbol-function 'romacs-agent-send) (lambda (_s text &rest _) (push text sent))))
+         ,@body))))
 
 (ert-deftest romacs-agent-idle-compacts-in-the-last-two-minutes ()
   (romacs-agent-idle-tests--with ()
