@@ -28,9 +28,9 @@ It is as wide as the search line, and looks as what is selected on Home."
 :end is the column a title ends before, sooner beside a long place.
 :place is that places end before, or nil: they show where titles have 30
 columns beside them."
-  (let* ((tags (and (>= width 66) (max 12 (min 34 (/ width 3)))))
+  (let* ((tags (and (>= width 66) (max 12 (min 34 (/ width (if library-ui-picking 4 3))))))
          (year (and (>= width 44) (- width 8 (or tags 0))))
-         (place (and (>= width 60) (>= (- year 16) 36) (- year 3))))
+         (place (and (>= width (if library-ui-picking 90 60)) (>= (- year 16) 36) (- year 3))))
     (list :width width :words (let ((words (seq-remove #'string-empty-p words))) (and words (regexp-opt words)))
           :tags tags :year year :place place
           :end (if year (- year 2) (- width 2))

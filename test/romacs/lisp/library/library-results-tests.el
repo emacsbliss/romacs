@@ -15,6 +15,16 @@
     (should (string-search title line))
     (should (string-match-p "  p\\. 412   2024" placed))))
 
+(ert-deftest library-results-picker-columns ()
+  "A drawer must not cut a title just to leave room for unused tags."
+  (let* ((library-ui-picking t)
+         (title "Glomerular filtration in health and disease")
+         (item (list :type 'paper :title title :tags '("kidney" "study") :year 2016))
+         (line (library-ui-results-line item (library-ui-results--layout nil 84))))
+    (should (string-search title line))
+    (should (string-search "study" line))
+    (should (<= (string-width line) 84))))
+
 (ert-deftest library-results-combining-mark-word-is-unknown-and-does-not-hang ()
   "A standalone combining mark folds to nothing and must not enter `:words'."
   (let* ((query (library-query-parse "book \u0301"))
