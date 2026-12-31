@@ -687,7 +687,9 @@ impl BrowserHost for Service {
     fn take_events(&mut self, replies_only: bool) -> Vec<BrowserEvent> {
         let mut mirror = self.shared.mirror();
         let events = if replies_only { mirror.take_wake().into_iter().collect() } else { mirror.take_events() };
-        self.shared.publish(&mirror);
+        // A parked handler still owns the page events. Keep them pending
+        // without waking our own wait. Every new push publishes and wakes.
+        self.shared.pending.store(mirror.pending(), Ordering::Release);
         events
     }
 
