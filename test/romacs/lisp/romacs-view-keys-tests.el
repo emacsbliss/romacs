@@ -12,6 +12,23 @@
 (define-derived-mode romacs-view-keys-test-help-mode help-mode "Child"
   (setq-local header-line-format "Columns"))
 
+(ert-deftest romacs-view-keys-keep-an-early-menu-setting ()
+  (dolist (setting '(nil ((ignore . "custom"))))
+    (let ((romacs-view-keys-menu setting))
+      (load "romacs-mode-menu" nil t)
+      (should (equal romacs-view-keys-menu setting)))))
+
+(ert-deftest romacs-view-keys-without-a-menu-reserve-no-action ()
+  (let ((romacs-view-keys--modes (romacs-menu-registry-make)) (romacs-view-keys-menu nil))
+    (with-temp-buffer
+      (romacs-view-keys-test-mode)
+      (local-set-key "m" #'dired-mark)
+      (romacs-view-keys-register 'romacs-view-keys-test-mode '((dired-mark . "mark")))
+      (dolist (line (list (romacs-view-keys--header)
+                          (romacs-view-keys-after "" '((dired-mark . "mark")))))
+        (should (string-search "mark" line))
+        (should-not (text-property-not-all 0 (length line) 'romacs-pane-reserve nil line))))))
+
 (ert-deftest romacs-view-keys-automatic-menu ()
   (with-temp-buffer
     (romacs-view-keys-test-mode)

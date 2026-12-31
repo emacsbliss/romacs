@@ -750,8 +750,6 @@ live replacements for any curated entry shadowed by a different command."
                 (vc-dir-mode . (romacs-menus-tools . romacs-menus-vc-dir-map))))
   (romacs-mode-menu-register-default (car spec) (cdr spec)))
 
-(setq romacs-view-keys-menu '((romacs-mode-menu . "keys")))
-
 ;; Mode, keys, and the mode's own way to open the menu, if any.
 (dolist (entry '((tabulated-list-mode)
                  (gnosis-study-mode . gnosis-study-help)))
