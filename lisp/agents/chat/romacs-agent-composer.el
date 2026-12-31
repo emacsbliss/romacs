@@ -596,9 +596,11 @@ window hooks run, each frame in turn is the selected one.")
 (defun romacs-agent-composer--chat-foot (chat width)
   "The foot of CHAT's composer, WIDTH columns wide."
   (when (buffer-live-p chat)
-    (let ((comp (buffer-local-value 'romacs-agent-log--composer chat)))
+    (let ((comp (buffer-local-value 'romacs-agent-log--composer chat))
+          ;; The keys are of the question that waits, if any.
+          (asked (romacs-layer-question-reads-p)))
       (with-current-buffer (if (buffer-live-p comp) comp chat)
-        (if-let* ((keys (romacs-attach-edit-keys)))
+        (if-let* (((not asked)) (keys (romacs-attach-edit-keys)))
             (romacs-agent-composer--keys-foot keys width)
           (romacs-agent-composer--foot
            (buffer-local-value 'romacs-agent-log--session chat) width
@@ -610,8 +612,7 @@ window hooks run, each frame in turn is the selected one.")
            :slash (and (buffer-live-p comp) (romacs-agent-composer-slash-match comp))
            :fx (buffer-local-value 'romacs-agent-composer--fx chat)
            :menu (and (buffer-live-p comp) romacs-agent-complete-ui--hint)
-           ;; The keys are of the question that waits, if any.
-           :away (or (not romacs-agent-composer--focused) (romacs-layer-question-reads-p))))))))
+           :away (or asked (not romacs-agent-composer--focused))))))))
 
 (defun romacs-agent-composer-refresh-foot (chat)
   "Say anew what CHAT's floating composer is: its foot, rim and placeholder."

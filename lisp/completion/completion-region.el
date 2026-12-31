@@ -316,7 +316,8 @@ the card closed meanwhile.  So this one stays, and then binds nothing.")
 
 (defun completion-region--outcome (result event current moved searching)
   "Translate a completed step's observations to a region event."
-  (cond ((eq result 'stale) 'late)
+  (cond ((eq event 'back) (if (and current (eq result t)) 'displayed 'leave))
+        ((eq result 'stale) 'late)
         ((not current) (cond ((not (eq event 'timer)) 'edited) (moved 'displaced) (t 'invalid)))
         ((eq result 'pending) (if searching 'searching 'pending))
         ((memq result '(hidden queued empty)) result)
@@ -360,7 +361,7 @@ the card closed meanwhile.  So this one stays, and then binds nothing.")
                          (and (eq result 'pending) romacs-capf--frame
                               (not (buffer-local-value 'romacs-complete--candidates romacs-capf--card)))))))
             (quit (setq outcome 'leave) (signal 'quit nil)))
-        (completion-region--finish data outcome (pcase outcome ('displaced phase) ('failed command))))
+        (completion-region--finish data outcome (pcase outcome ('displaced phase) ('failed (or command (eq event 'back))))))
       (if (eq outcome 'empty) (and (eq action 'search) 'empty) (not (memq outcome '(invalid failed)))))))
 
 (defun completion-region--callback (function &rest args)
@@ -484,9 +485,15 @@ Only roll back our own change, even if a later change hook signals."
   (and (romacs-layer-question-reads-p) (fboundp 'rmc--asking-toast)
        (rmc--asking-toast (romacs-chrome-root-frame window))))
 
+(defvar-local romacs-capf--life nil
+  "A symbol of its own for the time this buffer has its major mode.")
+
 (defun romacs-capf--place (window)
-  "WINDOW, its buffer, its point and the state of the text."
-  (list window (window-buffer window) (window-point window) (buffer-chars-modified-tick (window-buffer window))))
+  "WINDOW, its buffer, its point, the state of the text and whose completion it is.
+That ends with the major mode, as the card does (`romacs-capf--hooks')."
+  (with-current-buffer (window-buffer window)
+    (list window (current-buffer) (window-point window) (buffer-chars-modified-tick) completion-at-point-functions
+          (or romacs-capf--life (setq romacs-capf--life (make-symbol "life"))))))
 
 (defun romacs-capf--again ()
   "Return a function that opens the card again as it is, if nothing has changed.
@@ -507,9 +514,7 @@ It has the rows and the choice, and asks no table for them."
                  (not (romacs-capf--asked-p (selected-window))))
         (with-current-buffer (window-buffer)
           (let ((completion-extra-properties properties) (completion-in-region-mode-predicate predicate) (completion--provider provider))
-            (apply #'romacs-capf--open `(,@args ,restore)))
-          ;; Without room for it now, it is not to have Return.
-          (when (eq (car completion-region--state) 'lost) (romacs-capf-cancel)))))))
+            (apply #'romacs-capf--open `(,@args ,restore))))))))
 
 (defun romacs-capf--make-way ()
   "Close the card, as something else asks: after a question it is back."

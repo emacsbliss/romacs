@@ -734,9 +734,12 @@ returns what `rmc-after-question' has for this question."
       (unless rmc--asking
         (remove-hook 'minibuffer-setup-hook #'rmc--make-way)
         (remove-variable-watcher 'cursor-in-echo-area #'rmc--make-way))
-      (let ((mine (assq hide rmc--after)))
+      (let ((mine (assq hide rmc--after)) (last (car rmc--after)))
         (setq rmc--after (delq mine rmc--after))
-        (cddr mine)))))
+        (if (eq mine last) (cddr mine)
+          ;; Of a turn that ends before the one that asks over it, which has it to do then.
+          (nconc last (cddr mine))
+          nil)))))
 
 (defun rmc-after-question (function)
   "Call FUNCTION once the question that asks now has ended, however it does.

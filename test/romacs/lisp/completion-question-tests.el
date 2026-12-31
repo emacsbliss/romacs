@@ -142,6 +142,12 @@ Nil is for no card.  Fail if one shows while a question waits."
     (dolist (change (list (lambda () (save-excursion (goto-char (point-max)) (insert "\nmore")))
                           (lambda () (goto-char (point-min)))))
       (should-not (completion-question-tests--asks [?\r] change)))
+    ;; Whose completion it was is gone.
+    (let ((completion-at-point-functions completion-at-point-functions))
+      (should-not (completion-question-tests--asks [?\r] (lambda () (setq completion-at-point-functions nil)))))
+    (let ((map (current-local-map)))
+      (should-not (completion-question-tests--asks [?\r] #'fundamental-mode))
+      (use-local-map map))
     ;; Dismissed before, it stays so.
     (completion-question-tests--asks [?\r])
     (romacs-capf-cancel)
@@ -175,6 +181,23 @@ Nil is for no card.  Fail if one shows while a question waits."
         (execute-kbd-macro [f9 ?\r])
         (should shown)
         (should (= searched 0))))))
+
+;; Red when a list that has no room after the question still has the user's Return.
+(ert-deftest completion-question-gives-no-list-back-without-room ()
+  (completion-question-tests--with-source
+    (local-set-key "\r" #'newline)
+    (dolist (open (list #'completion-at-point (lambda () (completion-region-offer 1 '(("one") ("two")) #'ignore nil))))
+      (erase-buffer)
+      (insert "a")
+      (funcall open)
+      (execute-kbd-macro (kbd "C-n"))
+      (should (romacs-capf--chosen-p))
+      (let* ((room (symbol-function 'romacs-capf--room))
+             (completion-question-tests--waiting (lambda () (fset 'romacs-capf--room #'ignore))))
+        (unwind-protect (execute-kbd-macro [f9 ?\r ?\r])
+          (fset 'romacs-capf--room room)))
+      (should-not romacs-capf--source)
+      (should (equal (buffer-string) "a\n")))))
 
 ;; Red when a list that no question closed comes after one, and has the user's Return.
 (ert-deftest completion-question-gives-back-no-other-list ()
@@ -306,6 +329,7 @@ Nil is for no card.  Fail if one shows while a question waits."
 ;; Red when a draft names a key while the question has it.
 (ert-deftest completion-question-has-the-key-of-the-draft ()
   (require 'romacs-agent-composer)
+  (require 'romacs-attach)
   (completion-question-tests--with-source
     (setq-local romacs-agent-composer--chat (current-buffer) romacs-agent-log--composer (current-buffer)
                 romacs-agent-composer--focused t
@@ -314,6 +338,15 @@ Nil is for no card.  Fail if one shows while a question waits."
     (local-set-key [f8] #'romacs-agent-composer-send)
     (let ((sends (lambda () (and (string-search " send" (romacs-agent-composer--chat-foot (current-buffer) 60)) t))) drawn during)
       (cl-letf (((symbol-function 'romacs-agent-composer-refresh-foot) (lambda (_) (push (funcall sends) drawn))))
+        (should (funcall sends))
+        (let ((completion-question-tests--waiting (lambda () (setq during drawn))))
+          (execute-kbd-macro [f9 ?\r]))
+        (should during)
+        (should-not (memq t during))
+        (should (eq (car drawn) t))
+        ;; Nor the keys of the image that is selected in it.
+        (setq sends (lambda () (and (string-search "caption" (romacs-agent-composer--chat-foot (current-buffer) 90)) t)) drawn nil during nil)
+        (setq-local romacs-attach--selected 1)
         (should (funcall sends))
         (let ((completion-question-tests--waiting (lambda () (setq during drawn))))
           (execute-kbd-macro [f9 ?\r]))
