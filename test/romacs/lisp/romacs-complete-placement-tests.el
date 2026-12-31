@@ -402,7 +402,7 @@ chrome's bottom layers end and `window' has no placement."
           (let ((prefix (overlay-get romacs-complete--count-ov 'before-string))
                 (suffix (overlay-get romacs-complete--count-ov 'after-string)))
             (should prefix)
-            (should (= 2 (string-width prefix)))
+            (should (= 3 (string-width prefix)))
             (if (= size 14) (should-not suffix)
               (should (equal (get-text-property 1 'display suffix)
                              `(space :align-to (- right (,(string-pixel-width "1/1 ")))))))))))))

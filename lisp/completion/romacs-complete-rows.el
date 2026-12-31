@@ -377,7 +377,7 @@ INDENT gives a boxed row its padding.  HINT is (KEY . UNIT)."
     (when (and hint (= index (max 0 selected)))
       (setq cand (concat cand (romacs-complete--key-mark cand width hint))))
     (setq cand (concat cand "\n"))
-    (when (or (eql index selected) (and (= index 0) indent (eql selected -1)))
+    (when (or (eql index selected) (and (= index 0) hint (eql selected -1)))
       ;; On a box in a field: the ground of its text would reach over the room there.
       ;; Fields outline a choice.  Cards and panels fill the selected line.
       (if (and indent hint)

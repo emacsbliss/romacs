@@ -141,9 +141,17 @@
             (propertize "secret" 'display "Button"))
     (should (string-suffix-p "New agent a  Browser b Mail" (romacs-complete-file-tests--preview)))))
 
+(ert-deftest romacs-complete-preview-keeps-one-gap-across-faces ()
+  (with-temp-buffer
+    (insert "Before" (propertize "abc" 'display '(space :width 5)) "after")
+    (put-text-property 8 9 'face 'bold)
+    (should (string-suffix-p "Before after" (romacs-complete-file-tests--preview)))))
+
 (ert-deftest romacs-complete-directory-preview-matches-the-row-icon ()
   (let ((romacs-icons-mode t) (romacs-icons--font t) (romacs-icons-ascii nil)
         (romacs-icons-source 'romacs) (romacs-icons-surfaces '(completion)))
+    (should (string-prefix-p (concat (romacs-icons-for-completion 'file "/") "/  Directory")
+                             (romacs-complete--file-snapshot "/" '(directory) 48 10)))
     (let ((icon (romacs-icons-for-completion 'file "menus/")))
       (should (string-prefix-p (concat icon "menus")
                                (romacs-complete--file-snapshot "/ui/menus" '(directory "menu.el") 48 10))))))

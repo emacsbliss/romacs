@@ -56,13 +56,13 @@ Playback starts only on request."
 
 (defvar-local romacs-complete--page nil "Last ordinary page beside a preview, without its band.")
 
-(defun romacs-complete--page-lines (start end width)
+(defun romacs-complete--page-lines (start end width inset)
   "Draw only rows START to END not already on the last page."
   (when (< start end)
     (let ((count (- end start)))
-      (cddr (romacs-complete--layout (romacs-complete--prepare-rows start count) count nil width nil nil nil)))))
+      (cddr (romacs-complete--layout (romacs-complete--prepare-rows start count) count nil width inset nil nil)))))
 
-(defun romacs-complete--preview-page (start count width)
+(defun romacs-complete--preview-page (start count width &optional inset)
   "Reuse the overlap on plain file and command pages.  Other tables may
 annotate a whole page at once and must see every name together."
   (let* ((affix (romacs-complete--metadata-get 'affixation-function))
@@ -73,7 +73,7 @@ annotate a whole page at once and must see every name together."
       (let* ((romacs-complete--metadata
               (if commands '(metadata (category . command) (affixation-function . romacs-complete--command-keys))
                 romacs-complete--metadata))
-             (key (list width romacs-icons-mode romacs-icons-source romacs-icons-ascii romacs-icons-surfaces
+             (key (list width inset romacs-icons-mode romacs-icons-source romacs-icons-ascii romacs-icons-surfaces
                         (and commands (with-current-buffer (window-buffer (minibuffer-selected-window))
                                         (romacs-key-hint-generation)))))
              (old (and (eq (car romacs-complete--page) romacs-complete--candidates)
@@ -82,12 +82,18 @@ annotate a whole page at once and must see every name together."
              (first (or (car old) end))
              (low (min end (max start first)))
              (high (min end (max low (+ first (length (cdr old))))))
-             (rows (append (romacs-complete--page-lines start low width)
+             (rows (append (romacs-complete--page-lines start low width inset)
                            (take (- high low) (nthcdr (max 0 (- low first)) (cdr old)))
-                           (romacs-complete--page-lines high end width)))
+                           (romacs-complete--page-lines high end width inset)))
              (selected (- romacs-complete--index start)))
         (setq romacs-complete--page (cl-list* romacs-complete--candidates key start rows))
-        (cl-list* (and (<= 0 selected) (< selected (length rows)) selected) 0 (copy-sequence rows))))))
+        (let* ((lines (copy-sequence rows))
+               (current (and (<= 0 selected) (nthcdr selected lines))))
+          (when current
+            (let ((text (copy-sequence (car current))))
+              (add-face-text-property 0 (length text) 'romacs-complete-current 'append text)
+              (setcar current text)))
+          (cl-list* (and current selected) 0 lines))))))
 
 (defvar romacs-complete--preview-state nil
   "The selection last considered for preview, and where it would fit.")
@@ -141,6 +147,8 @@ callback for its snapshot.  It runs in the reader, after a short idle.")
                     buffer-display-table (romacs-layer-make-display-table 0 ?\s 1 ?\s))
         (erase-buffer))
       (set-window-buffer side buffer)
+      ;; The layer's rounded selection extends four pixels beyond the text.
+      (set-window-margins window 0 1)
       (set-window-margins side 1 1))))
 
 (defun romacs-complete--image (file type root columns lines)
@@ -175,7 +183,9 @@ callback for its snapshot.  It runs in the reader, after a short idle.")
     (romacs-complete--preview-stop)
     (let ((window romacs-complete--preview-window))
       (setq romacs-complete--preview-window nil)
-      (when (window-live-p window) (delete-window window)))
+      (when (window-live-p window)
+        (set-window-margins (frame-first-window (window-frame window)) 0 0)
+        (delete-window window)))
     (when-let* ((buffer (get-buffer romacs-complete--preview-buffer)))
       (with-current-buffer buffer
         (romacs-media-preview-clear)
@@ -275,7 +285,9 @@ callback for its snapshot.  It runs in the reader, after a short idle.")
       (let* ((start (point)) (end (progn (forward-line lines) (point)))
              (at start) parts)
         (while (< at end)
-          (let ((next (next-char-property-change at end)))
+          (let ((next (if (get-char-property at 'display)
+                          (next-single-char-property-change at 'display nil end)
+                        (next-char-property-change at end))))
             (push (romacs-complete--excerpt-part at next) parts)
             (setq at next)))
         (apply #'concat (nreverse parts))))))
@@ -366,7 +378,7 @@ callback for its snapshot.  It runs in the reader, after a short idle.")
       (romacs-complete--image file (cdr result) (romacs-chrome-root-frame) width lines)
     (let ((dir (eq (car result) 'directory))
           (title (file-name-nondirectory (directory-file-name file))))
-      (concat (romacs-complete--preview-heading 'file (if dir (file-name-as-directory title) title)
+      (concat (romacs-complete--preview-heading 'file (if dir (concat title "/") title)
                                                (if dir "Directory" (car result)) width)
               (if dir (mapconcat (lambda (entry) (concat (romacs-icons-for-completion 'file entry) entry))
                                  (cdr result) "\n")

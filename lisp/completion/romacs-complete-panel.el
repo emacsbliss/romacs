@@ -100,15 +100,18 @@ in, for their text to start where what is typed does.")
     (if (romacs-complete--text) (/ (window-body-width window t) (default-font-width))
       (window-width window))))
 
+(defun romacs-complete--icon-column-p ()
+  "Whether the panel keeps a column for icons, even on rows without one."
+  (let ((category (romacs-complete--metadata-get 'category)))
+    (and (romacs-icons-show-p 'completion) (not (bound-and-true-p nerd-icons-completion-mode))
+         (or (memq category '(library-item romacs-link))
+             (romacs-icons-for-completion category (if (and (eq category 'multi-category) (> romacs-complete--total 0))
+                                                       (aref romacs-complete--candidates 0) ""))))))
+
 (defun romacs-complete--display-count ()
   "Align the prompt with candidate names and the count with the right edge."
-  (let ((category (romacs-complete--metadata-get 'category)))
-    (romacs-complete--align-count
-     (and (romacs-icons-show-p 'completion) (not (bound-and-true-p nerd-icons-completion-mode))
-          (or (memq category '(library-item romacs-link))
-              (romacs-icons-for-completion category (if (and (eq category 'multi-category) (> romacs-complete--total 0))
-                                                        (aref romacs-complete--candidates 0) "")))
-          "  "))))
+  (romacs-complete--align-count
+   (and (romacs-complete--icon-column-p) (if (romacs-complete--given) "  " "   "))))
 
 (defun romacs-complete--prompt-selection ()
   "Highlight the prompt if selected, but for one in a box it was given: that
@@ -137,10 +140,9 @@ is a field, where such text would look marked."
 (defun romacs-complete--row-width ()
   (- (romacs-complete--window-width) (if (romacs-complete--given) 4 1)))
 
-(defun romacs-complete--panel-layout (start held)
+(defun romacs-complete--panel-layout (start held width inset)
   "Fit the rows from START, keeping the headings still while HELD."
   (let* ((rows (romacs-complete--prepare-rows start romacs-complete-count romacs-complete--titles))
-         (width (romacs-complete--row-width))
          (indent (and (romacs-complete--given) romacs-complete-indent))
          (hint (and indent
                     ;; Without its key the row of a field still looks as one.
@@ -148,24 +150,22 @@ is a field, where such text would look marked."
                             (string-trim (substring-no-properties (romacs-key-hints '((romacs-complete-insert . ""))))))
                           (if (romacs-complete--text) (list (default-font-width)) 1)))))
     (romacs-complete--layout
-     rows romacs-complete-count romacs-complete--index width indent hint
+     rows romacs-complete-count romacs-complete--index width (or indent inset) hint
      (and held romacs-complete--titles-above)
      (and (not romacs-complete--preview-limit) (not (romacs-complete--cached-column width))
           (romacs-complete--has-notes-p) romacs-complete--candidates))))
 
-(defun romacs-complete--panel-lines ()
-  "Prepare the visible rows, holding them still during a press."
+(cl-defun romacs-complete--panel-lines (&optional (width (romacs-complete--row-width)))
+  "Prepare the visible rows at WIDTH, holding them still during a press."
   (let* ((held (romacs-gesture-shows-p (list romacs-complete--candidates)))
          (start (if held romacs-complete--scroll (romacs-complete--compute-scroll romacs-complete-count)))
+         ;; An icon can paint beyond its cell.  A field supplies its own inset.
+         (inset (and (not (romacs-complete--given)) (romacs-complete--icon-column-p) 1))
          (layout (or (and romacs-complete--preview-limit
-                          (romacs-complete--preview-page start romacs-complete-count (romacs-complete--row-width)))
-                     (romacs-complete--panel-layout start held))))
+                          (romacs-complete--preview-page start romacs-complete-count width inset))
+                     (romacs-complete--panel-layout start held width inset))))
     (setq romacs-complete--current-line (car layout)
           romacs-complete--titles-above (cadr layout))
-    (when (and romacs-complete--preview-limit romacs-complete--current-line)
-      (let ((line (nthcdr romacs-complete--current-line (cddr layout))))
-        (setcar line (romacs-ui-block (car line) :id 'current :face 'romacs-complete-current
-                                     :radius 5 :inset-right '(5)))))
     (cddr layout)))
 
 ;; Romacs: the rows go into the layer's candidate buffer; vertico puts
@@ -183,7 +183,7 @@ is a field, where such text would look marked."
           (insert (romacs-ui-block (apply #'concat lines) :id 'rows :pad (list 0 over 0 0))))
         (when lines (delete-char -1))
         (goto-char (point-min))))
-    (romacs-complete--show buffer (length lines) (unless romacs-complete--preview-limit (romacs-complete--marked-line)))))
+    (romacs-complete--show buffer (length lines) (romacs-complete--marked-line))))
 
 (defvar-local romacs-complete--input-hints nil
   "The reader's commands for accepting free input, for `romacs-key-hints'.")
