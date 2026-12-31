@@ -241,7 +241,7 @@ derived by `romacs-theme-rules'."
     (romacs-complete-current :background glass-selection :extend t :foreground (text fg glass-selection))
     ;; Matches show in lists and on glass, on plain and selected rows.
     (romacs-complete-match :foreground match-ink :weight bold)
-    (romacs-list-match :foreground bg :background match-ink :weight bold)
+    (romacs-list-match :foreground (text fg bg-match bg-highlight) :background bg-match :weight bold)
     (romacs-complete-prompt :foreground (text fg-dim* glass))
     (completions-common-part :foreground (text accent bg selection))
     (romacs-comment :foreground (dim comment))
