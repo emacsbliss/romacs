@@ -12,6 +12,8 @@
          (selected (eq surface 'romacs-complete-current))
          (colour (lambda (face) (face-foreground (or (cadr (assq face faces)) face) nil t)))
          (name (funcall colour (if selected 'romacs-complete-current 'default))))
+    (when selected
+      (should (>= (romacs-color-contrast bg (face-background 'romacs-layer-glass nil t)) 1.33)))
     (dolist (face '(completions-annotations romacs-ui-muted romacs-complete-multiline))
       (let ((note (funcall colour face)))
         (should (>= (romacs-color-contrast note bg) 4.5))

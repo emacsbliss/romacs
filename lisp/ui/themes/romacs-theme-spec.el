@@ -180,15 +180,15 @@ When trying a selection TINT, return nil if it leaves no such colour."
 most 22%, leaving a readable match distinct from the text on both the
 glass and the row.  GET reads a slot."
   (let* ((glass (funcall get 'glass)) (accent (funcall get 'accent))
-         (amounts '(0.22 0.18 0.14 0.1 0.06 0.03)) first found)
+         (amounts '(0.22 0.18 0.14 0.1 0.06 0.03)) found)
     (while (and amounts (not found))
-      (let ((tint (romacs-color-mix glass accent (car amounts))))
-        (when (romacs-theme--shared-aa-p glass tint)
-          (unless first (setq first tint))
-          (when (romacs-theme--match-ink get tint) (setq found tint))))
-      (setq amounts (cdr amounts)))
-    ;; On a monochrome palette the weight alone can distinguish a hit.
-    (or found first glass)))
+      (let ((tint (romacs-color--floor-on (romacs-color-mix glass accent (pop amounts)) (list glass) 1.33)))
+        (when (and (romacs-theme--shared-aa-p glass tint) (romacs-theme--match-ink get tint))
+          (setq found tint))))
+    ;; If a lighter band leaves no readable ink, darken it (and conversely).
+    (or found
+        (romacs-color--floor-on (romacs-color-lift glass (if (eq (funcall get 'mode) 'light) 0.1 -0.1))
+                                (list glass) 1.33))))
 
 (defconst romacs-theme-rules
   '(;; The base slots a short palette leaves out.
