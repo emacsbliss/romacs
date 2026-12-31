@@ -16,6 +16,10 @@ use romacs_browser_proto::{PageEvent, PageState, Push};
 
 use crate::{adblock_cef, state, video};
 
+pub(crate) fn identifier(frame: &Frame) -> String {
+    CefString::from(&frame.identifier()).to_string()
+}
+
 /// The client of the page called PAGE.
 pub fn client(
     page: u64,
@@ -92,6 +96,7 @@ wrap_client! {
         frames: Option<video::Frames>,
     }
     impl Client {
+        fn context_menu_handler(&self) -> Option<ContextMenuHandler> { Some(crate::menu::Menu::new(self.page)) }
         fn display_handler(&self) -> Option<DisplayHandler> { Some(Display::new(self.page)) }
         fn life_span_handler(&self) -> Option<LifeSpanHandler> { Some(Lifespan::new(self.page, self.private)) }
         fn load_handler(&self) -> Option<LoadHandler> { Some(Load::new(self.page, self.frames.clone())) }
@@ -166,6 +171,7 @@ wrap_load_handler! {
         }
         fn on_load_start(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, _transition_type: TransitionType) {
             let Some(frame) = frame else { return };
+            crate::menu::loading(self.page, frame);
             let main = frame.is_main() != 0;
             let url = CefString::from(&frame.url()).to_string();
             if main && is_blank(self.page, &url) { return }
@@ -180,7 +186,7 @@ wrap_load_handler! {
                 // The new document has focused nothing yet.
                 entry.dirty |= std::mem::take(&mut entry.state.editable_focus);
                 // Nor is a button down on it.
-                entry.buttons = 0;
+                entry.pointer.buttons = 0;
                 entry.video.epoch += 1;
                 Some(entry.video.epoch)
             });
@@ -345,7 +351,7 @@ wrap_request_handler! {
             state::with(|helper| {
                 helper.fail_calls(self.page, &format!("page {} crashed", self.page));
                 if let Some(entry) = helper.pages.get_mut(&self.page) {
-                    entry.buttons = 0;
+                    entry.pointer.buttons = 0;
                 }
                 helper.event(self.page, PageEvent::Crashed, status);
             });

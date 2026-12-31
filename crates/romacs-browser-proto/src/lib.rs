@@ -33,6 +33,8 @@
 //! began before it asked.
 
 pub mod endpoint;
+mod menu;
+pub use menu::ContextMenu;
 pub mod prompt;
 pub mod stage;
 
@@ -458,6 +460,7 @@ pub enum Push {
     PrivatePopupOpened { opener: u64, page: u64, url: String, disposition: PopupDisposition },
     /// The user followed a `mailto:` link in PAGE, which stays where it is.
     Mailto { page: u64, url: String },
+    ContextMenu { page: u64, menu: ContextMenu },
 }
 
 impl Push {
@@ -476,6 +479,7 @@ impl Push {
             Push::PopupOpened { opener, page, url, disposition } => (kind::POPUP_OPENED, w.u64(*opener).u64(*page).str(url).u8(disposition.code())),
             Push::PrivatePopupOpened { opener, page, url, disposition } => (kind::PRIVATE_POPUP_OPENED, w.u64(*opener).u64(*page).str(url).u8(disposition.code())),
             Push::Mailto { page, url } => (kind::MAILTO, w.u64(*page).str(url)),
+            Push::ContextMenu { page, menu } => (kind::CONTEXT_MENU, menu.write(w.u64(*page))),
         };
         (kind, w.finish())
     }
@@ -510,6 +514,7 @@ impl Push {
                 }
             }
             kind::MAILTO => Push::Mailto { page: r.u64()?, url: r.str()?.to_owned() },
+            kind::CONTEXT_MENU => Push::ContextMenu { page: r.u64()?, menu: ContextMenu::read(&mut r)? },
             _ => return Ok(None),
         }))
     }

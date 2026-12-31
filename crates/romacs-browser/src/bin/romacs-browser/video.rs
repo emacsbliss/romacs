@@ -8,6 +8,7 @@ use cef::*;
 use romacs_browser_proto::Push;
 use serde_json::{Value, json};
 
+use crate::client::identifier;
 use crate::state::{self, Life, Profile};
 
 mod playlist;
@@ -59,10 +60,6 @@ struct Pending {
     kind: &'static str,
     url: String,
     hls: Option<playlist::Body>,
-}
-
-fn identifier(frame: &Frame) -> String {
-    CefString::from(&frame.identifier()).to_string()
 }
 
 fn location(frame: &Frame) -> Option<String> {

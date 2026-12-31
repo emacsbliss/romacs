@@ -99,6 +99,19 @@ fn page_state(state: &PageState) -> BrowserPageState {
                        can_go_back: state.can_go_back, can_go_forward: state.can_go_forward, editable_focus: state.editable_focus, dead: false }
 }
 
+fn menu_fields(menu: romacs_browser_proto::ContextMenu) -> Fields {
+    use BrowserField::{Flag, Int, Text, Texts};
+    vec![
+        (":serial", Int(i64::try_from(menu.serial).unwrap_or_default())),
+        (":x", Int(menu.x.into())), (":y", Int(menu.y.into())),
+        (":link", Text(menu.link)), (":raw-link", Text(menu.raw_link)),
+        (":image", Text(menu.image)), (":selection", Text(menu.selection)),
+        (":editable", Flag(menu.editable)), (":edit-flags", Int(menu.edit_flags.into())),
+        (":misspelling", Text(menu.misspelling)), (":suggestions", Texts(menu.suggestions)),
+        (":omitted", Texts(menu.omitted)),
+    ]
+}
+
 impl Mirror {
     /// A page opened at URL, loading, its load serial [`FIRST_LOAD`].
     pub(crate) fn open(&mut self, page: u64, url: &str, awaiting_private: bool) {
@@ -147,6 +160,9 @@ impl Mirror {
             Push::PopupOpened { opener, page, url, disposition } => self.popup(opener, page, &url, disposition, false),
             Push::PrivatePopupOpened { opener, page, url, disposition } => self.popup(opener, page, &url, disposition, true),
             Push::Mailto { page, url } => self.push_fields(page, BrowserEventKind::Mailto, vec![(":url", BrowserField::Text(url))]),
+            Push::ContextMenu { page, menu } => {
+                if self.pages.contains_key(&page) { self.push_fields(page, BrowserEventKind::ContextMenu, menu_fields(menu)); }
+            }
         }
     }
 

@@ -1,0 +1,186 @@
+//! Clicks go through the session's actual pointer path, including the up.
+use std::sync::atomic::Ordering;
+
+use romacs_browser_proto::{Ask, Button, ContextMenu, Mouse, Push, Request};
+use serde_json::{Value, json};
+
+use super::http::{http_response, http_serve};
+use super::private::open_private;
+use super::runtime::cef;
+use super::session::{Session, next_prompt, scratch, shut, spawn, staged, value_of, viewport};
+
+const PAGE: &str = r#"<!doctype html><style>
+* { margin:0; border:0; padding:0; font:20px/40px monospace }
+body>* { display:block; width:350px; height:40px } iframe {height:100px}
+</style><div oncontextmenu="event.preventDefault(); window.stoppedHere=true">site</div>
+<div id=shadow></div><img src=/image.svg><iframe id=child src=/field></iframe><iframe id=ad></iframe>
+<script>
+shadow.attachShadow({mode:'closed'}).innerHTML='<a href=/shadow>shadow link</a>';
+function load(frame,url) {
+  return new Promise(resolve=>{
+    frame.onload=()=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true)));
+    frame.src=url;
+  });
+}
+function field(op) {
+  return new Promise(resolve=>{
+    onmessage=e=>resolve(e.data);
+    child.contentWindow.postMessage(op,'*');
+  });
+}
+</script>"#;
+const FIELD: &str = r"<!doctype html><style>
+* {margin:0; padding:0; border:0; font:20px/40px monospace}
+input,a {display:block; width:300px; height:40px}
+</style><a href=/destination>frame link</a><input id=f value=selected>
+<script>
+let last;
+function reply() {
+  last=f.value;
+  parent.postMessage(last,'*');
+}
+onmessage=e=>{
+  if(e.data==='select') f.select();
+  // The helper queues edits. The reply can precede the renderer's input event.
+  if(e.data==='change' && f.value===last) f.addEventListener('input',reply,{once:true});
+  else reply();
+};
+</script>";
+const IMAGE: &str = "<svg xmlns='http://www.w3.org/2000/svg' width='300' height='40'><rect width='100%' height='100%'/></svg>";
+
+fn site(head: &str) -> String {
+    let (mime, body) = if head.starts_with("GET /image.svg ") {
+        ("image/svg+xml", if head.contains("id=private") { IMAGE } else { "<svg/>" })
+    } else if head.starts_with("GET /field") {
+        ("text/html", FIELD)
+    } else {
+        ("text/html", PAGE)
+    };
+    http_response("200 OK", &format!("Content-Type: {mime}\r\nCache-Control: no-store\r\n"), body)
+}
+
+fn click(session: &mut Session, y: i32) {
+    let button = Button::Right;
+    for action in [Mouse::Move, Mouse::Down { button, clicks: 1 }, Mouse::Up { button, clicks: 1 }] {
+        session.send(&Request::Mouse { page: 1, action, x: 24, y, mods: 0 });
+    }
+}
+
+fn menu(session: &mut Session, y: i32) -> ContextMenu {
+    click(session, y);
+    let push = session.until("context menu", |push| matches!(push, Push::ContextMenu { .. }));
+    let Push::ContextMenu { page: 1, menu } = push else { panic!("{push:?}") };
+    assert_eq!((menu.x, menu.y), (24, y));
+    menu
+}
+
+fn script(session: &mut Session, expression: &str) -> Value {
+    let params = json!({"expression": expression, "returnByValue": true, "awaitPromise": true});
+    session.send(&Request::Call { page: 1, request: 11, method: "Runtime.evaluate".into(), params: params.to_string() });
+    value_of(session, 11)
+}
+
+fn act(session: &mut Session, params: &Value, accepted: bool) {
+    session.send(&Request::Call { page: 1, request: 12, method: "Romacs.page.menu".into(), params: params.to_string() });
+    let answer = session.until("menu reply", |push| matches!(push, Push::Reply { request: 12, .. }));
+    let Push::Reply { ok, result, .. } = answer else { unreachable!() };
+    assert_eq!(ok, accepted, "{params}: {result}");
+    if !accepted { assert_eq!(result, "the page moved on"); }
+}
+
+fn open(session: &mut Session, url: &str, private: bool) {
+    if private {
+        open_private(session, 1, url);
+    } else {
+        session.send(&Request::Open { page: 1, url: url.into(), viewport: viewport(), hidden: false, load: 1 });
+        session.wait_for_load(1, 1);
+    }
+    session.send(&Request::Focus { page: 1, focused: true });
+}
+
+fn select(session: &mut Session) -> u64 {
+    assert_eq!(script(session, "field('select')"), "selected");
+    let target = menu(session, 180);
+    assert_eq!(target.selection, "selected");
+    assert_eq!(target.edit_flags & 0x1c, 0x1c);
+    target.serial
+}
+
+#[test]
+fn the_site_gets_first_refusal_then_chromium_identifies_even_hidden_targets() {
+    let Some(runtime) = cef() else { return };
+    let dir = scratch("menu-targets");
+    let (url, stop) = http_serve(site);
+    let (child, mut s) = spawn(&staged(&runtime, &dir.join("stage")), &dir.join("profile"));
+    open(&mut s, &url, false);
+    click(&mut s, 20);
+    assert_eq!(menu(&mut s, 60).link, format!("{url}shadow"));
+    assert_eq!(script(&mut s, "window.stoppedHere"), true);
+    let other = url.replace("127.0.0.1", "localhost");
+    assert_eq!(script(&mut s, &format!("load(child,'{other}field')")), true);
+    assert_eq!(menu(&mut s, 140).raw_link, format!("{other}destination"));
+    let serial = select(&mut s);
+    assert_eq!(script(&mut s, "load(ad,'/field')"), true);
+    act(&mut s, &json!({"serial": serial, "delete": true}), true);
+    assert_eq!(script(&mut s, "field('change')"), "");
+    act(&mut s, &json!({"serial": serial, "paste": "hello"}), true);
+    assert_eq!(script(&mut s, "field('change')"), "hello");
+    stop.store(true, Ordering::Release);
+    shut(child, s);
+}
+
+fn refused(s: &mut Session, serial: u64) {
+    act(s, &json!({"serial": serial, "delete": true}), false);
+    act(s, &json!({"serial": serial, "paste": "wrong"}), false);
+    act(s, &json!({"serial": serial, "replace": "wrong"}), false);
+    assert_eq!(script(s, "field('read')"), "selected");
+}
+
+#[test]
+fn edits_belong_to_one_click_in_one_focused_document() {
+    let Some(runtime) = cef() else { return };
+    let (url, stop) = http_serve(site);
+    let (third, stop_third) = http_serve(site);
+    for private in [false, true] {
+        let dir = scratch(if private { "menu-private-frame" } else { "menu-frame" });
+        let (child, mut s) = spawn(&staged(&runtime, &dir.join("stage")), &dir.join("profile"));
+        open(&mut s, &url, private);
+        let first = select(&mut s);
+        assert_eq!(script(&mut s, "load(child,'/field2')"), true);
+        assert_eq!(script(&mut s, "field('select')"), "selected");
+        refused(&mut s, first);
+        let second = select(&mut s);
+        assert_ne!(first, second);
+        refused(&mut s, first);
+        let other = url.replace("127.0.0.1", "localhost");
+        assert_eq!(script(&mut s, &format!("load(child,'{other}field')")), true);
+        let cross = select(&mut s);
+        assert_eq!(script(&mut s, &format!("load(child,'{third}field')")), true);
+        assert_eq!(script(&mut s, "field('select')"), "selected");
+        refused(&mut s, cross);
+        shut(child, s);
+    }
+    stop.store(true, Ordering::Release);
+    stop_third.store(true, Ordering::Release);
+}
+
+#[test]
+fn saving_a_private_image_asks_for_a_path_and_sends_the_private_cookie() {
+    let Some(runtime) = cef() else { return };
+    let dir = scratch("menu-save");
+    let (url, stop) = http_serve(site);
+    let (child, mut s) = spawn(&staged(&runtime, &dir.join("stage")), &dir.join("profile"));
+    open(&mut s, &url, true);
+    let image = menu(&mut s, 100).image;
+    assert_eq!(image, format!("{url}image.svg"));
+    assert_eq!(script(&mut s, "document.cookie='id=private'"), "id=private");
+    act(&mut s, &json!({"save": image}), true);
+    let (prompt, ask) = next_prompt(&mut s);
+    assert!(matches!(&ask, Ask::Download { url, name, .. } if url.is_empty() && name == "image.svg"), "{ask:?}");
+    let target = dir.join("saved.svg");
+    s.send(&Request::PromptReply { prompt, ok: true, values: vec![target.display().to_string()] });
+    s.until("saved image", |push| matches!(push, Push::Download { page: 1, download } if download.status.ended()));
+    assert_eq!(std::fs::read_to_string(target).as_deref().ok(), Some(IMAGE));
+    stop.store(true, Ordering::Release);
+    shut(child, s);
+}
