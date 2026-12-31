@@ -371,6 +371,23 @@
         (should (equal sent '((1 . 4) (1 . 4) (1 . 3)))))
       (funcall (nth 3 b)))))
 
+(ert-deftest romacs-agent-browser-line-own-question-after-first-fill ()
+  "A refused click after a fill cannot make the fill’s question predate the act."
+  (romacs-agent-browser-line--with-page
+    (puthash 1 (cons (current-buffer) now) romacs-agent-browser--opened)
+    (let ((n 0) answers)
+      (setq effect (lambda () (when (= (cl-incf n) 2) (signal 'romacs-browser-asking '(1 not-sent)))))
+      (cl-letf (((symbol-function 'romacs-browser-answer) (lambda (_ ok &rest _) (push ok answers))))
+        (let ((a (romacs-agent-browser--act
+                  (romacs-mcp--object "page" 1 "fill" [[2 "a"]] "action" "click" "ref" 4 "dialog" "accept"))))
+          (should (eq (car-safe a) 'romacs-mcp--deferred))
+          (romacs-agent-browser--claim-question 1 '(:type confirm :prompt 5 :message "Send?"))
+          (should (equal answers '(t)))
+          (setq now 11.1)
+          (should (funcall (nth 1 a)))
+          (should (equal sent '((1 . 4) (1 . 2))))
+          (funcall (nth 3 a)))))))
+
 (ert-deftest romacs-agent-browser-line-refused-after-input ()
   "Refused key-up, second key or field readback cannot undo sent input."
   (dolist (step '(up next read))
@@ -387,7 +404,8 @@
           (let* ((args (if (eq step 'read) (romacs-mcp--object "page" 1 "fill" [[2 "a"]] "action" "click" "ref" 4)
                          (romacs-mcp--object "page" 1 "action" "press" "text" "x y")))
                  (note (gethash "note" (romacs-agent-browser--act args))))
-            (should (string-match-p (if (eq step 'read) "interrupted fill 2.*not done: click" "interrupted press") note))
+            (should (string-match-p (if (eq step 'read) "interrupted fill 2.*not done: click"
+                                      "interrupted press.*not done: y") note))
             (should (string-search "before trying again" note))))))))
 
 (ert-deftest romacs-agent-browser-line-helper-dies-with-a-waiter ()

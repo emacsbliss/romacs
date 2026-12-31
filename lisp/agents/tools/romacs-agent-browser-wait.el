@@ -306,12 +306,13 @@ not asked)."
     ('before-unload (not (equal policy "dismiss")))
     ((or 'confirm 'prompt) (equal policy "accept"))))
 
-(defun romacs-agent-browser--stopped-note (left action acted &optional reason done)
-  "Report fills DONE, fills LEFT and ACTION, attempted when ACTED.
+(defun romacs-agent-browser--stopped-note (left action acted &optional reason done keys)
+  "Report fills DONE, fills LEFT, ACTION attempted when ACTED and unsent KEYS.
 REASON distinguishes a quit and a refused call from an open dialog."
   (let* ((name (lambda (step) (format "fill %d" (car step))))
          (steps (append (mapcar name left)
-                        (and action (or (not acted) (memq reason '(not-sent blocked partial))) (list action)))))
+                        (and action (or (not acted) (memq reason '(not-sent blocked partial))) (list action))
+                        (and keys (list keys)))))
     (cond (done (format "Already sent: %s; not done: %s" (mapconcat name done ", ") (string-join steps ", ")))
           ((null steps) nil)
           ((memq reason '(not-sent blocked))

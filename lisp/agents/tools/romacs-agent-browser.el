@@ -501,18 +501,36 @@ The page can still move focus in the milliseconds between this check and input."
               (list :note (format "Files selected: %d" (length files))))
     ("click" (romacs-agent-browser--act-on page ref 'click))
     ((or "type" "select") (list :fields (list (romacs-agent-browser--fill-one page ref text))))
-    ("press" (if ref
-                 (progn (romacs-agent-browser--act-on page ref 'focus)
-                        (romacs-agent-browser--after-input (romacs-agent-browser--ready page ref t)))
-               (romacs-agent-browser--press page (pop presses)))
-             (romacs-agent-browser--after-input
-               (dolist (press presses)
-                 (romacs-agent-browser--step-page (romacs-agent-browser--owner page))
-                 (romacs-agent-browser--press page press))))))
+    ("press" (romacs-agent-browser--send-keys page ref text presses))))
+
+(defun romacs-agent-browser--send-keys (page ref text presses)
+  "Send PRESSES from TEXT to PAGE, focusing REF first when given.
+On interruption report only keys whose key-down was never sent."
+  (let ((left presses) sent)
+    (condition-case problem
+        (progn
+          (when ref
+            (romacs-agent-browser--act-on page ref 'focus)
+            (setq sent t)
+            (romacs-agent-browser--ready page ref t)
+            (setq ref nil))
+          (while left
+            (when sent (romacs-agent-browser--step-page (romacs-agent-browser--owner page)))
+            (romacs-agent-browser--press page (car left))
+            (pop left)
+            (setq sent t)))
+      (romacs-browser-asking
+       ;; A refused key-down is still due. A refused key-up is partial.
+       (let ((refused (eq (nth 2 problem) 'not-sent)))
+         (unless (or ref refused) (pop left))
+         (unless (or sent (and left (not refused))) (signal (car problem) (cdr problem)))
+         (signal 'romacs-browser-asking
+                 (list page 'partial
+                       (and left (key-description (vconcat (last (romacs-agent-browser-keys text) (length left))))))))))))
 
 (defun romacs-agent-browser--input (watch left action ref text presses files)
   "Fill LEFT then perform ACTION on REF with TEXT, PRESSES and FILES for WATCH."
-  (let ((page (car watch)) (steps left) fields did acted asked)
+  (let ((page (car watch)) (steps left) fields did acted asked keys)
     (condition-case problem
         (progn
           (let* ((before (romacs-agent-browser--head page 1)) (state (romacs-agent-browser--state page)))
@@ -530,7 +548,7 @@ The page can still move focus in the milliseconds between this check and input."
        (user-error "%s. %s" (error-message-string problem)
                    (romacs-agent-browser--stopped-note left action nil nil (seq-take steps (length fields)))))
       (romacs-browser-asking
-       (setq asked (or (nth 2 problem) 'interrupted))
+       (setq asked (or (nth 2 problem) 'interrupted) keys (nth 3 problem))
        (when (and (eq asked 'not-sent) (gethash page romacs-agent-browser--opened))
          (unless fields (romacs-agent-browser--put watch :input 'refused))
          (setq asked 'blocked)))
@@ -544,7 +562,7 @@ The page can still move focus in the milliseconds between this check and input."
      :requested (if (plist-member (cdr watch) :requested) (plist-get (cdr watch) :requested) (plist-get did :downloads))
      :not-sent (or (eq asked 'not-sent) (and (eq asked 'partial) (not (gethash page romacs-agent-browser--opened))))
      :interrupted (and acted (eq asked 'interrupted) action)
-     :note (or (plist-get did :note) (and asked (romacs-agent-browser--stopped-note left action acted asked)))
+     :note (or (plist-get did :note) (and asked (romacs-agent-browser--stopped-note left action acted asked nil keys)))
      :until-start (min (+ (float-time) (romacs-agent-browser--act-start action did asked))
                        (or (plist-get (cdr watch) :until-start) most-positive-fixnum)))))
 
