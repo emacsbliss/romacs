@@ -696,8 +696,6 @@
     ready(ref, keys) {
       const el = elementOf(ref);
       if (!el) return {gone: true};
-      // document.open() clears listeners but keeps this world. Reusing the handler avoids duplicates.
-      listen();
       if (!keys) received.delete(inputTarget(el));
       return refusal(el, keys) || (keys ? {} : {line: lineOf(el, true)});
     },
@@ -709,6 +707,8 @@
     },
     head,
     call(base, name, ...args) {
+      // document.open() clears listeners but keeps this world. Reusing the handler avoids duplicates.
+      listen();
       if (nextId < base) nextId = base;
       const value = window.__romacsRead[name](...args);
       return {value, next: nextId};
@@ -722,7 +722,7 @@ and `call'.  Returns the world's token, which its callers check it still has.")
 
 ;; Bump the world name when the script changes so open pages install it.
 (defconst romacs-browser--read-world
-  (list "romacs-read-3" "__romacsRead" romacs-browser--read-script)
+  (list "romacs-read-4" "__romacsRead" romacs-browser--read-script)
   "The read world, as `romacs-browser-world-call' takes it.")
 
 (provide 'romacs-browser-read-script)

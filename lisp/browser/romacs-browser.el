@@ -268,9 +268,9 @@ it asks the user (a `prompt' event's)."
 (defun romacs-browser-user-gesture (page timeout)
   "Register user input on PAGE before a script, waiting at most TIMEOUT seconds.
 Chromium counts a second scripted download as automatic even with
-userGesture set and can block the site.  It counts this buttonless
-press as input without sending an event to the page.  This is
-undocumented.  If CEF stops counting it,
+userGesture set and can block the site.  This buttonless press can
+focus the page but sends it no mouse event.  Chromium does not
+document this behavior.  If CEF stops counting the press as input,
 `romacs-agent-browser-one-download-per-click-on-cef' will fail."
   (romacs-browser-call page "Input.dispatchMouseEvent"
                        '(:type "mousePressed" :button "none" :x -10 :y -10) timeout))
