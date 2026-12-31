@@ -5,8 +5,8 @@
 //! run Fontconfig's refresh and could reload it mid-question; callers hold
 //! `fontconfig_catalog::serialize()` while they use these handles.
 //!
-//! The `fontconfig` crate (0.11) owns the patterns the catalog builds and
-//! their strings. The rest is here, one owner per handle, each call beside
+//! The `fontconfig` crate (0.11) makes the patterns the catalog builds, each
+//! kept inside a [`Pattern`], and adds their strings. The rest is here, one owner per handle, each call beside
 //! why it is sound, because the crate asks only Fontconfig's current
 //! configuration, has no handle for a held one (`FcConfigReference`,
 //! `FcInitBringUptoDate`), and cannot add a language set to a pattern, read
@@ -15,7 +15,6 @@
 //! only a `char`; a character required of a font can be any `u32` Lisp names,
 //! and dropping one that is no `char` would loosen the question.
 
-use fontconfig::Pattern;
 use fontconfig_sys as sys;
 use std::ffi::{CStr, c_int};
 use std::marker::PhantomData;
@@ -46,32 +45,48 @@ impl<T> Drop for Owned<T> {
     }
 }
 
-/// Require CHARSET of PATTERN's fonts; false when Fontconfig refuses.
-pub(crate) fn add_charset(pattern: &mut Pattern<'_>, charset: &CharSet) -> bool {
-    // UNSAFE(fontconfig 0.11 has no charset of any u32: module doc)
-    // SAFETY: both are live and the key is NUL-terminated; Fontconfig takes
-    // its own reference to the charset.
-    unsafe {
-        sys::FcPatternAddCharSet(pattern.as_mut_ptr(), fontconfig::FC_CHARSET.as_ptr(), charset.0.get()) != 0
+/// A pattern this process built, sole owner of its C pattern: made only by
+/// `new` and never lent out. The crate's own `Pattern` can share its C
+/// pattern with another (its `FontSet::iter`), and a change through one would
+/// free a string borrowed from the other.
+pub(crate) struct Pattern(fontconfig::Pattern<'static>);
+
+impl Pattern {
+    pub fn new(fc: &'static fontconfig::Fontconfig) -> Option<Self> {
+        fontconfig::Pattern::new(fc).ok().map(Self)
     }
-}
 
-/// Require LANGS of PATTERN's fonts; false when Fontconfig refuses.
-pub(crate) fn add_langset(pattern: &mut Pattern<'_>, langs: &LangSet) -> bool {
-    // UNSAFE(fontconfig 0.11 has no language set to add: module doc)
-    // SAFETY: both are live and the key is NUL-terminated; Fontconfig copies
-    // the language set.
-    unsafe { sys::FcPatternAddLangSet(pattern.as_mut_ptr(), fontconfig::FC_LANG.as_ptr(), langs.0.get()) != 0 }
-}
+    /// Add VALUE under KEY; false when Fontconfig refuses.
+    pub fn add_string(&mut self, key: &CStr, value: &CStr) -> bool {
+        self.0.add_string(key, value).is_ok()
+    }
 
-/// Apply CONFIG's match rules, then the defaults, as a pattern is prepared
-/// for matching or sorting.
-pub(crate) fn substitute(pattern: &mut Pattern<'_>, config: &Config) {
-    // UNSAFE(fontconfig 0.11 asks only the current configuration: module doc)
-    // SAFETY: the pattern and the configuration are live.
-    unsafe {
-        sys::FcConfigSubstitute(config.0.get(), pattern.as_mut_ptr(), sys::FcMatchPattern);
-        sys::FcDefaultSubstitute(pattern.as_mut_ptr());
+    /// Require CHARSET of the fonts; false when Fontconfig refuses.
+    pub fn add_charset(&mut self, charset: &CharSet) -> bool {
+        // UNSAFE(fontconfig 0.11 has no charset of any u32: module doc)
+        // SAFETY: both are live and the key is NUL-terminated; Fontconfig
+        // takes its own reference to the charset.
+        unsafe {
+            sys::FcPatternAddCharSet(self.0.as_mut_ptr(), fontconfig::FC_CHARSET.as_ptr(), charset.0.get()) != 0
+        }
+    }
+
+    /// Require LANGS of the fonts; false when Fontconfig refuses.
+    pub fn add_langset(&mut self, langs: &LangSet) -> bool {
+        // UNSAFE(fontconfig 0.11 has no language set to add: module doc)
+        // SAFETY: both are live and the key is NUL-terminated; Fontconfig
+        // copies the language set.
+        unsafe { sys::FcPatternAddLangSet(self.0.as_mut_ptr(), fontconfig::FC_LANG.as_ptr(), langs.0.get()) != 0 }
+    }
+
+    /// Apply CONFIG's match rules, then the defaults, as a pattern is
+    /// prepared for matching or sorting.
+    pub fn substitute(&mut self, config: &Config) {
+        // UNSAFE(fontconfig 0.11 asks only the current configuration: module doc)
+        // SAFETY: the configuration and the pattern are live, and nothing
+        // borrows from the pattern, which this type alone owns.
+        unsafe { sys::FcConfigSubstitute(config.0.get(), self.0.as_mut_ptr(), sys::FcMatchPattern) };
+        self.0.default_substitute();
     }
 }
 
@@ -133,23 +148,23 @@ pub(crate) struct FontSet(Owned<sys::FcFontSet>);
 
 impl FontSet {
     /// `FcFontList`: CONFIG's faces matching PATTERN, carrying OBJECTS.
-    pub fn list(config: &Config, pattern: &Pattern<'_>, objects: &ObjectSet) -> Option<Self> {
+    pub fn list(config: &Config, pattern: &Pattern, objects: &ObjectSet) -> Option<Self> {
         // UNSAFE(fontconfig 0.11 asks only the current configuration: module doc)
         // SAFETY: all three are live, and Fontconfig only reads the pattern.
-        let set = unsafe { sys::FcFontList(config.0.get(), pattern.as_ptr().cast_mut(), objects.0.get()) };
+        let set = unsafe { sys::FcFontList(config.0.get(), pattern.0.as_ptr().cast_mut(), objects.0.get()) };
         Owned::new(set, sys::FcFontSetDestroy).map(Self)
     }
 
     /// `FcFontSort` without trimming: every face of CONFIG, in its
     /// preference order for PATTERN.
-    pub fn sort(config: &Config, pattern: &Pattern<'_>) -> Option<Self> {
+    pub fn sort(config: &Config, pattern: &Pattern) -> Option<Self> {
         let mut result = sys::FcResultNoMatch;
         // UNSAFE(fontconfig 0.11 asks only the current configuration: module doc)
         // SAFETY: the configuration and pattern are live and Fontconfig only
         // reads the pattern, `result` is a live local, and the null charset
         // pointer asks for no coverage union.
         let set = unsafe {
-            sys::FcFontSort(config.0.get(), pattern.as_ptr().cast_mut(), 0, null_mut(), &raw mut result)
+            sys::FcFontSort(config.0.get(), pattern.0.as_ptr().cast_mut(), 0, null_mut(), &raw mut result)
         };
         Owned::new(set, sys::FcFontSetDestroy).map(Self)
     }

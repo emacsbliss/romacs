@@ -6,8 +6,7 @@
 //! nothing about policy.
 
 use romacs_display_protocol::font::FontSlantKind;
-use crate::fc::{self, CharSet, FontSet, LangSet, ObjectSet, PatternRef};
-use fontconfig::Pattern;
+use crate::fc::{self, CharSet, FontSet, LangSet, ObjectSet, Pattern, PatternRef};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::{CStr, CString};
@@ -170,13 +169,15 @@ pub(crate) fn configuration_inputs() -> Vec<String> {
 /// The concrete family Fontconfig's match gives GENERIC (an alias such as
 /// `monospace`, or a family that is not installed), if any.
 pub(crate) fn match_family(generic: &str) -> Option<String> {
-    handle()?;
+    let fc = handle()?;
     let mut state = serialize();
     // The match asks the current configuration, which is the one prepared:
     // only `prepare' runs Fontconfig's refresh, as the catalog's listings
     // name their configuration.
     state.prepare()?;
-    let mut pattern = family_pattern(Some(generic))?;
+    let mut pattern = fontconfig::Pattern::new(fc).ok()?;
+    let value = CString::new(generic).ok()?;
+    pattern.add_string(fontconfig::FC_FAMILY, &value).ok()?;
     let matched = pattern.font_match().ok()?;
     let family = matched.get_string(fontconfig::FC_FAMILY).ok()?.trim();
     (!family.is_empty()).then(|| family.to_owned())
@@ -198,11 +199,11 @@ const LISTED: [&CStr; 11] = [
 ];
 
 /// A pattern naming FAMILY when given.
-fn family_pattern(family: Option<&str>) -> Option<Pattern<'static>> {
-    let mut pattern = Pattern::new(handle()?).ok()?;
+fn family_pattern(family: Option<&str>) -> Option<Pattern> {
+    let mut pattern = Pattern::new(handle()?)?;
     if let Some(family) = family {
         let value = CString::new(family).ok()?;
-        pattern.add_string(fontconfig::FC_FAMILY, &value).ok()?;
+        pattern.add_string(fontconfig::FC_FAMILY, &value).then_some(())?;
     }
     Some(pattern)
 }
@@ -377,18 +378,18 @@ pub(crate) fn list_constrained(spec: &ListSpec) -> Option<FaceList> {
     let mut pattern = family_pattern(spec.family.as_deref())?;
     if let Some(foundry) = &spec.foundry {
         let value = CString::new(foundry.as_str()).ok()?;
-        pattern.add_string(fontconfig::FC_FOUNDRY, &value).ok()?;
+        pattern.add_string(fontconfig::FC_FOUNDRY, &value).then_some(())?;
     }
     if !spec.chars.is_empty() {
         let charset = charset_of(spec.chars.iter().copied())?;
-        fc::add_charset(&mut pattern, &charset).then_some(())?;
+        pattern.add_charset(&charset).then_some(())?;
     }
     if !spec.langs.is_empty() {
         let mut langs = LangSet::new()?;
         for lang in &spec.langs {
             langs.add(&CString::new(lang.as_str()).ok()?).then_some(())?;
         }
-        fc::add_langset(&mut pattern, &langs).then_some(())?;
+        pattern.add_langset(&langs).then_some(())?;
     }
     let mut objects = LISTED.to_vec();
     objects.push(fontconfig::FC_CHARSET);
@@ -451,8 +452,8 @@ fn covering(config: &fc::Config, ch: char) -> Box<[u64]> {
 fn sort_faces_inner(config: &fc::Config, family: &str, ch: char) -> Option<Vec<ListedFace>> {
     let mut pattern = family_pattern(Some(family))?;
     let charset = charset_of([u32::from(ch)])?;
-    fc::add_charset(&mut pattern, &charset).then_some(())?;
-    fc::substitute(&mut pattern, config);
+    pattern.add_charset(&charset).then_some(())?;
+    pattern.substitute(config);
     let set = FontSet::sort(config, &pattern)?;
     Some(
         set.patterns()
