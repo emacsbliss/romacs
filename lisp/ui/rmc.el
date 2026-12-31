@@ -111,15 +111,16 @@ All are as in `rmc--open-help', and ASK's argument is its SHOW."
     (rmc--make-way)
     (rmc--while-asking draw hide (lambda () (funcall ask show)) done)))
 
+(defun rmc--help-text (string) "STRING, unless it is none or blank." (and (stringp string) (not (string-blank-p string)) string))
+
 (defun rmc--with-help (prompt choices help-string show-help say ask)
   "Call ASK with a function that shows the help, and remove the help after.
-It is what CHOICES do, then HELP-STRING unless blank, which stands alone
-where no choice has a description and the question names all.
+It is what CHOICES do, but for those that have a name alone, which the question
+says, then HELP-STRING unless blank.  With nothing to say none shows.
 SHOW-HELP names its buffer if it is a string, and PROMPT heads it as a
 message.  The function and SAY are as in `rmc--open-help'."
-  (let ((text (and (stringp help-string) (not (string-blank-p help-string)) help-string)))
-    (rmc--ask-by-help `(,prompt ,choices . ,text)
-                      (if (stringp show-help) show-help "*Multiple Choice Help*") (rmc--help-key choices) say ask)))
+  (rmc--ask-by-help `(,prompt ,choices . ,(rmc--help-text help-string))
+                    (if (stringp show-help) show-help "*Multiple Choice Help*") (rmc--help-key choices) say ask))
 
 (defvar-local rmc--form-help nil
   "The help of the question this minibuffer asks, or nil before any: (HELP . SHOW).
@@ -403,7 +404,7 @@ help is the caller's in `rmc--dialog-help', if any.  CHOICES without names are
 as in `rmc-read-key', and READ takes PROMPT itself."
   (pcase-let* ((`(,described ,text ,at-once) rmc--dialog-help) (rmc--dialog-help nil)
                (plain (assq-delete-all 'help (copy-sequence choices))) (nameless (rmc--nameless-p choices))
-               (choices (cond (described plain) (nameless (rmc--key-choices choices)) (choices)))
+               (choices (cond (described (rmc--offer-help plain (or (rmc--help-text text) (seq-some #'caddr described)))) (nameless (rmc--key-choices choices)) (choices)))
                (`(,_ ,key . ,when) (assq 'help choices))
                (help (list (if (and nameless (rmc--keys-lost-p prompt choices)) (rmc--without-keys prompt choices) prompt) (and (not (eq when 'cut)) (not nameless) plain)))
                (say (rmc--say-in-minibuffer prompt choices)) (depth (1+ (minibuffer-depth)))
@@ -673,7 +674,7 @@ SHOW shows the help, first of all with HELP (`rmc--with-help')."
     (save-excursion
       (assq (if (use-dialog-box-p)
                 (let ((rmc--dialog-help (list choices help-string show-help))) (rmc--read-dialog prompt choices))
-              (let ((say (rmc--say-in-toast prompt choices)))
+              (let ((say (rmc--say-in-toast prompt (rmc--offer-help choices (rmc--help-text help-string)))))
                 (rmc--with-help prompt choices help-string show-help say
                                 (lambda (show) (rmc--ask-with-keys choices say show show-help)))))
             choices))))
@@ -728,7 +729,7 @@ Another key is refused (`rmc--refuse-key')."
         (real-this-command real-this-command)
         (enable-recursive-minibuffers t)
         (overriding-text-conversion-style nil)
-        (say (rmc--say-in-minibuffer prompt choices))
+        (say (rmc--say-in-minibuffer prompt (rmc--offer-help choices (rmc--help-text help-string))))
         answer)
     (rmc--with-help
      prompt choices help-string show-help say

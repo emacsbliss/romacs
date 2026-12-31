@@ -230,12 +230,12 @@ at the last key."
                          (lambda (&rest args) (condition-case nil (apply function args) (file-supersession 'kept))) args))))
          (says (lambda (said end &optional left)
                  (should (string-match-p (concat "\\`mont[^…]*…\\(?:.\\|\n\\)*edit[ \n]it\\?[ \n]+" end) (car said)))
-                 (should (rmc--says-p (string-trim-left (nth 1 said) "\\(?:. +[a-z]+ .*\n\\)*\n") (or left whole))))))
+                 (should (rmc--says-p (nth 1 said) (or left whole))))))
     (let ((said (funcall ask #'ask-user-about-supersession-threat (concat "/srv/tides/" name))))
       (funcall says said "y · n · r · \\?" name)
       ;; The name alone gives way: why it asks stays.
       (should (string-search "…rter.txt changed on disk;" (car said)))
-      (should (string-match-p "\\`y +edit +Keep your text; it\n +wins on save\nn +cancel +Change nothing\nr +revert +Load the file;\n +drops any edits\n\nmonthly" (nth 1 said))))
+      (should (string-match-p "\\`monthly\\(?:.\\|\n\\)*\\.\ntxt\n\ny +edit +Keep your text; it\n +wins on save\nn +cancel +Change nothing\nr +revert +Load the file;\n +drops any edits\\'" (nth 1 said))))
     ;; A caller that names some of its keys has them once, in the line of all.
     (funcall says (funcall ask #'read-char-choice (concat whole " (y, n, r or C-h) ") '(?y ?n ?r ??)) "y · n · r · \\? · C-h")
     ;; An end that says what its keys do is of the question: cut, and in the help.
@@ -249,12 +249,12 @@ at the last key."
   (let ((noninteractive nil) (max-mini-window-height 2)
         (rmc-tests--asker (lambda (file) (condition-case nil (ask-user-about-supersession-threat file) (file-supersession 'kept)))))
     (cl-letf (((symbol-function 'discard-input) #'ignore) ((symbol-function 'romacs-popup-room) (lambda (_) '(28 . 30))))
-      (pcase-dolist (`(,rmc-tests--rows . ,end) '((3 . "1/[0-9]+ · \\? next\\'") (6 . "n .*Change nothing\nr .*Load the file;\n +drops any edits\n1/2 · \\? next\\'")))
+      (pcase-dolist (`(,rmc-tests--rows . ,end) '((3 . "1/4 · \\? next") (6 . "\ny .*Keep your text;\n +it wins on save\n1/2 · \\? next")))
         (pcase-let ((`(,answer ,_ (,asked ,helped) ,_) (rmc-tests--ask [f8 ?? f8 ?n] "/srv/Seminar on series and limits.org")))
           (should (eq answer 'kept))
           (should (string-match-p "\\`Sem.*….*\\.org changed on disk;\nedit it\\? |y · n · r · \\?" (nth 3 asked)))
           (should (string-match-p "it\\? |\\(?:y · n · r\\)?\\'" (nth 3 helped)))
-          (should (string-match-p (concat "\\`y .*Keep your text;\n +it wins on save\n" end) (car (nth 2 helped)))))))))
+          (should (string-match-p (concat "\\`Seminar on series and\nlimits.org\n" end "\\'") (car (nth 2 helped)))))))))
 
 ;; Red when the help has whose lock it is run on from the file's name.
 (ert-deftest rmc-help-of-a-locked-file-says-who-has-the-lock ()

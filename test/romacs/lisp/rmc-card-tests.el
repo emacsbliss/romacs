@@ -440,7 +440,7 @@ SAY takes how it is said, of PROMPT and CHOICES."
                 ((symbol-function 'rmc--boxes) (lambda (_) '((20 0 60 45)))))
         (rmc-card-tests--painted
           (pcase-let* ((`(,rows ,_ ,_ ,_ ,room . ,edge) (rmc--card-plan `(nil ,choices)))
-                       (pages (rmc--card-turns rows nil room))
+                       (pages (rmc--card-turns rows room))
                        (shown (cl-loop for page below (length pages) collect (string-join (rmc--card-page pages page room ??) "\n"))))
             (dolist (page shown)
               (setq most (max most (rmc-card-tests--height page)))

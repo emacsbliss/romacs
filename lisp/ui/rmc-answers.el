@@ -44,6 +44,11 @@ question is `cut', or also without the choices' names, as WHEN says."
   (let ((key (seq-find (lambda (key) (not (funcall taken key))) (list help-char ??))))
     `(help ,key . ,(or (and help-form (eq key help-char)) when))))
 
+(defun rmc--offer-help (choices text)
+  "CHOICES, with their help only where they are not all named by the question.
+It is always offered where one of them has a description or the help has TEXT."
+  (if (or text (seq-some #'caddr choices)) choices `(,@choices (help ,(rmc--help-key choices) . named))))
+
 (defun rmc--form (columns rows question named keys)
   "How a question says its choices, (PLACE . ITEMS).
 PLACE is `beside' the question or `under' it.  NAMED and KEYS are ways to say
