@@ -2,6 +2,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (require 'ert)
+(require 'ert-x)
 (require 'romacs-bloodshot-project)
 
 (ert-deftest romacs-bloodshot-project-source-canvas ()
@@ -26,6 +27,27 @@
   (should-error (romacs-bloodshot-project--check-range '(:range [2 5] :frames 3) 2 6))
   (should-error (romacs-bloodshot-project--check-range '(:range [1 2] :frames 1) 2 3))
   (should-error (romacs-bloodshot-project--check-range '(:range [2 6] :frames 3) 2 6)))
+
+(ert-deftest romacs-bloodshot-project-rejects-wrong-still ()
+  (ert-with-temp-directory dir
+    (let ((romacs-bloodshot-program (expand-file-name "bloodshot" dir))
+          (project (expand-file-name "cut.json" dir))
+          (output (expand-file-name "still.png" dir)))
+      (with-temp-file project (insert "{}"))
+      ;; The renderer wrote a picture and exited successfully, one frame late.
+      (with-temp-file romacs-bloodshot-program
+        (insert "#!" (executable-find "sh") "\n"
+                "test \"$1 $2 $4 $5 $6\" = 'project still --at f2 -o' || exit 1\n"
+                "echo picture > \"$7\" || exit 1\n"
+                "echo '{\"ok\":true,\"range\":[3,4],\"frames\":1}'\n"))
+      (set-file-modes romacs-bloodshot-program #o700)
+      (let ((job (romacs-bloodshot-still project 2 output)))
+        (with-timeout (10 (error "Still export timed out"))
+          (while (eq (plist-get job :status) 'running)
+            (accept-process-output nil 0.05)))
+        (should-not (file-exists-p output))
+        (should (eq (plist-get job :status) 'failed))
+        (should (string-match-p "range" (plist-get job :error)))))))
 
 (provide 'romacs-bloodshot-project-tests)
 ;;; romacs-bloodshot-project-tests.el ends here
