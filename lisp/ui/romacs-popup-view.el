@@ -32,7 +32,7 @@
 (defface romacs-popup-group-title '((t :inherit romacs-popup-also :weight bold))
   "A group's title, quieter than the actions under it.")
 
-(defface romacs-popup-description '((t))
+(defface romacs-popup-description '((t :inherit romacs-complete-name))
   "What a key in a menu does.")
 
 (defface romacs-popup-dim '((t :inherit shadow))

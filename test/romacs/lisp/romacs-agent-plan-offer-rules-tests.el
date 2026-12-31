@@ -154,7 +154,8 @@ plan of seq 43."
       (romacs-agent-log--set-session session)
       (let ((menu (keymap-popup--render (keymap-popup--meta romacs-agent-menu-map 'descriptions))))
         (should (string-match-p "Waits on you" menu))
-        (should (string-match-p "y +Allow" menu))
+        (should (eq (keymap-lookup romacs-agent-menu-map "y") #'romacs-agent-log-allow))
+        (should (string-search "Allow" menu))
         (dolist (entry '("Allow for this session" "Deny" "Go to it"))
           (should-not (string-search entry menu)))))))
 
