@@ -699,7 +699,7 @@ then performing or withdrawn while on the stack, then nil."
   (let ((inhibit-quit t))
     (romacs-agent-browser--wait
      (apply #'romacs-agent-browser--watch page kind nil
-            :run run :wanted (romacs-mcp-call-wanted-function) more))))
+            :run run :claim-mail t :wanted (romacs-mcp-call-wanted-function) more))))
 
 (defun romacs-agent-browser--move (watch target go preview)
   "Move WATCH's page to TARGET or by GO, reloading an unchanged PREVIEW."

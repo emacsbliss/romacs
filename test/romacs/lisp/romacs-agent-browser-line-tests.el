@@ -6,6 +6,9 @@
 (require 'romacs-agent-browser)
 (require 'romacs-browser-read)
 
+(defvar browse-url-mailto-function)
+(defvar romacs-browser-mailto-claim-functions)
+
 (defmacro romacs-agent-browser-line--with-page (&rest body)
   "Give BODY a page and a controlled clock, recording input in SENT."
   (declare (indent 0))
@@ -13,7 +16,7 @@
          (romacs-agent-browser--owners (make-hash-table)) (romacs-agent-browser--downloads (make-hash-table))
          (romacs-agent-browser--last (make-hash-table)) (romacs-agent-browser--late (make-hash-table))
          (romacs-browser-page-functions nil) (romacs-browser-popup-claim-functions nil)
-         (romacs-browser-dialogs-claim-functions nil)
+         (romacs-browser-dialogs-claim-functions nil) (romacs-browser-mailto-claim-functions nil)
          (romacs-mcp--deferred nil) (now 10.0) (state '(:url "u" :title "A"))
          (sent nil) (effect nil))
      (cl-letf (((symbol-function 'float-time) (lambda (&rest _) now))
@@ -207,6 +210,25 @@
       (should (equal (gethash "fields" answer) "set"))
       (should (= (gethash "page" (aref (gethash "opened" answer) 0)) 8))
       (should-not romacs-agent-browser--watches))))
+
+(ert-deftest romacs-agent-browser-line-mail-claim ()
+  "The selected page reports its agent link and composes again after release."
+  (require 'browse-url)
+  (romacs-agent-browser-line--with-page
+    (with-current-buffer (window-buffer)
+      (let* ((romacs-browser--buffers (make-hash-table))
+             (link '(:url "mailto:recipient@example.invalid"))
+             (composed nil)
+             (browse-url-mailto-function (lambda (url &rest _) (push url composed))))
+        (puthash 1 (current-buffer) romacs-browser--buffers)
+        (setq effect (lambda () (romacs-browser--deliver 1 'mailto link)))
+        (let ((job (romacs-agent-browser-line--click 4)))
+          (should-not composed)
+          (setq now 10.3)
+          (should (equal (gethash "mailto" (car (funcall (nth 1 job)))) (plist-get link :url)))
+          (funcall (nth 3 job)))
+        (romacs-browser--deliver 1 'mailto link)
+        (should (equal composed (list (plist-get link :url))))))))
 
 (provide 'romacs-agent-browser-line-tests)
 ;;; romacs-agent-browser-line-tests.el ends here

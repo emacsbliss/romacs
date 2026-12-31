@@ -241,13 +241,16 @@ when the page no longer waits on it."
   (require 'browse-url)
   (funcall (or browse-url-mailto-function #'browse-url-mail) url t))
 
+(defvar romacs-browser-mailto-claim-functions nil
+  "Functions called with PAGE and PLIST before composing a selected mail link.
+The first non-nil result claims the link and suppresses composition.")
+
 (defun romacs-browser-mailto (page plist)
-  "Compose the mail of PLIST's :url, a `mailto:' link followed in PAGE;
-the `mailto' event's handler.  The user follows links in the selected
-window, which a press on a page selects: a page hidden, or shown beside
-what the user is in (an agent clicks there), composes nothing."
+  "Compose PLIST's mail link on PAGE when selected and unclaimed."
   (let ((url (plist-get plist :url)))
-    (when (and (eq (window-buffer) (romacs-browser-page-buffer page)) (romacs-browser-mailto-p url))
+    (when (and (eq (window-buffer) (romacs-browser-page-buffer page))
+               (romacs-browser-mailto-p url)
+               (not (run-hook-with-args-until-success 'romacs-browser-mailto-claim-functions page plist)))
       (romacs-browser-compose-mail url))))
 
 (defun romacs-browser-json (value)

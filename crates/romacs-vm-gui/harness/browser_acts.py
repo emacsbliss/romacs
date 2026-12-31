@@ -1,5 +1,7 @@
 """Run against the start JSON of a disposable tools/romacs-headless with CEF."""
 import json
+import re
+import struct
 import sys
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -47,6 +49,10 @@ class Page(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header('Content-Type', 'text/html')
         self.end_headers()
+        if self.path == '/mail':
+            self.wfile.write(b'''<title>Mail</title>
+            <a style="display:block;position:fixed;inset:0" href="mailto:test@example.invalid">Mail</a>''')
+            return
         self.wfile.write(b'''<title>Start</title>
             <button onclick="document.body.ariaBusy='true';fetch('/wait').then(()=>{
             document.title='delayed '+confirm('delayed?'); document.body.ariaBusy='false'})">Delay</button>
@@ -144,6 +150,56 @@ def question(a, p, keys, lisp):
     assert 'Not done: click. The page waits for an answer to its question' in blocked['note']
 
 
+def mail(a, q, url, lisp, runtime, size):
+    from server_live import VirtualPointer
+
+    page = q['page']
+    a.call('browser_show', dict(page=page))
+    shown = a.call('browser_navigate', dict(page=page, url=url+'mail', include='elements'))
+    lisp(f"""(progn (require 'browse-url) (defvar browser-test-mail 0)
+          (setq browser-test-mail 0 browse-url-mailto-function
+             (lambda (&rest _) (setq browser-test-mail (1+ browser-test-mail))))
+          (select-window (get-buffer-window (romacs-browser-page-buffer {page}))) t)""")
+    response = a.call('browser_act', click(shown, 'Mail'))
+    count = int(lisp('browser-test-mail'))
+    print('mail', response, count, flush=True)
+    assert 'mailto:test@example.invalid' in response['mailto'] and count == 0
+
+    def composed(expected):
+        until = time.monotonic() + 4
+        while int(lisp('browser-test-mail')) != expected:
+            assert time.monotonic() < until, (expected, lisp('browser-test-mail'))
+            time.sleep(0.05)
+
+    def send(key):
+        sent = a.call('romacs_send_keys', dict(keys=key))
+        assert not sent['timedOut'] and not sent['undelivered'], sent
+
+    send('f')
+    until = time.monotonic() + 4
+    while lisp('this-command') != 'romacs-browser-follow-hint':
+        assert time.monotonic() < until
+        time.sleep(0.05)
+    send('a')
+    composed(1)
+    a.call('browser_eval', dict(page=page, expression="document.querySelector('a').focus();1"))
+    send('RET')
+    composed(2)
+    pointer = VirtualPointer(dict(XDG_RUNTIME_DIR=runtime, WAYLAND_DISPLAY='wayland-0'))
+    try:
+        x, y, right, bottom = map(int, re.findall(r'\d+', lisp('(window-inside-pixel-edges)')))
+        pointer.move((x+right)//2, (y+bottom)//2, tuple(map(int, size.split('x'))))
+        time.sleep(0.15)
+        for down in (1, 0):
+            pointer.send(5, 2, struct.pack('<III', int(time.time() * 1000) & 0xffffffff, 272, down))
+            pointer.send(5, 4)
+            time.sleep(0.1)
+    finally:
+        pointer.sock.close()
+    composed(3)
+    print('hint, RET, mouse composed once each', flush=True)
+
+
 def main():
     meta = json.loads(Path(sys.argv[1]).read_text())
     runtime = Path(meta['runtimeDir'])
@@ -171,6 +227,7 @@ def main():
                         if performing:
                             a.call('browser_eval', dict(page=p['page'], expression="document.querySelector('input').checked=false"))
                 question(a, p, keys, lisp)
+                mail(a, q, url, lisp, runtime, meta['size'])
             finally:
                 Page.release.set()
                 c.call('browser_close', dict(pages=[p['page'], q['page']]))

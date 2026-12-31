@@ -20,6 +20,10 @@
 ;; the user: the act answers them as it says, and its answer tells them;
 ;; its downloads are saved where the user's go, unasked, and told too.
 ;;
+;; The oldest running act or navigation owns all its page's events,
+;; including user input until it answers. A later question can therefore
+;; reach the next act. Eval and CDP alone leave mail links to the user.
+;;
 ;; When an answer comes, and what it says: romacs-agent-browser-wait.el.
 
 ;;; Code:
@@ -316,10 +320,15 @@ and its id is forgotten once it ends."
         (setcdr watch (romacs-agent-browser--heard (cdr watch) type plist)))
       (when (assq page romacs-agent-browser--watches) (romacs-mcp-deferred-wake)))))
 
+(defun romacs-agent-browser--claim-mail (page _plist)
+  "Claim a mail link on PAGE while an agent acts there or navigates it."
+  (plist-get (cdr (romacs-agent-browser--owner page)) :claim-mail))
+
 (defun romacs-agent-browser--listen ()
   "Hear the pages' events, keep what agents' hidden pages open hidden,
 and answer their questions."
   (add-hook 'romacs-browser-page-functions #'romacs-agent-browser--hear)
+  (add-hook 'romacs-browser-mailto-claim-functions #'romacs-agent-browser--claim-mail)
   (add-hook 'romacs-browser-popup-claim-functions #'romacs-agent-browser--claim)
   (add-hook 'romacs-browser-dialogs-claim-functions #'romacs-agent-browser--claim-question))
 
