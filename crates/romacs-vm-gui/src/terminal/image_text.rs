@@ -334,6 +334,16 @@ fn an_image_for_text_ends_only_by_its_id_or_a_reset() {
     }
 }
 
+/// Deleting what the cursor placed, with its pixels, spares those that text
+/// still shows.
+#[test]
+fn an_image_that_text_shows_can_be_placed_again_after_its_other_one_went() {
+    let mut h = terminal();
+    let place = "\x1b_Ga=p,i=5,c=1,r=1\x1b\\";
+    h.send(&format!("{}{}\r\n{place}\x1b_Ga=d,d=A\x1b\\{place}", image(5, 4, 1, 5), line(5, 0, 4)));
+    assert!(h.replies.try_iter().all(|reply| reply.contains(";OK")));
+}
+
 #[test]
 fn a_reset_ends_images_that_only_text_could_show() {
     let mut h = terminal();

@@ -388,6 +388,19 @@ fn an_image_past_the_edge_comes_back_when_the_window_is_wide_again() {
     assert_eq!([5, 605].map(|x| seen.pixel(x, 5).map(|pixel| pixel[0])), [Some(2), Some(1)]);
 }
 
+/// An image after a long line, in a window made half as wide and then a little
+/// wider: the second row of the line starts later in it, so what the edge hid
+/// has no place beside that row.
+#[test]
+fn a_line_that_starts_elsewhere_loses_the_hidden_part_of_its_image() {
+    let mut h = terminal();
+    h.send(&format!("{}{}\r\n", "x".repeat(110), block(40, 1, 7, "")));
+    h.dimensions(40, 24);
+    h.dimensions(50, 24);
+    // The first row of the text went into the history.
+    assert_eq!(Seen::of(&mut h).extent(), Some([10, 1, 10, 1]));
+}
+
 #[test]
 fn a_line_that_wrapped_shows_its_image_once() {
     let mut h = terminal();
@@ -486,6 +499,16 @@ fn an_upload_ends_with_its_screen_or_a_reset() {
         assert_eq!(h.replies.try_iter().count(), usize::from(shown), "{between:?}");
         assert!(h.tap.deadline().is_none());
     }
+}
+
+/// Up to 64 MB would wait for chunks that nobody sends.
+#[test]
+fn a_command_that_is_cut_off_ends_its_upload() {
+    let mut h = terminal();
+    h.send(&sent("a=T,f=32,s=20,v=20,m=1", &[7; 600]));
+    assert!(h.tap.deadline().is_some());
+    h.send("\x1b_Gm=1;BwcH^C\r\n\x1b[32m$ ");
+    assert!(h.tap.deadline().is_none());
 }
 
 #[test]
