@@ -202,6 +202,45 @@
           (should (string-match-p "σημ.*….*έλος" text))
           (should (string-suffix-p "RET visit · ? keys" text)))))))
 
+(ert-deftest romacs-view-keys-log-filter-survives-a-long-pane-name ()
+  (require 'vc-log-graph)
+  (require 'romacs-pane-header)
+  (save-window-excursion
+    (delete-other-windows)
+    (split-window-right 60)
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (vc-log-graph-mode)
+      (setq vc-log-graph--title "main..course-notes/worked-examples"
+            vc-log-graph--scope '(:author "Thanos" :since "2026-01-01"))
+      (rename-buffer (vc-log-graph--buffer-name "~/Seminar/" vc-log-graph--title) t)
+      ;; The batch bar gives us the tab alone. Check the room beside it
+      ;; and the final form, which embed.rs uses even when none fits.
+      (let* ((romacs-pane-header-segments '(tab))
+             (room (- (window-total-width) (string-width (romacs--pane-header-text)) 2))
+             (romacs-icons--font t)
+             (mark (string (romacs-icons-glyph "nf-md-filter"))))
+        (should (< 0 room 30))
+        (dolist (state '(done running failed))
+          (setq vc-log-graph--feed (pcase state
+                                     ('running (vc-log-graph--feed-make))
+                                     ('failed (vc-log-graph--feed-make :count 3 :done t :error "failed"))))
+          (run-hook-with-args 'pre-redisplay-functions nil)
+          (dolist (width (list room 0))
+            (let ((text (romacs-view-keys-tests--fit header-line-format width)))
+              (should (string-search mark text))
+              (should (string-suffix-p "? keys" text))
+              (when (eq state 'failed) (should (string-search "failed" text)))
+              (when (eq state 'running) (should (string-search "..." text))))))
+        (let ((romacs-icons-mode nil))
+          (run-hook-with-args 'pre-redisplay-functions nil)
+          (should (string-search "[F]" (romacs-view-keys-tests--fit header-line-format 0)))
+          (should (string-search "author: Thanos" header-line-format))
+          (should-not (string-search "filtered" header-line-format)))
+        (setq vc-log-graph--scope nil)
+        (run-hook-with-args 'pre-redisplay-functions nil)
+        (should-not (string-search mark header-line-format))))))
+
 (ert-deftest romacs-view-keys-log-keeps-failure-before-filter-before-title ()
   (require 'vc-log-graph)
   (with-temp-buffer
@@ -210,7 +249,7 @@
           vc-log-graph--scope '(:grep "fix")
           vc-log-graph--feed (vc-log-graph--feed-make :count 3 :done t :error "read failed"))
     (let* ((line (vc-log-graph--header))
-           (small (romacs-view-keys-tests--fit line 29))
+           (small (romacs-view-keys-tests--fit line 31))
            (medium (romacs-view-keys-tests--fit line 43)))
       (should (string-search "failed  RET change · ? keys" small))
       (should (string-search "msg: fix" medium))
