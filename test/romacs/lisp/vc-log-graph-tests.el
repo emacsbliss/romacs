@@ -98,6 +98,12 @@
     (should (string-suffix-p " +1" (aref (vc-log-graph-row 0 record 0 48) 2)))
     (should (string-suffix-p " +2" (aref (vc-log-graph-row 0 record 0 42) 2)))))
 
+(ert-deftest vc-log-graph-refs-respect-disabled-icons ()
+  (dolist (romacs-icons-ascii '(t nil))
+    (let ((romacs-icons-mode t) (romacs-icons-surfaces '(dired)))
+      (should (equal (vc-ref-tag-words 'head "HEAD") "HEAD"))
+      (should (equal (vc-ref-tag-words 'current "beta") "beta")))))
+
 (ert-deftest vc-log-graph-trunk-pair-before-topics ()
   (let ((tags (vc-ref-tag-fit '((branch . "topic") (branch . "beta") (head . "HEAD")
                                 (remote . "origin/beta")) nil "beta")))

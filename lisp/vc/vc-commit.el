@@ -91,10 +91,10 @@ NOW is the listing time.  HIGHLIGHT marks matching message text."
          (subject (or (plist-get info :subject) ""))
          (parents (plist-get info :parents))
          (role (vc-commit-type subject parents))
-         (icon (or (and role (romacs-icons-for-role role)) (vc-icon 'commit)))
+         (icon (and role (romacs-icons-for-role role)))
          (body (vc-commit-format-body (plist-get info :body) highlight nil t))
          (files (vc-commit--files (plist-get info :files) width)))
-    (concat (romacs-icons-cell icon 'vc)
+    (concat (and icon (romacs-icons-cell icon 'vc))
             (vc-commit--highlight (propertize subject 'face 'vc-commit-subject) highlight) "\n"
             (vc-commit--byline info now width) "\n"
             (unless (string-empty-p body) (concat "\n" body "\n"))
@@ -128,7 +128,7 @@ NOW is the listing time.  HIGHLIGHT marks matching message text."
          (status (cond (vc-commit--error (propertize "  failed" 'face 'error))
                        (vc-commit--reading (propertize "  ..." 'face 'shadow))
                        (t "")))
-         (title (concat (propertize short 'face 'vc-commit-subject) status "   ")))
+         (title (concat (vc-icon-space 'commit) (propertize short 'face 'vc-commit-subject) status "   ")))
     (romacs-key-hints-after title vc-commit--hints 'shadow)))
 
 (defvar-local vc-commit--width nil "The width of the last inspector layout.")

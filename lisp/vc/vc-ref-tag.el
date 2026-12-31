@@ -28,12 +28,10 @@ star for the branch checked out.  Last, what a status says of a linked
 `worktree', and the lone `commit' another worktree has checked out.")
 
 (defun vc-ref-tag--sign (kind)
-  "KIND's icon and a space, its plain sign where the vc views show no icons."
-  (pcase-let ((`(,_ ,role ,plain) (alist-get kind vc-ref-tag--looks)))
-    (concat (cond ((romacs-icons-p 'vc) (romacs-icon role))
-                  (plain)
-                  (t (let ((romacs-icons-source 'text)) (romacs-icon role))))
-            " ")))
+  "KIND's sign and a space, or nothing with VC icons off."
+  (if (not (romacs-icons-show-p 'vc)) ""
+    (pcase-let ((`(,_ ,role ,plain) (alist-get kind vc-ref-tag--looks)))
+      (concat (if (and plain (not (romacs-icons-p 'vc))) plain (romacs-icon role)) " "))))
 
 (defun vc-ref-tag (kind name &optional width)
   "The ref NAME of KIND as a tag, NAME cut so that it takes at most WIDTH
