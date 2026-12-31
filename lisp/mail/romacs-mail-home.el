@@ -318,6 +318,7 @@ Then call DONE, if given, with the error or nil."
   "G" ("Sync" romacs-mail-sync)
   "?" ("Keys" romacs-mail-home-help)
   "q" ("Close view" quit-window))
+(keymap-set romacs-mail-home-mode-map "<remap> <romacs-mail-home-mode-map-popup>" #'romacs-mode-menu)
 (put 'romacs-mail-home-refresh :advertised-binding [?g])
 (put 'romacs-mail-sync :advertised-binding [?G])
 (keymap-set romacs-mail-home-mode-map "=" #'romacs-mail-home-refresh)

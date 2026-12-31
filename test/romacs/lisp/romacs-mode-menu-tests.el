@@ -226,18 +226,17 @@
 
 (ert-deftest romacs-mode-menu-mail-question-mark-opens-the-users-menu ()
   (require 'romacs-mail-send)
-  (mapc #'require '(romacs-mail-home romacs-mail-search romacs-mail-tree romacs-mail-show))
-  (dolist (mode '(romacs-mail-home-mode romacs-mail-search-mode romacs-mail-tree-mode
-                  romacs-mail-show-mode romacs-mail-compose-minor-mode))
-    (ert-info ((symbol-name mode))
-      (with-temp-buffer
-        (let ((compose (eq mode 'romacs-mail-compose-minor-mode))
-              (romacs-mode-menu--modes (romacs-menu-registry-make)) menu)
-          (if compose (progn (message-mode) (romacs-mail-compose-minor-mode 1)) (funcall mode))
-          (romacs-mode-menu-register mode (define-keymap "z" #'ignore))
-          (cl-letf (((symbol-function 'keymap-popup) (lambda (map) (setq menu map))))
-            (call-interactively (key-binding (kbd (if compose "C-c ?" "?")))))
-          (should (eq (keymap-lookup menu "z") 'ignore)))))))
+  (mapc #'require '(romacs-mail-home romacs-mail-search romacs-mail-tree romacs-mail-show vc-status))
+  (dolist (mode '(romacs-mail-home-mode romacs-mail-search-mode romacs-mail-tree-mode romacs-mail-show-mode
+                  romacs-mail-compose-minor-mode vc-status-mode))
+    (with-temp-buffer
+      (let ((compose (eq mode 'romacs-mail-compose-minor-mode)) (romacs-mode-menu--modes (romacs-menu-registry-make)))
+        (if compose (progn (message-mode) (romacs-mail-compose-minor-mode 1)) (funcall mode))
+        (romacs-mode-menu-register mode (define-keymap "z" #'ignore))
+        (dolist (key (if compose '("C-c ?") '("?" "h")))
+          (ert-info ((format "%s %s" mode key))
+            (cl-letf (((symbol-function 'keymap-popup) #'identity))
+              (should (eq (keymap-lookup (call-interactively (key-binding (kbd key))) "z") 'ignore)))))))))
 
 (ert-deftest romacs-mode-menu-mail-keeps-quit-for-the-view ()
   (mapc #'require '(romacs-mail-home romacs-mail-search romacs-mail-tree romacs-mail-show))

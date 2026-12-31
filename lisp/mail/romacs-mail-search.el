@@ -564,6 +564,7 @@ persists in the image, as `romacs-option-save' does."
   :group "View"
   "?" ("Keys" romacs-mail-search-help)
   "q" ("Close view" quit-window))
+(keymap-set romacs-mail-search-mode-map "<remap> <romacs-mail-search-mode-map-popup>" #'romacs-mode-menu)
 ;; Keys that repeat another's command: bound, not listed in the menu.
 (keymap-set romacs-mail-search-mode-map "l" #'romacs-mail-search-filter)
 (keymap-set romacs-mail-search-mode-map "<remap> <isearch-forward>" #'isearch-forward)

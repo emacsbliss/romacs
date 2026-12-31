@@ -684,8 +684,7 @@ a file's line, the full review dashboard, or toggle a section."
 ;;;; The mode
 
 (romacs-mode-menu-define-default vc-status-mode-map
-  "Status"
-  :description "VC status" :exit-key "C-g"
+  "Status" :description "VC status" :exit-key "C-g"
   :parent vc-change-files-mode-map
   :group "Stage"
   "s" ("Stage" vc-status-stage)
@@ -721,6 +720,7 @@ a file's line, the full review dashboard, or toggle a section."
   "g" ("Refresh" vc-status-refresh)
   "C-c C-k" ("Stop reading" vc-status-stop)
   "q" ("Close view" quit-window))
+(keymap-set vc-status-mode-map "<remap> <vc-status-mode-map-popup>" #'romacs-mode-menu)
 
 (define-derived-mode vc-status-mode vc-change-files-mode "Status"
   "A repository's status: branch, files, worktrees, stashes and recent commits.
