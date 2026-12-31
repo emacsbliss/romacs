@@ -83,6 +83,8 @@ pub(crate) struct TerminalBinding {
     /// Windows showing the buffer that do not follow the terminal cursor.
     pub(crate) away: Vec<Value>,
     pub(crate) size: super::TerminalSize,
+    /// Columns of the grid the shown text was read from.
+    pub(super) shown_columns: u16,
     pub(crate) pictures: super::pictures::Pictures,
     pub(crate) styles: TerminalStyles,
     pub(crate) default_colors: [Option<[u8; 3]>; 2],
@@ -115,6 +117,7 @@ impl TerminalBinding {
             dormant: None,
             away: Vec::new(),
             size,
+            shown_columns: 0,
             pictures: super::pictures::Pictures::default(),
             styles: TerminalStyles::default(),
             default_colors: [None; 2],
@@ -188,6 +191,7 @@ impl TerminalBinding {
         if batch.base == 0 && !updated_inactive && let Some(screen) = &mut self.dormant {
             screen.text_revision = None;
         }
+        self.shown_columns = batch.columns;
         self.default_colors = batch.default_colors;
         self.palette = batch.palette;
         self.cursor_shape = batch.cursor_shape;

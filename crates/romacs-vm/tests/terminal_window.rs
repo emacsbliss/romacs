@@ -49,11 +49,11 @@ fn terminal() -> (Vm, Host) {
     (vm, host)
 }
 
-/// The program prints TEXT, its cursor at the end.
-fn print(vm: &mut Vm, host: &Host, text: &str) {
+/// The program prints TEXT on a grid of COLUMNS, its cursor at the end.
+fn print(vm: &mut Vm, host: &Host, columns: u16, text: &str) {
     let mut state = host.0.borrow_mut();
     state.revision += 1;
-    state.batch = Some(TerminalBatch::full(state.revision, text, text.len(), 0));
+    state.batch = Some(TerminalBatch { columns, ..TerminalBatch::full(state.revision, text, text.len(), 0) });
     drop(state);
     assert!(vm.poll_terminal_output().unwrap());
 }
@@ -68,25 +68,27 @@ fn show(vm: &mut Vm, width: u32) -> String {
 /// it has drawn again in a narrower window, its old lines are too wide.
 #[test]
 fn a_narrower_window_shows_the_grid_from_its_left_edge() {
-    let (mut vm, host) = terminal();
-    print(&mut vm, &host, &format!("top\n{}", "x".repeat(79)));
-    assert_eq!(show(&mut vm, 800), "0");
-    assert_eq!(show(&mut vm, 500), "0", "THE_OLD_LINES_ARE_NOT_FOLLOWED");
-    for width in [47, 50] {
-        print(&mut vm, &host, &format!("top\n{}", "y".repeat(width)));
-        assert_eq!(show(&mut vm, 500), "0", "THE_NEW_GRID_SHOWS_WHOLE");
+    for old in ["x".repeat(79), "漢".repeat(40)] {
+        let (mut vm, host) = terminal();
+        show(&mut vm, 800);
+        print(&mut vm, &host, 80, &format!("top\n{old}"));
+        assert_eq!(show(&mut vm, 800), "0");
+        assert_eq!(show(&mut vm, 500), "0", "THE_OLD_LINES_ARE_NOT_FOLLOWED");
     }
 }
 
-/// Characters wider than their cells push the cursor out of the window. It
-/// is followed, and the left edge comes back once the cursor fits.
+/// A shell line longer than the grid is one line of the buffer, and
+/// characters can be wider than their cells. Either pushes the cursor out of
+/// the window. It is followed, and the left edge comes back once it fits.
 #[test]
-fn a_cursor_pushed_out_by_wide_characters_is_followed_and_let_go() {
-    let (mut vm, host) = terminal();
-    print(&mut vm, &host, &format!("top\n{}", "漢".repeat(60)));
-    assert_ne!(show(&mut vm, 800), "0", "THE_CURSOR_STAYS_IN_VIEW");
-    print(&mut vm, &host, &format!("top\n{}", "y".repeat(78)));
-    assert_eq!(show(&mut vm, 800), "0", "THE_LEFT_EDGE_COMES_BACK");
+fn a_cursor_out_of_the_window_is_followed_and_let_go() {
+    for long in ["x".repeat(90), "漢".repeat(60)] {
+        let (mut vm, host) = terminal();
+        print(&mut vm, &host, 80, &format!("top\n{long}"));
+        assert_ne!(show(&mut vm, 800), "0", "THE_CURSOR_STAYS_IN_VIEW");
+        print(&mut vm, &host, 80, &format!("top\n{}", "y".repeat(78)));
+        assert_eq!(show(&mut vm, 800), "0", "THE_LEFT_EDGE_COMES_BACK");
+    }
 }
 
 #[test]
