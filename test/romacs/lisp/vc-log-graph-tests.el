@@ -61,7 +61,7 @@
     (should (equal (aref row 3) "Ann Author"))
     (should (equal (aref row 4) "2h"))
     (should (equal (aref row 5) 3))
-    (should (string-prefix-p "│◆╮" text))
+    (should (string-prefix-p "│\uF605╮" text))
     (should (eq (get-text-property 0 'face text) 'vc-log-graph-lane-1))
     (should (memq 'vc-log-graph-lane-2 (get-text-property 1 'face text)))
     (should (string-search "Merge: a subject, with\0 a NUL-free tail" text))
@@ -83,7 +83,7 @@
                        :author "a" :subject subject
                        :refs '((branch . "a-rather-long-branch-name") (tag . "v1.0.0-release-candidate"))))
          (text (aref (vc-log-graph-row 0 record 0 80) 2)))
-    (should (string-prefix-p "│││││││●  A subject" text))
+    (should (string-prefix-p "│││││││\uF5EE  A subject" text))
     (should (string-search "a-rather-long-branch-name  +1" text))
     (should-not (string-search "v1.0.0" text))
     (should (<= (string-width text) 80))

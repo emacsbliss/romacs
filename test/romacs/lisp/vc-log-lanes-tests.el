@@ -86,5 +86,18 @@
     (should (= (vc-log-track--sparse '(:parents ("b")) middle '(:id "d")) 35))
     (should (= (vc-log-track--sparse '(:parents ("a")) middle '(:id "e")) 96))))
 
+(ert-deftest vc-log-joined-nodes-copy-as-plain-text ()
+  (require 'vc-log-graph)
+  (with-temp-buffer
+    (vc-log-graph-mode)
+    (let ((inhibit-read-only t))
+      (insert (vc-log-graph--graph [42 6] 2) " \uF400 beta\n"
+              (vc-log-graph--graph [3 19] 2) " fix"))
+    (should (equal (buffer-substring-no-properties 1 3) "\uF5FD╮"))
+    (should (equal (filter-buffer-substring 1 (point-max)) "o╮   beta\n│* fix"))
+    (let ((romacs-icons-ascii t))
+      (should (equal (vc-log-graph--graph [42 6] 2) "o+"))
+      (should (equal (vc-log-graph--graph [3 19] 2) "|*")))))
+
 (provide 'vc-log-lanes-tests)
 ;;; vc-log-lanes-tests.el ends here

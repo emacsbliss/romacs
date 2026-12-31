@@ -371,6 +371,7 @@ then pages land.  A log printed before that commit came is drawn again."
   "FEED, the log's, has all its lines, or failed with ERROR: a log asked
 to go to its end goes."
   (vc-log-graph--feed-end feed error)
+  (vc-log-track--update)
   (when error (message "Log: %s" error))
   (when vc-log-graph--to-end
     (vc-log-graph--stay)
@@ -523,6 +524,7 @@ or nil with no commit marked."
   "Follow ID only while BUFFER still shows that choice from FEED."
   (when (and (buffer-live-p buffer) (eq buffer (window-buffer (selected-window))))
     (with-current-buffer buffer
+      (vc-log-track--update)
       (when (and (eq feed vc-log-graph--feed)
                  (equal id (vc-log-graph--commit-at-point))
                  (or (vc-log-graph--inspector-window)

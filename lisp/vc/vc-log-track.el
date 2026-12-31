@@ -50,11 +50,33 @@
   [" " "╵" "╷" "│" "╴" "╯" "╮" "┤" "╶" "╰" "╭" "├" "─" "┴" "┬" "┼"]
   "Box drawing strokes indexed by the four edges of a lane.")
 
+(defconst vc-log-track--pairs
+  [0 5 4 6 2 10 8 12 1 9 7 11 3 14 13 15]
+  "Kitty branch node pairs indexed by up, down, left and right bits.")
+
 (defun vc-log-graph--glyph (mask)
   "One cell of the graph for MASK from `vc-log-lanes-step'."
-  (cond ((/= 0 (logand mask 32)) "◆")
-        ((/= 0 (logand mask 16)) "●")
-        (t (aref vc-log-graph--strokes mask))))
+  (let ((edges (logand mask 15))
+        (merge (/= 0 (logand mask 32)))
+        (node (/= 0 (logand mask 48))))
+    (cond (romacs-icons-ascii
+           (cond (merge "o") (node "*") ((= edges 0) " ") ((<= edges 3) "|")
+                 ((zerop (logand edges 3)) "-") (t "+")))
+          (node (string (+ #xf5ee (* 2 (aref vc-log-track--pairs edges)) (if merge 1 0))))
+          (t (aref vc-log-graph--strokes edges)))))
+
+(defun vc-log-track--gap ()
+  "The sign for hidden lanes or a skipped parent."
+  (if romacs-icons-ascii "." "┊"))
+
+(defun vc-log-track--copy (text)
+  "Leave ordinary nodes and ref names in copied TEXT."
+  (replace-regexp-in-string
+   "[\uE000-\uF8FF\U000F0000-\U0010FFFD]"
+   (lambda (glyph)
+     (let ((ch (aref glyph 0)))
+       (if (<= #xf5ee ch #xf60d) (if (zerop (% ch 2)) "*" "o") " ")))
+   (substring-no-properties text) t t))
 
 (defun vc-log-graph--graph (graph width)
   "Draw GRAPH in WIDTH columns, folding excess lanes into the final cell."
@@ -69,8 +91,8 @@
                           (if (= i node) (list lane 'vc-log-graph-commit) lane)) pieces)))
     (when fold
       (push (if (>= node end)
-                (propertize (vc-log-graph--glyph (aref graph node)) 'face (vc-log-graph--lane node))
-              (propertize "┊" 'face 'vc-log-graph-hint)) pieces))
+                (propertize (vc-log-graph--glyph (logand (aref graph node) 48)) 'face (vc-log-graph--lane node))
+              (propertize (vc-log-track--gap) 'face 'vc-log-graph-hint)) pieces))
     (concat (apply #'concat (nreverse pieces)) (make-string (if fold 0 (- width end)) ?\s))))
 
 (defvar-local vc-log-track-sparse nil "Whether the backend omits commits.")
@@ -108,7 +130,7 @@
     (cl-loop for i from (min lane to) to (min (1- end) (max lane to))
              for mask = (aref graph i)
              unless (and (= mask 12) (= lane to))
-             do (let ((glyph (pcase mask (3 "┃") (12 "━") (_ (vc-log-graph--glyph mask)))))
+             do (let ((glyph (pcase (unless romacs-icons-ascii mask) (3 "┃") (12 "━") (_ (vc-log-graph--glyph mask)))))
                   (vc-log-track--strip (+ at i) (propertize glyph 'face (list face 'bold)) window)))))
 
 (defun vc-log-track--trace (window start sparse)
@@ -132,7 +154,7 @@
             (let* ((mask (vc-log-track--sparse previous record next))
                    (glyph (vc-log-graph--glyph mask)))
               (vc-log-track--strip (+ at offset)
-                                   (propertize (concat glyph (if (>= mask 64) "┊" " ")
+                                   (propertize (concat glyph (if (>= mask 64) (vc-log-track--gap) " ")
                                                        (make-string (- width 2) ?\s))
                                                'face 'vc-log-graph-lane-1) window)))
            (lane
@@ -156,6 +178,7 @@
 
 (defun vc-log-track-setup ()
   "Follow point and scrolling within this log."
+  (add-function :filter-return (local 'filter-buffer-substring-function) #'vc-log-track--copy)
   (add-hook 'romacs-list-highlight-hook #'vc-log-track--update nil t)
   (add-hook 'post-command-hook #'vc-log-track--update nil t)
   (add-hook 'window-scroll-functions #'vc-log-track--update nil t))
