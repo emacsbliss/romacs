@@ -186,14 +186,27 @@ When COLLAPSED is non-nil, show only the compact author/date metadata line."
               "")
             (romacs-ui-rule) "\n")))
 
+(defun vc-commit-type (subject &optional parents)
+  "The icon role explicitly named by SUBJECT, or a merge from PARENTS."
+  (cond ((cdr parents) 'commit-merge)
+        ((and subject (string-match "\\`\\([A-Za-z]+\\)\\(?:([^)]*)\\)?!?[: ]" subject))
+         (pcase (downcase (match-string 1 subject))
+           ("fix" 'commit-fix)
+           ((or "feat" "feature") 'commit-feature)
+           ((or "doc" "docs") 'commit-docs)
+           ((or "test" "tests") 'commit-test)
+           ("perf" 'commit-perf)
+           ("refactor" 'commit-refactor)
+           ("revert" 'commit-revert)
+           ("release" 'commit-release)))))
+
 (defun vc-commit--stat-line (line width)
   "Fit one diffstat LINE with its file icon into WIDTH columns."
   (if (not (string-match "\\` *\\(.+?\\) +| +\\(.+\\)\\'" line))
       (propertize (string-trim line) 'face 'vc-commit-stat)
     (let* ((file (match-string 1 line))
            (counts (propertize (match-string 2 line) 'face 'vc-commit-stat))
-           (icon (and (memq 'vc romacs-icons-surfaces) (romacs-icons-for-file file)))
-           (prefix (if icon (concat icon " ") ""))
+           (prefix (romacs-icons-cell (romacs-icons-for-file file) 'vc))
            (space (max 1 (- width (string-width prefix) (string-width counts) 2)))
            (name (romacs-truncate-middle file space)))
       (when (string-match " \\([+]*\\)\\([-]*\\)\\'" counts)
@@ -220,7 +233,12 @@ NOW is the listing time.  HIGHLIGHT marks matching message text."
     (concat (vc-commit--highlight (propertize subject 'face 'vc-commit-subject) highlight) "\n"
             (vc-commit-format-meta info now) "\n"
             (if (string-empty-p body) "" (concat "\n" body "\n"))
-            (if stat (concat "\n" stat "\n") ""))))
+            (if stat (concat "\n" stat "\n") "")
+            (when-let* ((id (plist-get info :id)))
+              (propertize (concat "\n" id "\n"
+                                  (when-let* ((parents (plist-get info :parents)))
+                                    (concat "Parent  " (mapconcat #'vc-change-short parents "  ") "\n")))
+                          'face 'vc-commit-stat)))))
 
 ;;;; Commit inspector mode
 
@@ -245,7 +263,8 @@ NOW is the listing time.  HIGHLIGHT marks matching message text."
          (status (cond (vc-commit--error (propertize "  failed" 'face 'error))
                        (vc-commit--reading (propertize "  ..." 'face 'shadow))
                        (t "")))
-         (title (concat (vc-icon-space 'commit)
+         (role (vc-commit-type (plist-get vc-commit--info :subject) (plist-get vc-commit--info :parents)))
+         (title (concat (romacs-icons-cell (or (and role (romacs-icons-for-role role)) (vc-icon 'commit)) 'vc)
                         (propertize short 'face 'vc-commit-subject) status "   ")))
     (romacs-key-hints-after title vc-commit--hints 'shadow)))
 
@@ -323,7 +342,7 @@ NOW is the listing time.  HIGHLIGHT marks matching message text."
       (let* ((window (selected-window))
              (right (>= (window-total-width window) 150))
              (size (if right (min 68 (/ (window-total-width window) 3))
-                     (min 14 (max 6 (/ (window-total-height window) 3))))))
+                     (min 14 (max 8 (/ (window-total-height window) 3))))))
         (when-let* ((pane (ignore-errors (split-window window (- size) (if right 'right 'below)))))
           (set-window-buffer pane buffer)
           pane))

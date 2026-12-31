@@ -9,6 +9,13 @@
 
 ;;;; Pure parsing and formatting
 
+(ert-deftest vc-commit-type-follows-real-parents-and-explicit-prefixes ()
+  (should (eq (vc-commit-type "Fix the build" '("a" "b")) 'commit-merge))
+  (should (eq (vc-commit-type "fix(log)!: Keep the subject aligned") 'commit-fix))
+  (should (eq (vc-commit-type "Revert the last change") 'commit-revert))
+  (should-not (vc-commit-type "Merge two lists" '("a")))
+  (should-not (vc-commit-type "fixtures: Create a test repository")))
+
 (ert-deftest vc-commit-parses-body-and-trailers ()
   (let* ((body (concat "First paragraph with a Note: inline colon.\n\n"
                        "Second paragraph explaining the fix.\n\n"

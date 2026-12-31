@@ -1,5 +1,7 @@
 ;;; vc-log.el --- First page, page down and jump to end of a log  -*- lexical-binding: t -*-
 
+(require 'scaling-probes (expand-file-name "../probes.el" (file-name-directory load-file-name)))
+
 ;; Sixteen interleaved histories, the median number of lanes in Romacs.
 ;; Route each batch once on arrival. The counted work starts from cold
 ;; pages and must not replay even the unvisited middle on a jump.

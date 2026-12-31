@@ -90,7 +90,12 @@ would leave a subject no room.")
          (tags (if (null refs) ""
                  (vc-ref-tag-fit refs (and room (- room (min (string-width body) vc-log-graph--subject-room)))
                                  vc-log-graph--trunk))))
-    (concat graph "  "
+    (concat graph
+            (or (when-let* ((role (vc-commit-type subject))
+                            (icon (romacs-icons-for-role role))
+                            ((romacs-icons-show-p 'vc)))
+                  (romacs-icons-cell icon 'vc))
+                "  ")
             (if (string-empty-p tags) body
               (concat (if room (romacs-truncate body (max 1 (- room (string-width tags))) ?\s) body)
                       " " (string-remove-suffix " " tags))))))
@@ -146,9 +151,10 @@ the same as reading the first page."
                                          (cl-position (caadr line) next :test #'equal)))))
           (when-let* ((origins (vc-log-graph--feed-origins feed)))
             (when first (aset origins first count))
-            (dolist (parent (cdadr line))
-              (when-let* ((i (cl-position parent next :test #'equal)))
-                (aset origins i count))))
+            (when (cdadr line)
+              (cl-loop for mask across (cdr step) for i from 0
+                       when (and (/= mask 3) (/= 0 (logand mask 2)))
+                       do (aset origins i count))))
           (aset vector count (cons (cdr step) (cons first line))))
         (setq count (1+ count))))
     (setf (vc-log-graph--feed-count feed) count)))
