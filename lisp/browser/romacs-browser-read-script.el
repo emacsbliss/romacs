@@ -1,6 +1,12 @@
 ;;; romacs-browser-read-script.el --- Read and act in an isolated page world  -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
+;;; Commentary:
+
+;; romacs-browser-read.el installs this script once per document.
+;; The browser supplies the rendered text.  The script locates headings
+;; and code views in it and keeps element refs for later actions.
+
 ;;; Code:
 
 (defconst romacs-browser--read-script
@@ -278,7 +284,11 @@
     out.next_from = at < list.length ? at : null;
   };
   const main = () => {
-    const root = [...document.querySelectorAll('main, [role=main]')].find((el) => el instanceof HTMLElement && drawn(el, false));
+    const root = [...document.querySelectorAll('main, [role=main]')].find((el) => {
+      if (!(el instanceof HTMLElement)) return false;
+      while (el && getComputedStyle(el).display === 'contents') el = parent(el);
+      return el && drawn(el, false);
+    });
     const text = root && rendered(root);
     return text && text.trim().length > 200 ? {root, text} : {root: document.body};
   };
@@ -323,9 +333,16 @@
   const bareCount = (node, range) => {
     if (!/\\S/.test(node.data)) return 0;
     range.selectNodeContents(node);
-    const style = getComputedStyle(parent(node));
+    const el = parent(node), style = getComputedStyle(el);
     if (style.visibility !== 'visible' || !range.getClientRects().length) return 0;
-    return count(style.textTransform === 'uppercase' ? node.data.toUpperCase() : node.data);
+    const transform = style.textTransform;
+    if (transform !== 'uppercase' && transform !== 'lowercase') return count(node.data);
+    const lang = Element.prototype.closest.call(el, '[lang]')?.lang || 'und';
+    try {
+      return count(transform === 'uppercase' ? node.data.toLocaleUpperCase(lang) : node.data.toLocaleLowerCase(lang));
+    } catch { // Invalid language tag.
+      return count(transform === 'uppercase' ? node.data.toUpperCase() : node.data.toLowerCase());
+    }
   };
   // Descend only where a heading or code view needs a position.
   const places = (root, {titles, views, branches}) => {

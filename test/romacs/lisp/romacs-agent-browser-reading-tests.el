@@ -42,8 +42,8 @@ where <math><mi>x</mi></math> is sales
 
 (ert-deftest romacs-agent-browser-form-field-names-cannot-redirect-the-walk-on-cef ()
   (should (equal (romacs-agent-browser-tests--read-form
-                  "<form id=f><h2>New node</h2><select name=nodeType><option>Page</option></select>
-<button>Create</button></form><input form=f name=lastChild><p>Below</p>")
+                  "<section><form id=f><h2>New node</h2><select name=childNodes><option>Page</option></select>
+<button>Create</button></form></section><input form=f name=parentElement><p>Below</p>")
                  "## New node Page Create Below")))
 
 (ert-deftest romacs-agent-browser-css-table-cells-stay-separate-on-cef ()
@@ -63,6 +63,21 @@ where <math><mi>x</mi></math> is sales
   (should (equal (romacs-agent-browser-tests--read-form
                   "<div style='text-transform:uppercase'>Maße Straße Große Füße Maße<h2>Maße</h2>Ende</div>")
                  "MASSE STRASSE GROSSE FÜSSE MASSE ## MASSE ENDE")))
+
+(ert-deftest romacs-agent-browser-greek-capitals-before-title-on-cef ()
+  (should (equal (romacs-agent-browser-tests--read-form
+                  "<meta charset=utf-8><div lang=el style='text-transform:uppercase'>
+12 Μαΐου 2026<h2>Νέα</h2>Νέα Νέα<h2>Νέα</h2>τέλος</div>")
+                 "12 ΜΑΪΟΥ 2026 ## ΝΕΑ ΝΕΑ ΝΕΑ ## ΝΕΑ ΤΕΛΟΣ")))
+
+(ert-deftest romacs-agent-browser-counts-visible-letters-before-title-on-cef ()
+  (should (equal (romacs-agent-browser-tests--read-form
+                  "<meta charset=utf-8><svg width=90 height=20><text y=15>𝑥𝑥𝑥</text></svg>
+<div style='visibility:hidden'>hidden words<h2>No</h2></div>
+<x-panel id=panel>slotless words<h2>No</h2></x-panel>
+😀<h2>Usage</h2>Usage notes
+<script>panel.attachShadow({mode:'open'})</script>")
+                 "𝑥𝑥𝑥 😀 ## Usage Usage notes")))
 
 (ert-deftest romacs-agent-browser-nested-code-views-keep-both-sources-on-cef ()
   (should (equal (romacs-agent-browser-tests--read-form
