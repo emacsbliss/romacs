@@ -32,12 +32,17 @@
   (let ((calls 0))
     (cl-letf (((symbol-function 'romacs-browser-page-buffer) (lambda (_) (current-buffer)))
               ((symbol-function 'romacs-browser-page-state) (lambda (_) '(:title "a")))
-              ((symbol-function 'romacs-browser-send)
-               (lambda (&rest _) (cl-incf calls) (signal 'romacs-browser-asking '(7)))))
+              ((symbol-function 'romacs-browser-send) (lambda (&rest _) (cl-incf calls)))
+              ((symbol-function 'romacs-browser-take-reply)
+               (lambda (_) (signal 'romacs-browser-asking '(7 not-sent))))
+              ((symbol-function 'romacs-browser-cancel) #'ignore))
       (dolist (handler '(romacs-agent-browser--eval romacs-agent-browser--cdp))
-        (let ((err (should-error (romacs-agent-browser-call-tests--run
-                                  handler "page" 7 "expression" "1" "method" "Page.reload") :type 'user-error)))
-          (should (string-match-p "Check for effects before retrying" (cadr err)))))
+        ;; A refused ticket has no subsequent wake.  The first poll must answer.
+        (let ((job (funcall handler (romacs-mcp--object "page" 7 "expression" "1" "method" "Page.reload"))))
+          (unwind-protect
+              (let ((err (should-error (funcall (nth 1 job)) :type 'user-error)))
+                (should (string-match-p "Check for effects before retrying" (cadr err))))
+            (funcall (nth 3 job)))))
       (should (= calls 2)))))
 
 (ert-deftest romacs-agent-browser-eval-keeps-primitives ()
@@ -65,8 +70,10 @@
       (let* ((job (romacs-agent-browser--call
                    5 "Page.reload" nil 10
                    (lambda (reply) (if (= (cl-incf tries) 1) (throw 'escape 'left) (gethash "ok" reply)))))
-             (poll (nth 1 job)))
+             (poll (nth 1 job))
+             (romacs-mcp--polling (list nil 1 poll t (+ (float-time) 10))))
         (should (eq (catch 'escape (funcall poll)) 'left))
+        (should (<= (nth 4 romacs-mcp--polling) (float-time)))
         (should (equal (funcall poll) '(t)))
         (funcall (nth 3 job))
         (should (equal (list sends takes tries retired) '(1 1 2 nil)))))))
@@ -93,7 +100,18 @@
             (setq now 50.125)
             (should (string-match-p "Timed out" (cadr (should-error (funcall (nth 1 job)))))))
           (funcall (nth 3 job))))
-      (should (equal (list sends retired) '(2 (2 1)))))))
+      (should (equal (list sends retired) '(2 (2 1))))))
+  ;; A quit after sending must leave the ticket available to cleanup.
+  (let ((quit-flag nil) cancelled)
+    (cl-letf (((symbol-function 'romacs-browser-send)
+               (lambda (&rest _) (setq quit-flag t) (romacs--maybe-quit) 7))
+              ((symbol-function 'romacs-browser-take-reply) #'ignore)
+              ((symbol-function 'romacs-browser-cancel) (lambda (id) (setq cancelled id))))
+      (let ((job (romacs-agent-browser--call 7 "Page.reload" nil 10)))
+        (condition-case nil (let ((inhibit-quit nil)) (funcall (nth 1 job)))
+          ((quit user-error) nil))
+        (funcall (nth 3 job))
+        (should (eq cancelled 7))))))
 
 (ert-deftest romacs-agent-browser-ready-before-parked-page-handler ()
   "A page handler can park indefinitely, even in a batch with a reply."

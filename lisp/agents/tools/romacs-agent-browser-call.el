@@ -42,8 +42,7 @@ Apply FINISH to the decoded reply, or return the reply itself."
                    ((>= (float-time) end) (error "Timed out waiting for the browser"))
                    (t (romacs-mcp-deferred-retime end) nil)))
          (romacs-browser-asking
-          (user-error "A page question interrupted this call. No result is available. Check for effects before retrying."))
-         (quit (user-error "Browser call interrupted"))))
+          (user-error "A page question interrupted this call. No result is available. Check for effects before retrying."))))
      (lambda () (when ticket (romacs-browser-cancel (prog1 ticket (setq ticket nil))))))))
 
 (defun romacs-agent-browser--picture (page reply)

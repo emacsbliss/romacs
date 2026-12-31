@@ -578,10 +578,7 @@ Reconsider both after each HEAD and inline READ, begun at BEGAN, which can park.
   nil)
 
 (defun romacs-agent-browser--early-p (watch now)
-  "Whether a settling WATCH is woken at NOW before the time it set to
-look at its page again (:look-at), and nothing ended or stopped the
-page: an event, as every page's wakes every wait, which a settling wait
-does not need."
+  "Whether an unrelated wake at NOW can leave WATCH asleep until its next look."
   (and (plist-get watch :look-at) (< now (or (plist-get watch :settle-by) (plist-get watch :look-at)))
        (not (plist-get watch :gone)) (not (plist-get watch :asked))
        (< now (- (plist-get watch :look-at) 0.005))))
@@ -590,7 +587,7 @@ does not need."
   "Drive WATCH to its next deadline or final answer."
   (let ((page (car watch)) head read began)
     (catch 'answer
-      (while t
+      (while (memq watch romacs-agent-browser--watches)
         (let* ((w (cdr watch))
                (state (romacs-agent-browser--state page))
                (ended (and state (eq (plist-get w :kind) 'session) (romacs-browser-load-ended page state)))
@@ -601,8 +598,7 @@ does not need."
              (romacs-agent-browser--put watch :look-at nil :last-head nil :settle-by nil :looked nil)
              (setq head nil read nil began nil)
              (when (eq (car step) 'resume)
-               (romacs-agent-browser--start watch (plist-get w :retry))
-               (unless (memq watch romacs-agent-browser--watches) (throw 'answer nil)))
+               (romacs-agent-browser--start watch (plist-get w :retry)))
              (when (cdr step) (throw 'answer (romacs-agent-browser--next-check watch (cadr step)))))
             (`(begin ,by) (romacs-agent-browser--put watch :settle-by by :looked (or (plist-get state :navigations) 0)))
             (`(head ,timeout)
@@ -632,28 +628,31 @@ does not need."
   (let ((peer (plist-get romacs-mcp--active :peer)))
     (or (and (processp peer) (process-get peer 'romacs-agent-session)) peer)))
 
-(defun romacs-agent-browser--after-acts (pages end poll &optional cleanup)
+(defun romacs-agent-browser--after-acts (pages end poll &optional cleanup closing)
   "Defer POLL with CLEANUP behind this caller's earlier acts on PAGES.
-END includes the wait.  With nil END run immediately if possible."
+END includes the wait.  With nil END run immediately if possible.
+CLOSING allows a single dead page whose buffer can still be closed."
   (let* ((caller (and romacs-mcp-serving (romacs-agent-browser--caller)))
          (ahead (and caller (cl-loop for w in romacs-agent-browser--watches
                                      when (and (memq (car w) pages) (equal (plist-get (cdr w) :caller) caller))
                                      collect w)))
          (by (or end (+ (float-time) romacs-agent-browser--load-seconds))))
-    (cond
-     (ahead
+    (if (not (or ahead end)) (car (funcall poll))
       (romacs-mcp-defer
        (lambda ()
-         (when ahead
-           (when (>= (float-time) by) (user-error "Timed out waiting for an earlier browser_act"))
-           (dolist (page pages)
-             (when (romacs-agent-browser--terminal nil (romacs-agent-browser--state page))
-               (user-error "Page %s closed or died while waiting for browser_act" page)))
-           (unless (cl-some (lambda (w) (plist-get (cdr w) :caller)) ahead) (setq ahead nil)))
-         (unless ahead (funcall poll)))
-       by cleanup))
-     (end (romacs-mcp-defer poll (float-time) cleanup))
-     (t (car (funcall poll))))))
+         ;; A timer's with-local-quit would turn quit into a pending poll and repeat its effects.
+         (condition-case nil
+             (progn
+               (when ahead
+                 (when (>= (float-time) by) (user-error "Timed out waiting for an earlier browser_act"))
+                 (dolist (page pages)
+                   (when-let* ((gone (romacs-agent-browser--terminal nil (romacs-agent-browser--state page))))
+                     (unless (and closing (eq gone 'dead))
+                       (user-error "Page %s closed or died while waiting for browser_act" page))))
+                 (unless (cl-some (lambda (w) (plist-get (cdr w) :caller)) ahead) (setq ahead nil)))
+               (unless ahead (funcall poll)))
+           (quit (user-error "Browser call interrupted"))))
+       (if ahead by (float-time)) cleanup))))
 
 (defun romacs-agent-browser--owner (page)
   "The oldest watch on PAGE, once its turn has begun."
@@ -671,7 +670,7 @@ then performing or withdrawn while on the stack, then nil."
   (let* ((now (float-time))
          (watch (cons page (append (list :kind kind :until (+ now romacs-agent-browser--load-seconds)
                                          :until-start (+ now (or start romacs-agent-browser--load-seconds)))
-                                   more (list :since now)))))
+                                   more (list :since now :wanted (romacs-mcp-call-wanted-function))))))
     (when-let* ((first (assq page romacs-agent-browser--watches)))
       (romacs-agent-browser--put watch :queue-by (+ now 30) :behind (plist-get (cdr first) :label)))
     (setq romacs-agent-browser--watches (nconc romacs-agent-browser--watches (list watch)))
@@ -746,7 +745,7 @@ then performing or withdrawn while on the stack, then nil."
       (romacs-agent-browser--next-check watch by))
      (t
       (when run (romacs-agent-browser--start watch run))
-      (when (memq watch romacs-agent-browser--watches) (romacs-agent-browser--answer watch))))))
+      (romacs-agent-browser--answer watch)))))
 
 (defun romacs-agent-browser--poll (watch)
   "Advance WATCH, answering even if the user quits the wait."
@@ -778,8 +777,7 @@ then performing or withdrawn while on the stack, then nil."
   "Register PAGE's KIND and MORE before RUN can wait or receive an event."
   (let ((inhibit-quit t))
     (romacs-agent-browser--wait
-     (apply #'romacs-agent-browser--watch page kind nil
-            :run run :claim-mail t :wanted (romacs-mcp-call-wanted-function) more))))
+     (apply #'romacs-agent-browser--watch page kind nil :run run :claim-mail t more))))
 
 (defun romacs-agent-browser--move (watch target go preview)
   "Move WATCH's page to TARGET or by GO, reloading an unchanged PREVIEW."
