@@ -252,5 +252,48 @@ Nil is for no card.  Fail if one shows while a question waits."
       (should (equal (mapcar #'rebound '("/" "c" "o")) '(0 0 0)))
       (should (eq (key-binding "\r") #'romacs-capf-accept)))))
 
+;; Red when a draft names a key while the question has it.
+(ert-deftest completion-question-has-the-key-of-the-draft ()
+  (require 'romacs-agent-composer)
+  (completion-question-tests--with-source
+    (setq-local romacs-agent-composer--chat (current-buffer) romacs-agent-log--composer (current-buffer)
+                romacs-agent-composer--focused t
+                romacs-agent-log--session (romacs-agent--make :id "sample" :harness 'codex :state 'idle))
+    (insert "Hello")
+    (local-set-key [f8] #'romacs-agent-composer-send)
+    (let ((sends (lambda () (and (string-search " send" (romacs-agent-composer--chat-foot (current-buffer) 60)) t))) drawn during)
+      (cl-letf (((symbol-function 'romacs-agent-composer-refresh-foot) (lambda (_) (push (funcall sends) drawn))))
+        (should (funcall sends))
+        (let ((completion-question-tests--waiting (lambda () (setq during drawn))))
+          (execute-kbd-macro [f9 ?\r]))
+        (should during)
+        (should-not (memq t during))
+        (should (eq (car drawn) t))))))
+
+;; Red when a list that waits under a question has a caret, or grows as its rows arrive.
+(ert-deftest completion-question-keeps-the-list-under-it-still ()
+  (completion-question-tests--with-source
+    (let* ((on romacs-complete-mode) (rows '("one")) during mini
+           (state (lambda () (with-current-buffer mini (push (list (and cursor-type t) romacs-complete--total) during))))
+           (map (define-keymap "<f9>" (local-key-binding [f9]) "<f8>" (lambda () (interactive) (funcall state))))
+           (completion-question-tests--waiting
+            (lambda ()
+              (setq rows '("one" "two" "three"))
+              (romacs-complete-refresh mini)
+              (funcall state))))
+      (local-set-key [f7] (lambda () (interactive)
+                            (minibuffer-with-setup-hook
+                                (:append (lambda ()
+                                           (setq mini (current-buffer))
+                                           (use-local-map (make-composed-keymap map (current-local-map)))))
+                              (completing-read "Pick: " (completion-table-dynamic (lambda (_) rows))))))
+      (unwind-protect
+          (progn
+            (romacs-complete-mode 1)
+            (condition-case nil (execute-kbd-macro [f7 f8 f9 ?\r f8 ?\C-g]) (quit nil)))
+        (unless on (romacs-complete-mode -1)))
+      (should (equal answer "go"))
+      (should (equal (nreverse during) '((t 1) (nil 1) (t 3)))))))
+
 (provide 'completion-question-tests)
 ;;; completion-question-tests.el ends here

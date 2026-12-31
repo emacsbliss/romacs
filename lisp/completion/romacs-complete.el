@@ -194,6 +194,27 @@ When the message overlay goes away, restore the count at once."
           (romacs-complete--display-count))))))
 
 (defun romacs-complete--exhibit ()
+  "Exhibit completion UI, once no question has the next key."
+  (unless (romacs-layer-question-reads-p) (romacs-complete--exhibit-now)))
+
+(defvar-local romacs-complete--caret nil
+  "The `cursor-type' of this reader, in a list, while a question hides it.")
+
+(defun romacs-complete--question ()
+  "Hide the caret of the reader that waits under a question that has the next key.
+Once that has ended, the reader has its caret and what came for it meanwhile."
+  (when-let* ((window (active-minibuffer-window)))
+    (with-current-buffer (window-buffer window)
+      (cond ((not romacs-complete--count-ov))
+            ((romacs-layer-question-reads-p)
+             (unless romacs-complete--caret (setq romacs-complete--caret (list cursor-type)))
+             (setq-local cursor-type nil))
+            (romacs-complete--caret
+             (setq-local cursor-type (pop romacs-complete--caret))
+             (with-selected-window window (romacs-complete--exhibit)))))))
+(add-hook 'romacs-layer-question-hook #'romacs-complete--question)
+
+(defun romacs-complete--exhibit-now ()
   "Exhibit completion UI."
   (romacs-complete--protect
    (lambda ()

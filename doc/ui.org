@@ -124,6 +124,8 @@ A module says what it has.  The shared parts show it.
 - The completion card by the text closes when a question by key starts, and
   none opens while one has the next key.  After the answer it is there with the
   same row chosen, unless the text, point, buffer or window has changed.
+- What waits under a question by key has no caret, takes no new rows and names
+  no key: a list in the minibuffer, an agent's draft.
 - Prose wraps to the card's width.  A page never ends inside a choice.
 
 ** Lists
