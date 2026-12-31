@@ -10,13 +10,14 @@
 ;;; Code:
 
 (require 'vc-git)
+(require 'vc-git-change-parse)
 
 (defconst vc-git--log-format "%H%x00%P%x00%h%x00%D%x00%aN%x00%at%x00%s"
   "Full id and parents, then the fields for display, separated by NUL.")
 
 (defconst vc-git--commit-info-format
   "%H%x00%h%x00%P%x00%D%x00%aN%x00%aE%x00%at%x00%cN%x00%ct%x00%s%x00%b%x00"
-  "NUL-separated commit fields followed by diffstat after the final NUL.")
+  "Commit fields separated by NUL, then raw file records and numstat.")
 
 (defun vc-git--log-filter-args (scope)
   "Return git log filter flags for SCOPE's search and filter keys."
@@ -117,13 +118,13 @@ DONE receives nil when complete or the error."
           :committer (or committer "")
           :commit-time (and ctime (not (string-empty-p ctime)) (string-to-number ctime))
           :subject (or subject "")
-          :body (string-trim (or body ""))
-          :stat (string-trim (string-join stat "\0")))))
+          :body (string-trim-right (or body ""))
+          :files (vc-git--change-records (string-trim-left (string-join stat "\0") "[\0\n]+")))))
 
 (defun vc-git-commit-info (root id callback)
   "Start reading structured metadata, message and diffstat for commit ID in ROOT.
 Return a stopper.  CALLBACK receives (INFO ERROR)."
-  (vc-git--async root (list "show" "--no-color" "--no-show-signature" "--stat=1024,996" "--stat-graph-width=16"
+  (vc-git--async root (list "show" "--no-color" "--no-show-signature" "--no-ext-diff" "--raw" "--numstat" "-z"
                             "--diff-merges=first-parent" "--decorate=full"
                             (concat "--format=" vc-git--commit-info-format)
                             "--end-of-options" id "--")

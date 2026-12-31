@@ -51,7 +51,7 @@
                      :time 1791983674
                      :subject "db: Repair archive action identity"
                      :body "Explain the fix.\n\nReported-by: debacle\nCloses emacs-jabber#81"
-                     :stat " jabber-db.el | 12 ++++++----\n 1 file changed, 6 insertions(+), 4 deletions(-)"))
+                     :files '((:file "jabber-db.el" :status modified :added 6 :deleted 4))))
          (text (vc-commit-format-view info (+ 1791983674 3600) "Reported-by:.*debacle"))
          (at (string-search "Reported-by:" text)))
     (should at)
@@ -76,14 +76,27 @@
   (let* ((raw (concat "a24c3c85b284081b788d0bb84e8154645f55d2fb\0a24c3c85b\0"
                       "8935c4b85c10134a755d05e9634b3258deeb154d\0HEAD -> refs/heads/main\0"
                       "Tess Tester\0tess@example.com\0" "1796492849\0Tess Tester\0" "1796492849\0"
-                      "Subject line\0Body line.\n\nReported-by: debacle\0\n a.txt | 2 ++\n"))
+                      "Subject line\0Body line.\n\nReported-by: debacle\0\0\n"
+                      ":100644 100644 a123456 b123456 M\0a.txt\0" "2\t0\ta.txt\0"))
          (info (vc-git--commit-info-parse raw)))
     (should (equal (plist-get info :id) "a24c3c85b284081b788d0bb84e8154645f55d2fb"))
     (should (equal (plist-get info :author) "Tess Tester"))
     (should (equal (plist-get info :email) "tess@example.com"))
     (should (equal (plist-get info :subject) "Subject line"))
     (should (equal (plist-get info :body) "Body line.\n\nReported-by: debacle"))
-    (should (string-search "a.txt | 2 ++" (plist-get info :stat)))))
+    (let ((file (car (plist-get info :files))))
+      (should (equal (plist-get file :file) "a.txt"))
+      (should (equal (plist-get file :added) 2))
+      (should (equal (plist-get file :deleted) 0)))))
+
+(ert-deftest vc-commit-unfills-prose-and-keeps-structured-lines ()
+  ;; fce1deff73, then the list and metadata of 4d2cc8d540.
+  (let ((prose "The live launch test ran a tight loop at the launches' sample period. On a\nhost with a lowered sample rate the kernel throttled it, and the harness")
+        (structured "Campaign: less-lisp batch 4\nIntegrated workstreams: 1\n\n- Walking the call stack skips native accounting between Lisp frames that\n  have none: 8.5% less work in the backtrace-debug-flags probe at its larger"))
+    (should (equal (vc-commit-unfill prose) (string-replace "\n" " " prose)))
+    (dolist (text (list structured "> a\n> b" "    (foo)\n    (bar)" "```rust\nlet a = 1;\nreturn a;\n```"
+                        "Signed-off-by: A\nCloses #42"))
+      (should (equal (vc-commit-unfill text) text)))))
 
 ;;;; Real git integration
 
@@ -148,7 +161,7 @@
 (ert-deftest vc-commit-inspector-shows-real-commit-and-opens-change ()
   (vc-commit-tests--with-repo
     (let* ((first (vc-commit-tests--commit root "a.txt" "one\n" "initial"))
-           (second (vc-commit-tests--commit root "b.txt" "two\n"
+           (second (vc-commit-tests--commit root "tab\tb.txt" "two\n"
                                             "fix bug\n\nDetailed reason.\n\nReported-by: debacle\nCloses #42"))
            (buf (save-window-excursion (vc-commit-show root 'Git second "debacle"))))
       (unwind-protect
@@ -168,7 +181,15 @@
               (cl-letf (((symbol-function 'vc-change-show)
                          (lambda (r b tgt &optional _title) (setq opened (list r b tgt)))))
                 (vc-commit-open-change))
-              (should (equal opened (list root first second)))))
+              (should (equal opened (list root first second))))
+            (goto-char (point-min))
+            (search-forward "b.txt")
+            (should (search-forward "+1 −0" (pos-eol) t))
+            (let (opened)
+              (cl-letf (((symbol-function 'vc-change-show-file)
+                         (lambda (r b tgt file &optional _title) (setq opened (list r b tgt file)))))
+                (vc-commit-open-change))
+              (should (equal opened (list root first second "tab\tb.txt")))))
         (kill-buffer buf)))))
 
 (ert-deftest vc-change-shows-commit-message-for-single-commit-only ()

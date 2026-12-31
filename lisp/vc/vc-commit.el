@@ -3,13 +3,9 @@
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
 ;;; Commentary:
-;; Pure parsing and theme-aware rendering of commit metadata, message
-;; bodies and commit trailers (Reported-by, Signed-off-by, Co-authored-by,
-;; Closes, Fixes, etc.), plus `vc-commit-mode', a calm read-only
-;; inspector buffer for checking a commit's full message and diffstat.
-;;
-;; Generic view: carries no backend literal or process call; reads
-;; commit details through `vc-call-backend' `commit-info'.
+;; Display a commit's message and file rows.  RET on a file opens the
+;; change at that file.  A log can pass its buffer for parent links.
+;; Shared message formatting lives in vc-commit-message.el.
 
 ;;; Code:
 
@@ -17,6 +13,9 @@
 (require 'subr-x)
 (require 'vc)
 (require 'vc-request)
+(require 'vc-file-row)
+(require 'romacs-list)
+(require 'button)
 (require 'romacs-ui)
 (require 'vc-icon)
 (require 'romacs-icons)
@@ -24,167 +23,8 @@
 (require 'romacs-key-hint)
 (require 'romacs-quantity)
 
-(declare-function vc-change-show "vc-change" (root base target &optional title))
-(declare-function vc-change-short "vc-change" (id))
-
-(defgroup vc-commit nil
-  "Commit message formatting and inspection."
-  :group 'vc
-  :prefix "vc-commit-")
-
-;;;; Faces
-
-(defface vc-commit-subject '((t :inherit bold))
-  "A commit's subject line.")
-
-(defface vc-commit-author '((t :inherit font-lock-variable-name-face))
-  "A commit author's name.")
-
-(defface vc-commit-email '((t :inherit romacs-ui-muted))
-  "A commit author's email address.")
-
-(defface vc-commit-date '((t :inherit romacs-ui-muted))
-  "A commit's date and relative age.")
-
-(defface vc-commit-body '((t :inherit default))
-  "A commit message's body text.")
-
-(defface vc-commit-trailer-key '((t :inherit font-lock-keyword-face))
-  "A trailer key such as Reported-by or Signed-off-by.")
-
-(defface vc-commit-trailer-value '((t :inherit font-lock-string-face))
-  "A trailer's value, such as a reporter or issue reference.")
-
-(defface vc-commit-stat '((t :inherit romacs-ui-muted))
-  "Diffstat summary lines in a commit inspector.")
-
-(defface vc-commit-match '((t :inherit match))
-  "Search match highlight inside a commit message.")
-
-;;;; Pure trailer and body parsing
-
-(defconst vc-commit--trailer-re
-  "\\`\\([A-Za-z][A-Za-z0-9-]+\\):[ \t]+\\(.+\\)\\'"
-  "Regexp matching an RFC-822 style commit trailer line.")
-
-(defconst vc-commit--footer-re
-  "\\`\\(Closes\\|Fixes\\|Resolves\\|Refs\\|Bug\\|See\\)[ \t]+\\([^ \t].*\\)\\'"
-  "Regexp matching an issue-closing footer line without a colon.")
-
-(defun vc-commit--parse-trailer-line (line)
-  "Return (KEY . VALUE) if LINE is a commit trailer or issue footer, else nil."
-  (let ((trimmed (string-trim line)))
-    (cond
-     ((string-match vc-commit--trailer-re trimmed)
-      (cons (match-string 1 trimmed) (match-string 2 trimmed)))
-     ((string-match vc-commit--footer-re trimmed)
-      (cons (match-string 1 trimmed) (match-string 2 trimmed))))))
-
-(defun vc-commit--trailer-paragraph-p (lines)
-  "Return non-nil if LINES form a trailer paragraph."
-  (and lines (cl-every #'vc-commit--parse-trailer-line lines)))
-
-(defun vc-commit-parse-body (body)
-  "Parse commit BODY into (:prose STRING :trailers ((KEY . VALUE) ...)).
-Only trailing trailer paragraphs at the end of BODY are separated into
-`:trailers'; earlier prose paragraphs stay verbatim in `:prose'."
-  (let* ((trimmed (string-trim (or body "")))
-         (paragraphs (if (string-empty-p trimmed) nil
-                       (split-string trimmed "\n[ \t]*\n" t)))
-         (trailers nil)
-         (rev (reverse paragraphs)))
-    (while (and rev
-                (let ((lines (split-string (car rev) "\n" t)))
-                  (when (vc-commit--trailer-paragraph-p lines)
-                    (setq trailers (append (mapcar #'vc-commit--parse-trailer-line lines)
-                                           trailers))
-                    t)))
-      (pop rev))
-    (list :prose (string-join (nreverse rev) "\n\n")
-          :trailers trailers)))
-
-;;;; Pure formatting
-
-(defun vc-commit--highlight (text regexp)
-  "Return copy of TEXT with REGEXP matches highlighted in `vc-commit-match'."
-  (if (or (null regexp) (string-empty-p regexp) (string-empty-p text))
-      text
-    (let ((out (copy-sequence text))
-          (case-fold-search t)
-          (start 0))
-      (condition-case nil
-          (while (and (< start (length out))
-                      (string-match regexp out start))
-            (let ((from (match-beginning 0))
-                  (to (match-end 0)))
-              (when (< from to)
-                (add-face-text-property from to 'vc-commit-match nil out))
-              (setq start (max (1+ from) to))))
-        (invalid-regexp nil))
-      out)))
-
-(defun vc-commit--format-date (time now)
-  "Format epoch TIME relative to NOW as `YYYY-MM-DD HH:MM (age)'."
-  (if (not (numberp time))
-      ""
-    (format "%s (%s)"
-            (format-time-string "%Y-%m-%d %H:%M" (seconds-to-time time))
-            (romacs-age time now))))
-
-(defun vc-commit--format-trailers (trailers &optional highlight indent)
-  "Format TRAILERS ((KEY . VALUE) ...) with aligned keys and optional INDENT."
-  (when trailers
-    (let ((pad (or indent ""))
-          (width (apply #'max 0 (mapcar (lambda (tr) (string-width (car tr))) trailers))))
-      (mapconcat
-       (pcase-lambda (`(,key . ,val))
-         (let ((k (propertize (concat key ":") 'face 'vc-commit-trailer-key))
-               (gap (make-string (max 1 (1+ (- width (string-width key)))) ?\s))
-               (v (propertize val 'face 'vc-commit-trailer-value)))
-           (concat pad (vc-commit--highlight (concat k gap v) highlight))))
-       trailers "\n"))))
-
-(defun vc-commit-format-meta (info now)
-  "Format INFO's author, email and date as a single compact metadata line."
-  (let* ((author (or (plist-get info :author) ""))
-         (email (plist-get info :email))
-         (date (vc-commit--format-date (plist-get info :time) now)))
-    (concat (propertize author 'face 'vc-commit-author)
-            (if (and email (not (string-empty-p email)))
-                (concat " " (propertize (format "<%s>" email) 'face 'vc-commit-email))
-              "")
-            (if (not (string-empty-p date))
-                (concat "  " (propertize date 'face 'vc-commit-date))
-              ""))))
-
-(defun vc-commit-format-body (body &optional highlight indent)
-  "Format commit BODY with prose and aligned trailers, indented by INDENT."
-  (let* ((parsed (vc-commit-parse-body body))
-         (prose (plist-get parsed :prose))
-         (trailers (plist-get parsed :trailers))
-         (pad (or indent ""))
-         (parts nil))
-    (unless (string-empty-p prose)
-      (let* ((indented (if (string-empty-p pad) prose
-                         (mapconcat (lambda (l) (if (string-empty-p l) "" (concat pad l)))
-                                    (split-string prose "\n") "\n")))
-             (faced (propertize indented 'face 'vc-commit-body)))
-        (push (vc-commit--highlight faced highlight) parts)))
-    (when trailers
-      (push (vc-commit--format-trailers trailers highlight pad) parts))
-    (string-join (nreverse parts) "\n\n")))
-
-(defun vc-commit-format-change-header (info now &optional highlight collapsed)
-  "Format INFO as a commit block for `vc-change-mode' headers.
-When COLLAPSED is non-nil, show only the compact author/date metadata line."
-  (let* ((meta (vc-commit-format-meta info now))
-         (body (unless collapsed
-                 (vc-commit-format-body (plist-get info :body) highlight "  "))))
-    (concat meta "\n"
-            (if (and body (not (string-empty-p body)))
-                (concat "\n" body "\n")
-              "")
-            (romacs-ui-rule) "\n")))
+(require 'vc-commit-message)
+(require 'vc-change)
 
 (defun vc-commit-type (subject &optional parents)
   "The icon role explicitly named by SUBJECT, or a merge from PARENTS."
@@ -200,45 +40,70 @@ When COLLAPSED is non-nil, show only the compact author/date metadata line."
            ("revert" 'commit-revert)
            ("release" 'commit-release)))))
 
-(defun vc-commit--stat-line (line width)
-  "Fit one diffstat LINE with its file icon into WIDTH columns."
-  (if (not (string-match "\\` *\\(.+?\\) +| +\\(.+\\)\\'" line))
-      (propertize (string-trim line) 'face 'vc-commit-stat)
-    (let* ((file (match-string 1 line))
-           (counts (propertize (match-string 2 line) 'face 'vc-commit-stat))
-           (prefix (romacs-icons-cell (romacs-icons-for-file file) 'vc))
-           (space (max 1 (- width (string-width prefix) (string-width counts) 2)))
-           (name (romacs-truncate-middle file space)))
-      (when (string-match " \\([+]*\\)\\([-]*\\)\\'" counts)
-        (let ((split (match-end 1)))
-          (put-text-property (match-beginning 1) split 'face 'diff-added counts)
-          (put-text-property split (length counts) 'face 'diff-removed counts)))
-      (concat prefix name (make-string (+ 2 (- space (string-width name))) ?\s) counts))))
+(defun vc-commit--file-row (file rows)
+  "Fit FILE to ROWS, retaining the exact path for RET and copy."
+  (let ((text (vc-file-row file (vc-file-rows-width rows) (vc-file-rows-largest rows) t)))
+    (pcase-dolist (`(,part ,from ,to . ,display) (vc-file-row-cuts file rows 0))
+      (when-let* ((start (text-property-any 0 (length text) 'vc-file-part part text)))
+        (put-text-property (+ start from)
+                           (if to (+ start to) (next-single-property-change start 'vc-file-part text (length text)))
+                           'display display text)))
+    (propertize text 'vc-commit-file (plist-get file :file) 'romacs-tiles (list :min 1 :max 1))))
 
-(defun vc-commit--format-stat (stat width)
-  "Put the summary first, followed by STAT's file rows of WIDTH columns."
-  (when (and stat (not (string-empty-p (string-trim stat))))
-    (let* ((lines (split-string (string-trim-right stat) "\n"))
-           (summary (car (last lines))))
-      (concat (propertize (string-trim summary) 'face 'vc-commit-stat)
-              "\n" (mapconcat (lambda (line) (vc-commit--stat-line line width))
-                               (butlast lines) "\n")))))
+(defun vc-commit--files (files width)
+  "Draw FILES in WIDTH columns using the same scale as a change view."
+  (when files
+    (let ((rows (vc-file-rows files)))
+      (setf (vc-file-rows-layout rows) (vc-file-rows-layout-in rows width))
+      (mapconcat (lambda (file) (vc-commit--file-row file rows)) files "\n"))))
+
+(defun vc-commit--byline (info now width)
+  "Show INFO's author and age at NOW, adding detail when it fits WIDTH."
+  (let* ((full (vc-commit-format-meta info now))
+         (age (when-let* ((time (plist-get info :time))) (concat "  " (romacs-age time now))))
+         (name (romacs-truncate (or (plist-get info :author) "") (max 1 (- width (length age))))))
+    (propertize (if (<= (string-width full) width) (substring-no-properties full)
+                  (concat name age))
+                'face 'vc-commit-date)))
+
+(defvar-local vc-commit--log nil "The log this inspector follows.")
+
+(defun vc-commit--visit-parent (id)
+  "Select the loaded row of ID in the originating log."
+  (let ((window (and (buffer-live-p vc-commit--log) (get-buffer-window vc-commit--log))))
+    (unless window (user-error "The log has closed"))
+    (select-window window)
+    (unless (romacs-list-goto id) (user-error "Parent is no longer shown"))
+    (romacs-list-highlight)))
+
+(defun vc-commit--parent (id)
+  "A link to ID only when the log has its row."
+  (let ((short (propertize (vc-change-short id) 'face 'vc-commit-stat)))
+    (if (and (buffer-live-p vc-commit--log)
+             (with-current-buffer vc-commit--log (save-excursion (romacs-list-goto id))))
+        (buttonize short #'vc-commit--visit-parent id "Go to parent in log")
+      short)))
 
 (defun vc-commit-format-view (info now &optional highlight width)
   "Show INFO in WIDTH columns with its message, author and diffstat.
 NOW is the listing time.  HIGHLIGHT marks matching message text."
-  (let* ((subject (or (plist-get info :subject) ""))
-         (body (vc-commit-format-body (plist-get info :body) highlight))
-         (stat (vc-commit--format-stat (plist-get info :stat) (or width 78))))
-    (concat (vc-commit--highlight (propertize subject 'face 'vc-commit-subject) highlight) "\n"
-            (vc-commit-format-meta info now) "\n"
-            (if (string-empty-p body) "" (concat "\n" body "\n"))
-            (if stat (concat "\n" stat "\n") "")
+  (let* ((width (or width 78))
+         (subject (or (plist-get info :subject) ""))
+         (parents (plist-get info :parents))
+         (role (vc-commit-type subject parents))
+         (icon (or (and role (romacs-icons-for-role role)) (vc-icon 'commit)))
+         (body (vc-commit-format-body (plist-get info :body) highlight nil t))
+         (files (vc-commit--files (plist-get info :files) width)))
+    (concat (romacs-icons-cell icon 'vc)
+            (vc-commit--highlight (propertize subject 'face 'vc-commit-subject) highlight) "\n"
+            (vc-commit--byline info now width) "\n"
+            (unless (string-empty-p body) (concat "\n" body "\n"))
+            (when files (concat "\n" files "\n"))
             (when-let* ((id (plist-get info :id)))
-              (propertize (concat "\n" id "\n"
-                                  (when-let* ((parents (plist-get info :parents)))
-                                    (concat "Parent  " (mapconcat #'vc-change-short parents "  ") "\n")))
-                          'face 'vc-commit-stat)))))
+              (propertize (concat "\n" id "\n") 'face 'vc-commit-stat))
+            (when parents
+              (concat (propertize (if (cdr parents) "Parents  " "Parent  ") 'face 'vc-commit-stat)
+                      (mapconcat #'vc-commit--parent parents "  ") "\n")))))
 
 ;;;; Commit inspector mode
 
@@ -263,22 +128,29 @@ NOW is the listing time.  HIGHLIGHT marks matching message text."
          (status (cond (vc-commit--error (propertize "  failed" 'face 'error))
                        (vc-commit--reading (propertize "  ..." 'face 'shadow))
                        (t "")))
-         (role (vc-commit-type (plist-get vc-commit--info :subject) (plist-get vc-commit--info :parents)))
-         (title (concat (romacs-icons-cell (or (and role (romacs-icons-for-role role)) (vc-icon 'commit)) 'vc)
-                        (propertize short 'face 'vc-commit-subject) status "   ")))
+         (title (concat (propertize short 'face 'vc-commit-subject) status "   ")))
     (romacs-key-hints-after title vc-commit--hints 'shadow)))
+
+(defvar-local vc-commit--width nil "The width of the last inspector layout.")
+
+(defun vc-commit--fit (window)
+  "Refit the inspector in WINDOW when its width changes."
+  (with-current-buffer (window-buffer window)
+    (when (and vc-commit--info (not (eql vc-commit--width (window-body-width window))))
+      (vc-commit--render))))
 
 (defun vc-commit--render ()
   "Render the current state into the commit inspector buffer."
   (let ((inhibit-read-only t)
         (pos (point))
-        (width (max 18 (- (window-body-width (get-buffer-window (current-buffer))) 4))))
+        (width (window-body-width (get-buffer-window (current-buffer)))))
+    (setq vc-commit--width width)
     (erase-buffer)
     (cond
      (vc-commit--error
       (insert (propertize (concat "  " vc-commit--error "\n") 'face 'error)))
      (vc-commit--info
-      (insert (vc-commit-format-view vc-commit--info (float-time) vc-commit--highlight width)))
+      (insert (vc-commit-format-view vc-commit--info (float-time) vc-commit--highlight (max 18 (- width 4)))))
      (t
       (insert (propertize "  Reading commit...\n" 'face 'shadow))))
     (goto-char (min pos (point-max)))
@@ -304,7 +176,9 @@ NOW is the listing time.  HIGHLIGHT marks matching message text."
   (let* ((parent (car (plist-get vc-commit--info :parents)))
          (subject (or (plist-get vc-commit--info :subject) ""))
          (title (string-trim (concat (vc-change-short vc-commit--id) " " subject))))
-    (vc-change-show vc-commit--root parent vc-commit--id title)))
+    (if-let* ((file (get-text-property (pos-bol) 'vc-commit-file)))
+        (vc-change-show-file vc-commit--root parent vc-commit--id file title)
+      (vc-change-show vc-commit--root parent vc-commit--id title))))
 
 (defun vc-commit-copy-id ()
   "Copy the inspected commit's full id to the kill ring."
@@ -324,6 +198,7 @@ NOW is the listing time.  HIGHLIGHT marks matching message text."
   "Inspect a single commit's full message, trailers and diffstat.
 \\{vc-commit-mode-map}"
   :interactive nil
+  (add-hook 'window-size-change-functions #'vc-commit--fit nil t)
   (setq-local header-line-format '((:eval (vc-commit--header-line)))
               revert-buffer-function (lambda (&rest _) (vc-commit-refresh))
               truncate-lines nil
@@ -342,17 +217,20 @@ NOW is the listing time.  HIGHLIGHT marks matching message text."
       (let* ((window (selected-window))
              (right (>= (window-total-width window) 150))
              (size (if right (min 68 (/ (window-total-width window) 3))
-                     (min 14 (max 8 (/ (window-total-height window) 3))))))
+                     (min 14 (round (* (window-total-height window) 0.4))))))
         (when-let* ((pane (split-window-no-error window (- size) (if right 'right 'below))))
-          (window--display-buffer buffer pane 'window '((dedicated . preview)))))
+          (window--display-buffer buffer pane 'window '((dedicated . preview)))
+          (with-selected-window window
+            (unless (pos-visible-in-window-p (point) window) (recenter)))
+          pane))
       (display-buffer buffer '((display-buffer-reuse-window display-buffer-below-selected)
                                (window-height . 0.35)))))
 
-(defun vc-commit-show (root backend id &optional highlight select)
+(defun vc-commit-show (root backend id &optional highlight select log)
   "Display commit ID in ROOT from BACKEND in a `vc-commit-mode' buffer.
 HIGHLIGHT is an optional regexp highlighted in the commit message.
 When SELECT is non-nil, select the displayed window; otherwise leave focus
-in the caller's window.  Return the buffer."
+in the caller's window.  LOG supplies parent links.  Return the buffer."
   (let* ((root (file-name-as-directory (expand-file-name root)))
          (buffer (get-buffer-create (vc-commit-buffer-name root))))
     (with-current-buffer buffer
@@ -361,8 +239,8 @@ in the caller's window.  Return the buffer."
       (let ((same (and (equal vc-commit--root root)
                        (equal vc-commit--id id)
                        vc-commit--info))
-            (marked (equal vc-commit--highlight highlight)))
-        (setq default-directory root
+            (marked (and (eq log vc-commit--log) (equal vc-commit--highlight highlight))))
+        (setq vc-commit--log log default-directory root
               vc-commit--root root
               vc-commit--backend backend
               vc-commit--id id

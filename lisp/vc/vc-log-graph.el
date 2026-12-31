@@ -566,7 +566,7 @@ or nil with no commit marked."
                  (or pane (and (eq vc-log-graph--preview 'auto) (vc-log-graph--preview-room)))
                  (vc-find-backend-function vc-log-graph--backend 'commit-info))
             (vc-commit-show vc-log-graph--root vc-log-graph--backend id
-                            (vc-log-filter-highlight-regexp vc-log-graph--scope))
+                            (vc-log-filter-highlight-regexp vc-log-graph--scope) nil (current-buffer))
             (unless pane (setq vc-log-graph--preview (vc-log-graph--inspector-window))))))))))
 
 (defun vc-log-graph--schedule-follow ()
@@ -589,7 +589,7 @@ as you navigate."
              (> (length (window-list)) 1))
         (delete-window win)
       (vc-commit-show vc-log-graph--root vc-log-graph--backend id
-                      (vc-log-filter-highlight-regexp vc-log-graph--scope)))))
+                      (vc-log-filter-highlight-regexp vc-log-graph--scope) nil (current-buffer)))))
 
 (defun vc-log-graph--stay ()
   "Go to the log's end no more once it is read: another command ran."

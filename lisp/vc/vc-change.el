@@ -48,7 +48,7 @@
 (require 'vc-change-rows)
 (require 'romacs-fit)
 (require 'romacs-desktop-view)
-(require 'vc-commit)
+(require 'vc-commit-message)
 (require 'vc-icon)
 (require 'vc-file-row)
 (require 'romacs-quantity)
