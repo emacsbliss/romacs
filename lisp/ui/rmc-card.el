@@ -92,7 +92,8 @@ where a long one goes on."
 
 (defun rmc--help-lines (help columns)
   "The lines of HELP, as in `rmc--card', its parts an empty line apart.
-What the question lacks is first, then what the keys do.
+What the question lacks is first, then what the keys do
+\(but see `rmc--help-in-order').
 Descriptions keep to COLUMNS as in `rmc--choice-lines'."
   (pcase-let* ((`(,prompt ,choices . ,text) help)
                (lines (and text (split-string (string-trim-right text) "\n"))))
@@ -454,6 +455,22 @@ its choices in its own way."
   (pcase-let ((`(,prompt ,choices . ,text) help))
     `(,prompt ,(seq-remove (lambda (choice) (and (not (caddr choice)) (or (not question) (rmc--names-p question (list choice))))) choices) . ,text)))
 
+(defun rmc--hides-choice-p (question choices)
+  "Whether QUESTION, laid out, has only the key of one of CHOICES.
+A \\`y' or \\`n' that is a mere yes or no needs no name."
+  (seq-some (lambda (choice)
+              (not (or (rmc--names-p question (list choice))
+                       (and (not (caddr choice)) (member (cons (car choice) (downcase (cadr choice))) '((?y . "yes") (?n . "no")))))))
+            choices))
+
+(defun rmc--help-in-order (help question how)
+  "HELP, as in `rmc--card', by QUESTION, laid out as HOW: its choices are first
+where the question hides what a key does, and what is cut of its prompt after."
+  (pcase help
+    ((and `(,(and cut (pred stringp)) ,choices . ,text) (guard (and (not (eq how 'alone)) (rmc--hides-choice-p question choices))))
+     `(nil ,choices . ,(if text (concat cut "\n\n" text) cut)))
+    (_ help)))
+
 (defun rmc--plan-by-question (help say how &optional spare)
   "Have SAY show the question as HOW, and return the plan of a card by it.
 That says what is cut of HELP's prompt there, and the rest (`rmc--help-by').
@@ -461,7 +478,9 @@ A toast grows to a wider card: the two have one outline.
 SPARE is as in `rmc--card-plan'."
   (let* ((by (lambda (how)
                (let ((shown (funcall say how)))
-                 (rmc--card-plan `(,(and shown (car help) (rmc--left-out shown (car help))) . ,(cdr (rmc--help-by help shown))) spare))))
+                 (rmc--card-plan (rmc--help-in-order `(,(and shown (car help) (rmc--left-out shown (car help))) . ,(cdr (rmc--help-by help shown)))
+                                                     shown (or (car-safe how) how))
+                                 spare))))
          (plan (funcall by how)) (wide (rmc--card-outgrows plan)))
     (if wide (funcall by (cons how wide)) plan)))
 

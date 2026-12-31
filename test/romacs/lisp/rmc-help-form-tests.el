@@ -249,12 +249,12 @@ at the last key."
   (let ((noninteractive nil) (max-mini-window-height 2)
         (rmc-tests--asker (lambda (file) (condition-case nil (ask-user-about-supersession-threat file) (file-supersession 'kept)))))
     (cl-letf (((symbol-function 'discard-input) #'ignore) ((symbol-function 'romacs-popup-room) (lambda (_) '(28 . 30))))
-      (pcase-dolist (`(,rmc-tests--rows . ,end) '((3 . "1/4 · \\? next") (6 . "\ny .*Keep your text;\n +it wins on save\n1/2 · \\? next")))
+      (pcase-dolist (`(,rmc-tests--rows . ,end) '((3 . "1/4 · \\? next") (6 . "n .*Change nothing\nr .*Load the file;\n +drops any edits\n1/2 · \\? next")))
         (pcase-let ((`(,answer ,_ (,asked ,helped) ,_) (rmc-tests--ask [f8 ?? f8 ?n] "/srv/Seminar on series and limits.org")))
           (should (eq answer 'kept))
           (should (string-match-p "\\`Sem.*….*\\.org changed on disk;\nedit it\\? |y · n · r · \\?" (nth 3 asked)))
           (should (string-match-p "it\\? |\\(?:y · n · r\\)?\\'" (nth 3 helped)))
-          (should (string-match-p (concat "\\`Seminar on series and\nlimits.org\n" end "\\'") (car (nth 2 helped)))))))))
+          (should (string-match-p (concat "\\`y .*Keep your text;\n +it wins on save\n" end "\\'") (car (nth 2 helped)))))))))
 
 ;; Red when the help has whose lock it is run on from the file's name.
 (ert-deftest rmc-help-of-a-locked-file-says-who-has-the-lock ()

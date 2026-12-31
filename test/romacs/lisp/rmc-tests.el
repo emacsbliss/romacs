@@ -85,6 +85,20 @@ The others have it with the names.  The help's key is for the card's last row to
                  do (should (nth 2 state))
                  do (should (equal (nth 3 state) one)))))))
 
+;; Red when what a bare key does is behind the pages of a long question.
+(ert-deftest rmc-help-starts-with-the-keys-that-say-nothing ()
+  (let* ((lines (mapconcat (lambda (n) (format "Line %d of what it wants" n)) (number-sequence 1 9) "\n"))
+         (first (lambda (columns &rest choices)
+                  (cl-letf (((symbol-function 'romacs-popup-room) (lambda (_) `(,columns . 30))))
+                    (let ((rmc-tests--rows 4) (max-mini-window-height 2))
+                      (car (split-string (car (nth 2 (car (nth 2 (rmc-tests--ask [?? f8 ?n] (concat "Server:\n" lines "\nGo on?") choices))))) "\n"))))))
+         (steal '((?s "steal it all" "Take their lock") (?n "nothing at all" "Change nothing"))))
+    (should (equal (funcall first 60 '(?s "steal" "Take their lock") '(?n "no" "Change nothing")) "Line 1 of what it wants"))
+    (should (string-match-p "\\`s  steal it all" (apply first 24 steal)))
+    ;; Yes and no need no name, but do where they say more.
+    (should (equal (funcall first 12 '(?y "Yes") '(?n "No")) "Server:"))
+    (should (string-match-p "\\`y  Yes" (funcall first 12 '(?y "Yes" "Delete all") '(?n "No"))))))
+
 ;; Red when the help starts with keys that the question names, or gives such a page to each.
 (ert-deftest rmc-help-starts-with-what-the-question-lacks ()
   (let ((question "Server wants to:\nEdit src/a.py\nDelete old files\nEdit src/b.py\nGo on?") (max-mini-window-height 2)
