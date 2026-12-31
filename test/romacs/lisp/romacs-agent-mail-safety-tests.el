@@ -302,10 +302,11 @@ times at most and only while the call waits."
   "The recipients, and those not allowed, are those of the mail as it goes out."
   (romacs-agent-mail-safety-tests--with
     (let ((process-environment (cons "ROMACS_MAIL_ALLOW_RCPT=a@example.org" process-environment))
-          (message-header-hook (list (lambda ()
-                                       (romacs-agent-mail-safety-tests--put "Cc" "Ελένη <c@example.org>")
-                                       (romacs-agent-mail-safety-tests--put "Subject" "Σχέδια")
-                                       (romacs-agent-mail-safety-tests--put "Bcc" nil)))))
+          (message-header-hook (list (romacs-agent-mail-test--for-own
+                                      (lambda ()
+                                        (romacs-agent-mail-safety-tests--put "Cc" "Ελένη <c@example.org>")
+                                        (romacs-agent-mail-safety-tests--put "Subject" "Σχέδια")
+                                        (romacs-agent-mail-safety-tests--put "Bcc" nil))))))
       (let ((answer (romacs-agent-mail-safety-tests--call "mail_send" "to" "a@example.org" "bcc" "d@example.org"
                                                           "subject" "Plans" "body" "As agreed." "dry_run" t)))
         (should (equal '("dry_run" "a@example.org" "Ελένη <c@example.org>" :null "Σχέδια" "As agreed.")
@@ -317,7 +318,8 @@ times at most and only while the call waits."
 (ert-deftest romacs-agent-mail-safety-a-sender-changed-last-must-be-one-that-sends ()
   "The account is that of the mail as it goes out."
   (romacs-agent-mail-safety-tests--with
-    (let* ((from "me@example.org") (message-header-hook (list (lambda () (romacs-agent-mail-safety-tests--put "From" from))))
+    (let* ((from "me@example.org")
+           (message-header-hook (list (romacs-agent-mail-test--for-own (lambda () (romacs-agent-mail-safety-tests--put "From" from)))))
            (romacs-mail-accounts (cons '("Home" :address "home@example.org" :smtp "smtp.example.org:587") romacs-mail-accounts))
            (send (lambda (&rest more) (apply #'romacs-agent-mail-safety-tests--call "mail_send" "to" "a@example.org" "body" "Text." more))))
       (funcall send)
@@ -331,10 +333,12 @@ times at most and only while the call waits."
     (ert-info ((symbol-name how) :prefix "Ends by: ")
       (romacs-agent-mail-safety-tests--with
         (let* ((buffers (buffer-list)) (fail (lambda (&rest _) (signal (if (eq how 'quit) 'quit 'error) '("Mine"))))
-               (message-header-hook (and (not (eq how 'encoding)) (list fail)))
-               (encode (symbol-function 'message-encode-message-body)))
-          (cl-letf (((symbol-function 'message-encode-message-body) (if (eq how 'encoding) fail encode)))
-            (should (eq 'error (car-safe (romacs-agent-mail-safety-tests--call "mail_send" "to" "a@example.org" "body" "Text." "dry_run" t)))))
+               (message-header-hook (and (not (eq how 'encoding)) (list (romacs-agent-mail-test--for-own fail))))
+               ;; What signs it runs as it is encoded.
+               (mml-sign-alist `(("pgpmime" ,fail list))))
+          (should (string-search (if (eq how 'quit) "Quit" "Mine")
+                                 (cadr (romacs-agent-mail-safety-tests--call "mail_send" "to" "a@example.org" "body" "Text." "dry_run" t
+                                                                             "sign" (if (eq how 'encoding) t :false)))))
           (should-not (cl-remove-if-not (lambda (buffer) (string-prefix-p " message temp" (buffer-name buffer)))
                                         (cl-set-difference (buffer-list) buffers)))
           (should-not (directory-files-recursively dir "\\.eml\\'")))))))
