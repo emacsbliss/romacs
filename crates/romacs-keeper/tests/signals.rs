@@ -42,17 +42,22 @@ fn numeric_signals_distinguish_the_leader_and_its_group() {
         signal(&watch, target, 0).unwrap();
         assert_eq!(signal(&watch, target, i32::MAX).unwrap_err().raw_os_error(), Some(libc::EINVAL));
     }
-    assert_eq!(signal(&watch, Some(-pid), 0).unwrap_err().kind(), std::io::ErrorKind::InvalidInput);
+    // 0, 1 and a negative leader would reach processes outside the group.
+    for leader in [-pid, 0, 1] {
+        assert_eq!(signal(&watch, Some(leader), 0).unwrap_err().kind(), std::io::ErrorKind::InvalidInput);
+    }
+    // Realtime signals have no name, so both sends go by number.
     #[cfg(target_os = "linux")]
-    let number = libc::SIGRTMIN();
+    let (alone, together) = (libc::SIGRTMIN(), libc::SIGRTMIN() + 1);
     #[cfg(target_os = "macos")]
-    let number = libc::SIGTERM;
-    signal(&watch, None, number).unwrap();
+    let (alone, together) = (libc::SIGTERM, libc::SIGUSR1);
+    signal(&watch, None, alone).unwrap();
     leader.await_exit();
+    assert!(member.0.try_wait().unwrap().is_none());
     // The leader remains unreaped while its pid still names the group.
-    romacs_keeper::process::kill(-pid, libc::SIGUSR1).unwrap();
-    member.died_from(libc::SIGUSR1);
-    assert_eq!(leader.0.wait().unwrap().signal(), Some(number));
+    signal(&watch, Some(pid), together).unwrap();
+    member.died_from(together);
+    assert_eq!(leader.0.wait().unwrap().signal(), Some(alone));
     assert_eq!(signal(&watch, None, 0).unwrap_err().raw_os_error(), Some(libc::ESRCH));
 }
 
