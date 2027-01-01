@@ -129,6 +129,7 @@ An interrupted page leaves no partial titles or cursor in the reader."
 (defun library-ui-pick--table (text pred action)
   (if (eq action 'metadata)
       '(metadata (category . library-item) (display-sort-function . identity)
+                 (romacs-complete-preview-per-listing . t)
                  (affixation-function . library-ui-pick--affixes))
     (complete-with-action action library-ui-pick--items text pred)))
 

@@ -14,6 +14,33 @@
   (add-hook 'post-command-hook
             (lambda () (when minibuffer-completion-table (romacs-complete--update))) 90 t))
 
+(ert-deftest library-link-search-preview-keeps-the-same-choice ()
+  (save-window-excursion
+    (let* ((reader (selected-window))
+           (window (split-window-below))
+           (romacs-complete--preview-window window)
+           (romacs-complete--preview-state nil) (romacs-complete--preview-timer nil)
+           (romacs-complete--metadata '(metadata (category . buffer)))
+           (romacs-complete--index 0) (draws 0)
+           (romacs-complete--provider
+            (lambda (name _width _lines draw)
+              (cl-incf draws)
+              (funcall draw name))))
+      (with-temp-buffer
+        (set-window-buffer window (current-buffer))
+        (cl-letf (((symbol-function 'active-minibuffer-window) (lambda () reader)))
+          (with-current-buffer (window-buffer reader)
+            (dolist (query '("zeta" "zeta-" "zeta-n" "zeta-no"))
+              (let ((romacs-complete--input (cons query (length query)))
+                    (romacs-complete--candidates
+                     (vconcat (all-completions query '("zeta-note" "zeta-new" "zeta5")))))
+                (romacs-complete--preview nil)
+                (when romacs-complete--preview-timer
+                  (cancel-timer romacs-complete--preview-timer)
+                  (romacs-complete--preview-start romacs-complete--preview-state))))))
+        (should (equal (buffer-string) "zeta-note"))
+        (should (= draws 1))))))
+
 (ert-deftest library-link-search-private-url ()
   (let* ((url "https://demo:invented:word@example.invalid/page")
          (org-stored-links (list (list url "My page")))
@@ -50,6 +77,7 @@
     (let ((reader (selected-window))
           (romacs-complete--preview-window (split-window-below))
           (romacs-complete--preview-state nil) (romacs-complete--preview-timer nil)
+          (romacs-complete--metadata (completion-metadata "" #'library-ui-pick--table nil))
           (romacs-complete--provider #'library-ui-pick--preview)
           (romacs-complete--index 0))
       (set-window-buffer romacs-complete--preview-window (generate-new-buffer " *Manual*"))

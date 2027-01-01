@@ -171,6 +171,7 @@ A stored TARGET is a pair of link and title, a type is a string."
     (if (eq action 'metadata)
         `(metadata
           (category . romacs-link)
+          (romacs-complete-preview-per-listing . t)
           (romacs-complete-preview . ,(apply-partially #'romacs-link-read--preview reader))
           (display-sort-function . identity)
           (group-function . ,(lambda (name transform)

@@ -100,7 +100,9 @@ annotate a whole page at once and must see every name together."
 (defvar romacs-complete-preview-functions nil
   "Completion categories and their preview providers.
 A provider gets the selected name, available columns and lines and a
-callback for its snapshot.  It runs in the reader, after a short idle.")
+callback for its snapshot.  It runs in the reader, after a short idle.
+Set `romacs-complete-preview-per-listing' in table metadata if the same
+name can refer to a different item in another result set.")
 
 (defvar-local romacs-complete--provider nil)
 (defvar romacs-complete--preview-timer nil)
@@ -181,12 +183,16 @@ callback for its snapshot.  It runs in the reader, after a short idle.")
 (defvar romacs-complete--preview-shown nil
   "Request whose answer is on screen.")
 
+(defun romacs-complete--preview-listing ()
+  (and (romacs-complete--metadata-get 'romacs-complete-preview-per-listing)
+       romacs-complete--candidates))
+
 (defun romacs-complete--preview-current-p (name)
   "Does the request still refer to NAME in this listing?"
   (let ((state romacs-complete--preview-state))
     (and (eq (car-safe state) (current-buffer))
-         (eq (nth 4 state) romacs-complete--candidates)
-         (equal (nth 1 state) name))))
+         (equal (nth 1 state) name)
+         (eq (nth 4 state) (romacs-complete--preview-listing)))))
 
 (defun romacs-complete-play-preview ()
   "Play or pause the selected local recording or GIF beside the prompt."
@@ -300,8 +306,7 @@ callback for its snapshot.  It runs in the reader, after a short idle.")
     (let* ((window romacs-complete--preview-window)
            (state (list (current-buffer) (if romacs-complete--candidates (romacs-complete--candidate) "")
                         (- (window-body-width window) 2) (window-body-height window)
-                        romacs-complete--candidates)))
-      ;; Two catalogs can give the same label to different items.
+                        (romacs-complete--preview-listing))))
       (unless (and (romacs-complete--preview-current-p (nth 1 state))
                    (= (nth 2 state) (nth 2 romacs-complete--preview-state))
                    (= (nth 3 state) (nth 3 romacs-complete--preview-state)))
