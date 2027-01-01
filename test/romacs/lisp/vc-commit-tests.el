@@ -20,6 +20,37 @@
       (let ((text (concat prefix long "\nnext")))
         (should (equal (vc-commit-unfill text) text))))))
 
+(defun vc-commit-tests--view (parents records &optional width)
+  "Render a commit with PARENTS and raw diff RECORDS at WIDTH."
+  (let ((raw (concat "abcdefg\0abcdefg\0" parents "\0\0Tess\0t@example.com\0" "100\0Tess\0" "100\0"
+                     "Subject\0A long explanation.\0\0\n" records)))
+    (vc-commit-format-view (vc-git--commit-info-parse raw) 200 nil width)))
+
+(ert-deftest vc-commit-summary-precedes-the-body-and-includes-files-beyond-the-preview ()
+  (let* ((records (concat (mapconcat (lambda (n) (format ":100644 100644 aaa bbb M\0a%d\0" n))
+                                  (number-sequence 1 32) "")
+                          ":100644 100644 aaa bbb R080\0old\0new\0"
+                          (mapconcat (lambda (n) (format "1\t0\ta%d\0" n)) (number-sequence 1 32) "")
+                          "1\t12\t\0old\0new\0"))
+         (text (vc-commit-tests--view "p1 p2" records))
+         (summary (nth 2 (split-string text "\n"))))
+    (should (string-prefix-p "33 files  +33 −12 ■■■■■" summary))
+    (should (string-search "first parent" summary))
+    (should (eq (get-text-property (string-search "■" summary) 'face summary) 'vc-change-added))
+    (should (eq (get-text-property (1- (string-search "  vs first parent" summary)) 'face summary) 'vc-change-removed))
+    (should (< (string-search summary text) (string-search "A long explanation." text)
+               (string-search "1 more file" text)))
+    (should-not (string-search "33 files" text (string-search "A long explanation." text)))
+    (should (equal (nth 2 (split-string (vc-commit-tests--view "p1 p2" records 18) "\n"))
+                   "33 files  +33 −12"))))
+
+(ert-deftest vc-commit-summary-distinguishes-empty-binary-and-renamed-files ()
+  (pcase-dolist (`(,records ,want)
+                 '(("" "0 files")
+                   (":100644 100644 aaa bbb M\0a\0-\t-\ta\0" "1 file  binary")
+                   (":100644 100644 aaa aaa R100\0a\0b\0000\t0\t\0a\0b\0" "1 file  +0 −0")))
+    (should (equal (nth 2 (split-string (vc-commit-tests--view "" records) "\n")) want))))
+
 (ert-deftest vc-commit-large-change-has-a-bounded-preview ()
   (let* ((files (cl-loop for i below 1000 collect (list :file (format "file-%d" i) :status 'added)))
          (text (vc-commit-format-view (list :files files) 0 nil 60)))
@@ -210,7 +241,9 @@
             (cl-letf (((symbol-function 'window-width) (lambda () 200)))
               (should (string-search "RET change" (vc-commit--header-line))))
             (should (string-search "fix bug" (buffer-string)))
-            (should (string-search "Detailed reason." (buffer-string)))
+            (should (string-search "1 file  +1 −0 ■■■■■
+
+Detailed reason." (buffer-string)))
             (should (string-search "Reported-by:" (buffer-string)))
             (should (string-search "debacle" (buffer-string)))
             (should (string-search "b.txt" (buffer-string)))

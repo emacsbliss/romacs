@@ -105,9 +105,14 @@ and headers, and set :limited when omitting ordinary files."
   (unless (string-match-p "\\`0*\\'" oid) oid))
 
 (defun vc-git--change-records (output)
-  "OUTPUT of `git diff --raw --numstat -z' as change-files plists.
-The raw records come first, then the numstat ones in the same order."
-  (let ((tokens (split-string output "\0")) raws stats)
+  "OUTPUT of `git diff --raw --numstat -z' as change-files plists."
+  (plist-get (vc-git--change-summary (split-string output "\0")) :files))
+
+(defun vc-git--change-summary (tokens)
+  "Read NUL-separated TOKENS as files and their totals in one pass.
+Raw records precede numstat in the same order.  A binary counts as a
+file but contributes no lines.  Mark the total binary only if all are."
+  (let ((plus 0) (minus 0) (binary 0) raws stats)
     (while tokens
       (let ((token (pop tokens)))
         (cond
@@ -122,11 +127,15 @@ The raw records come first, then the numstat ones in the same order."
          (t
           (pcase-let ((`(,added ,deleted . ,path) (split-string token "\t"))) ; A path may hold tabs.
             (when (equal path '("")) (pop tokens) (pop tokens)) ; A rename's two follow.
-            (push (if (equal added "-") (list :added 0 :deleted 0 :binary t)
-                    (list :added (string-to-number added) :deleted (string-to-number deleted) :binary nil))
-                  stats))))))
-    (cl-mapcar (lambda (raw stat) (append raw stat))
-               (nreverse raws) (append (nreverse stats) (make-list (length raws) nil)))))
+            (if (equal added "-")
+                (progn (cl-incf binary) (push (list :added 0 :deleted 0 :binary t) stats))
+              (let ((adds (string-to-number added)) (cuts (string-to-number deleted)))
+                (cl-incf plus adds)
+                (cl-incf minus cuts)
+                (push (list :added adds :deleted cuts :binary nil) stats))))))))
+    (let ((count (length raws)))
+      (list :file-count count :added plus :deleted minus :binary (and (> count 0) (= binary count))
+            :files (cl-mapcar #'append (nreverse raws) (append (nreverse stats) (make-list count nil)))))))
 
 (defun vc-git--change-untracked (output)
   "OUTPUT of `git ls-files -z --others' as change-files plists."

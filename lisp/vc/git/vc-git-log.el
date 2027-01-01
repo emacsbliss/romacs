@@ -108,18 +108,21 @@ DONE receives nil when complete or the error."
   "Parse `vc-git--commit-info-format' output TEXT into a commit-info plist."
   (pcase-let ((`(,id ,short ,parents ,refs ,author ,email ,time ,committer ,ctime ,subject ,body . ,stat)
                (split-string text "\0")))
-    (list :id id
-          :short short
-          :parents (split-string (or parents "") " " t)
-          :refs (mapcar #'vc-git--log-ref (split-string (or refs "") ", " t))
-          :author (or author "")
-          :email (or email "")
-          :time (and time (not (string-empty-p time)) (string-to-number time))
-          :committer (or committer "")
-          :commit-time (and ctime (not (string-empty-p ctime)) (string-to-number ctime))
-          :subject (or subject "")
-          :body (string-trim-right (or body ""))
-          :files (vc-git--change-records (string-trim-left (string-join stat "\0") "[\0\n]+")))))
+    ;; The format terminator and the separator before the first raw record.
+    (when (equal (car stat) "") (pop stat))
+    (when stat (setq stat (cons (string-trim-left (car stat) "\n+") (cdr stat))))
+    (cl-list* :id id
+              :short short
+              :parents (split-string (or parents "") " " t)
+              :refs (mapcar #'vc-git--log-ref (split-string (or refs "") ", " t))
+              :author (or author "")
+              :email (or email "")
+              :time (and time (not (string-empty-p time)) (string-to-number time))
+              :committer (or committer "")
+              :commit-time (and ctime (not (string-empty-p ctime)) (string-to-number ctime))
+              :subject (or subject "")
+              :body (string-trim-right (or body ""))
+              (vc-git--change-summary stat))))
 
 (defun vc-git-commit-info (root id callback)
   "Start reading structured metadata, message and diffstat for commit ID in ROOT.

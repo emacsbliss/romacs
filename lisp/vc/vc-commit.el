@@ -51,17 +51,32 @@
 (defconst vc-commit--preview-limit 32
   "Maximum number of files laid out automatically on a change of selection.")
 
-(defun vc-commit--files (files width)
-  "Draw a bounded preview of FILES in WIDTH columns.  RET opens the full change."
+(defun vc-commit--files (files width &optional count)
+  "Preview FILES in WIDTH columns.  COUNT is their total when known."
   (when files
     (let* ((shown (seq-take files vc-commit--preview-limit))
-           (more (- (length files) (length shown)))
+           (more (- (or count (length files)) (length shown)))
            (rows (vc-file-rows shown)))
       (setf (vc-file-rows-layout rows) (vc-file-rows-layout-in rows width))
       (concat (mapconcat (lambda (file) (vc-commit--file-row file rows)) shown "\n")
               (when (> more 0)
                 (propertize (format "\n%d more %s" more (if (= more 1) "file" "files"))
                             'face 'link 'help-echo "Open the full change"))))))
+
+(defun vc-commit--summary (info width)
+  "Summarize INFO in WIDTH columns, including files beyond the preview."
+  (when-let* ((count (plist-get info :file-count)))
+    (let* ((label (format "%d %s" count (if (= count 1) "file" "files")))
+           (room (- width (length label) 2))
+           (stats (and (> count 0) (vc-file-row-stats info nil room)))
+           (note "  vs first parent"))
+      (concat label
+              (when (and stats (<= (length stats) room)) (concat "  " stats))
+              ;; Leave an extra cell per block for fonts with wide squares.
+              (when (and (cdr (plist-get info :parents))
+                         (<= (+ (length stats) (max 2 vc-change-bar-width) (length note)) room))
+                (propertize note 'face 'vc-commit-stat))
+              "\n"))))
 
 (defun vc-commit--byline (info now width)
   "Show INFO's author and age at NOW, adding detail when it fits WIDTH."
@@ -103,12 +118,13 @@ NOW is the listing time.  HIGHLIGHT marks matching message text."
          (role (vc-commit-type subject parents))
          (icon (and role (romacs-icons-for-role role)))
          (body (vc-commit-format-body (plist-get info :body) highlight nil t))
-         (files (vc-commit--files (plist-get info :files) width)))
+         (files (vc-commit--files (plist-get info :files) width (plist-get info :file-count))))
     (concat (and icon (romacs-icons-cell icon 'vc))
             (vc-commit--highlight (propertize subject 'face 'vc-commit-subject) highlight) "\n"
             (vc-commit--byline info now width) "\n"
+            (vc-commit--summary info width)
             (unless (string-empty-p body) (concat "\n" body "\n"))
-            (when files (concat "\n" files "\n"))
+            (when files (concat "\n" (propertize "Files\n" 'face 'vc-commit-stat) files "\n"))
             (when-let* ((id (plist-get info :id)))
               (propertize (concat "\n" id "\n") 'face 'vc-commit-stat))
             (when parents
