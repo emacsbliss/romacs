@@ -23,6 +23,7 @@
 (require 'romacs-markdown-links)
 (require 'romacs-quantity)
 (require 'romacs-truncate)
+(require 'vc-file-row)
 
 ;;; Streaming and reasoning
 
@@ -377,7 +378,20 @@ shows all of it.  A bounded part of TEXT is read, its end for the outcome."
 
 (defun romacs-agent-log--fit-row (at width)
   "Fit the tool's row at AT, its outcome in it, to WIDTH and return its end."
-  (romacs-agent-log--fit-cut at width #'romacs-agent-log--row-cut))
+  (if-let* ((file (get-text-property at 'romacs-agent-log-file)))
+      (romacs-agent-log--fit-file at width (car file) (cdr file))
+    (romacs-agent-log--fit-cut at width #'romacs-agent-log--row-cut)))
+
+(defun romacs-agent-log--fit-file (at width entry rows)
+  "Keep ENTRY's counts and bar aligned with ROWS when fitting AT to WIDTH."
+  (save-excursion
+    (goto-char at)
+    (let ((beg (pos-bol)) (end (pos-eol)))
+      (setf (vc-file-rows-layout rows) (vc-file-rows-layout-in rows (1- width)))
+      (romacs-agent-log--writing
+        (remove-list-of-text-properties (text-property-any beg end 'vc-file-part 'path) end '(display))
+        (vc-file-row-fit entry rows 0 beg end))
+      end)))
 
 (defun romacs-agent-log--fit-cut (at width out)
   "Fit the line at AT to WIDTH and return its end: an ellipsis over what OUT

@@ -42,12 +42,8 @@
 
 (defun vc-commit--file-row (file rows)
   "Fit FILE to ROWS, retaining the exact path for RET and copy."
-  (let ((text (vc-file-row file (vc-file-rows-width rows) (vc-file-rows-largest rows) t)))
-    (pcase-dolist (`(,part ,from ,to . ,display) (vc-file-row-cuts file rows 0))
-      (when-let* ((start (text-property-any 0 (length text) 'vc-file-part part text)))
-        (put-text-property (+ start from)
-                           (if to (+ start to) (next-single-property-change start 'vc-file-part text (length text)))
-                           'display display text)))
+  (let ((text (vc-file-row file rows t)))
+    (vc-file-row-fit file rows 0 0 (length text) text)
     (when-let* ((drawn (vc-file-row-drawn-status file (substring text 0 1))))
       (put-text-property 0 1 'display drawn text))
     (propertize text 'vc-commit-file (plist-get file :file) 'romacs-tiles (list :min 1 :max 1))))

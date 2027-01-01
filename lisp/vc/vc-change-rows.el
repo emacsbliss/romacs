@@ -56,7 +56,7 @@ have their own colours."
   "ENTRY's heading line, dimmed when marked reviewed."
   (let* ((reviewed (vc-change--reviewed-p entry)) (rows (plist-get entry :rows))
          (line (concat (if reviewed (propertize "+" 'vc-file-part 'mark) " ") " "
-                       (vc-file-row entry (vc-file-rows-width rows) (vc-file-rows-largest rows) t))))
+                       (vc-file-row entry rows t))))
     (when reviewed (add-face-text-property 0 (length line) 'vc-change-reviewed t line))
     line))
 
@@ -119,17 +119,11 @@ its file's before its status."
 
 (defun vc-change--draw-row (entry end)
   "Draw ENTRY's row, from point to END, as its rows are now."
-  (let* ((path (text-property-any (point) end 'vc-file-part 'path))
-         (cuts (vc-file-row-cuts entry (plist-get entry :rows) 2)))
-    (remove-list-of-text-properties (point) end '(display help-echo))
-    (vc-change--draw-icons entry end)
-    (pcase-dolist (`(,part ,from ,to . ,display) cuts)
-      (when-let* ((start (text-property-any path end 'vc-file-part part)))
-        (put-text-property (+ start from) (if to (+ start to) (next-single-property-change start 'vc-file-part nil end))
-                           'display display)
-        (when (eq part 'path)
-          (put-text-property path (next-single-property-change path 'vc-file-part nil end) 'help-echo
-                             (substring-no-properties (vc-file-row-path entry))))))))
+  (remove-list-of-text-properties (point) end '(display help-echo))
+  (vc-change--draw-icons entry end)
+  (when-let* ((path (vc-file-row-fit entry (plist-get entry :rows) 2 (point) end)))
+    (put-text-property path (next-single-property-change path 'vc-file-part nil end) 'help-echo
+                       (substring-no-properties (vc-file-row-path entry)))))
 
 (defun vc-change--draw-rows (start end)
   "Draw the files' rows between START and END as they show, for `jit-lock-mode'."

@@ -104,17 +104,49 @@ A row's own text, and what is copied from it, stay whole."
              (should (equal (get-text-property (+ start 6) 'help-echo) path)))
            (if (null added) (should (or (not cut) (>= (string-width row) (1- columns))))
              (let ((counts (substring-no-properties (vc-file-row-counts added (plist-get file :deleted)))))
-               (should (string-search counts row))
+               (should (string-search counts (replace-regexp-in-string " +" " " row)))
                ;; By its column, not by blanks: a font may draw an arrow wider.
                (push (get-text-property (text-property-any start end 'vc-file-part 'pad) 'display) aligned))))))
       (should (eq (car-safe (car aligned)) 'space))
       (should (length= (delete-dups aligned) 1)))))
 
+(ert-deftest vc-file-rows-align-both-counts-and-the-start-of-the-bar ()
+  "The two widest counts need not come from the same file."
+  (dolist (columns '(44 100))
+    (let (starts)
+      (vc-file-row-tests--rows
+       columns
+       (lambda (_file row &rest _)
+         (should (<= (+ (string-width row) (cl-count ?■ row)) columns))
+         (should (string-match (rx "+" (+ digit) (group (+ space)) "−" (+ digit) " ■") row))
+         (push (cons (match-beginning 1) (match-end 0)) starts))
+       '((:file "src/one/long-module.el" :status modified :added 123 :deleted 1)
+         (:file "src/b.el" :status modified :added 2 :deleted 345)
+         (:file "c.el" :status modified :added 2 :deleted 1)))
+      (should (length= (delete-dups starts) 1)))))
+
+(ert-deftest vc-file-rows-keep-both-inks-or-hide-the-bar ()
+  "Scaling a mixed change twice cannot turn it into a pure addition or deletion."
+  (dolist (columns '(100 24 22))
+    (vc-file-row-tests--rows
+     columns
+     (lambda (_file row start end)
+       (let (inks)
+         (cl-loop for at from start below end
+                  when (and (eq (char-after at) ?■) (not (get-text-property at 'display)))
+                  do (push (get-text-property at 'face) inks))
+         (should (equal (delete-dups (nreverse inks))
+                        (and (> columns 22) '(vc-change-added vc-change-removed))))
+         (should (<= (+ (string-width row) (cl-count ?■ row)) columns))))
+     '((:file "a.el" :status modified :added 2 :deleted 1)
+       (:file "b.el" :status modified :added 99 :deleted 1)
+       (:file "c.el" :status modified :added 1 :deleted 99)))))
+
 (ert-deftest vc-file-rows-scale-their-bars-together ()
   "In a narrower window the longest bar still says it is the longest."
   (let (bars)
     (vc-file-row-tests--rows 90 (lambda (_file row &rest _) (push (cl-count ?■ row) bars)))
-    (should (equal (nreverse bars) '(3 1 1 0)))))
+    (should (equal (nreverse bars) '(3 2 1 0)))))
 
 (ert-deftest vc-file-rows-of-a-moved-file-with-no-room-for-both-names ()
   "Two ellipses and an arrow would push the counts out of the window."
