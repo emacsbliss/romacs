@@ -77,15 +77,15 @@ fn matching_chunks<'a>(a: &'a [u8], b: &'a [u8]) -> impl Iterator<Item = usize> 
     })
 }
 
-/// Narrow the first unequal chunk without decoding the bytes it shares.
+const PIECE: usize = 64;
+
+/// Equal bytes up to the piece containing the first difference, leaving
+/// at most PIECE - 1 matching bytes for the decoder.
 fn shared_bytes(a: &[u8], b: &[u8]) -> usize {
-    let mut low = matching_chunks(a, b).last().unwrap_or(0);
-    let mut high = a.len().min(low + crate::quit::KERNEL_CHUNK);
-    while low < high {
-        let mid = low.midpoint(high);
-        if a[low..=mid] == b[low..=mid] { low = mid + 1; } else { high = mid; }
-    }
-    low
+    let low = matching_chunks(a, b).last().unwrap_or(0);
+    let pieces = a[low..].chunks(PIECE).zip(b[low..].chunks(PIECE))
+        .take_while(|(x, y)| x == y).count();
+    a.len().min(low + PIECE * pieces)
 }
 
 fn view_parting(
@@ -100,7 +100,7 @@ fn view_parting(
     if a.multibyte == b.multibyte {
         // N bytes cover at most N characters. Repeat for dense multibyte text.
         let limit = na.min(nb).min(a.chars).min(b.chars);
-        while limit - matched >= 64 {
+        while limit - matched >= PIECE {
             let n = limit - matched;
             let bytes = shared_bytes(&a.bytes[..n], &b.bytes[..n]);
             let (off, chars) = whole_prefix(a, bytes);
