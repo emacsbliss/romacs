@@ -280,18 +280,18 @@ Enumerate filenames only; callers choose which contents to inspect."
          (files (and (file-directory-p dir)
                      (cl-remove-if-not #'gnosis-nodes--org-file-p
                                        (directory-files dir t nil t)))))
-    (cl-delete-duplicates
+    (gnosis-nodes--unique-files
      (append (and single (file-regular-p single)
                   (list (expand-file-name single)))
              files)
-     :test #'gnosis-journal--physical-equal)))
+     'last)))
 
 (defun gnosis-journal--inspected-files ()
   "Return configured and live journal files to inspect, configured first.
 Keep each physical file once, independently of whether it has entries."
   (let ((single (gnosis-journal--file))
         (dir (gnosis-journal--directory)))
-    (cl-delete-duplicates
+    (gnosis-nodes--unique-files
      (append (when (and single (or (get-file-buffer single)
                                    (file-regular-p single)))
                (list single))
@@ -301,22 +301,23 @@ Keep each physical file once, independently of whether it has entries."
                                 (file-in-directory-p file dir)
                                 (with-current-buffer buffer
                                   (derived-mode-p 'org-mode)))
-                      collect file))
-     :test #'gnosis-journal--physical-equal :from-end t)))
+                      collect file)))))
 
 (defun gnosis-journal--entries ()
   "Return journal entries, with inspected source superseding the index.
 Do not read archived files."
   (let* ((inspected (gnosis-journal--inspected-files))
          (source (mapcan #'gnosis-journal--file-entries inspected))
-         (index (cl-remove-if
-                 (lambda (entry)
-                   (let ((file (expand-file-name (nth 2 entry))))
-                     (cl-some (lambda (known)
-                                (gnosis-journal--physical-equal file known))
-                              inspected)))
-                 (gnosis-journal--indexed-entries))))
-    (append source index)))
+         (index (gnosis-journal--indexed-entries))
+         (names (and inspected
+                     (gnosis-nodes--physical-names
+                      (append inspected (mapcar #'caddr index))))))
+    (append source
+            (if names
+                (cl-remove-if (lambda (entry)
+                                (member (gethash (nth 2 entry) names) inspected))
+                              index)
+              index))))
 
 (defun gnosis-journal--title-files (title)
   "Return retained filenames that can represent TITLE.
@@ -328,9 +329,9 @@ without reading unrelated archives.  Callers still validate Org contents."
         (single (gnosis-journal--file)))
     (cl-remove-if-not
      (lambda (file)
-       (and (not (and single
-                      (gnosis-journal--physical-equal file single)))
-            (string-match-p pattern (file-name-nondirectory file))))
+       (and (string-match-p pattern (file-name-nondirectory file))
+            (not (and single
+                      (gnosis-journal--physical-equal file single)))))
      (gnosis-journal--source-files))))
 
 (defun gnosis-journal--lookup-title (title)
@@ -625,7 +626,7 @@ Use PREPARED template text when PREPARED-P is non-nil."
 (defun gnosis-journal--todo-files (&optional files)
   "Return regular Org files from FILES, expanding directories.
 FILES defaults to `gnosis-journal-todo-files'."
-  (cl-delete-duplicates
+  (gnosis-nodes--unique-files
    (mapcar #'expand-file-name
            (cl-loop for file in (or files gnosis-journal-todo-files)
                     append (cond
@@ -635,7 +636,7 @@ FILES defaults to `gnosis-journal-todo-files'."
                               #'gnosis-nodes--org-file-p
                               (directory-files file t nil t)))
                             ((file-regular-p file) (list file)))))
-   :test #'gnosis-journal--physical-equal))
+   'last))
 
 (defun gnosis-journal--collect-todos (file live)
   "Return TODO records from the current Org buffer for FILE.

@@ -1280,6 +1280,173 @@ day in journal.org.  `.org.gpg' here is a native name, not encryption."
             (should (equal (gnosis-journal--date-at-point) "2026-01-03")))
         (gnosis-test-journal--kill-files (list gnosis-journal-file))))))
 
+;;; ---- Group 11: one name for each physical file ----
+
+(defmacro gnosis-test-journal--in-temp-dir (&rest body)
+  "Evaluate BODY in a fresh temp dir, with no journal configured outside it."
+  (declare (indent 0) (debug t))
+  `(progn
+     (gnosis-test-journal--setup)
+     (unwind-protect
+         (let* ((default-directory (file-name-as-directory gnosis-test-journal--temp-dir))
+                (gnosis-journal-dir gnosis-test-journal--temp-dir)
+                (gnosis-journal-file nil)
+                (gnosis-journal-todo-files nil))
+           ,@body)
+       (gnosis-test-journal--teardown))))
+
+(defun gnosis-test-journal--link (file name &optional symbolic)
+  "Name FILE also NAME in the temp dir, by a SYMBOLIC or hard link."
+  (let ((path (expand-file-name name gnosis-test-journal--temp-dir)))
+    (if symbolic (make-symbolic-link file path) (add-name-to-file file path))
+    path))
+
+(defun gnosis-test-journal--should-match-pairs (files)
+  "Check unique names of FILES, in many orders, against a comparison in pairs.
+The length of FILES is prime, so that each stride reaches every file."
+  (let ((count (length files)))
+    (should (memq count '(7 11 13)))
+    (dotimes (offset count)
+      (dolist (stride (list 1 2 3 5 (1- count)))
+        (let ((order (cl-loop for i below count
+                              collect (nth (mod (+ offset (* i stride)) count) files))))
+          (should (equal (gnosis-nodes--unique-files order)
+                         (cl-delete-duplicates
+                          (copy-sequence order)
+                          :test #'gnosis-journal--physical-equal :from-end t)))
+          (should (equal (gnosis-nodes--unique-files order 'last)
+                         (cl-delete-duplicates
+                          (copy-sequence order)
+                          :test #'gnosis-journal--physical-equal))))))))
+
+(ert-deftest gnosis-test-journal-unique-files-match-a-comparison-in-pairs ()
+  "Links, relative, encrypted and absent names keep the name they always did."
+  (gnosis-test-journal--in-temp-dir
+    (let* ((a (gnosis-test-journal--create-file "a.org" "same"))
+           (b (gnosis-test-journal--create-file "b.org" "same"))
+           (gpg (gnosis-test-journal--without-epa
+                 (gnosis-test-journal--create-file "c.org.gpg" "same")))
+           (absent (expand-file-name "absent.org")))
+      (gnosis-test-journal--should-match-pairs
+       (list a (gnosis-test-journal--link a "a-hard.org")
+             (gnosis-test-journal--link a "a-soft.org" t) "a.org"
+             b "./b.org"
+             gpg (gnosis-test-journal--link gpg "d.org.gpg")
+             absent "absent.org"
+             (gnosis-test-journal--link absent "dangling.org" t)
+             (gnosis-test-journal--link absent "dangling-too.org" t)
+             (gnosis-test-journal--link "loop.org" "loop.org" t))))))
+
+(defun gnosis-test-journal--vault-handler (operation &rest args)
+  "Answer `file-equal-p' by the letter that names ARGS, and pass OPERATION on."
+  (if (eq operation 'file-equal-p)
+      (apply #'equal (mapcar (lambda (file) (substring (file-name-nondirectory file) 0 1))
+                             args))
+    (let ((inhibit-file-name-handlers
+           (cons #'gnosis-test-journal--vault-handler
+                 (and (eq inhibit-file-name-operation operation)
+                      inhibit-file-name-handlers)))
+          (inhibit-file-name-operation operation))
+      (apply operation args))))
+
+(ert-deftest gnosis-test-journal-unique-files-obey-a-file-name-handler ()
+  "A handler decides which files are equal, whatever their inodes say."
+  (gnosis-test-journal--in-temp-dir
+    (let* ((file-name-handler-alist
+            (cons '("\\.vault\\'" . gnosis-test-journal--vault-handler)
+                  file-name-handler-alist))
+           (a (gnosis-test-journal--create-file "a.vault" ""))
+           (a2 (gnosis-test-journal--create-file "a2.vault" ""))
+           (b (gnosis-test-journal--link a "b.vault"))
+           (c (gnosis-test-journal--link a "c.org"))
+           (b2 (gnosis-test-journal--create-file "b2.org" ""))
+           (d (gnosis-test-journal--create-file "d.org" "")))
+      (should (equal (gnosis-nodes--unique-files (list a a2 b c)) (list a b c)))
+      (should (equal (gnosis-nodes--unique-files (list a a2 b c) 'last) (list a2 b c)))
+      ;; One name of the two with a handler is enough for it to decide.
+      (should (equal (gnosis-nodes--unique-files (list b b2)) (list b)))
+      (should (equal (gnosis-nodes--unique-files (list b2 b)) (list b2)))
+      (gnosis-test-journal--should-match-pairs (list a a2 b c b2 d "d.org")))))
+
+(ert-deftest gnosis-test-journal-file-lists-keep-their-own-name-for-a-file ()
+  "Sources and tasks keep the last name of a file, inspected files the first."
+  (gnosis-test-journal--in-temp-dir
+    (let* ((outside (gnosis-test-journal--create-file "one.org" ""))
+           (b (gnosis-test-journal--create-file "b.org" ""))
+           (hard (gnosis-test-journal--link outside "hard.org"))
+           (soft (gnosis-test-journal--link outside "soft.org" t))
+           (gnosis-journal-dir (expand-file-name "journal"))
+           (gnosis-journal-file outside))
+      (make-directory gnosis-journal-dir)
+      (should (equal (gnosis-journal--todo-files (list outside hard b soft)) (list b soft)))
+      (should (equal (gnosis-journal--todo-files (list soft b hard outside)) (list b outside)))
+      (should (equal (gnosis-journal--source-files) (list outside)))
+      (let ((inside (gnosis-test-journal--link outside "journal/inside.org")))
+        (should (equal (gnosis-journal--source-files) (list inside)))
+        (should (equal (gnosis-test-journal--inspected-in-buffers (list inside))
+                       (list outside)))))))
+
+(ert-deftest gnosis-test-journal-entries-supersede-every-name-of-a-source ()
+  "An inspected file hides its index rows under any name, and only those."
+  (gnosis-test-journal--in-temp-dir
+    (let* ((file (gnosis-test-journal--create-file "journal.org" "#+title: J\n* Live\n"))
+           (alias (gnosis-test-journal--link file "alias.org"))
+           (old (gnosis-test-journal--create-file "old.org" ""))
+           (old-alias (gnosis-test-journal--link old "old-alias.org"))
+           (gnosis-journal-file file))
+      (cl-letf (((symbol-function 'gnosis-journal--indexed-entries)
+                 (lambda () (mapcar (lambda (path) (list nil "Row" path "id"))
+                                    (list file old alias old-alias old)))))
+        (should (equal (mapcar (lambda (entry) (list (nth 1 entry) (nth 2 entry)))
+                               (gnosis-journal--entries))
+                       `(("Live" ,file) ("Row" ,old) ("Row" ,old-alias) ("Row" ,old))))))))
+
+(defun gnosis-test-journal--inspected-in-buffers (files)
+  "Return the inspected journal files while an Org buffer visits each of FILES."
+  (let (buffers)
+    (unwind-protect
+        (progn
+          (dolist (file files)
+            (with-current-buffer (generate-new-buffer " *journal*")
+              (push (current-buffer) buffers)
+              (org-mode)
+              (setq buffer-file-name file)))
+          (gnosis-journal--inspected-files))
+      (dolist (buffer buffers)
+        (with-current-buffer buffer (setq buffer-file-name nil))
+        (kill-buffer buffer)))))
+
+(defun gnosis-test-journal--count-looks (function)
+  "Call FUNCTION.  Return (IDENTITIES . COMPARISONS) it asked for."
+  (let ((identities 0) (comparisons 0)
+        (identity (symbol-function 'gnosis-nodes--file-identity))
+        (compare (symbol-function 'gnosis-journal--physical-equal)))
+    (cl-letf (((symbol-function 'gnosis-nodes--file-identity)
+               (lambda (file) (cl-incf identities) (funcall identity file)))
+              ((symbol-function 'gnosis-journal--physical-equal)
+               (lambda (a b) (cl-incf comparisons) (funcall compare a b))))
+      (funcall function))
+    (cons identities comparisons)))
+
+(ert-deftest gnosis-test-journal-looks-at-each-file-once ()
+  "Listing, title lookup and entries look once at each file, not at each pair."
+  (dolist (count '(4 12))
+    (gnosis-test-journal--in-temp-dir
+      (let ((files (cl-loop for i below count
+                            collect (gnosis-test-journal--create-file (format "%d.org" i) "")))
+            (gnosis-journal-file (expand-file-name "0.org")))
+        (dolist (list (list #'gnosis-journal--source-files
+                            (lambda () (gnosis-journal--todo-files files))
+                            (lambda () (gnosis-test-journal--inspected-in-buffers files))
+                            (lambda () (gnosis-journal--title-files "No such title"))))
+          (should (equal (gnosis-test-journal--count-looks list) (cons count 0))))
+        ;; Many headings of one file are still one file.
+        (cl-letf (((symbol-function 'gnosis-journal--indexed-entries)
+                   (lambda () (mapcar (lambda (path) (list nil "Row" path "id"))
+                                      (append files files files)))))
+          (should (equal (gnosis-test-journal--count-looks #'gnosis-journal--entries)
+                         (cons count 0))))))))
+
 (provide 'gnosis-test-journal)
 
 ;;; gnosis-test-journal.el ends here

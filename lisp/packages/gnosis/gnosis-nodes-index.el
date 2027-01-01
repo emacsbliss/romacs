@@ -24,6 +24,7 @@
 (require 'gnosis-nodes-files)
 (declare-function gnosis-journal--configured-file "gnosis-journal")
 (declare-function gnosis-journal--file-p "gnosis-journal")
+(declare-function gnosis-journal--physical-equal "gnosis-journal")
 (declare-function gnosis-journal-db-sync "gnosis-journal")
 (declare-function gnosis-journal--source-files "gnosis-journal")
 
@@ -103,6 +104,43 @@ Uses (DEVICE . INODE), or `file-truename' where the filesystem has neither."
       (if (and device inode)
           (cons device inode)
         (file-truename file)))))
+
+(defun gnosis-nodes--physical-key (file)
+  "Return a key that is `equal' for every name of the physical FILE.
+An absent file has only its own name.  Return nil where a file name
+handler decides which files are equal, as one host's inode says nothing
+about another's."
+  (let ((name (expand-file-name file)))
+    (unless (find-file-name-handler name 'file-equal-p)
+      (or (and (file-exists-p name) (gnosis-nodes--file-identity name))
+          name))))
+
+(defun gnosis-nodes--physical-names (files)
+  "Return a table from each of FILES to the first that names the same file.
+Look at each name once, and compare in pairs only what a handler decides."
+  (let ((names (make-hash-table :test #'equal))
+        (keys (make-hash-table :test #'equal))
+        handled seen)
+    (dolist (file files names)
+      (unless (gethash file names)
+        (let* ((key (gnosis-nodes--physical-key file))
+               (first (or (and key (gethash key keys))
+                          (cl-find file (if key handled seen)
+                                   :test #'gnosis-journal--physical-equal)
+                          file)))
+          (puthash file first names)
+          (when key (puthash key first keys))
+          (when (eq first file)
+            (push file seen)
+            (unless key (push file handled))))))))
+
+(defun gnosis-nodes--unique-files (files &optional last)
+  "Return FILES with one name for each physical file, in order.
+Keep the first name of each, or the last if LAST is non-nil."
+  (cond ((null (cdr files)) files)
+        (last (nreverse (gnosis-nodes--unique-files (reverse files))))
+        (t (let ((names (gnosis-nodes--physical-names files)))
+             (delete-dups (mapcar (lambda (file) (gethash file names)) files))))))
 
 (defun gnosis-nodes--node-file-owner (file)
   "Return the indexed note path physically identical to FILE, or FILE.
