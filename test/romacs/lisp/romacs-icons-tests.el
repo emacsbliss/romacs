@@ -482,7 +482,8 @@ views, its files and the many commands that are only Git's."
   "Each row was once read wrong: whose it is hid what it does, or a word in
 its name stood for another act."
   (let ((read (mapcar (lambda (row) (cons (car row) (romacs-icons-command-role (car row))))
-                      '((dired) (dired-other-window) (dired-do-delete) (dired-do-flagged-delete) (dired-do-copy) (dired-do-rename)
+                      '((romacs-browser-menu-open-link) (romacs-browser-menu-copy-link) (romacs-browser-menu-save-image)
+                        (dired) (dired-other-window) (dired-do-delete) (dired-do-flagged-delete) (dired-do-copy) (dired-do-rename)
                         (dired-kill-subdir) (dired-summary) (describe-mode) (flymake-goto-prev-error) (help-goto-previous-page)
                         (ibuffer-filter-by-mode) (eshell-kill-process) (message-kill-buffer) (diff-kill-ring-save)
                         (tab-bar-close-tab) (kmacro-start-macro) (org-edit-src-abort) (org-return)
@@ -493,7 +494,8 @@ its name stood for another act."
                         ;; The verb of an owner nobody named, and a mode files open in.
                         (f90-comment-region) (lua-kill-process) (pascal-mode) (auto-fill-mode)))))
     (should (equal read
-                   '((dired . open) (dired-other-window . window) (dired-do-delete . delete) (dired-do-flagged-delete . delete)
+                   '((romacs-browser-menu-open-link . open) (romacs-browser-menu-copy-link . copy) (romacs-browser-menu-save-image . save)
+                     (dired . open) (dired-other-window . window) (dired-do-delete . delete) (dired-do-flagged-delete . delete)
                      (dired-do-copy . copy) (dired-do-rename . rename)
                      (dired-kill-subdir . hide) (dired-summary . dired) (describe-mode . help) (flymake-goto-prev-error . previous) (help-goto-previous-page . previous)
                      (ibuffer-filter-by-mode . filter) (eshell-kill-process . stop) (message-kill-buffer . delete) (diff-kill-ring-save . copy)

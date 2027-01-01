@@ -220,7 +220,7 @@ else does: a file for \"unix-sync-file\", but sending for \"lua-send-file\"."
             "gnosis-exam" "gnosis-image" "gnosis-inbox" "gnosis-journal" "gnosis-model" "gnosis-model-author"
             "gnosis-model-explore" "gnosis-nodes" "gnosis-review" "gnosis-review-feedback" "gnosis-study" "gnosis-study-day"
             "gnosis-weak" "gnosis-links" "gnosis-vc" "gnosis-backup" "gnosis-lecture")
-    (web "romacs-browser" "romacs-browser-video" "browse-url" "browse-web" "eww" "shr" "goto-address")
+    (web "romacs-browser" "romacs-browser-menu" "romacs-browser-video" "browse-url" "browse-web" "eww" "shr" "goto-address")
     (term "romacs-term" "romacs-term-attention" "term" "ansi-term" "shell" "eshell" "comint")
     (package "package" "package-menu" "package-vc" "use-package" "list-packages")
     (project "project" "project-or-external")
