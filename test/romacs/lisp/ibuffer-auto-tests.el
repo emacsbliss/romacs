@@ -50,11 +50,15 @@ A `%' in one is text, no mode-line construct."
        (kill-buffer "*ibuffer moving*"))))
 
 (ert-deftest ibuffer-name-and-path-share-the-window ()
-  "Leave whole paths alone, up to the point where even a short name must fit."
+  "One long path or name should not force ordinary names or paths to be cut."
   (should (= (ibuffer--name-room 117 51 45) 37))
   (should (= (ibuffer--name-room 117 25 45) 25))
   (should (= (ibuffer--name-room 117 51 15) 51))
-  (should (= (ibuffer--name-room 77 51 45) 18)))
+  (should (= (ibuffer--name-room 77 51 45) 18))
+  (should (= (ibuffer--name-room 120 25 250) 25))
+  (let* ((path "~/Worktrees/romacs/ui-b4-menus/test/romacs/lisp/romacs-complete-buffer-tests.el")
+         (name (string-width (file-name-nondirectory path))))
+    (should (= (ibuffer--name-room 117 name (string-width path)) name))))
 
 (ert-deftest ibuffer-long-name-keeps-its-end-and-leaves-paths-whole ()
   (with-temp-buffer

@@ -1437,9 +1437,9 @@ If point is on a group name, this function operates on that group."
 
 (defun ibuffer--name-room (columns name path)
   "Name width for COLUMNS and the longest NAME and PATH in the stock format.
-Flags and icon take 7 columns, Size and Mode with their spaces 28.
-Keep at least 20 for Filename/Process and at least 18 for Name."
-  (max 18 (min name 60 (- columns 35 (max 20 path)))))
+After 35 fixed columns, reserve up to three fifths for paths."
+  (let ((shared (- columns 35)))
+    (max 18 (min name 60 (- shared (max 20 (min path (/ (* 3 shared) 5))))))))
 
 (defvar-local ibuffer--name-limits nil "Longest name and path among the rows shown.")
 
