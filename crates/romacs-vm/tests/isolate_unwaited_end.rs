@@ -347,6 +347,24 @@ fn an_idle_worker_is_none_while_the_pool_is_at_its_width() {
     eval(&mut vm, "(isolate-kill-all)");
 }
 
+/// A pool worker chosen before others filled the pool takes no job past
+/// its width; a caller's own worker is not the pool's.
+#[test]
+fn a_worker_chosen_before_the_pool_filled_is_refused() {
+    for zygotes in ["nil", "t"] {
+        let mut vm = vm(zygotes);
+        let out = eval(&mut vm, "(progn
+            (setq isolate-pool-size 1 isolate-zygote-limit 2 own (isolate-create)
+                  chosen (isolate-pooled-worker '(isolate) 'busy))
+            (when isolate-zygotes (isolate-spawn '(lambda () (while t))))
+            (unless isolate-zygotes (setq isolate-pool-size 2) (isolate-spawn '(lambda () (while t))) (setq isolate-pool-size 1))
+            (list (condition-case err (progn (isolate-spawn 'list 'late :isolate chosen) 'ran) (error (car err)))
+                  (isolate-await (isolate-spawn 'list 'own :isolate own) 20)))");
+        assert_eq!(out, "(isolate-queue-full (own))", "isolate-zygotes {zygotes}");
+        eval(&mut vm, "(isolate-kill-all)");
+    }
+}
+
 /// A quit on the way to a job's callbacks loses none of them, and each
 /// still runs where a quit can end it.
 #[test]

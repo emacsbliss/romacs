@@ -716,8 +716,8 @@ Finish shared updates before calling this function."
 FUNCTION is a symbol the worker calls its own definition of, or a lambda
 form whose free variables come from :bindings, an alist of (SYMBOL . VALUE).
 A closure object is refused.  The keyword tail of ARGS: :name, :bindings,
-:require FEATURES, :directory, :isolate ISOLATE (run there), :fresh t (a
-new worker).  With no room in the pool, or others waiting
+:require FEATURES, :directory, :isolate ISOLATE (run there; one of the
+pool's only while the pool has room), :fresh t (a new worker).  With no room in the pool, or others waiting
 for it, the job waits: its future has no isolate until it is dispatched.
 
 A pooled job's worker sees the session as its last live image held it
@@ -739,7 +739,7 @@ as without an image."
   "Submit FUNCTION with PLAIN arguments and KEYS, or the prepared future PREPARED."
   (let* ((require (plist-get keys :require))
          (chosen (plist-get keys :isolate))
-         (isolate (cond (chosen)
+         (isolate (cond (chosen (romacs--isolate-check-width chosen) chosen)
                         ((plist-get keys :fresh) (romacs--isolate-acquire require t))
                         (t (romacs--isolate-admit require)))))
     (if (eq isolate 'queued)

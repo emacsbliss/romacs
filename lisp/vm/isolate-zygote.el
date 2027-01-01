@@ -253,6 +253,14 @@ workers: what `isolate-pool-size' bounds, whichever run them."
   "Whether fewer jobs run than the pool's width on KEY's zygote allows."
   (< (romacs--isolate-running) (isolate--pool-size (gethash key romacs--isolate-zygotes))))
 
+(defun romacs--isolate-check-width (isolate)
+  "Signal `isolate-queue-full' if ISOLATE, a worker of the pool a caller
+chose, may run no job now: others may have started since it was chosen."
+  (let ((role (romacs--isolate-get isolate :role)) (features (romacs--isolate-get isolate :require)))
+    (when (and (memq role '(job pool))
+               (not (romacs--isolate-width-p (if (eq role 'job) features (romacs--isolate-zygote-key features)))))
+      (signal 'isolate-queue-full (list isolate)))))
+
 (defun romacs--isolate-room-p (&optional zygote)
   "Whether one more forked job fits, on ZYGOTE if given: fewer than the
 pool's width run, and its memory with the reservations of those and this
