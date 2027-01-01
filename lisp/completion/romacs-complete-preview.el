@@ -323,34 +323,59 @@ callback for its snapshot.  It runs in the reader, after a short idle.")
       (forward-line))
     (romacs-complete--directory-rows (nreverse names))))
 
-(defun romacs-complete--excerpt (lines)
-  "Copy faces alone from LINES around point, bounded even on a single line."
-  (save-excursion
-    (save-restriction
-      (when (bound-and-true-p romacs-page-mode) (goto-char (point-min)))
-      (narrow-to-region (max (point-min) (- (point) 4096)) (min (point-max) (+ (point) 8192)))
-      (forward-line (- (/ lines 3)))
-      (let ((end (save-excursion (forward-line lines) (point))))
-        (if (derived-mode-p 'dired-mode) (romacs-complete--dired-rows end)
-          (romacs-complete--visible-text (point) end))))))
+(defun romacs-complete--preview-block (block line first)
+  "Return the block enclosing the next line after LINE in BLOCK.
+Only FIRST, the document's first line, can start front matter."
+  (let ((case-fold-search t))
+    (cond
+     ((eq block 'unknown) block)
+     (block (unless (string-match-p block line) block))
+     ((and first (equal line "---")) (rx bos (or "---" "...") eos))
+     ((string-match-p (rx bos (* blank) "```") line) (rx bos (* blank) "```" (* blank) eos))
+     ((string-match-p (rx bos (* blank) "~~~") line) (rx bos (* blank) "~~~" (* blank) eos))
+     ((string-match-p (rx bos (* blank) "#+begin_") line) (rx bos (* blank) "#+end_"))
+     ((string-match-p (rx bos (* blank) "\\begin{") line) (rx bos (* blank) "\\end{")))))
 
-(defun romacs-complete-preview-prose (text)
-  "Join hard-wrapped prose in TEXT for the pane to wrap at words.
-Keep examples, lists, headings, tables and function signatures on their lines."
-  (let (fence previous pieces)
+(defun romacs-complete--preview-block-at (start)
+  "Find the block open at START, keeping the scan bounded."
+  (if (or (buffer-narrowed-p) (> (- start (point-min)) 4096)) 'unknown
+    (save-excursion
+      (goto-char (point-min))
+      (let (block)
+        (while (re-search-forward (rx bol (* blank) (any "#`~\\.-")) start t)
+          (setq block (romacs-complete--preview-block
+                       block (buffer-substring-no-properties (match-beginning 0) (pos-eol))
+                       (= (match-beginning 0) (point-min)))))
+        block))))
+
+(defun romacs-complete--prose-line-p (line)
+  "Exclude structure and alignment, including tables in documentation."
+  (not (string-match-p
+        (rx (or (seq bos (or eos blank ">" "<" "#" ":" "[" "\\" "(fn " "---" "==="
+                             "SCHEDULED:" "DEADLINE:" "CLOSED:"
+                             (seq (or (+ "*") "-" "+" (seq (+ digit) (any ")."))) blank)))
+                (seq (or blank "\\") eos) "|" "\t" (seq (not (any ".!?")) "  ")))
+        line)))
+
+(defun romacs-complete-preview-prose (text &optional block)
+  "Reflow hard-wrapped prose in TEXT, possibly beginning inside BLOCK.
+Join only where the next word would have passed a typical fill column."
+  (let (previous pieces)
     (dolist (line (split-string text "\n"))
-      (let* ((marker (string-match-p (rx bos (or "```" "~~~" "#+begin_" "#+end_")) line))
-             (plain (not (or fence marker
-                             (string-match-p
-                              (rx bos (or eos blank "|" ">" "#" ":" "(fn "
-                                          (seq (or (+ "*") "-" "+" (seq (+ digit) (any ")."))) blank)
-                                          (seq (+ (not blank)) (>= 2 blank))))
-                              line)))))
-        (when pieces (push (if (and previous plain) " " "\n") pieces))
+      (let* ((next (romacs-complete--preview-block block line (null pieces)))
+             (plain (and (not block) (not next) (romacs-complete--prose-line-p line))))
+        (when pieces
+          (push (if (and previous plain
+                         (> (+ (string-width previous) 1
+                               (string-width (substring line 0 (string-search " " line)))) 65))
+                    " " "\n")
+                pieces))
         (push line pieces)
-        (when marker (setq fence (not fence)))
-        (setq previous plain)))
+        (setq block next previous (and plain line))))
     (propertize (apply #'concat (nreverse pieces)) 'romacs-preview-prose t)))
+
+(defun romacs-complete--prose-file-p (file)
+  (not (and file (member (file-name-nondirectory file) '("CMakeLists.txt" "requirements.txt")))))
 
 (defun romacs-complete--private-buffer-p ()
   "An indirect buffer shares the privacy of its source."
@@ -365,53 +390,91 @@ Keep examples, lists, headings, tables and function signatures on their lines."
     ("org" . org-mode) ("md" . romacs-markdown-mode)))
 
 (defun romacs-complete--buffer-text (lines deliver)
-  "Prepare the visible text before sending any of it to a worker."
-  (let ((text (romacs-complete--excerpt lines)))
-    (if (bound-and-true-p romacs-page-mode)
-        (funcall deliver (propertize (string-trim-left text) 'romacs-preview-prose t))
-      ;; The visible excerpt is ready even when the worker is cold.
-      (funcall deliver text)
-      (when (and (rassq major-mode romacs-complete--preview-modes)
-                 (not (get-text-property (point) 'fontified))
-                 (romacs-complete--short-head-p text))
-        (romacs-complete--request 'romacs-complete--colour-head
-                                  (list major-mode (substring-no-properties text))
-                                  (lambda (result) (when result (funcall deliver result))))))))
+  "Show LINES around point before sending the visible excerpt to a worker."
+  (save-excursion
+    (let* ((page (bound-and-true-p romacs-page-mode))
+           (prose (and (not page) (derived-mode-p 'text-mode) (romacs-complete--prose-file-p buffer-file-name)))
+           (here (if page (point-min) (point)))
+           (start (max (point-min) (- here 4096)))
+           (end (min (point-max) (+ here 8192))))
+      (save-restriction
+        (narrow-to-region start end)
+        (goto-char here)
+        (forward-line (- (/ lines 3)))
+        (setq start (point))
+        (forward-line lines)
+        (setq end (point)))
+      (goto-char start)
+      (let* ((text (if (derived-mode-p 'dired-mode) (romacs-complete--dired-rows end)
+                     (romacs-complete--visible-text start end)))
+             (block (and prose (romacs-complete--preview-block-at start)))
+             (show (lambda (body)
+                     (when body (funcall deliver (if prose (romacs-complete-preview-prose body block) body))))))
+        (if page
+            (funcall deliver (propertize (string-trim-left text) 'romacs-preview-prose t))
+          (funcall show text)
+          (when (and (rassq major-mode romacs-complete--preview-modes)
+                     (not (get-text-property start 'fontified))
+                     (romacs-complete--short-head-p text))
+            (romacs-complete--request 'romacs-complete--colour-head
+                                      (list major-mode (substring-no-properties text)) show)))))))
 
 (defun romacs-complete--buffer-preview (name width lines deliver)
   "Show a bounded excerpt at point or the saved image, leaving NAME where it is."
   (if-let* ((source (get-buffer name)))
       (with-current-buffer source
-        (let ((heading (romacs-complete--preview-heading 'buffer name (format-mode-line mode-name) width))
-              (prose (derived-mode-p 'text-mode)))
+        (let ((heading (romacs-complete--preview-heading 'buffer name (format-mode-line mode-name) width)))
           (cond
            ((romacs-complete--private-buffer-p) (funcall deliver heading))
            ((and (derived-mode-p 'image-mode) (not (buffer-modified-p))
                  buffer-file-name (not (file-remote-p buffer-file-name))
                  (not (find-file-name-handler buffer-file-name 'insert-file-contents)))
             (romacs-complete--request-file buffer-file-name width lines deliver))
-           (t (romacs-complete--buffer-text
-               lines (lambda (body)
-                       (funcall deliver (concat heading (if prose (romacs-complete-preview-prose body) body)))))))))
+           (t (romacs-complete--buffer-text lines (lambda (body) (funcall deliver (concat heading body))))))))
     (funcall deliver nil)))
-
-(defvar org-hide-emphasis-markers)
 
 (defun romacs-complete--short-head-p (text)
   (and (<= (length text) 4096) (not (string-match-p ".\\{256\\}" text))))
 
+(defvar org-hide-emphasis-markers)
+(defvar org-heading-regexp)
+(defvar org-level-faces)
+(defvar romacs-markdown-faces)
+(declare-function org-do-emphasis-faces "org" (limit))
+(declare-function romacs-markdown--fontify-buffer "markdown.rs" (beg end faces))
+
+(defun romacs-complete--colour-org ()
+  "Apply heading and emphasis faces without starting Org or activating links."
+  (require 'org)
+  (require 'org-element)
+  (goto-char (point-min))
+  (while (re-search-forward org-heading-regexp nil t)
+    (let ((level (- (match-end 1) (match-beginning 1) 1)))
+      (put-text-property (match-beginning 0) (match-end 0)
+                         'face (nth (% level (length org-level-faces)) org-level-faces))))
+  (goto-char (point-min))
+  (let ((org-hide-emphasis-markers t))
+    (while (org-do-emphasis-faces (point-max)))))
+
 (defun romacs-complete--colour-head (mode text)
-  "In the preview worker, colour only a short, ordinary excerpt."
-  (or (and mode (romacs-complete--short-head-p text)
+  "Colour a short excerpt in the worker.  TEXT never selects a mode.
+Start code modes on an empty buffer.  For markup use just the passive
+formatters, ignoring document settings and embedded languages."
+  (or (and (rassq mode romacs-complete--preview-modes) (romacs-complete--short-head-p text)
            (ignore-errors
              (with-temp-buffer
-               (insert text)
                (let ((inhibit-message t) (message-log-max nil))
-                 (delay-mode-hooks (funcall mode))
-                 (when (eq mode 'org-mode) (setq-local org-hide-emphasis-markers t))
-                 (font-lock-ensure))
-               (goto-char (point-min))
-               (romacs-complete--excerpt (line-number-at-pos (point-max))))))
+                 (pcase mode
+                   ('org-mode (insert text) (romacs-complete--colour-org))
+                   ('romacs-markdown-mode
+                    (require 'romacs-markdown)
+                    (insert text)
+                    (with-silent-modifications
+                      (romacs-markdown--fontify-buffer (point-min) (point-max) romacs-markdown-faces)))
+                   (_ (delay-mode-hooks (funcall mode))
+                      (insert text)
+                      (font-lock-ensure))))
+               (romacs-complete--visible-text (point-min) (point-max)))))
       text))
 
 (defun romacs-complete--text-head (file size age lines)
@@ -427,7 +490,8 @@ Keep examples, lists, headings, tables and function signatures on their lines."
                 (forward-line lines)
                 (let* ((mode (cdr (assoc-string (or (file-name-extension file) "") romacs-complete--preview-modes)))
                        (text (romacs-complete--colour-head mode (buffer-substring-no-properties (point-min) (point)))))
-                  (if (string-match-p "\\.\\(txt\\|md\\|org\\|rst\\)\\'" file)
+                  (if (and (romacs-complete--prose-file-p file)
+                           (string-match-p "\\.\\(txt\\|md\\|org\\|rst\\)\\'" file))
                       (romacs-complete-preview-prose text)
                     text))))))))
 
@@ -453,6 +517,8 @@ Keep examples, lists, headings, tables and function signatures on their lines."
      (t '("Unavailable")))))
 
 (defun romacs-complete--file-snapshot (file result width lines)
+  (when (and (equal (file-name-extension file) "org") (not (facep 'org-level-1)))
+    (require 'org-faces))
   (if (eq (car result) 'image)
       (romacs-complete--image file (cdr result) (romacs-chrome-root-frame) width lines)
     (let ((dir (eq (car result) 'directory))

@@ -248,9 +248,56 @@
     (should (equal text (romacs-complete-preview-prose text)))))
 
 (ert-deftest romacs-complete-preview-reflows-only-paragraphs ()
-  (let* ((body "Here is a hard\nwrapped paragraph.\n\n- first\n- second\n  indented\n  example\n(fn X)\n\n```\ncode\nlines\n```")
-         (given (replace-regexp-in-string "hard\nwrapped" "hard wrapped" body)))
-    (should (equal given (romacs-complete-preview-prose body)))))
+  (let ((line "This is a sentence.  The rest of the paragraph continues on the"))
+    (should (equal (concat line " following line.")
+                   (romacs-complete-preview-prose (concat line "\nfollowing line."))))
+    (dolist (body (list "requirements\nnext" "cmake_minimum_required(VERSION 3)\nproject(example)"
+                        "---\ntitle: Some text\nauthor: Someone\n---" "Title\n=====" "a | b\nc | d"
+                        (concat line "  \nfollowing line.") (concat line "\nSCHEDULED: <2030-01-01>")
+                        (concat "\\begin{align}\n" line "\nfollowing line.\n\\end{align}")
+                        (concat line "\n[fn:example] A note") (concat line "\nC-x C-s\t\tsave-buffer")
+                        (concat line "\nC-x C-s    save-buffer")
+                        "- first\n- second\n  indented\n  example\n(fn X)\n\n```\ncode\nlines\n```"))
+      (should (equal body (romacs-complete-preview-prose body))))))
+
+(ert-deftest romacs-complete-preview-inside-a-fence ()
+  (with-temp-buffer
+    (text-mode)
+    (insert "```\na\nb\nc\nd\ne\nf\ng\nh\ni\n")
+    (insert "This line of source code reaches the usual limit for prose wrapping\nwithout ending the block.\n```")
+    (should (string-search "wrapping\nwithout" (romacs-complete-file-tests--preview)))))
+
+(ert-deftest romacs-complete-preview-ignores-document-instructions ()
+  (require 'org)
+  (require 'savehist)
+  (let (calls)
+    (cl-letf (((symbol-function 'savehist-mode) (lambda (&rest _) (push 'mode calls)))
+              ((symbol-function 'org-file-contents) (lambda (&rest _) (push 'read calls) "")))
+      (romacs-complete--colour-head
+       'org-mode "#+SETUPFILE: setup.org\n#+begin_src savehist\nexample\n#+end_src\n")
+      (should-not calls))))
+
+(ert-deftest romacs-complete-preview-leaves-markdown-fences-passive ()
+  (require 'romacs-markdown-mode)
+  (let ((text (romacs-complete--colour-head
+               'romacs-markdown-mode "# Heading\n```elisp\n(defun example () nil)\n```\n")))
+    (should (get-text-property (string-search "Heading" text) 'face text))
+    (should (eq (get-text-property (string-search "example" text) 'face text)
+                'romacs-markdown-code-block))))
+
+(ert-deftest romacs-complete-preview-does-not-fold-at-startup ()
+  (should (string-search "Body" (romacs-complete--colour-head 'org-mode "#+STARTUP: overview\n* Title\nBody\n"))))
+
+(ert-deftest romacs-complete-preview-reuses-faces-at-end-of-buffer ()
+  (with-temp-buffer
+    (emacs-lisp-mode)
+    (insert "(defun example () t)\n")
+    (put-text-property (point-min) (point-max) 'fontified t)
+    (let (romacs-complete--preview-job)
+      (unwind-protect
+          (progn (romacs-complete--buffer-text 10 #'ignore)
+                 (should-not romacs-complete--preview-job))
+        (romacs-complete--preview-stop)))))
 
 (ert-deftest romacs-complete-preview-clips-code-with-an-ellipsis ()
   (save-window-excursion
