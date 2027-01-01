@@ -58,7 +58,7 @@
   "The columns a log's author column takes."
   :type 'natnum)
 
-(defface vc-log-graph-id '((t :inherit vc-change-id))
+(defface vc-log-graph-id '((t :inherit romacs-ui-row-muted))
   "A commit's short id in a log.")
 
 (defface vc-log-graph-marked '((t :inherit secondary-selection :extend t))
@@ -79,7 +79,7 @@ would leave a subject no room.")
   "Dim the scope prefix of SUBJECT.  Leave the action prominent."
   (if (string-match "\\`\\(?:Merge\\|[^ :\t]+:\\) " subject)
       (let ((end (match-end 0)))
-        (concat (propertize (substring subject 0 end) 'face 'vc-log-graph-hint)
+        (concat (propertize (substring subject 0 end) 'face 'romacs-ui-row-muted)
                 (substring subject end)))
     subject))
 
@@ -113,8 +113,8 @@ SPARSE reserves two columns for links between visible commits."
          (author (or (plist-get record :author) "")))
     (vector (plist-get record :id) (plist-get record :short)
             (vc-log-graph--text graph refs (plist-get record :subject) width sparse)
-            (propertize author 'face (if (equal author (plist-get previous :author))
-                                         'vc-log-graph-hint 'vc-change-author))
+            (if (equal author (plist-get previous :author))
+                (propertize author 'face 'romacs-ui-row-muted) author)
             (romacs-age (plist-get record :time) now)
             index record width (mapconcat #'cdr refs " ") vc-log-graph--icon-version sparse)))
 
@@ -127,7 +127,7 @@ text does."
     ("Subject" 2 fill)
     ,@(when (or (null width) (>= width vc-log-graph--author-from))
         `(("Author" 3 ,vc-log-graph-author-width)))
-    ("Age" 4 4 :align right :face vc-change-time)))
+    ("Age" 4 4 :align right :face romacs-ui-row-muted)))
 
 ;;; The feed: a stream's lines, made rows as they are asked for
 

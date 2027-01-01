@@ -3,13 +3,10 @@
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
 ;;; Commentary:
-;; `vc-status' shows a repository's state in one buffer per root: a
-;; compact persistent header line, a Magit-style header
-;; block with ref tags, then foldable sections of conflicts, untracked,
-;; unstaged and staged files (with per-file diffstat bars), linked and
-;; agent-owned worktrees, stashes, unpushed/unpulled commits and recent
-;; commits.  Rendering lives in `vc-status-render.el' and worktree
-;; queries and review actions in `vc-status-worktrees.el'.
+;; `vc-status' shows one buffer per repository root.  Sections cover
+;; files and hunks, worktrees, stashes and recent commits.  Rendering
+;; lives in `vc-status-render.el', worktree queries and review actions
+;; in `vc-status-worktrees.el'.
 
 ;;; Code:
 
@@ -760,13 +757,22 @@ a file's line, the full review dashboard, or toggle a section."
          (root (vc-call-backend backend 'root directory)))
     (cons (file-name-as-directory (expand-file-name root)) backend)))
 
+(defun vc-status--buffer (root)
+  "Reuse ROOT's status, even while a restored view awaits its first read."
+  (or (seq-find (lambda (buffer)
+                  (and (buffer-live-p buffer)
+                       (with-current-buffer buffer (equal root (or (vc-status--root) (caar (romacs-desktop-view-recipe)))))))
+                vc-status--buffers)
+      (let ((name (concat "Status · " (file-name-nondirectory (directory-file-name root)))))
+        (generate-new-buffer (if (get-buffer name) (format "%s <%s>" name (abbreviate-file-name root)) name)))))
+
 ;;;###autoload
 (defun vc-status (&optional directory)
   "Show the status of DIRECTORY's repository, by default `default-directory''s.
 One buffer per repository root; showing it again reads the status again."
   (interactive)
   (pcase-let* ((`(,root . ,backend) (vc-status--repository (or directory default-directory)))
-               (buffer (get-buffer-create (format "*status: %s*" (abbreviate-file-name (directory-file-name root))))))
+               (buffer (vc-status--buffer root)))
     (with-current-buffer buffer
       (unless (derived-mode-p 'vc-status-mode)
         (vc-status-mode)
