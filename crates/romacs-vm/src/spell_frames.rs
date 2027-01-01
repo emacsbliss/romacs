@@ -503,8 +503,8 @@ mod tests {
         s.vm.enter_busy();
         let (release, held) = mpsc::channel::<()>();
         let held = Mutex::new(held);
-        let hold = Arc::new(move || { let _ = held.lock().unwrap().recv_timeout(std::time::Duration::from_secs(10)); });
-        let _ = service::check(Job { languages: Vec::new(), spans: Vec::new() }, Some(hold));
+        let wait_for_release = Arc::new(move || { let _ = held.lock().unwrap().recv_timeout(std::time::Duration::from_secs(10)); });
+        let _ = service::check(Job { languages: Vec::new(), spans: Vec::new() }, Some(wait_for_release));
         assert!(signal.interrupt());
         let [from, to] = [1, 12].map(|at| Value::integer(at).unwrap());
         let left = crate::prim::Leaf::new(&mut s.vm).spell_check_region(from, to);
