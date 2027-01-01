@@ -34,17 +34,17 @@ ON-CHECK is called with each name checked, and every file exists."
               ((not (member dir (cdr entry)))
                (setcdr entry (cons dir (cdr entry)))))))))
 
-(defun filecache-tests--files (n)
-  "Return N random file names, many of them alike."
+(defun filecache-tests--files (n rng)
+  "Return N random file names, many of them alike, using RNG."
   (cl-loop repeat n
-           collect (concat (nth (random 3) '("/a/" "/b/" "/b/c/"))
-                           (nth (random 4) '("x" "X" "é" "\x3fffe9"))
-                           (number-to-string (random 6)))))
+           collect (concat (nth (cl-random 3 rng) '("/a/" "/b/" "/b/c/"))
+                           (nth (cl-random 4 rng) '("x" "X" "é" "\x3fffe9"))
+                           (number-to-string (cl-random 6 rng)))))
 
 (ert-deftest filecache-bulk-add-matches-adding-one-by-one ()
   "Order, spelling, directories and the entries themselves stay the same."
-  (random "filecache")
-  (let ((checks 0))
+  (let ((rng (cl-make-random-state 23))
+        (checks 0))
     (filecache-tests--with-checks (lambda (_) (cl-incf checks))
       (dolist (ignore-case '(nil t))
         (dolist (size '(0 1 5 10 11 40))
@@ -54,7 +54,7 @@ ON-CHECK is called with each name checked, and every file exists."
                    (cache (list (list "x1" "/old/") (list "x1" "/older/")
                                 (list (unibyte-string 233 ?2) "/raw/")
                                 (list "X3" "/old/" "/a/")))
-                   (files (filecache-tests--files size))
+                   (files (filecache-tests--files size rng))
                    (expected (filecache-tests--add-one-by-one
                               files cache ignore-case))
                    (file-cache-alist cache))

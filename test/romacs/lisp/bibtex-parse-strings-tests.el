@@ -51,21 +51,21 @@ Look each key up in the whole list."
 
 (ert-deftest bibtex-parse-strings-matches-a-scan-of-the-list ()
   "Every way to ask gives what looking each key up in the list gives."
-  (random "bibtex-strings")
-  (let ((names '("a" "A" "b" "B" "ab" "aB" "ß" "ss" "SS" "ẞ" "σ" "ς" "Σ"
+  (let ((rng (cl-make-random-state 17))
+        (names '("a" "A" "b" "B" "ab" "aB" "ß" "ss" "SS" "ẞ" "σ" "ς" "Σ"
                  "ı" "i" "İ" "é" "É" "ǆ" "ǅ" "Ǆ" "ŉ" "ſ" "s")))
     (cl-flet ((pairs (n) (cl-loop repeat n for i from 0 collect
-                                  (cons (nth (random (length names)) names)
+                                  (cons (nth (cl-random (length names) rng) names)
                                         (format "v%d" i)))))
       (dotimes (round 60)
-        (let ((known (pairs (random 8)))
+        (let ((known (pairs (cl-random 8 rng)))
               (text (mapconcat (lambda (pair)
                                  (format "@String{%s = {%s}}\n"
                                          (car pair) (cdr pair)))
-                               (pairs (if (= round 0) 0 (random 20))))))
+                               (pairs (if (= round 0) 0 (cl-random 20 rng))))))
           (bibtex-parse-strings-tests--in text
             (dolist (known (list nil known #'ignore))
-              (dolist (add (list nil t (pairs (random 8))))
+              (dolist (add (list nil t (pairs (cl-random 8 rng))))
                 (setq bibtex-strings known)
                 (should (equal (bibtex-parse-strings add)
                                (bibtex-parse-strings-tests--scan

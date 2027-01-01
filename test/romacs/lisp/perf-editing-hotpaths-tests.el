@@ -172,20 +172,20 @@
 
 (ert-deftest perf-1d-eglot-utf-8-linepos-matches-stepping ()
   "Moving over whole spans stops where single steps do, on any text."
-  (random "utf-8-linepos")
-  (let ((pieces '("a" "xyz " "\t" "é" "α" "ﬁ" "日本" "😀" "\x10ffff"
+  (let ((rng (cl-make-random-state 31))
+        (pieces '("a" "xyz " "\t" "é" "α" "ﬁ" "日本" "😀" "\x10ffff"
                   "\x3fff80" "\x3fffe9\x3fffff\x3fff80" "e\u0301")))
     (dotimes (_ 60)
       (with-temp-buffer
         (insert "é\x3fff80 before\n")
         (let ((line (point)))
-          (dotimes (_ (random 12))
-            (insert (nth (random (length pieces)) pieces)))
+          (dotimes (_ (cl-random 12 rng))
+            (insert (nth (cl-random (length pieces) rng) pieces)))
           (let ((end (point)))
             (insert "\nafter é\n")
             (dolist (range (list (cons (point-min) (point-max))
-                                 (cons (+ line (random (1+ (- end line)))) end)
-                                 (cons line (+ line (random (1+ (- end line)))))))
+                                 (cons (+ line (cl-random (1+ (- end line)) rng)) end)
+                                 (cons line (+ line (cl-random (1+ (- end line)) rng)))))
               (save-restriction
                 (narrow-to-region (car range) (cdr range))
                 (let ((start (max line (point-min))))

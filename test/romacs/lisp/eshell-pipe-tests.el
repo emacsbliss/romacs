@@ -109,17 +109,20 @@
 
 (ert-deftest eshell-capture-command-and-symbol-redirection ()
   "Capture an external subcommand and keep redirected writes observable."
-  (let ((eshell-pipe-tests--output "old"))
-    (should (equal "nested" (eshell-command-result "echo ${*printf nested}")))
-    (eshell-command-result "echo one > #'eshell-pipe-tests--output")
-    (should (equal eshell-pipe-tests--output "one"))
-    (eshell-command-result "echo two >> #'eshell-pipe-tests--output")
-    (should (equal eshell-pipe-tests--output "onetwo"))
-    (eshell-with-handles ('eshell-pipe-tests--output 'append)
-      (eshell-print "a")
-      (should (equal eshell-pipe-tests--output "onetwoa"))
-      (eshell-error "b")
-      (should (equal eshell-pipe-tests--output "onetwoab")))))
+  (ert-with-temp-directory dir :suffix "-eshell"
+    (let ((eshell-directory-name dir)
+          (eshell-modules-list '(eshell-basic))
+          (eshell-pipe-tests--output "old"))
+      (should (equal "nested" (eshell-command-result "echo ${*printf nested}")))
+      (eshell-command-result "echo one > #'eshell-pipe-tests--output")
+      (should (equal eshell-pipe-tests--output "one"))
+      (eshell-command-result "echo two >> #'eshell-pipe-tests--output")
+      (should (equal eshell-pipe-tests--output "onetwo"))
+      (eshell-with-handles ('eshell-pipe-tests--output 'append)
+        (eshell-print "a")
+        (should (equal eshell-pipe-tests--output "onetwoa"))
+        (eshell-error "b")
+        (should (equal eshell-pipe-tests--output "onetwoab"))))))
 
 (ert-deftest eshell-capture-linear-assembly ()
   "Concatenation must not repeatedly copy previous output."
