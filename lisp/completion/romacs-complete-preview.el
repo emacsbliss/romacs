@@ -101,8 +101,8 @@ annotate a whole page at once and must see every name together."
   "Completion categories and their preview providers.
 A provider gets the selected name, available columns and lines and a
 callback for its snapshot.  It runs in the reader, after a short idle.
-Set `romacs-complete-preview-per-listing' in table metadata if the same
-name can refer to a different item in another result set.")
+If a name can refer to different items, set `romacs-complete-preview-item'
+in table metadata to a function mapping the name to its target or id.")
 
 (defvar-local romacs-complete--provider nil)
 (defvar romacs-complete--preview-timer nil)
@@ -183,16 +183,13 @@ name can refer to a different item in another result set.")
 (defvar romacs-complete--preview-shown nil
   "Request whose answer is on screen.")
 
-(defun romacs-complete--preview-listing ()
-  (and (romacs-complete--metadata-get 'romacs-complete-preview-per-listing)
-       romacs-complete--candidates))
-
-(defun romacs-complete--preview-current-p (name)
-  "Does the request still refer to NAME in this listing?"
-  (let ((state romacs-complete--preview-state))
-    (and (eq (car-safe state) (current-buffer))
-         (equal (nth 1 state) name)
-         (eq (nth 4 state) (romacs-complete--preview-listing)))))
+(defun romacs-complete--preview-request ()
+  "Identify the selected item and the space available for its preview."
+  (let ((window romacs-complete--preview-window)
+        (name (if romacs-complete--candidates (romacs-complete--candidate) ""))
+        (item (romacs-complete--metadata-get 'romacs-complete-preview-item)))
+    (list (current-buffer) name (- (window-body-width window) 2) (window-body-height window)
+          (and item (not (string-empty-p name)) (funcall item name)))))
 
 (defun romacs-complete-play-preview ()
   "Play or pause the selected local recording or GIF beside the prompt."
@@ -200,7 +197,7 @@ name can refer to a different item in another result set.")
   (unless (and (window-live-p romacs-complete--preview-window)
                romacs-complete--preview-shown
                (eq romacs-complete--preview-shown romacs-complete--preview-state)
-               (romacs-complete--preview-current-p (romacs-complete--candidate)))
+               (equal romacs-complete--preview-state (romacs-complete--preview-request)))
     (user-error "No file preview"))
   (romacs-media-preview-toggle (window-buffer romacs-complete--preview-window)))
 
@@ -303,13 +300,8 @@ name can refer to a different item in another result set.")
   "Follow the current selection after typing has paused."
   (when (and romacs-complete--provider (not (romacs-layer-question-reads-p))
              (window-live-p romacs-complete--preview-window))
-    (let* ((window romacs-complete--preview-window)
-           (state (list (current-buffer) (if romacs-complete--candidates (romacs-complete--candidate) "")
-                        (- (window-body-width window) 2) (window-body-height window)
-                        (romacs-complete--preview-listing))))
-      (unless (and (romacs-complete--preview-current-p (nth 1 state))
-                   (= (nth 2 state) (nth 2 romacs-complete--preview-state))
-                   (= (nth 3 state) (nth 3 romacs-complete--preview-state)))
+    (let ((state (romacs-complete--preview-request)))
+      (unless (equal state romacs-complete--preview-state)
         (romacs-complete--preview-stop)
         (setq romacs-complete--preview-state state
               romacs-complete--preview-timer
@@ -530,11 +522,17 @@ Other faces can outlive the markup that gave them to a buried buffer."
         (setq start (point))
         (forward-line lines)
         (setq end (point)))
-      (goto-char start)
-      ;; The cut may have dropped the scheme of a URL with credentials.
-      (unless (save-restriction (widen) (bolp))
-        (skip-chars-forward "^ \t\n\r" end)
-        (setq start (point)))
+      ;; Either cut can leave a password without its URL scheme or host.
+      (save-restriction
+        (widen)
+        (goto-char end)
+        (unless (or (bolp) (eolp))
+          (skip-chars-backward "^ \t\n\r" start)
+          (setq end (point)))
+        (goto-char start)
+        (unless (bolp)
+          (skip-chars-forward "^ \t\n\r" end)
+          (setq start (point))))
       (let* ((text (if (derived-mode-p 'dired-mode) (romacs-complete--dired-rows end)
                      (romacs-complete--visible-text start end)))
              (block (and prose (romacs-complete--preview-block-at start)))

@@ -14,13 +14,13 @@
   (add-hook 'post-command-hook
             (lambda () (when minibuffer-completion-table (romacs-complete--update))) 90 t))
 
-(ert-deftest library-link-search-preview-keeps-the-same-choice ()
+(defun library-link-search-tests--steady-preview (metadata matches)
   (save-window-excursion
     (let* ((reader (selected-window))
            (window (split-window-below))
            (romacs-complete--preview-window window)
            (romacs-complete--preview-state nil) (romacs-complete--preview-timer nil)
-           (romacs-complete--metadata '(metadata (category . buffer)))
+           (romacs-complete--metadata metadata)
            (romacs-complete--index 0) (draws 0)
            (romacs-complete--provider
             (lambda (name _width _lines draw)
@@ -32,14 +32,28 @@
           (with-current-buffer (window-buffer reader)
             (dolist (query '("zeta" "zeta-" "zeta-n" "zeta-no"))
               (let ((romacs-complete--input (cons query (length query)))
-                    (romacs-complete--candidates
-                     (vconcat (all-completions query '("zeta-note" "zeta-new" "zeta5")))))
+                    (romacs-complete--candidates (vconcat (funcall matches query))))
                 (romacs-complete--preview nil)
                 (when romacs-complete--preview-timer
                   (cancel-timer romacs-complete--preview-timer)
                   (romacs-complete--preview-start romacs-complete--preview-state))))))
         (should (equal (buffer-string) "zeta-note"))
         (should (= draws 1))))))
+
+(ert-deftest library-link-search-preview-keeps-the-same-choice ()
+  (library-link-search-tests--steady-preview
+   '(metadata (category . buffer))
+   (lambda (query) (all-completions query '("zeta-note" "zeta-new" "zeta5")))))
+
+(ert-deftest library-link-search-preview-keeps-the-same-link ()
+  (let* ((romacs-link-types nil)
+         (org-stored-links '(("https://example.invalid/note" "zeta-note")
+                             ("https://example.invalid/new" "zeta-new")))
+         (reader (make-romacs-link-read--reader :directory default-directory
+                                                :base (romacs-link-read--static nil))))
+    (library-link-search-tests--steady-preview
+     (completion-metadata "" (romacs-link-read--table reader) nil)
+     (lambda (query) (romacs-link-read--matches reader query)))))
 
 (ert-deftest library-link-search-private-url ()
   (let* ((url "https://me@corp.invalid:invented:word@example.invalid/page")
@@ -61,6 +75,14 @@
       (let (text)
         (romacs-complete--buffer-text 18 (lambda (excerpt) (setq text excerpt)))
         (should (equal (string-trim text) (string-trim tail)))))))
+
+(ert-deftest library-link-search-private-url-cut-before-host ()
+  (with-temp-buffer
+    (insert "Read https://demo:invented" (make-string 9000 ?x) "@example.invalid/page")
+    (goto-char (point-min))
+    (let (text)
+      (romacs-complete--buffer-text 18 (lambda (excerpt) (setq text excerpt)))
+      (should (equal (string-trim text) "Read")))))
 
 (ert-deftest library-link-search-private-url-home ()
   (let* ((url "https://demo:invented@example.invalid/page")
