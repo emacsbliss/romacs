@@ -49,6 +49,25 @@ theme's dim text, made legible on the menu's glass (`romacs-popup-legible').")
 (defface romacs-popup-drawer-footer '((t :inherit romacs-popup :box nil))
   "A drawer's or viewer's pinned bottom band, separated by a hairline overline.")
 
+;;;; A menu whose keys something else has
+
+(defun romacs-popup-dim-menus ()
+  "Dim each `panel' menu that shows, and return what ends that.
+For while a question has the keys: the menu's are none then.  One that another
+question dims too is dim until both have ended, in any order."
+  (let (overs)
+    (dolist (layer (romacs-layers))
+      (when (and (eq (plist-get layer :kind) 'panel) (buffer-live-p (plist-get layer :buffer)))
+        (with-current-buffer (plist-get layer :buffer)
+          (save-restriction
+            (widen)
+            ;; It has no window of its own to be unfocused.  What is drawn anew is dim too.
+            (let ((over (make-overlay (point-min) (point-max) nil nil t)))
+              (overlay-put over 'face 'romacs-ui-muted)
+              (overlay-put over 'priority 100)
+              (push over overs))))))
+    (lambda () (mapc #'delete-overlay overs))))
+
 (defconst romacs-popup-key-contrast 4.5
   "The contrast a menu's text keeps on its glass, WCAG AA for text.")
 
@@ -74,7 +93,11 @@ Without a key colour, try the accent, link colour and default text."
                      (face-foreground 'default nil t)))
          (key (or (romacs-popup--floor (face-foreground 'help-key-binding nil t))
                   (romacs-popup--floor accent)))
+         (glass (romacs-color-hex (face-background 'romacs-popup nil t)))
+         (selected (romacs-color-hex (face-background 'romacs-layer-selection nil t)))
          (also (romacs-popup--floor (face-foreground 'romacs-popup-dim nil t))))
+    (when (and key glass selected)
+      (setq key (romacs-color-floor-on key (list glass selected) romacs-popup-key-contrast)))
     (romacs-faces-derive 'romacs-popup-key (list :inherit 'romacs-layer-glow :weight 'bold :foreground key))
     (romacs-faces-derive 'romacs-popup-also (list :inherit 'romacs-popup-dim :foreground also))
     ;; `romacs-faces-derive' drops `:box nil', which the footer needs.
@@ -84,7 +107,8 @@ Without a key colour, try the accent, link colour and default text."
         (face-spec-set 'romacs-popup-drawer-footer spec 'face-defface-spec)))))
 
 (defconst romacs-popup--drawer-band-remaps
-  '((header-line romacs-popup-drawer-header)
+  '((help-key-binding romacs-popup-key)
+    (header-line romacs-popup-drawer-header)
     (header-line-active romacs-popup-drawer-header)
     (header-line-inactive romacs-popup-drawer-header)
     (mode-line romacs-popup-drawer-footer)

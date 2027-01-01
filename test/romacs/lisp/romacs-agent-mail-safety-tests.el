@@ -778,5 +778,20 @@ it: what was read from it before is not known any more."
                                         (cl-set-difference (buffer-list) buffers)))
           (should-not (directory-files-recursively dir "\\.eml\\'")))))))
 
+(ert-deftest romacs-agent-mail-safety-a-mail-marks-no-other-buffer ()
+  "Where a hook resets the draft's variables, its mark and its text stay its own."
+  (dolist (hook '(message-header-hook message-send-hook))
+    (dolist (reset '(fundamental-mode kill-all-local-variables))
+      (dolist (how '(live dry hand))
+        (ert-info ((format "%s in %s, %s" reset hook how) :prefix "Reset by: ")
+          (romacs-agent-mail-safety-tests--with
+            (cl-progv (list hook) (list (list reset))
+              (if (eq how 'hand)
+                  (let ((message-send-mail-function #'ignore)) (message-mail "a@example.org" "Plans") (should (message-send)))
+                (should-not (eq 'error (car-safe (romacs-agent-mail-safety-tests--call
+                                                  "mail_send" "to" "a@example.org" "body" "Text." "dry_run" (if (eq how 'dry) t :false)))))))
+            (should-not (default-value 'message-sent-message-via))
+            (should-not (default-value 'message-encoded-mail-cache))))))))
+
 (provide 'romacs-agent-mail-safety-tests)
 ;;; romacs-agent-mail-safety-tests.el ends here

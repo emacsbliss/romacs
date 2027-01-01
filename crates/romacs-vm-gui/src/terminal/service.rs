@@ -180,6 +180,7 @@ fn apply_damage(shared: &Mutex<Shared>, damage: Damage) -> Result<(), ()> {
     shared.pending = Some(TerminalBatch {
         base,
         revision: state.revision,
+        columns: state.columns,
         alternate_screen: mode.contains(TermMode::ALT_SCREEN),
         screen_gen: state.screen_gen,
         cursor_shape: TerminalCursorShape::from_wire(state.cursor_shape),
@@ -230,7 +231,7 @@ impl Reader {
                             return Err(());
                         }
                         if let Some(projection) = &guard.projection {
-                            projection.pixel_bytes(incoming.descriptors(), incoming.resets())?;
+                            projection.has_room(incoming.descriptors(), incoming.resets())?;
                         }
                         self.waiting_reset = false;
                         self.incoming = Some(incoming);

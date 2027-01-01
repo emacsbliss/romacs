@@ -30,6 +30,7 @@
 (require 'romacs-agent-log-foot)
 (require 'romacs-agent-composer-tray)
 (autoload 'romacs-agent-complete-ui-setup "romacs-agent-complete-ui")
+(defvar romacs-agent-complete-ui--hint)
 
 (autoload 'romacs-agent-log--submit "romacs-agent-log-draft")
 (autoload 'romacs-agent-log-interrupt "romacs-agent-log")
@@ -327,9 +328,9 @@ Separate command from `romacs-agent-composer-dismiss' so key hints show
 
 (autoload 'romacs-agent-log-activity-cursor-setup "romacs-agent-log-activity")
 (autoload 'romacs-mode-menu "romacs-mode-menu" nil t)
-(declare-function romacs-mode-menu-register "romacs-mode-menu" (mode target))
+(declare-function romacs-mode-menu-register-default "romacs-menu-registry" (mode target))
 (with-eval-after-load 'romacs-mode-menu
-  (romacs-mode-menu-register 'romacs-agent-composer-mode 'romacs-agent-composer-menu))
+  (romacs-mode-menu-register-default 'romacs-agent-composer-mode 'romacs-agent-composer-menu))
 
 (autoload 'romacs-markdown-insert-link "romacs-markdown-links" nil t)
 
@@ -595,9 +596,11 @@ window hooks run, each frame in turn is the selected one.")
 (defun romacs-agent-composer--chat-foot (chat width)
   "The foot of CHAT's composer, WIDTH columns wide."
   (when (buffer-live-p chat)
-    (let ((comp (buffer-local-value 'romacs-agent-log--composer chat)))
+    (let ((comp (buffer-local-value 'romacs-agent-log--composer chat))
+          ;; The keys are of the question that waits, if any.
+          (asked (romacs-layer-question-reads-p)))
       (with-current-buffer (if (buffer-live-p comp) comp chat)
-        (if-let* ((keys (romacs-attach-edit-keys)))
+        (if-let* (((not asked)) (keys (romacs-attach-edit-keys)))
             (romacs-agent-composer--keys-foot keys width)
           (romacs-agent-composer--foot
            (buffer-local-value 'romacs-agent-log--session chat) width
@@ -608,8 +611,8 @@ window hooks run, each frame in turn is the selected one.")
            :sending (buffer-local-value 'romacs-agent-log--sending chat)
            :slash (and (buffer-live-p comp) (romacs-agent-composer-slash-match comp))
            :fx (buffer-local-value 'romacs-agent-composer--fx chat)
-           :menu (bound-and-true-p romacs-agent-complete-ui--rows)
-           :away (not romacs-agent-composer--focused)))))))
+           :menu (and (buffer-live-p comp) romacs-agent-complete-ui--hint)
+           :away (or asked (not romacs-agent-composer--focused))))))))
 
 (defun romacs-agent-composer-refresh-foot (chat)
   "Say anew what CHAT's floating composer is: its foot, rim and placeholder."
@@ -619,6 +622,12 @@ window hooks run, each frame in turn is the selected one.")
         (setf (romacs-input-session-placeholder s) placeholder)
         (romacs-input-sync-placeholder (romacs-input-session-buffer s) (romacs-input-session-start-ov s) placeholder)))
     (romacs-input-refresh-foot s)))
+
+(defun romacs-agent-composer--question ()
+  "Draw the foot of the selected composer anew: a question starts or has ended."
+  (when-let* ((chat (buffer-local-value 'romacs-agent-composer--chat (window-buffer))) ((buffer-live-p chat)))
+    (romacs-agent-composer-refresh-foot chat)))
+(add-hook 'romacs-layer-question-hook #'romacs-agent-composer--question)
 
 (defun romacs-agent-composer-fit (comp &optional window force)
   "Position and size COMP's glass layer at the bottom of WINDOW."

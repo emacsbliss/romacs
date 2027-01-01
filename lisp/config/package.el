@@ -397,7 +397,7 @@ synchronously."
   :version "25.1")
 
 (defcustom package-name-column-width 30
-  "Column width for the Package name in the package menu."
+  "Maximum automatic width for package names, allowing room for the heading."
   :type 'natnum
   :version "28.1")
 
@@ -3160,7 +3160,6 @@ either a full name or nil, and EMAIL is a valid email address."
   "x"     #'package-menu-execute
   "h"     #'package-menu-quick-help
   "H"     #'package-menu-hide-package
-  "?"     #'package-menu-describe-package
   "("     #'package-menu-toggle-hiding
   "/ /"   #'package-menu-clear-filter
   "/ a"   #'package-menu-filter-by-archive
@@ -3361,7 +3360,7 @@ The most useful commands here are:
                package-menu-mode-line-format))
   (setq-local tool-bar-map package-menu--tool-bar-map)
   (setq tabulated-list-format
-        `[("Package" ,package-name-column-width package-menu--name-predicate)
+        `[("Package" ,package-name-column-width package-menu--name-predicate :pad-right 2)
           ("Version" ,package-version-column-width package-menu--version-predicate)
           ("Status"  ,package-status-column-width  package-menu--status-predicate)
           ("Archive" ,package-archive-column-width package-menu--archive-predicate)
@@ -3657,7 +3656,7 @@ shown."
 (defun package-menu--print-info (pkg)
   "Return a package entry suitable for `tabulated-list-entries'.
 PKG has the form (PKG-DESC . STATUS).
-Return (PKG-DESC [NAME VERSION STATUS DOC])."
+Return (PKG-DESC [NAME VERSION STATUS ARCHIVE DOC])."
   (package-menu--print-info-simple (car pkg)))
 (make-obsolete 'package-menu--print-info
                'package-menu--print-info-simple "25.1")
@@ -3679,67 +3678,67 @@ Return (PKG-DESC [NAME VERSION STATUS DOC])."
 ;; theme may draw code's faces in its error red.
 (defface package-status-built-in
   '((t :inherit (romacs-ui-muted shadow)))
-  "Face used on the status and version of built-in packages."
+  "Face used on the status of built-in packages."
   :version "25.1")
 
 (defface package-status-external
   '((t :inherit package-status-built-in))
-  "Face used on the status and version of external packages."
+  "Face used on the status of external packages."
   :version "25.1")
 
 (defface package-status-available
   '((t :inherit default))
-  "Face used on the status and version of available packages."
+  "Face used on the status of available packages."
   :version "25.1")
 
 (defface package-status-new
   '((t :inherit (bold package-status-available)))
-  "Face used on the status and version of new packages."
+  "Face used on the status of new packages."
   :version "25.1")
 
 (defface package-status-held
   '((t :inherit bold))
-  "Face used on the status and version of held packages."
+  "Face used on the status of held packages."
   :version "25.1")
 
 (defface package-status-disabled
   '((t :inherit (romacs-ui-warning warning)))
-  "Face used on the status and version of disabled packages."
+  "Face used on the status of disabled packages."
   :version "25.1")
 
 (defface package-status-installed
   '((t :inherit (romacs-ui-success success)))
-  "Face used on the status and version of installed packages."
+  "Face used on the status of installed packages."
   :version "25.1")
 
 (defface package-status-from-source
   '((t :inherit (romacs-ui-success success)))
-  "Face used on the status and version of installed packages."
+  "Face used on the status of installed packages."
   :version "29.1")
 
 (defface package-status-dependency
   '((t :inherit (romacs-ui-muted shadow)))
-  "Face used on the status and version of dependency packages."
+  "Face used on the status of dependency packages."
   :version "25.1")
 
 (defface package-status-unsigned
   '((t :inherit (romacs-ui-warning warning)))
-  "Face used on the status and version of unsigned packages."
+  "Face used on the status of unsigned packages."
   :version "25.1")
 
 (defface package-status-incompat
   '((t :inherit (romacs-ui-error error)))
-  "Face used on the status and version of incompat packages."
+  "Face used on the status of incompat packages."
   :version "25.1")
 
 (defface package-status-avail-obso
   '((t :inherit package-status-incompat))
-  "Face used on the status and version of avail-obso packages."
+  "Face used on the status of avail-obso packages."
   :version "25.1")
 
 (defface package-status-obsolete
   '((t :inherit (romacs-ui-warning warning)))
-  "Face used on the status and version of obsolete packages."
+  "Face used on the status of obsolete packages."
   :version "31.1")
 
 (defface package-mark-install-line
@@ -3792,7 +3791,7 @@ These faces are used in the package menu.")
 (defun package-menu--print-info-simple (pkg)
   "Return a package entry suitable for `tabulated-list-entries'.
 PKG is a `package-desc' object.
-Return (PKG-DESC [NAME VERSION STATUS DOC])."
+Return (PKG-DESC [NAME VERSION STATUS ARCHIVE DOC])."
   (let* ((status  (package-desc-status pkg))
          (face (alist-get status package-menu-status-faces
                           nil nil #'string=)))
@@ -3810,10 +3809,9 @@ Return (PKG-DESC [NAME VERSION STATUS DOC])."
                     (package-vc-commit pkg))
                 (package-version-join
                  (package-desc-version pkg)))
-              'font-lock-face face)
+              'font-lock-face 'romacs-ui-row-muted)
             ,(propertize status 'font-lock-face face)
-            ,(propertize (or (package-desc-archive pkg) "")
-                                    'font-lock-face face)
+            ,(propertize (or (package-desc-archive pkg) "") 'font-lock-face 'romacs-ui-row-muted)
             ,(propertize (package-desc-summary pkg)
                          'font-lock-face 'package-description)])))
 

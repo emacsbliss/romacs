@@ -32,11 +32,13 @@
 
 ;;; Code:
 
+(require 'romacs-menu-registry)
 (require 'cl-lib)
 (require 'subr-x)
 (require 'vc)
 (require 'romacs-list)
 (require 'romacs-key-hint)
+(require 'romacs-view-keys)
 
 (require 'vc-change)
 (require 'vc-icon)
@@ -146,25 +148,30 @@ nothing is in flight."
 
 (defun vc-review--hints (width)
   "The hint line, WIDTH wide, of the list's commands."
-  (concat "\n" (romacs-key-hints '((vc-review-show . "changes") (vc-review-show-uncommitted . "uncommitted")
-                                   (vc-review-log . "log") (vc-review-dired . "files")
+  (concat "\n" (romacs-key-hints '((vc-review-show . "change") (vc-review-show-uncommitted . "uncommitted")
+                                   (vc-review-log . "log") (vc-review-dired . "directory")
                                    (vc-review-copy-branch . "copy branch") (vc-review-work-map-popup . "land or drop")
-                                   (vc-review-toggle-settled . "settled") (vc-review-describe . "where") (vc-review-refresh . "refresh"))
+                                   (vc-review-toggle-settled . "settled") (vc-review-describe . "location") (vc-review-refresh . "refresh"))
                                  'vc-review-hint width)))
 
 (defun vc-review--header ()
-  "The header line: the repository, its trunk as a chip, and what the
-rows hold: worktrees, branches, and those with changes once known."
-  (pcase-let ((`(,worktrees ,branches ,dirty) vc-review--tally))
-    (concat " " (vc-icon-space 'worktree 'vc-review-path)
-            (propertize (abbreviate-file-name (or vc-review--root "")) 'face 'vc-review-path)
-            (propertize "  against " 'face 'vc-review-hint)
-            (vc-icon-space 'vc-branch 'vc-review-chip)
-            (propertize (format " %s " (or vc-review--trunk "...")) 'face 'vc-review-chip)
-            (when worktrees
-              (propertize (concat (format "  %s · %s" (romacs-counted worktrees "worktree") (romacs-counted branches "branch" "branches"))
-                                  (and dirty (format " · %d dirty" dirty)))
-                          'face 'vc-review-hint)))))
+  "Keep the change key ahead of the trunk, path and row counts."
+  (pcase-let* ((`(,worktrees ,branches ,dirty) vc-review--tally)
+               (trunk (concat (propertize "against " 'face 'vc-review-hint)
+                              (vc-icon-space 'vc-branch 'vc-review-chip)
+                              (propertize (string-replace "%" "%%" (or vc-review--trunk "...")) 'face 'vc-review-chip)))
+               (repo (concat (vc-icon-space 'worktree 'vc-review-path)
+                             (propertize (string-replace "%" "%%" (abbreviate-file-name (or vc-review--root "")))
+                                         'face 'vc-review-path)
+                             "  " trunk)))
+    (romacs-view-keys-forms
+     (list trunk repo
+           (when worktrees
+             (concat repo
+                     (propertize (concat (format "  %s  %s" (romacs-counted worktrees "worktree") (romacs-counted branches "branch" "branches"))
+                                         (and dirty (format "  %d dirty" dirty)))
+                                 'face 'vc-review-hint))))
+     '((vc-review-show . "change")))))
 
 (defun vc-review--live-p (_rows)
   "Whether the banner moves: while the work is read or worktrees asked."
@@ -465,7 +472,7 @@ it no longer has the row's branch and commit out."
   (interactive nil vc-review-mode)
   (vc-status (vc-review--worktree-of (vc-review--row))))
 
-(keymap-popup-define vc-review-work-map
+(romacs-mode-menu-define-default vc-review-work-map
   "This work"
   :group "Land"
   "l" ("Land into the trunk" vc-review-land)
@@ -555,7 +562,7 @@ one this view shows; the list's point goes to its row."
         (dolist (window (get-buffer-window-list (current-buffer) nil t)) (set-window-point window (point)))
         (vc-review--show next)))))
 
-(keymap-popup-define vc-review-change-map
+(romacs-mode-menu-define-default vc-review-change-map
   "This work"
   :group "Land"
   "l" ("Land into the trunk" vc-review-change-land)
@@ -604,8 +611,10 @@ the next work to review.
               romacs-list-hint-function #'vc-review--hints
               romacs-list-banner t
               romacs-list-live-function #'vc-review--live-p
-              vc-review--timers (cons nil nil)
-              header-line-format '((:eval (vc-review--header))))
+              vc-review--timers (cons nil nil))
+  (romacs-view-keys-live-header
+   #'vc-review--header
+   (lambda () (list vc-review--root vc-review--trunk vc-review--tally (vc-icon 'worktree) (vc-icon 'vc-branch))))
   (add-hook 'window-scroll-functions #'vc-review--scrolled nil t)
   (add-hook 'keymap-popup-open-hook #'vc-review--note-row nil t)
   (add-hook 'kill-buffer-hook #'vc-review--stop nil t))

@@ -30,7 +30,7 @@
 (require 'library-ui-preview)
 (require 'library-ui-results)
 (require 'library-ui-search)
-(require 'keymap-popup)
+(require 'romacs-menu-registry)
 (require 'romacs-desktop-view)
 (require 'romacs-key-hint)
 (require 'romacs-list-rows)
@@ -542,7 +542,7 @@ Only tags given by hand can go, and it asks for those if there are any."
 ;; Pressed there, the mouse leaves point, what is selected, where it is.
 (keymap-set library-ui-search-line-map "<mouse-1>" #'library-ui-open-clicked)
 
-(keymap-popup-annotate library-ui-mode-map
+(romacs-mode-menu-annotate-default library-ui-mode-map
   :description "Library"
   :exit-key "C-g"
   :group "Find & Browse"
@@ -558,9 +558,9 @@ Only tags given by hand can go, and it asks for those if there are any."
   library-ui-add "Add item"
   :group "Session"
   library-ui-refresh "Refresh sources"
-  quit-window "Quit")
+  quit-window "Close view")
 
-(romacs-mode-menu-register 'library-ui-mode 'library-ui-mode-map)
+(romacs-mode-menu-register-default 'library-ui-mode 'library-ui-mode-map)
 
 (defconst library-ui--header-taken 10
   "The columns a pane's header takes beside its buffer's name and the header
@@ -578,17 +578,17 @@ line: the name's icon, lock and box, and the gaps between them.")
 
 (defun library-ui--keys ()
   "The commands the header line gives the keys of, as `romacs-key-hints' has them."
-  (cond ((romacs-desktop-view-recipe) '((library-ui-refresh . "refresh") (quit-window . "quit")))
+  (cond ((romacs-desktop-view-recipe) '((library-ui-refresh . "refresh") (quit-window . "close view")))
         ((library-ui--results-p)
          `((library-ui-open . "open") (library-ui-filter . "search")
            (library-ui-home . "home") (library-ui-toggle-preview . ,(if library-ui--telling "hide preview" "preview"))
-           (quit-window . "quit")))
+           (quit-window . "close view")))
         ((library-ui--empty-p)
          `((romacs-page-open . "open") (library-ui-add . "add")
            ,@(unless (library-refreshing-p) '((library-ui-refresh . "refresh")))
-           (quit-window . "quit")))
+           (quit-window . "close view")))
         (t '((romacs-page-open . "open") (library-ui-filter . "search")
-             (library-ui-refresh . "refresh") (quit-window . "quit")))))
+             (library-ui-refresh . "refresh") (quit-window . "close view")))))
 
 (defun library-ui--header ()
   "The header line: the search once it is out of sight, and the keys to know,

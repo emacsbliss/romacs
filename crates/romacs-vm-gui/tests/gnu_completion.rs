@@ -226,7 +226,8 @@ fn wrapping_prompt(vm: &mut Vm, report: &mut Vec<String>) {
     // A prompt that wraps, at `bottom' over a short selected window:
     // the rows, the panel and paging all fit the room above its mode
     // line once the prompt wrapped. At 60 columns, the prompt alone
-    // fills three rows, leaving room for five candidates.
+    // fills three rows, leaving room for five candidates. A page shows
+    // the next five, with the choice on the first of them.
     vm.eval_source("(defun rc-pick () (interactive)
             (minibuffer-with-setup-hook
                 (lambda () (add-hook 'post-command-hook
@@ -526,7 +527,7 @@ fn chrome_colours_follow_the_theme() {
         // Ported schemes: their own accent on the edge, the selected row
         // their glass tinted toward it, the match text at its floor there,
         // the glass their background lifted.
-        r##"(catppuccin-latte) "#eff1f5" "#c8bfe9" "#6f04cf" "#8839ef" "#d5d7df" "#8839ef" "#dddfe3""##,
+        r##"(catppuccin-latte) "#eff1f5" "#c5bce6" "#6b10c6" "#8839ef" "#d5d7df" "#8839ef" "#dddfe3""##,
         r##"(tokyonight-night) "#1a1b26" "#38415a" "#8aaffd" "#7aa2f7" "#2f3141" "#7aa2f7" "#272834""##,
         r##"(default) "#000000" "#362816" "#d48a20" "#d48a20" "#201e18" "#d48a20" "#11100d""##,
         // Rum's error colour, then the third party's.

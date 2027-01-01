@@ -575,6 +575,9 @@ Other major modes are defined by comparison with this one."
 
 (autoload 'romacs-mode-menu "romacs-mode-menu" nil t)
 
+(defvar romacs-view-keys-menu '((romacs-mode-menu . "keys"))
+  "Default hint to append to each view's keys, or nil for none.")
+
 (defvar-keymap special-mode-map
   :suppress t
   "q" #'quit-window
@@ -589,10 +592,7 @@ Other major modes are defined by comparison with this one."
 
 (put 'special-mode 'mode-class 'special)
 (define-derived-mode special-mode nil "Special"
-  "Parent major mode from which special major modes should inherit.
-
-A special major mode is intended to view specially formatted data
-rather than files.  These modes usually use read-only buffers."
+  "Parent mode for displaying formatted data, usually in read-only buffers."
   ;; Written again while no window shows it, it has no old place to return to.
   (setq-local switch-to-buffer-preserve-window-point nil)
   (romacs-set-page-default 120)
@@ -2297,8 +2297,12 @@ This is used by the \\<minibuffer-local-must-match-map>\\[execute-extended-comma
   :doc "Local keymap added to the current map when reading an extended command."
   "M-X" #'execute-extended-command-cycle)
 
+(defvar-local read-extended-command--notes nil)
+
 (define-minor-mode read-extended-command-mode
-  "Minor mode used for completion in `read-extended-command'.")
+  "Minor mode used for completion in `read-extended-command'."
+  :lighter nil
+  (setq read-extended-command--notes (and read-extended-command-mode (make-hash-table :test #'equal))))
 
 (defun read-extended-command (&optional prompt)
   "Read and return name of command to invoke via `execute-extended-command'.
@@ -2362,9 +2366,6 @@ mode when reading the command name."
 		          (if def
 		              (cons def (delete def all))
 		            all)))))
-      ;; Read a string, completing from and restricting to the set of
-      ;; all defined commands.  Save the command read on the
-      ;; extended-command history list.
       (completing-read
        (concat (cond
 	        ((eq current-prefix-arg '-) "- ")
@@ -2376,12 +2377,7 @@ mode when reading the command name."
 	         (format "%d " (car current-prefix-arg)))
 	        ((integerp current-prefix-arg)
 	         (format "%d " current-prefix-arg)))
-	       ;; This isn't strictly correct if `execute-extended-command'
-	       ;; is bound to anything else (e.g. [menu]).
-	       ;; It could use (key-description (this-single-command-keys)),
-	       ;; but actually a prompt other than "M-x" would be confusing,
-	       ;; because "M-x" is a well-known prompt to read a command
-	       ;; and it serves as a shorthand for "Extended command: ".
+	       ;; Keep the familiar M-x prompt even when invoked from a menu.
                (or prompt "M-x "))
        (lambda (string pred action)
          (if (and suggest-key-bindings (eq action 'metadata))
@@ -2496,30 +2492,33 @@ or (if one of MODES is a minor mode), if it is switched on in BUFFER."
     (and (get-text-property (point) 'button)
          (eq (get-text-property (point) 'category) category))))
 
+(defun read-extended-command--note (fun)
+  (let* ((alias (symbol-function fun))
+         (renamed (and alias (symbolp alias) (eq (get alias 'completion-predicate) 'ignore)))
+         (target (or (and alias (symbolp alias) (not renamed) alias) (car (get fun 'byte-obsolete-info))))
+         (binding (where-is-internal (if renamed alias fun) overriding-local-map t))
+         (doc (unless target
+                (let ((def (indirect-function fun)))
+                  (if (autoloadp def) (nth 2 def) (ignore-errors (documentation fun 'raw))))))
+         (note (if target (format "(%s)" target)
+                 (when (stringp doc)
+                   (let ((line (substring doc 0 (string-search "\n" doc))))
+                     (if (string-match-p "\\\\[[<=]" line) (substitute-command-keys line)
+                       (substitute-quotes line)))))))
+    (concat (when note (propertize (concat "  " note) 'face 'romacs-ui-muted))
+            (when (vectorp binding)
+              (propertize (concat "  " (key-description binding)) 'face 'romacs-popup-key)))))
+
 (defun read-extended-command--affixation (command-names)
-  (with-selected-window (or (minibuffer-selected-window) (selected-window))
-    (mapcar
-     (lambda (command-name)
-       (let* ((fun (and (stringp command-name) (intern-soft command-name)))
-              (alias (symbol-function fun))
-              ;; A command with a new name (romacs-names.el): the old one
-              ;; is not shown, but keys are bound to it.
-              (renamed (and alias (symbolp alias)
-                            (eq (get alias 'completion-predicate) 'ignore)))
-              (binding (where-is-internal (if renamed alias fun)
-                                          overriding-local-map t))
-              (obsolete (get fun 'byte-obsolete-info))
-              (suffix (cond ((and (symbolp alias) (not renamed))
-                             (format " (%s)" alias))
-                            (obsolete
-                             (format " (%s)" (car obsolete)))
-                            ((and binding (not (stringp binding)))
-                             (format " (%s)" (key-description binding)))
-                            (t ""))))
-         (put-text-property 0 (length suffix)
-                            'face 'completions-annotations suffix)
-         (list command-name "" suffix)))
-     command-names)))
+  "Reuse notes while the invoking buffer's bindings remain unchanged."
+  (require 'romacs-key-hint)
+  (let ((notes (or read-extended-command--notes (make-hash-table :test #'equal))))
+    (with-selected-window (or (minibuffer-selected-window) (selected-window))
+      (cl-loop with generation = (romacs-key-hint-generation)
+               for name in command-names
+               for key = (cons generation name)
+               collect (list name "" (or (gethash key notes)
+                                         (puthash key (read-extended-command--note (intern-soft name)) notes)))))))
 
 (defcustom suggest-key-bindings t
   "Non-nil means show the equivalent keybinding when \
@@ -5963,6 +5962,19 @@ the latter, the string is not put on the kill ring."
   (and kill-do-not-save-duplicates
        (equal-including-properties string (car kill-ring))))
 
+(defun kill--save-interprogram-paste (head)
+  "Save the clipboard's text behind the kill at HEAD, a cell of `kill-ring'.
+`save-interprogram-paste-before-kill' says whether."
+  (when-let* ((limit save-interprogram-paste-before-kill)
+              (paste (and interprogram-paste-function
+                          (funcall interprogram-paste-function))))
+    (dolist (entry (and head (plusp kill-ring-max) (kill--paste-entries paste limit)))
+      (unless (and kill-do-not-save-duplicates
+                   (or (equal-including-properties entry (car head))
+                       (equal-including-properties entry (cadr head))))
+        (setcdr head (cons entry (cdr head)))))
+    (ntake kill-ring-max kill-ring)))
+
 (defun kill-new (string &optional replace)
   "Make STRING the latest kill in the kill ring.
 Set `kill-ring-yank-pointer' to point to it.
@@ -5971,40 +5983,31 @@ Optional second argument REPLACE non-nil means that STRING will replace
 the front of the kill ring, rather than being added to the list.
 
 When `save-interprogram-paste-before-kill' and `interprogram-paste-function'
-are non-nil, save the interprogram paste string(s) into `kill-ring' before
+are non-nil, save the interprogram paste string(s) into `kill-ring' behind
 STRING.
 
 When the yank handler has a non-nil PARAM element, the original STRING
 argument is not used by `insert-for-yank'.  However, since Lisp code
 may access and use elements from the kill ring directly, the STRING
 argument should still be a \"useful\" string for such uses."
-  (let* ((head (and replace kill-ring))
-         (old (car head)) interrupted)
-    (when (or (not kill-transform-function)
-              (setq string (funcall kill-transform-function string)))
-      ;; Finish this kill before quitting the enclosing command.
-      (let* ((limit save-interprogram-paste-before-kill)
-             (paste (and limit interprogram-paste-function
-                         (condition-case err (funcall interprogram-paste-function)
-                           (quit (setq interrupted err) nil))))
-             (entries (and paste (kill--paste-entries paste limit)))
-             ;; A clipboard wait can admit another kill, even an append.
-             (replace (and head (eq head kill-ring) (eq old (car head))))
-             (history-delete-duplicates nil))
-        (when (and (fboundp 'menu-bar-update-yank-menu)
-                   (not (kill--duplicate-p string)))
-          (menu-bar-update-yank-menu string (and replace old)))
-        (when (and replace entries)
-          (pop kill-ring)
-          (setq replace nil))
-        (dolist (entry entries)
-          (unless (kill--duplicate-p entry)
-            (add-to-history 'kill-ring entry kill-ring-max t)))
-        (unless (kill--duplicate-p string)
-          (if replace (setcar kill-ring string)
-            (add-to-history 'kill-ring string kill-ring-max t))))
-      (setq kill-ring-yank-pointer kill-ring)
-      (prog1 (when interprogram-cut-function
+  (when (or (not kill-transform-function)
+            (setq string (funcall kill-transform-function string)))
+    (let ((history-delete-duplicates nil) head interrupted)
+      (unless (kill--duplicate-p string)
+        (when (fboundp 'menu-bar-update-yank-menu)
+          (menu-bar-update-yank-menu string (and replace (car kill-ring))))
+        (if (and replace kill-ring) (setcar kill-ring string)
+          (add-to-history 'kill-ring string kill-ring-max t)))
+      (setq head kill-ring
+            kill-ring-yank-pointer kill-ring)
+      ;; Reading the clipboard can wait, and the next key then runs: a yank
+      ;; has to find this kill already.  Finish it before a quit goes on.
+      (condition-case err (kill--save-interprogram-paste head)
+        (quit (setq interrupted err)))
+      ;; A newer kill, or one appended to this, has published itself.
+      (prog1 (when (and interprogram-cut-function
+                        (eq head kill-ring)
+                        (or (null head) (equal string (car head))))
                (funcall interprogram-cut-function string))
         (when interrupted (signal (car interrupted) (cdr interrupted)))))))
 
@@ -8092,16 +8095,17 @@ selected frame."
 If the default font is remapped (see `face-remapping-alist'), the
 function returns the width of the remapped face.
 This function uses the definition of the default face for the currently
-selected frame."
-  (let ((default-font (face-font 'default)))
+selected frame.  Without a font to open it is the frame's character width."
+  (let ((default-font (face-font 'default)) info)
     (cond
      ((and (display-multi-font-p)
 	   ;; Avoid calling font-info if the frame's default font was
 	   ;; not changed since the frame was created.  That's because
 	   ;; font-info is expensive for some fonts, see bug #14838.
-	   (not (string= (frame-parameter nil 'font) default-font)))
-      (let* ((info (font-info (face-font 'default)))
-	     (width (aref info 11)))
+	   default-font
+	   (not (string= (frame-parameter nil 'font) default-font))
+	   (setq info (font-info default-font)))
+      (let ((width (aref info 11)))
 	(if (> width 0)
 	    width
 	  (aref info 10))))
@@ -10482,14 +10486,14 @@ back on `completion-list-insert-choice-function' when nil."
 
 (define-derived-mode completion-list-mode nil "Completion List"
   "Major mode for buffers showing lists of possible completions.
-Type \\<completion-list-mode-map>\\[choose-completion] in the completion list\
- to select the completion near point.
-Or click to select one with the mouse.
+Choose a completion with \\<completion-list-mode-map>\\[choose-completion] or a mouse click.
+The option `completions-format' controls the layout.
 
-See the `completions-format' user option to control how this
-buffer is formatted.
-
-\\{completion-list-mode-map}")
+\\{completion-list-mode-map}"
+  (require 'romacs-faces)
+  (romacs-faces-remap-matches
+   '(completions-common-part romacs-fzf-match orderless-match-face-0
+     orderless-match-face-1 orderless-match-face-2 orderless-match-face-3)))
 
 (defun completion-list-mode-finish ()
   "Finish setup of the completions buffer.

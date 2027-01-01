@@ -16,7 +16,9 @@
   "The rows shown, first to last: the text of each and the face it has."
   (mapcar (lambda (overlay)
             (cons (buffer-substring-no-properties (overlay-start overlay) (overlay-end overlay))
-                  (overlay-get overlay 'face)))
+                  (if (derived-mode-p 'grep-mode 'xref--xref-buffer-mode 'occur-mode)
+                      (plist-get (cdr (overlay-get overlay 'romacs-block)) :face)
+                    (overlay-get overlay 'face))))
           (sort (seq-filter (lambda (overlay) (overlay-get overlay 'romacs-block)) (overlays-in (point-min) (point-max)))
                 :key #'overlay-start)))
 
@@ -55,6 +57,17 @@
               (run-hooks 'post-command-hook)
               (romacs-list-select-tests--rows))
           (kill-buffer buffer))))))
+
+(ert-deftest romacs-list-select-proced-names-sort-direction ()
+  (save-window-excursion
+    (proced)
+    (unwind-protect
+        (progn
+          (proced-sort-pcpu 1)
+          (should (string-suffix-p "by CPU ascending" mode-name))
+          (proced-sort-pmem -1)
+          (should (string-suffix-p "by memory descending" mode-name)))
+      (kill-buffer))))
 
 (ert-deftest romacs-list-select-stays-through-a-redraw-without-a-command ()
   (save-window-excursion
@@ -184,5 +197,195 @@ heading, where another marked all of that directory."
                 (should (equal (dired-get-filename t) "a"))
                 (should (equal (funcall marked) '("a/1" "a/2"))))
             (kill-buffer)))))))
+
+(ert-deftest romacs-list-select-hidden-cursor-crosses-dired-subdirectory ()
+  (ert-with-temp-directory dir
+    :suffix ""
+    (let ((sub (expand-file-name "sub" dir)))
+      (make-directory sub)
+      (write-region "" nil (expand-file-name "one" sub) nil 'silent)
+      (save-window-excursion
+        (dired dir "-l")
+        (unwind-protect
+            (progn
+              (setq-local cursor-type nil)
+              (dired-insert-subdir sub)
+              (goto-char (point-max))
+              (cl-loop repeat (count-lines (point-min) (point-max))
+                       do (execute-kbd-macro (kbd "C-p"))
+                       until (equal (dired-get-filename nil t) sub))
+              (should (equal (dired-get-filename nil t) sub)))
+          (kill-buffer))))))
+
+(ert-deftest romacs-list-select-hidden-cursor-crosses-compiler-output ()
+  (require 'compile)
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (compilation-mode)
+      (setq-local cursor-type nil)
+      (let ((inhibit-read-only t))
+        (insert "main.c:3: error: first\nChecking sources\nCompiling\nlib.c:5: error: second\n")
+        (compilation--ensure-parse (point-max)))
+      (goto-char (point-min))
+      (execute-kbd-macro (kbd "<down> <down> <down>"))
+      (romacs-list-select-tests--rows '("second" . romacs-list-row)))))
+
+(ert-deftest romacs-list-select-only-result-lines ()
+  (require 'grep)
+  (require 'xref)
+  (save-window-excursion
+    (dolist (mode '(compilation-mode grep-mode xref--xref-buffer-mode))
+      (with-temp-buffer
+        (switch-to-buffer (current-buffer))
+        (funcall mode)
+        (let ((inhibit-read-only t))
+          (if (eq mode 'xref--xref-buffer-mode)
+              (xref--insert-xrefs (list (list "main.c" (xref-make "hit" (xref-make-file-location "main.c" 3 0)))))
+            (insert "Checking sources\nmain.c:3:hit\n")
+            (compilation--ensure-parse (point-max))))
+        (goto-char (point-min))
+        (run-hooks 'post-command-hook)
+        (romacs-list-select-tests--rows)
+        (forward-line)
+        (run-hooks 'post-command-hook)
+        (romacs-list-select-tests--rows '("hit" . romacs-list-row))
+        (when (memq mode '(grep-mode xref--xref-buffer-mode))
+          (should-not (overlay-get romacs-list--selection-ov 'face)))
+        (dolist (arg '(1 -1))
+          (hl-line-mode arg)
+          (run-hooks 'post-command-hook)
+          (romacs-list-select-tests--rows))))))
+
+(ert-deftest romacs-list-results-keep-custom-match ()
+  (require 'grep)
+  (require 'xref)
+  (require 'romacs-fzf)
+  (dolist (case '((match grep-mode match)
+                  (match xref--xref-buffer-mode xref-match)
+                  (completions-common-part completion-list-mode romacs-fzf-match)))
+    (pcase-let* ((`(,parent ,mode ,face) case)
+                 (weight (face-attribute parent :weight))
+                 (modified (get parent 'face-modified)))
+      (unwind-protect
+          (progn
+            (set-face-attribute parent nil :weight 'heavy)
+            (with-temp-buffer
+              (funcall mode)
+              (should-not (assq face face-remapping-alist))
+              (should (eq (aref (face-attributes-as-vector face) 5) 'heavy))))
+        (set-face-attribute parent nil :weight weight)
+        (put parent 'face-modified modified)))))
+
+(ert-deftest romacs-list-results-respect-a-match-only-theme ()
+  (require 'grep)
+  (deftheme romacs-list-test-match)
+  (custom-theme-set-faces 'romacs-list-test-match '(match ((t :weight light))))
+  (unwind-protect
+      (progn
+        (enable-theme 'romacs-list-test-match)
+        (with-temp-buffer
+          (grep-mode)
+          (should-not (assq 'match face-remapping-alist))))
+    (disable-theme 'romacs-list-test-match)))
+
+(ert-deftest romacs-list-search-excerpt-of-a-hit ()
+  (require 'romacs-search-floater)
+  (require 'xref)
+  (dolist (hit '(match xref-match highlight))
+    (with-temp-buffer
+      (let ((list-matching-lines-face (if (eq hit 'xref-match) 'match hit)))
+        (insert (occur--prefix "     10:" nil) (propertize "Chapter" 'face hit))
+        (if (eq hit 'xref-match) (xref--xref-buffer-mode) (occur-mode))
+        (goto-char (point-max))
+        (pcase-let* ((`(,text ,from ,to) (romacs-search-floater--text (- (point) 7) (- (point) 3) 60))
+                     (row (make-romacs-search-floater-row :text text :from from :to to :number 1))
+                     (line (romacs-search-floater--line row 1 60))
+                     (start (string-search "Chapter" line)))
+          (should (string-search "10: Chapter" line))
+          (dotimes (i (length line))
+            (let ((faces (ensure-list (get-text-property i 'face line))))
+              (should-not (memq hit faces))
+              (should (eq (and (memq 'romacs-search-match faces) t)
+                          (<= start i (+ start 3)))))))))))
+
+(ert-deftest romacs-list-search-and-region-cover-filled-hits ()
+  (require 'grep)
+  (require 'hl-line)
+  (require 'romacs-theme)
+  (let ((enabled custom-enabled-themes)
+        (custom-theme-load-path (list (expand-file-name "themes" data-directory))))
+    (unwind-protect
+        (with-temp-buffer
+          (grep-mode)
+          (dolist (row romacs-theme-bundled)
+            (load-theme (car row) t)
+            (ert-info ((symbol-name (car row)))
+              (dolist (face '(isearch lazy-highlight region))
+                (let ((own (face-attributes-as-vector face))
+                      (merged (face-attributes-as-vector (list face 'match))))
+                  ;; Inverse video swaps even the top face's colours after merging.
+                  (should-not (eq (aref merged 8) t))
+                  (dolist (slot '(9 10))
+                    (when (stringp (aref own slot))
+                      (should (equal (aref merged slot) (aref own slot)))))))
+              (let ((hit (face-attributes-as-vector 'match))
+                    (current (face-attributes-as-vector '(hl-line match))))
+                (when (equal (face-background 'default nil t) "#000000")
+                  (should (>= (romacs-color-contrast (aref hit 10) (face-background 'romacs-list-row nil t)) 1.3)))
+                (should (equal (aref current 9) (aref hit 9)))
+                (should (equal (aref current 10) (face-background 'hl-line nil t)))
+                (dolist (pair (list hit current))
+                  (should (>= (romacs-color-contrast (aref pair 9) (aref pair 10)) 4.5)))))))
+      (mapc #'disable-theme custom-enabled-themes)
+      (mapc #'enable-theme (reverse enabled)))))
+
+(ert-deftest romacs-list-result-gaps-stay-in-the-view ()
+  (require 'grep)
+  (require 'xref)
+  (let (kill-ring kill-ring-yank-pointer interprogram-cut-function interprogram-paste-function)
+    (dolist (mode '(grep-mode xref--xref-buffer-mode occur-mode))
+      (with-temp-buffer
+        (funcall mode)
+        (let ((inhibit-read-only t))
+          (pcase mode
+            ('grep-mode
+             (insert "main.c:3:hit\nmain.c-4-context\nmain.c=5=function\n")
+             (compilation--ensure-parse (point-max))
+             (font-lock-ensure))
+            ('xref--xref-buffer-mode
+             (xref--insert-xrefs (list (list "main.c" (xref-make "hit" (xref-make-file-location "main.c" 3 0))))))
+            ('occur-mode
+             (let ((out (current-buffer)))
+               (with-temp-buffer (insert "\n\nhit\n") (occur-engine "hit" (list (current-buffer)) out 0 nil nil nil 'match t))))))
+        (goto-char (point-min))
+        (let ((face (if (eq mode 'xref--xref-buffer-mode) 'xref-match 'match)))
+          (should (equal (cdr (assq face face-remapping-alist)) '(romacs-list-match))))
+        (dolist (text (if (eq mode 'grep-mode) '("3:hit" "4-context" "5=function") '("3:hit")))
+          (search-forward text)
+          (let ((start (- (point) (length text))))
+            (should (equal (concat (substring text 1 2) " ") (get-char-property (1+ start) 'display)))
+            (kill-ring-save start (pos-eol)))
+          (with-temp-buffer
+            (yank)
+            (should (equal (buffer-string) text))
+            (should-not (get-char-property 2 'display))))))))
+
+(ert-deftest romacs-list-select-whole-frame-without-header ()
+  (require 'debug)
+  (save-window-excursion
+    (dolist (mode '(backtrace-mode debugger-mode))
+      (with-temp-buffer
+        (switch-to-buffer (current-buffer))
+        (funcall mode)
+        (let ((inhibit-read-only t))
+          (insert "Debugger entered\n" (propertize "  check(\n    arg)\n" 'backtrace-index 0)
+                  (propertize "  caller()\n" 'backtrace-index 1)))
+        (goto-char (point-min))
+        (run-hooks 'post-command-hook)
+        (romacs-list-select-tests--rows)
+        (forward-line 2)
+        (run-hooks 'post-command-hook)
+        (should (equal (romacs-list-select-tests--shown) '(("  check(\n    arg)\n" . romacs-list-row))))))))
 
 ;;; romacs-list-select-tests.el ends here

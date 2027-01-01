@@ -18,8 +18,7 @@
   :group 'faces)
 
 (defface romacs-layer-glow '((t))
-  "The colour a raised layer glows in, the theme's accent: the focus edge,
-a layer's glow, completion matches.")
+  "The theme's accent for a raised layer's glow and focus edge.")
 
 (defface romacs-pane-header-mark '((t))
   "Romacs's R in a pane header: the mark's red where it shows on the
@@ -66,17 +65,70 @@ one's bottom edge: its foreground.")
   "The landing's tutorial hint, the one a newcomer should see first: bold,
 in the theme's accent.")
 
+(defface romacs-ui-rule-label '((t :inherit shadow :slant normal))
+  "The label and meta text of a labelled rule.")
+
+(defface romacs-complete-name '((t))
+  "The name of a candidate on glass, stronger than its group label.")
+
+(defface romacs-complete-note '((t :inherit shadow))
+  "A completion annotation, legible on both glass and the selected row.")
+
+(defface romacs-complete-group-title '((t :inherit romacs-ui-rule-label))
+  "Title above a group of completion candidates.")
+
 (defface romacs-complete-current '((t :inherit romacs-layer-selection :extend t))
   "Face used to highlight the currently selected candidate.")
 
-(defface romacs-complete-match '((t :inherit romacs-layer-glow))
-  "Face of the characters a completion style matched in a candidate,
-in place of the style's own (`romacs-fzf-match', `completions-common-part',
-orderless's).")
+(defface romacs-complete-match '((t :inherit romacs-layer-glow :weight bold))
+  "Matched letters in completion and search results.")
+
+(defface romacs-list-match '((t :inherit match :weight bold))
+  "Filled hit in a line of search results.")
+
+(defun romacs-faces-some (predicate face &optional seen)
+  "Whether PREDICATE holds for a named face in FACE or its parents.
+FACE can also be a list of faces or an anonymous face."
+  (cond ((or (null face) (memq face seen)) nil)
+        ((keywordp (car-safe face))
+         (romacs-faces-some predicate (plist-get face :inherit) seen))
+        ((and (consp face) (proper-list-p face))
+         (cl-loop for part in face thereis (romacs-faces-some predicate part seen)))
+        ((symbolp face)
+         (or (funcall predicate face)
+             (and (facep face)
+                  (romacs-faces-some predicate (face-attribute face :inherit) (cons face seen)))))))
+
+(defun romacs-faces--customized-p (face)
+  "Whether the user changed FACE directly."
+  (or (get face 'face-modified) (assq 'user (get face 'theme-face))
+      (assq face face-remapping-alist)))
+
+(defun romacs-faces-remap-matches (faces &optional filled)
+  "Use the shared match face for FACES in this list, keeping user overrides.
+FILLED gives hits a background so they stand out in long lines."
+  (romacs-faces-remap faces (if filled 'romacs-list-match 'romacs-complete-match)))
+
+(defun romacs-faces-remap (faces role)
+  "Show FACES as the face ROLE in this buffer, keeping user overrides."
+  (let ((remaps face-remapping-alist))
+    (dolist (face faces)
+      (unless (romacs-faces-some #'romacs-faces--customized-p face)
+        (push (list face role) remaps)))
+    (setq-local face-remapping-alist remaps)))
 
 (defface romacs-complete-prompt '((t :inherit shadow))
   "Face of a completing prompt's label and count in the panel: the input
 is what the panel shows first.")
+
+(defun romacs-faces-copy-remapping (entry)
+  "Copy ENTRY for the in-place edits of `face-remap-add-relative'.
+Keep a bare property list together as one face and preserve the identity
+of individual specs so existing remapping cookies still work."
+  (let ((specs (cdr entry)))
+    (cons (car entry) (cond ((atom specs) specs)
+                            ((keywordp (car specs)) (list specs))
+                            (t (copy-sequence specs))))))
 
 (defun romacs-faces-derive (face attributes)
   "Make ATTRIBUTES, those with a value, FACE's default spec when that changed.
