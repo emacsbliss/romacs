@@ -445,7 +445,7 @@ Join only where the next word would have passed a typical fill column."
           (funcall show text)
           (when (and (romacs-complete--preview-mode-p major-mode)
                      (not (get-text-property start 'fontified))
-                     (romacs-complete--short-head-p text))
+                     (romacs-complete--short-head-p major-mode text))
             (romacs-complete--request 'romacs-complete--colour-head
                                       (list major-mode (substring-no-properties text) block) show)))))))
 
@@ -463,8 +463,11 @@ Join only where the next word would have passed a typical fill column."
            (t (romacs-complete--buffer-text lines (lambda (body) (funcall deliver (concat heading body))))))))
     (funcall deliver nil)))
 
-(defun romacs-complete--short-head-p (text)
-  (and (<= (length text) 4096) (not (string-match-p ".\\{256\\}" text))))
+(defun romacs-complete--short-head-p (mode text)
+  "Bound all colouring by excerpt size and code modes by line length too."
+  (and (<= (length text) 4096)
+       (or (memq mode '(org-mode romacs-markdown-mode))
+           (not (string-match-p ".\\{256\\}" text)))))
 
 (defvar org-hide-emphasis-markers)
 (defvar org-heading-regexp)
@@ -496,7 +499,7 @@ Join only where the next word would have passed a typical fill column."
   "Colour a short excerpt in the worker.  TEXT never selects a mode.
 Start code modes on an empty buffer.  For markup use just the passive
 formatters, ignoring document settings and embedded languages."
-  (or (and (romacs-complete--preview-mode-p mode) (romacs-complete--short-head-p text)
+  (or (and (romacs-complete--preview-mode-p mode) (romacs-complete--short-head-p mode text)
            (ignore-errors
              (with-temp-buffer
                (let ((inhibit-message t) (message-log-max nil))
@@ -590,7 +593,7 @@ formatters, ignoring document settings and embedded languages."
        ;; Loading Org can take longer than reading the file.
        (when (and (eq state romacs-complete--preview-state)
                   (stringp (cdr result)) (equal (file-name-extension file) "org")
-                  (romacs-complete--short-head-p (cdr result)))
+                  (romacs-complete--short-head-p 'org-mode (cdr result)))
          (romacs-complete--request
           'romacs-complete--colour-head (list 'org-mode (substring-no-properties (cdr result)))
           (lambda (text)

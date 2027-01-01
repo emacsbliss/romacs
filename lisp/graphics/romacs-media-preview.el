@@ -32,7 +32,8 @@ visited file is checked against it before that."
          (auto-coding-regexp-alist nil)
          (auto-coding-functions '(sgml-xml-auto-coding-function sgml-html-meta-auto-coding-function))
          (coding (car (ignore-errors (find-auto-coding "" size)))))
-    (if (and coding (coding-system-p coding) (eq (coding-system-type coding) 'charset)
+    (if (and coding (coding-system-p coding)
+             (or (eq (coding-system-type coding) 'charset) (memq coding '(euc-jp euc-kr gb2312 big5)))
              (not (coding-system-get coding :post-read-conversion)))
         coding
       'undecided)))
