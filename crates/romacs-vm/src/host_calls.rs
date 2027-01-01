@@ -98,7 +98,7 @@ const SIDES: &[(&str, Side)] = &[
     ("browser.open", Cross), ("browser.navigate", Cross), ("browser.go", Cross), ("browser.resize", Cross),
     ("browser.set_hidden", Cross), ("browser.set_watched", Cross), ("browser.focus", Cross), ("browser.key", Cross), ("browser.text", Cross), ("browser.mouse", Cross),
     ("browser.close", Cross), ("browser.page_state", Cross),
-    ("browser.settled", Cross), ("browser.call", Cross), ("browser.take_reply", Cross), ("browser.cancel", Cross),
+    ("browser.settled", Cross), ("browser.call", Cross), ("browser.send_call", Cross), ("browser.take_reply", Cross), ("browser.cancel", Cross),
     ("browser.answer", Cross), ("browser.download", Cross),
     ("browser.watch", Cross), ("browser.unwatch", Cross), ("browser.take_events", Cross), ("browser.status", Cross), ("browser.cef_runtime", Cross), ("browser.shutdown", Cross),
     ("browser.pending_flag", Own),
