@@ -45,6 +45,16 @@ pub(super) fn stroke_width(device_width: f32) -> u32 {
 }
 
 impl GeometricCellBox {
+    /// Recolour the bridge's horizontal stroke in exactly its rasterized
+    /// pixels, using the same snapped pen origin as the atlas quad.
+    pub(crate) fn bridge_edge(self, x: f32, baseline: f32, scale: f32) -> Rect {
+        let line = Span::centered(self.height, self.stroke.min(self.width));
+        let left = snap_pixel(x * scale) + px::signed(i64::from(self.bearing_x));
+        let top = snap_pixel(baseline * scale) - px::signed(i64::from(self.ascent));
+        Rect::new(left / scale, (top + px::of(line.start)) / scale,
+                  px::of(self.width) / scale, px::of(line.end - line.start) / scale)
+    }
+
     /// Snap the edges in the same coordinates as the pen. A 25px row at
     /// 1.25x spans 31 or 32 device pixels depending on where it starts.
     #[must_use]
