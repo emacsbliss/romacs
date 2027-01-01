@@ -214,7 +214,7 @@ scanning DATA's files."
   (let* ((branch (plist-get data :branch))
          (ab (vc-status-render--ab (plist-get data :ahead) (plist-get data :behind)))
          (path (abbreviate-file-name (directory-file-name (or root "")))) (folder (file-name-nondirectory path))
-         (root (lambda (text) (concat (vc-icon-space 'worktree 'vc-status-worktree-path)
+         (root (lambda (text) (concat (vc-icon-space 'worktree 'romacs-icons-cyan)
                                       (propertize (vc-status-render--escape-ml text) 'face 'vc-status-worktree-path)))))
     (vc-status-render--header-forms
      (cl-loop for name in (if branch (vc-ref-tag-header-names branch) '(nil))

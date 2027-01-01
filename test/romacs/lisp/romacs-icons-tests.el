@@ -462,6 +462,50 @@ views, its files and the many commands that are only Git's."
        (set-buffer-modified-p nil)
        (setq buffer-file-name nil)))))
 
+(ert-deftest romacs-icons-only-a-question-that-drops-edits-has-the-bin ()
+  "A buffer whose file changed: rereading it drops its edits, if it has any."
+  (require 'org)
+  (require 'fileloop)
+  (require 'ediff-util)
+  (require 'view)
+  (let* ((asked nil) (file (make-temp-file "romacs-icons-" nil ".txt" "old\n")) (buffer (find-file-noselect file))
+         (ask (lambda (question) (push question asked) nil)) (fileloop-revert-buffers t))
+    (unwind-protect
+        (romacs-icons-tests--shown
+         (with-temp-buffer
+           (org-mode)
+           (insert "No file to reread")
+           (with-current-buffer buffer
+             (org-mode)
+             (cl-letf (((symbol-function 'yes-or-no-p) ask) ((symbol-function 'y-or-n-p) ask))
+               (dolist (edited '(nil t))
+                 (set-visited-file-modtime)
+                 (set-buffer-modified-p edited)
+                 (set-file-times file (time-add nil (if edited 120 60)))
+                 (pcase-dolist (`(,call ,kept ,dropped)
+                                `((,(lambda () (find-file-noselect file)) "Reread from disk" "Discard your edits")
+                                  (,(lambda () (find-file-noselect file t t)) "revisit the file literally" "discard your changes")
+                                  (,(lambda () (fileloop-initialize (list file) #'ignore #'ignore) (fileloop-next-file))
+                                   ,(format "File %s changed on disk.  Reread" file) ,(format "File %s changed on disk.  Discard" file))
+                                  (revert-buffer "Revert buffer from file" "Discard edits and reread")
+                                  (ediff-verify-file-buffer "REVERT file" "REVERT file")
+                                  (org-revert-all-org-buffers "Revert all Org buffers" "Revert all Org buffers")))
+                   (setq asked nil)
+                   (condition-case nil (funcall call) (error nil))
+                   (let* ((words (if edited dropped kept)) (question (seq-find (lambda (q) (string-search words q)) asked)))
+                     (should (equal (list words (and question (substring-no-properties question 0 1)))
+                                    (list words (string (romacs-icons-glyph (if edited "nf-md-trash_can_outline" "nf-md-file_outline"))))))))
+                 (kill-buffer-ask buffer)
+                 (should (eq edited (romacs-icons-tests--is (substring (car asked) 0 1) "nf-md-trash_can_outline"))))
+               ;; Paging at the end asks only about edits.  Batch shows no end.
+               (setq asked nil)
+               (cl-letf (((symbol-function 'pos-visible-in-window-p) #'always) ((default-value 'view-try-extend-at-buffer-end) t))
+                 (view-really-at-end))
+               (should (equal (mapcar (lambda (q) (romacs-icons-tests--is (substring q 0 1) "nf-md-trash_can_outline")) asked) '(t)))))))
+      (with-current-buffer buffer (set-buffer-modified-p nil))
+      (kill-buffer buffer)
+      (delete-file file))))
+
 (ert-deftest romacs-icons-a-notice-leads-with-its-kind-while-icons-show ()
   "An error has the icon of errors, and none where the options say so."
   (require 'romacs-layer)

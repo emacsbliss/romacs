@@ -3119,10 +3119,10 @@ Hit \\[ediff-recenter] to reset the windows afterward."
 	nil)
     ;; If buffer is obsolete, offer to revert
     (if (yes-or-no-p
-	 (romacs-icons-question 'file (format "File %s was modified since visited by buffer %s.  REVERT file %s? "
-		                              buffer-file-name
-		                              (buffer-name)
-		                              buffer-file-name)))
+	 (romacs-icons-question
+	  (if (buffer-modified-p) 'delete 'file)
+	  (format "File %s was modified since visited by buffer %s.  REVERT file %s? "
+		  buffer-file-name (buffer-name) buffer-file-name)))
 	(progn
 	  (if file-magic                ;FIXME: Why?
 	      (erase-buffer))

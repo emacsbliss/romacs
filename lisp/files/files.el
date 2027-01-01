@@ -2646,19 +2646,19 @@ the various files."
                               " and discard your edits"
                             "")))
 			((yes-or-no-p
-			  (romacs-icons-question 'file (if (string= (file-name-nondirectory filename)
-								    (buffer-name buf))
-							   (format
-							    (if (buffer-modified-p buf)
-								"File %s changed on disk.  Discard your edits? "
-							      "File %s changed on disk.  Reread from disk? ")
-							    (file-name-nondirectory filename))
-							 (format
-							  (if (buffer-modified-p buf)
-							      "File %s changed on disk.  Discard your edits in %s? "
-							    "File %s changed on disk.  Reread from disk into %s? ")
-							  (file-name-nondirectory filename)
-							  (buffer-name buf)))))
+			  (romacs-icons-question
+			   (if (buffer-modified-p buf) 'delete 'file)
+			   (if (string= (file-name-nondirectory filename) (buffer-name buf))
+			       (format
+				(if (buffer-modified-p buf)
+				    "File %s changed on disk.  Discard your edits? "
+				  "File %s changed on disk.  Reread from disk? ")
+				(file-name-nondirectory filename))
+			     (format
+			      (if (buffer-modified-p buf)
+				  "File %s changed on disk.  Discard your edits in %s? "
+				"File %s changed on disk.  Reread from disk into %s? ")
+			      (file-name-nondirectory filename) (buffer-name buf)))))
 			 (with-current-buffer buf
 			   (revert-buffer t t)))))
 	      (with-current-buffer buf
@@ -2709,7 +2709,7 @@ Do you want to save the file, and visit it normally instead? ")))
 			    (find-file-noselect-1 buf filename nowarn
 						  rawfile truename number))
 			(if (y-or-n-p
-			     (romacs-icons-question 'file (if rawfile "\
+			     (romacs-icons-question 'delete (if rawfile "\
 Do you want to discard your changes, and visit the file literally now? " "\
 Do you want to discard your changes, and visit the file normally now? ")))
 			    (find-file-noselect-1 buf filename nowarn
@@ -7146,10 +7146,10 @@ Revert from auto-save file? "))))
                           (when (string-match regexp file-name)
                             (throw 'found t)))))
                  (yes-or-no-p
-                  (romacs-icons-question 'file (format (if (buffer-modified-p)
-							   "Discard edits and reread from %s? "
-							 "Revert buffer from file %s? ")
-						       file-name))))
+                  (romacs-icons-question
+                   (if (buffer-modified-p) 'delete 'file)
+                   (format (if (buffer-modified-p) "Discard edits and reread from %s? " "Revert buffer from file %s? ")
+                           file-name))))
              (run-hooks 'before-revert-hook)
              ;; If file was backed up but has changed since,
              ;; we should make another backup.
@@ -7533,10 +7533,10 @@ This command is used in the special Dired buffer created by
 
 (defun kill-buffer-ask (buffer)
   "Kill BUFFER if confirmed."
-  (when (yes-or-no-p (format "Buffer %s %s.  Kill? "
-			     (buffer-name buffer)
-			     (if (buffer-modified-p buffer)
-				 "HAS BEEN EDITED" "is unmodified")))
+  (when (yes-or-no-p (romacs-icons-question
+		      (and (buffer-modified-p buffer) 'delete)
+		      (format "Buffer %s %s.  Kill? " (buffer-name buffer)
+			      (if (buffer-modified-p buffer) "HAS BEEN EDITED" "is unmodified"))))
     (kill-buffer buffer)))
 
 (defun kill-some-buffers (&optional list)

@@ -134,7 +134,7 @@
         (members (get 'vc-review 'custom-group)))
     (dolist (face '(vc-review-group vc-review-path vc-review-branch vc-review-detached
                     vc-review-ahead vc-review-behind vc-review-age vc-review-dirty
-                    vc-review-untracked vc-review-chip vc-review-owner vc-review-merged
+                    vc-review-untracked vc-review-chip vc-review-chip-icon vc-review-owner vc-review-merged
                     vc-review-hint))
       (should (facep face))
       (should (equal (symbol-file face 'defface) view))

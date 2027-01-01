@@ -44,6 +44,8 @@
 (defface vc-review-chip '((t :inherit (vc-review-branch romacs-layer-glass) :weight bold))
   "A ref set off as a chip, the trunk in the header: bold in the branch
 colour on the glass background.")
+(defface vc-review-chip-icon '((t :inherit vc-review-chip :weight normal))
+  "The icon in a chip: the font has one weight, and a bold one smears.")
 (defface vc-review-owner '((t :inherit font-lock-keyword-face))
   "Who works in a worktree.")
 (defface vc-review-merged '((t :inherit shadow))
