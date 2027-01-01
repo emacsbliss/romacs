@@ -602,7 +602,11 @@ fn draining_child_signals_clears_readiness() {
             panic!("{}", test.env(STAGE, "masked").exec());
         }
         _ => {
-            assert!(test.env(STAGE, "mask").status().unwrap().success());
+            let run = test.env(STAGE, "mask").output().unwrap();
+            let stdout = String::from_utf8_lossy(&run.stdout);
+            // A name that selects no test exits 0 too.
+            assert!(run.status.success() && stdout.contains("test result: ok. 1 passed;"),
+                    "{}\n{stdout}{}", run.status, String::from_utf8_lossy(&run.stderr));
             return;
         }
     }
