@@ -387,12 +387,16 @@
       (should (get-text-property (string-search "/file" body) 'romacs-preview-prose body)))))
 
 (ert-deftest romacs-complete-preview-org-keeps-literal-text ()
-  (let* ((body (concat "#+title: /path/\n* Section\n:LOGBOOK:\nChecked /tmp/x/\n:END:\n"
+  (let* ((body (concat "#+title: /path/\n#+author: /name/\n* Section\n:LOGBOOK:\nChecked /tmp/x/\n:END:\n"
                        "#+begin_src sh\nrm /tmp/z/ /tmp/y\n#+end_src\n: /output/\n\nA *bold* word.\n"))
-         (text (car (romacs-complete-file-tests--org-answers body))))
+         (answers (romacs-complete-file-tests--org-answers body))
+         (text (car answers)))
     (should (equal text body))
     (should (get-text-property (string-search "bold" text) 'face text))
-    (dolist (word '("path" "tmp/x" "tmp/z" "output"))
+    (dolist (answer answers)
+      (should (eq (get-text-property 0 'face answer) 'org-document-info-keyword))
+      (should (eq (get-text-property (string-search "path" answer) 'face answer) 'org-document-title)))
+    (dolist (word '("name" "tmp/x" "tmp/z" "output"))
       (should-not (get-text-property (string-search word text) 'face text)))))
 
 (ert-deftest romacs-complete-preview-never-decodes-a-document-format ()
@@ -609,6 +613,7 @@
       (romacs-complete--buffer-preview (buffer-name) 50 12 (lambda (s) (setq text s)))
       (should (string-search "Principles" text))
       (when romacs-complete--preview-job (isolate-await romacs-complete--preview-job))
+      (should (eq (get-text-property (string-search "Title" text) 'face text) 'org-document-title))
       (should (eq (get-text-property (string-search "Principles" text) 'face text) 'org-level-1))
       (should (string-search "A *bold* word." text))
       (should (get-text-property (string-search "bold" text) 'face text))
