@@ -419,7 +419,13 @@ the buffer is still open."
             (forward-line)
             (should (string-prefix-p (if week "2020-W53" "2021-01") (org-get-heading))))
           (should (search-forward "[2021-01-01" nil t))
-          (should (search-forward "* Next" nil t)))))))
+          (should (search-forward "* Next" nil t))
+          (let ((text (buffer-string)))
+            (goto-char (point-min))
+            (if week
+                (org-datetree-find-iso-week-create '(1 1 2021))
+              (org-datetree-find-date-create '(1 1 2021) (and (symbolp base) base)))
+            (should (equal text (buffer-string)))))))))
 
 (ert-deftest romacs-org-datetree-skips-descendant-callbacks ()
   (with-temp-buffer
