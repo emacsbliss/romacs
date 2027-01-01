@@ -233,6 +233,57 @@ fn an_overdue_jobs_callback_errors_stay_its_own() {
     }
 }
 
+/// A quit that comes as a job changes hands loses neither it nor a worker:
+/// each function named quits once, as its safepoints would, unless quits
+/// are held there.
+#[test]
+fn a_quit_between_two_owners_loses_no_job_and_no_worker() {
+    let cases = [
+        ("romacs--isolate-acquire", "(isolate-await b 20)", "(done done)"),
+        ("romacs--isolate-step-and-drain", "(isolate-await b 20)", "(done done)"),
+        ("romacs--isolate-mark-resolved", "(isolate-future-cancel b)", "(done cancelled)"),
+        ("romacs--isolate-mark-resolved", "(isolate-kill-all)", "(isolate-killed isolate-killed)"),
+    ];
+    for (function, act, states) in cases {
+        let mut vm = vm("nil");
+        let out = eval(&mut vm, &format!("(progn
+            (setq isolate-pool-size 1 quits 1 real (symbol-function '{function})
+                  a (isolate-spawn 'list 'a) b (isolate-spawn 'list 'b))
+            (fset '{function} (lambda (&rest args)
+                                (when (and (not inhibit-quit) (> quits 0)) (setq quits 0) (signal 'quit nil))
+                                (apply real args)))
+            (condition-case nil {act} (quit nil))
+            (pump-until (lambda () (and (isolate-future-done-p a) (isolate-future-done-p b))))
+            (list (aref a 3) (aref b 3)))"));
+        assert_eq!(out, states, "{function}, {act}");
+        eval(&mut vm, "(isolate-kill-all)");
+    }
+    let mut vm = vm("nil");
+    let out = eval(&mut vm, "(progn
+        (setq quits 1 real (symbol-function 'romacs--isolate-seeds))
+        (fset 'romacs--isolate-seeds (lambda ()
+                                       (when (and (not inhibit-quit) (> quits 0)) (setq quits 0) (signal 'quit nil))
+                                       (funcall real)))
+        (let ((made (condition-case nil (isolate-create) (quit nil))))
+          (equal romacs--isolates (and made (list made)))))");
+    assert_eq!(out, "t", "a worker no caller knows was left behind");
+    eval(&mut vm, "(isolate-kill-all)");
+}
+
+/// Background work asks for a worker behind the jobs that wait for one.
+#[test]
+fn a_background_worker_is_busy_while_jobs_wait() {
+    let mut vm = vm("nil");
+    let out = eval(&mut vm, "(progn
+        (setq isolate-pool-size 1)
+        (isolate-spawn '(lambda () (while t)))
+        (isolate-spawn 'list 'waiting)
+        (setq isolate-pool-size 2)
+        (isolate-pooled-worker nil 'busy))");
+    assert_eq!(out, "busy");
+    eval(&mut vm, "(isolate-kill-all)");
+}
+
 /// The session's end is the host's, after the close was accepted: it kills
 /// the worker with no evaluation, whose first safepoint would collect and
 /// run what a collection does.

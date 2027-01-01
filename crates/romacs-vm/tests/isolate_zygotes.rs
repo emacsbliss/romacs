@@ -603,6 +603,38 @@ fn a_waiting_job_is_judged_by_its_own_zygotes_width() {
     eval(&mut vm, "(isolate-kill-all)");
 }
 
+/// Jobs whose zygotes do not fit together take turns: none ends another's
+/// zygote while it prepares for its job, or has one running. A refused
+/// zygote takes no place and is not forgotten for another.
+#[test]
+fn zygotes_past_their_limit_wait_their_turn() {
+    for width in [1, 4] {
+        let mut vm = vm();
+        let out = eval(&mut vm, &format!("(let ((made 0) (end (+ (float-time) 20)) jobs
+                                                (real (symbol-function 'romacs--isolate-zygote-make)))
+            (setq isolate-pool-size {width} isolate-zygote-limit 1)
+            (fset 'romacs--isolate-zygote-make (lambda (key) (setq made (1+ made)) (funcall real key)))
+            (setq jobs (list (isolate-spawn 'list 'a) (isolate-spawn 'list 'b :require '(isolate))
+                             (isolate-spawn 'list 'c :require '(isolate-lifecycle))))
+            (while (and (memq nil (mapcar 'isolate-future-done-p jobs)) (< (float-time) end))
+              (romacs--isolate-pump 0.02))
+            (list made (mapcar (lambda (job) (aref job 3)) jobs)))"));
+        assert_eq!(out, "(3 (done done done))", "isolate-pool-size {width}");
+        eval(&mut vm, "(isolate-kill-all)");
+    }
+    let mut vm = vm();
+    let out = eval(&mut vm, "(let ((end (+ (float-time) 20))
+                                   (isolate-zygote-warm-functions '((isolate . (lambda () (error \"Unprepared\"))))))
+        (setq isolate-zygote-limit 1)
+        (isolate-zygote '(isolate))
+        (while (and (eq (nth 1 (isolate-zygote '(isolate))) 'preparing) (< (float-time) end))
+          (romacs--isolate-pump 0.02))
+        (isolate-await (isolate-spawn 'list 'other) 20)
+        (nth 1 (isolate-zygote '(isolate))))");
+    assert_eq!(out, "refused");
+    eval(&mut vm, "(isolate-kill-all)");
+}
+
 /// The live processes among PIDS and their children, from /proc: what
 /// runs, whatever the spawner's records believe.
 fn live_family(pids: &[i64]) -> Vec<i64> {

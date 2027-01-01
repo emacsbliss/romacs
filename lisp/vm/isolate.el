@@ -116,7 +116,9 @@ plus running jobs' `isolate-job-memory-headroom'.  If no live worker
 can be measured, admit no additional concurrent forked jobs.")
 
 (defvar isolate-zygote-limit nil
-  "How many zygotes may live at once, or nil for no cap; LRU goes first.")
+  "How many zygotes may live at once, or nil for no cap.
+The least recently used that runs no job is retired for another.  With
+none to retire, jobs for other features wait.")
 
 (defvar isolate-process-limit nil
   "How many worker processes may run at once, whatever their role:
@@ -389,7 +391,8 @@ without room for a process of KIND (`romacs--isolate-make-room').  The world
 it boots from is (live . GENERATION) for an image, whose refusal forgets
 that image, never the world (`romacs--isolate-forget-world')."
   (romacs--isolate-check-process kind require)
-  (let* ((arguments (append (list "--parent" (number-to-string (emacs-pid)))
+  (let* ((inhibit-quit t) ; A process started is listed, and prepared or ended.
+         (arguments (append (list "--parent" (number-to-string (emacs-pid)))
                             (romacs--isolate-boot-arguments)
                             isolate-worker-arguments))
          (program (or isolate-worker-program (romacs--isolate-executable)))
@@ -454,7 +457,7 @@ the pool's bound."
           ((romacs--isolate-zygote-worker key t))
           ((romacs--isolate-zygote-live-p key) 'queued)
           ((and (romacs--isolate-zygotes-p) (null (gethash key romacs--isolate-zygotes))
-                (not (romacs--isolate-make-room 'start key)))
+                (not (romacs--isolate-zygote-room-p key)))
            'queued)
           (t (romacs--isolate-acquire-pooled require (length live))))))
 
@@ -515,7 +518,8 @@ zygote forks (Darwin, or `isolate-zygotes' nil): the session's last
 `create', a `:fresh' job's, outside its bound (`fresh').  It boots from the
 session's live image where no zygote forks (`romacs--isolate-pool-image'),
 and is prepared with REQUIRE either way, so a world boot loads them."
-  (let ((isolate (romacs--isolate-start-worker nil require kind (romacs--isolate-pool-image require))))
+  (let* ((inhibit-quit t) ; Without its role it would be no one's.
+         (isolate (romacs--isolate-start-worker nil require kind (romacs--isolate-pool-image require))))
     (romacs--isolate-put isolate :role (if (eq kind 'create) 'fresh 'pool))
     isolate))
 
@@ -560,11 +564,14 @@ no job is live, or the pool is full, or no worker may start
 (defun isolate-pooled-worker (require &optional if-busy)
   "A worker for background work with REQUIRE's features: an idle prepared
 one (a zygote's spare child first), else a pooled one started now while the
-pool has room, else one still preparing for its first job.  If its queue
-is full or an ending worker can free room, return IF-BUSY.  Otherwise
+pool has room, else one still preparing for its first job.  If jobs
+wait for room, its queue is full or an ending worker can free room,
+return IF-BUSY.  Otherwise
 return nil when no worker can take the job.
 Unlike `isolate-spawn', never kill a worker of other features to make room."
-  (when (or (null isolate-queue-limit) (> isolate-queue-limit 0))
+  (cond
+   (romacs--isolate-waiting if-busy)
+   ((or (null isolate-queue-limit) (> isolate-queue-limit 0))
     (let* ((key (romacs--isolate-zygote-key require))
            (worker (or (isolate-idle-worker require)
                       (condition-case nil (romacs--isolate-zygote-worker key t)
@@ -574,7 +581,7 @@ Unlike `isolate-spawn', never kill a worker of other features to make room."
                            (condition-case nil (romacs--isolate-warm-pooled require) (error nil)))
                       (romacs--isolate-with-features (romacs--isolate-unspent) require))))
       (cond ((and worker (or (null isolate-queue-limit) (< (isolate-pending worker) isolate-queue-limit))) worker)
-            ((or worker (romacs--isolate-ending-p)) if-busy)))))
+            ((or worker (romacs--isolate-ending-p)) if-busy))))))
 
 (defun romacs--isolate-with-features (isolates require)
   "The first of ISOLATES whose features are REQUIRE, or nil."
@@ -659,7 +666,9 @@ no room goes back to the head it was taken from."
 
 (defun romacs--isolate-drain-waiting ()
   "Dispatch the waiting jobs, oldest first, until one is sent back: each
-is judged by its own zygote's room."
+is judged by its own zygote's room.  None passes the one sent back, even
+where its own zygote has room, or a stream of such jobs could hold that
+one back for good."
   (let ((going t))
     (while (and going romacs--isolate-waiting)
       (let ((future (pop romacs--isolate-waiting)))

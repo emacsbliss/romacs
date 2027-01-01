@@ -9,6 +9,7 @@
 ;; `romacs--isolate-run': every signal, ending mark, frame, settlement and
 ;; follow-up of a whole batch first, and only then the futures' callbacks
 ;; and `isolate-error-functions', each whatever an earlier one signals.
+;; A quit waits for the effects too, and can stop a callback only.
 ;; So no callback ever sees an isolate halfway through a change, and none
 ;; can cut one short.  Not in GNU.
 
@@ -71,30 +72,28 @@ order, for `romacs--isolate-notify'; nil when it was resolved already."
 synchronous kill signalled, else non-nil when EVENT changed anything."
   (romacs--isolate-run (list (cons isolate event))))
 
-(defun romacs--isolate-run (queue &optional resolved)
+(defun romacs--isolate-run (queue)
   "Carry out the transitions of QUEUE, a list of (ISOLATE . EVENT), in
 order, each with the events it leads to: every effect of all of them,
-then the futures' callbacks (RESOLVED's first, from
-`romacs--isolate-mark-resolved') and the hooks, every one whatever an
+then the futures' callbacks and the hooks, every one whatever an
 earlier one signals.  Inside a batch's effects, it joins that batch.  The
 first transition's value (`romacs--isolate-step')."
-  (romacs--isolate-call-batched (lambda () (romacs--isolate-run-items queue resolved))))
+  (romacs--isolate-call-batched (lambda () (romacs--isolate-run-items queue))))
 
 (defun romacs--isolate-call-batched (function)
   "FUNCTION's value, the callbacks it leads to run once it is done: in a
-batch of its own, or the one running (`romacs--isolate-batch')."
+batch of its own, or the one running (`romacs--isolate-batch').  No quit
+comes while FUNCTION runs: one could lose a job between two owners."
   (if romacs--isolate-batch
       (funcall function)
     (let ((batch (list nil)))
       (unwind-protect
-          (let ((romacs--isolate-batch batch)) (funcall function))
+          (let ((romacs--isolate-batch batch) (inhibit-quit t)) (funcall function))
         (romacs--isolate-each #'funcall (car batch))))))
 
-(defun romacs--isolate-run-items (queue resolved)
-  "Carry out QUEUE's transitions into the running batch, RESOLVED's
-callbacks first: the first transition's value."
-  (when resolved
-    (romacs--isolate-defer (lambda () (romacs--isolate-each #'romacs--isolate-notify resolved))))
+(defun romacs--isolate-run-items (queue)
+  "Carry out QUEUE's transitions into the running batch: the first
+transition's value."
   (let ((value nil) (first t))
     (dolist (item queue value)
       (let ((done (romacs--isolate-collect (car item) (cdr item))))
