@@ -449,12 +449,16 @@ Join only where the next word would have passed a typical fill column."
   (or (memq mode '(python-ts-mode c-ts-mode)) (rassq mode romacs-complete--preview-modes)))
 
 (defun romacs-complete--keep-fontified (body coloured)
-  "Keep BODY's fontified runs when filling gaps with COLOURED markup."
+  "Keep BODY's fontified runs and Org document faces in COLOURED.
+Other faces can outlive the markup that gave them to a buried buffer."
   (when (equal body coloured)
     (let ((at 0) (end (length body)))
-      (while (setq at (text-property-any at end 'fontified t body))
-        (let ((next (next-property-change at body end)))
-          (put-text-property at next 'face (get-text-property at 'face body) coloured)
+      (while (< at end)
+        (let ((next (next-property-change at body end))
+              (face (get-text-property at 'face body)))
+          (when (or (get-text-property at 'fontified body)
+                    (memq face '(org-document-title org-document-info org-document-info-keyword)))
+            (put-text-property at next 'face face coloured))
           (setq at next))))
     coloured))
 
@@ -542,6 +546,12 @@ Join only where the next word would have passed a typical fill column."
 (declare-function org-do-emphasis-faces "org" (limit))
 (declare-function romacs-markdown--fontify-buffer "markdown.rs" (beg end faces))
 
+(defun romacs-complete--org-title ()
+  "Give a title its final height even before Org loads."
+  (when (looking-at (rx (* blank) (group "#+title:") (* blank)))
+    (put-text-property (point) (match-end 1) 'face 'org-document-info-keyword)
+    (put-text-property (match-end 0) (pos-eol) 'face 'org-document-title)))
+
 (defun romacs-complete--colour-org (block)
   "Colour headings and ordinary text, leaving literal lines in BLOCK alone."
   (require 'org)
@@ -551,6 +561,7 @@ Join only where the next word would have passed a typical fill column."
     (while (not (eobp))
       (let* ((end (pos-eol))
              (next (romacs-complete--preview-block block (buffer-substring-no-properties (point) end) (bobp))))
+        (unless block (romacs-complete--org-title))
         (unless (or block next (looking-at-p (rx (* blank) (any "#:"))))
           (when (looking-at org-heading-regexp)
             (let ((level (- (match-end 1) (match-beginning 1) 1)))
@@ -592,15 +603,16 @@ KEEP-HIDDEN preserves offsets for merging colours from a live buffer."
   (let ((limit 16384))
     (with-temp-buffer
       (romacs-media-preview-insert-text file limit)
-      (let ((binary (search-backward "\0" nil t)))
+      (let ((binary (search-backward "\0" nil t))
+            (mode (cdr (assoc-string (or (file-name-extension file) "") romacs-complete--preview-modes))))
         (cons (concat (file-size-human-readable size 'si " " "B") " · " age
                       (cond (binary " · Binary") ((> size limit) " · First 16 KiB")))
               (unless binary
                 (goto-char (point-min))
+                (when (eq mode 'org-mode) (romacs-complete--org-title))
                 (forward-line lines)
-                (let* ((mode (cdr (assoc-string (or (file-name-extension file) "") romacs-complete--preview-modes)))
-                       (head (buffer-substring-no-properties (point-min) (point)))
-                       (text (if (eq mode 'org-mode) head (romacs-complete--colour-head mode head))))
+                (let ((text (if (eq mode 'org-mode) (buffer-substring (point-min) (point))
+                              (romacs-complete--colour-head mode (buffer-substring-no-properties (point-min) (point))))))
                   (if (and (romacs-complete--prose-file-p file)
                            (string-match-p "\\.\\(txt\\|md\\|org\\|rst\\)\\'" file))
                       (romacs-complete-preview-prose text)
