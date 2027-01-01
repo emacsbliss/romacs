@@ -192,6 +192,9 @@
       (let ((pane (save-window-excursion (vc-commit-show root 'Git a))))
         (unwind-protect
             (save-window-excursion
+              (with-current-buffer pane
+                (should (string-search "aaaaaaa" (vc-commit--header-line)))
+                (should-error (vc-commit-copy-id) :type 'user-error))
               (funcall answer first nil)
               (vc-commit-show root 'Git b)
               (with-current-buffer pane
@@ -289,6 +292,7 @@
         (with-temp-file (format "%02d" i) (insert (if (= i 33) "last\nline\n" "line\n"))))
       (should (zerop (call-process "git" nil nil nil "add" ".")))
       (should (zerop (call-process "git" nil nil nil "commit" "-qm" "Many paths")))
+      (should (zerop (call-process "git" nil nil nil "config" "log.showRoot" "false")))
       (vc-git-commit-info root "HEAD" (lambda (info err) (should-not err) (setq preview info)))
       (vc-commit-tests--wait (lambda () preview))
       (should (= (plist-get preview :file-count) 34))
@@ -301,6 +305,22 @@
                  (dolist (field '(:file :old :status :added :deleted :binary))
                    (should (equal (plist-get a field) (plist-get b field)))))
                (plist-get preview :files) full))))
+
+(ert-deftest vc-commit-start-failure-replaces-the-previous-commit ()
+  (vc-commit-tests--with-repo
+    (let* ((id (vc-commit-tests--commit root "file" "one" "First subject"))
+           (pane (save-window-excursion (vc-commit-show root 'Git id))))
+      (unwind-protect
+          (with-current-buffer pane
+            (vc-commit-tests--wait (lambda () vc-commit--info))
+            (let ((vc-git-program (expand-file-name "missing-git" root)))
+              (save-window-excursion (vc-commit-show root 'Git "bbbbbbbbbb")))
+            (should (string-search "failed" (vc-commit--header-line)))
+            (should (string-search "bbbbbbb" (vc-commit--header-line)))
+            (should-not (string-search "First subject" (buffer-string)))
+            (should-not vc-commit--pending)
+            (should-error (vc-commit-copy-id) :type 'user-error))
+        (kill-buffer pane)))))
 
 ;; A log shows the commit at point again after each command.
 (ert-deftest vc-commit-shown-again-stays-where-it-was-scrolled ()

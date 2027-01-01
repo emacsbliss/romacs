@@ -134,6 +134,7 @@ NOW is the listing time.  HIGHLIGHT marks matching message text."
 (defvar-local vc-commit--id nil "Full commit id being inspected.")
 (defvar-local vc-commit--info nil "Last fetched commit-info plist.")
 (defvar-local vc-commit--highlight nil "Active search regexp highlighted in the message.")
+(defvar-local vc-commit--pending nil "Requested (ID HIGHLIGHT LOG), separate from the displayed commit.")
 (defvar-local vc-commit--reading nil "The read of the commit, while it is awaited (`vc-request').")
 (defvar-local vc-commit--error nil "Error string from the last fetch, or nil.")
 
@@ -146,7 +147,8 @@ NOW is the listing time.  HIGHLIGHT marks matching message text."
 
 (defun vc-commit--header-line ()
   "Header line for `vc-commit-mode': short id, repo and live key hints."
-  (let* ((short (if vc-commit--id (vc-change-short vc-commit--id) ""))
+  (let* ((id (or vc-commit--id (car vc-commit--pending)))
+         (short (if id (vc-change-short id) ""))
          (status (cond (vc-commit--error (propertize "  failed" 'face 'error))
                        (vc-commit--reading (propertize "  ..." 'face 'shadow))
                        (t "")))
@@ -187,8 +189,6 @@ NOW is the listing time.  HIGHLIGHT marks matching message text."
 
 (add-hook 'romacs-icons-refresh-hook #'vc-commit--refresh-icons)
 
-(defvar-local vc-commit--pending nil "Requested (ID HIGHLIGHT LOG), separate from the displayed commit.")
-
 (defun vc-commit--stop ()
   "Discard an outstanding read without changing the displayed commit."
   (vc-request-drop 'vc-commit--reading)
@@ -208,15 +208,20 @@ HIGHLIGHT and LOG belong to the same selection as the message."
 
 (defun vc-commit--read (id highlight log)
   "Request ID with HIGHLIGHT and links into LOG, leaving the old pane usable."
-  (setq vc-commit--pending (list id highlight log))
-  (vc-request 'vc-commit--reading
-              (lambda (info error)
-                (setq vc-commit--pending nil)
-                (unless (and (eq log (window-buffer (selected-window)))
-                             (not (equal id (with-current-buffer log
-                                              (get-text-property (pos-bol) 'romacs-list-id)))))
-                  (vc-commit--present id highlight log info error)))
-              vc-commit--backend 'commit-info vc-commit--root id)
+  (let ((request (list id highlight log)))
+    (setq vc-commit--pending request)
+    (cl-labels ((finish (info error)
+                  (setq vc-commit--pending nil)
+                  (unless (and (eq log (window-buffer (selected-window)))
+                               (not (equal id (with-current-buffer log
+                                                (get-text-property (pos-bol) 'romacs-list-id)))))
+                    (vc-commit--present id highlight log info error))))
+      (condition-case failure
+          (vc-request 'vc-commit--reading #'finish vc-commit--backend 'commit-info vc-commit--root id)
+        (error
+         (if (eq vc-commit--pending request)
+             (finish nil (error-message-string failure))
+           (signal (car failure) (cdr failure)))))))
   (when (and vc-commit--reading (zerop (buffer-size)))
     (vc-commit--render)))
 

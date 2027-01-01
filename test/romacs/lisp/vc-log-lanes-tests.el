@@ -412,6 +412,13 @@
                 (funcall answer '(:id "c" :subject "Final choice") nil)
                 (should (string-search "Final choice" (with-current-buffer pane (buffer-string))))
                 (run-hooks 'quit-window-hook)
+                (should-not (get-buffer-window pane))
+                ;; A manual pane toggles on the requested commit D even
+                ;; while its message and commands still belong to C.
+                (forward-line 1)
+                (call-interactively (key-binding "i"))
+                (should (get-buffer-window pane))
+                (call-interactively (key-binding "i"))
                 (should-not (get-buffer-window pane)))
             (when (buffer-live-p pane) (kill-buffer pane))))))))
 

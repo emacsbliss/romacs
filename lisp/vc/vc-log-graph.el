@@ -598,7 +598,7 @@ as you navigate."
          (win (vc-log-graph--inspector-window))
          (buf (and win (window-buffer win))))
     (setq vc-log-graph--preview nil)
-    (if (and win buf (equal id (buffer-local-value 'vc-commit--id buf))
+    (if (and buf (equal id (with-current-buffer buf (or (car vc-commit--pending) vc-commit--id)))
              (> (length (window-list)) 1))
         (delete-window win)
       (vc-commit-show vc-log-graph--root vc-log-graph--backend id

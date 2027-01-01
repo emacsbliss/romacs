@@ -167,8 +167,8 @@ one line per file, even for renames.  Jump by line index between them."
 (defun vc-git-commit-info (root id callback)
   "Start reading structured metadata, message and diffstat for commit ID in ROOT.
 Return a stopper.  CALLBACK receives (INFO ERROR)."
-  (vc-git--async root (list "show" "--no-color" "--no-show-signature" "--no-ext-diff" "-M"
-                            "--raw" "--numstat" "--shortstat" "--diff-merges=first-parent" "--decorate=full"
+  (vc-git--async root (list "-c" "log.showRoot=true" "show" "--no-color" "--no-show-signature" "--no-ext-diff"
+                            "-M" "--raw" "--numstat" "--shortstat" "--diff-merges=first-parent" "--decorate=full"
                             (concat "--format=" vc-git--commit-info-format)
                             "--end-of-options" id "--")
                  (lambda (out error)
