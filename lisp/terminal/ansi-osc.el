@@ -45,119 +45,46 @@ Used by `ansi-osc-filter-region' and `ansi-osc-apply-on-region' to store
 position of an unfinished escape sequence, for the complete sequence to
 be handled in next call.")
 
+(defun ansi-osc--set-marker (pos)
+  "Point `ansi-osc--marker' at POS, or detach and clear it when POS is nil."
+  (if pos
+      (if (markerp ansi-osc--marker)
+          (set-marker ansi-osc--marker pos (current-buffer))
+        (setq ansi-osc--marker (copy-marker pos)))
+    (when (markerp ansi-osc--marker)
+      (set-marker ansi-osc--marker nil))
+    (setq ansi-osc--marker nil)))
+
+(defun ansi-osc-filter-region (begin end)
+  "Filter out all OSC control sequences from region between BEGIN and END.
+When an unfinished escape sequence is found, the start position is saved
+to `ansi-osc--marker'.  Later call will override BEGIN with the position
+pointed by `ansi-osc--marker'."
+  (save-excursion
+    (goto-char (or ansi-osc--marker begin))
+    (when (eq (char-before) ?\e) (backward-char))
+    (when (or ansi-osc--marker (search-forward "\e]" end t))
+      (unless ansi-osc--marker
+        (goto-char (match-beginning 0)))
+      (let ((end-marker (copy-marker end)))
+        (unwind-protect
+            (while (search-forward "\e]" end-marker t)
+              (let ((pos0 (match-beginning 0)))
+                (if (re-search-forward
+                     "\\=[\x08-\x0D]*[\x20-\x7E]*\\(\a\\|\e\\\\\\)"
+                     end-marker t)
+                    (progn
+                      (ansi-osc--set-marker nil)
+                      (delete-region pos0 (point)))
+                  (ansi-osc--set-marker pos0))))
+          (set-marker end-marker nil))))))
+
 (defvar-local ansi-osc-handlers '(("0" . ansi-osc-window-title-handler)
                                   ("2" . ansi-osc-window-title-handler)
                                   ("7" . ansi-osc-directory-tracker)
                                   ("8" . ansi-osc-hyperlink-handler))
   "Alist of handlers for OSC escape sequences.
 See `ansi-osc-apply-on-region' for details.")
-
-(defvar-local ansi-osc--tail nil
-  "Overlay spanning checked input, invisible only when interpreting.")
-
-(defvar-local ansi-osc--tick nil
-  "Character-change tick for which the checked input is still valid.")
-
-(defun ansi-osc--append (overlay after begin &rest _)
-  "Accept an append only if the prefix was current before insertion.
-Other edits, even with modification hooks inhibited, leave a stale tick."
-  (when (and (eq overlay ansi-osc--tail) ansi-osc--tick)
-    (if after
-        (setq ansi-osc--tick (and (equal (overlay-end overlay) begin)
-                                  (buffer-chars-modified-tick)))
-      (unless (= ansi-osc--tick (buffer-chars-modified-tick))
-        (setq ansi-osc--tick nil)))))
-
-(defun ansi-osc--clear ()
-  (when ansi-osc--marker
-    (set-marker ansi-osc--marker nil)
-    (delete-overlay ansi-osc--tail)
-    (setq ansi-osc--marker nil ansi-osc--tail nil ansi-osc--tick nil)))
-
-(defun ansi-osc--save (start end interpret)
-  (if ansi-osc--tail
-      (progn
-        (set-marker ansi-osc--marker start)
-        (move-overlay ansi-osc--tail start end))
-    (setq ansi-osc--marker (copy-marker start)
-          ansi-osc--tail (make-overlay start end))
-    (overlay-put ansi-osc--tail 'evaporate t)
-    (overlay-put ansi-osc--tail 'insert-behind-hooks '(ansi-osc--append))
-    (when interpret (overlay-put ansi-osc--tail 'invisible t)))
-  (setq ansi-osc--tick (buffer-chars-modified-tick)))
-
-(defun ansi-osc--resume (end interpret)
-  "Resume at the unchecked suffix, retaining a possible split ST."
-  (when ansi-osc--marker
-    (let ((start (marker-position ansi-osc--marker))
-          (cursor (overlay-end ansi-osc--tail)))
-      (if (and start cursor (eq interpret (overlay-get ansi-osc--tail 'invisible))
-               (equal ansi-osc--tick (buffer-chars-modified-tick))
-               (<= (point-min) start) (<= (+ start 2) cursor end)
-               (eq (char-after start) ?\e) (eq (char-after (1+ start)) ?\]))
-          (progn
-            (goto-char cursor)
-            (when (eq (char-before) ?\e) (backward-char))
-            start)
-        (ansi-osc--clear)
-        (when start (goto-char start))
-        nil))))
-
-(defun ansi-osc--filter (start end)
-  "Consume the restricted grammar from point, or abandon an invalid tail."
-  (when (or (= (point) (+ start 2)) (<= 8 (char-before) 13))
-    (skip-chars-forward "\x08-\x0d" end))
-  (skip-chars-forward "\x20-\x7e" end)
-  (cond
-   ((or (= (point) end)
-        (and (eq (char-after) ?\e) (= (1+ (point)) end)))
-    (ansi-osc--save start end nil)
-    (goto-char end))
-   (t
-    (ansi-osc--clear)
-    (when (re-search-forward "\\=\\(?:\a\\|\e\\\\\\)" end t)
-      (delete-region start (point))))))
-
-(defun ansi-osc--interpret (start end)
-  "Search only new input, parsing the command once the payload ends."
-  (if (re-search-forward "\a\\|\e\\\\" end t)
-      (let ((finish (point)) (limit (match-beginning 0)))
-        (goto-char (+ start 2))
-        (let* ((code (and (re-search-forward "\\=\\([0-9A-Za-z]*\\);" limit t)
-                          (match-string 1)))
-               (text (buffer-substring-no-properties (point) limit)))
-          (ansi-osc--clear)
-          (delete-region start finish)
-          (when-let* ((fun (cdr (assoc-string code ansi-osc-handlers))))
-            (funcall fun code text))))
-    ;; As before, only an unfinished sequence yields to a later opener.
-    ;; A complete payload may itself contain ESC ].
-    (let ((from (point)))
-      (goto-char end)
-      (ansi-osc--save (or (search-backward "\e]" from t) start) end t)
-      (goto-char end))))
-
-(defun ansi-osc--scan (begin end interpret)
-  (save-excursion
-    (goto-char begin)
-    (when (eq (char-before) ?\e) (backward-char))
-    (let ((start (or (ansi-osc--resume end interpret)
-                     (and (search-forward "\e]" end t) (match-beginning 0)))))
-      (when start
-        (let ((bound (copy-marker end)))
-          (unwind-protect
-              (while start
-                (if interpret
-                    (ansi-osc--interpret start bound)
-                  (ansi-osc--filter start bound))
-                (setq start (and (search-forward "\e]" bound t)
-                                 (match-beginning 0))))
-            (set-marker bound nil)))))))
-
-(defun ansi-osc-filter-region (begin end)
-  "Remove restricted OSC controls between BEGIN and END.
-Resume any valid unfinished prefix on the next call."
-  (ansi-osc--scan begin end nil))
 
 (defun ansi-osc-apply-on-region (begin end)
   "Interpret OSC escape sequences in region between BEGIN and END.
@@ -174,7 +101,30 @@ where the escape sequence was located.  When an unfinished escape
 sequence is identified, it's hidden and the start position is saved to
 `ansi-osc--marker'.  Later call will override BEGIN with the position
 pointed by `ansi-osc--marker'."
-  (ansi-osc--scan begin end t))
+  (save-excursion
+    (goto-char (or ansi-osc--marker begin))
+    (when (eq (char-before) ?\e) (backward-char))
+    (when (or ansi-osc--marker (search-forward "\e]" end t))
+      (unless ansi-osc--marker
+        (goto-char (match-beginning 0)))
+      (let ((end-marker (copy-marker end)))
+        (unwind-protect
+            (while (search-forward "\e]" end-marker t)
+              (let ((pos0 (match-beginning 0))
+                    (code (and
+                           (re-search-forward "\\=\\([0-9A-Za-z]*\\);" end-marker t)
+                           (match-string 1)))
+                    (pos1 (point)))
+                (if (re-search-forward "\a\\|\e\\\\" end-marker t)
+                    (let ((text (buffer-substring-no-properties
+                                 pos1 (match-beginning 0))))
+                      (ansi-osc--set-marker nil)
+                      (delete-region pos0 (point))
+                      (when-let* ((fun (cdr (assoc-string code ansi-osc-handlers))))
+                        (funcall fun code text)))
+                  (put-text-property pos0 end-marker 'invisible t)
+                  (ansi-osc--set-marker pos0))))
+          (set-marker end-marker nil))))))
 
 ;; Window title handling (OSC 2)
 
