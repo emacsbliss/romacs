@@ -282,6 +282,17 @@
               (should (equal (buffer-string) body)))
           (delete-file file))))))
 
+(ert-deftest romacs-complete-preview-declared-east-asian-text ()
+  (dolist (sample '((euc-jp "日本語") (euc-kr "한국어") (gb2312 "简体字") (big5 "繁體字")))
+    (let* ((coding-system-for-write (car sample))
+           (body (format "# -*- coding: %s -*-\n%s\n" (car sample) (cadr sample)))
+           (file (make-temp-file "preview" nil ".txt" body)))
+      (unwind-protect
+          (with-temp-buffer
+            (romacs-media-preview-insert-text file 16384)
+            (should (equal (buffer-string) body)))
+        (delete-file file)))))
+
 (ert-deftest romacs-complete-preview-signature-before-markdown ()
   (let ((file (make-temp-file "preview" nil ".md" "\ufeff# Title\n")))
     (unwind-protect
@@ -303,12 +314,21 @@
       (delete-file file))))
 
 (ert-deftest romacs-complete-preview-org-first-paint ()
-  (let* ((body "* Heading\nBody\n")
-         (answers (romacs-complete-file-tests--org-answers body)))
+  (let* ((lines (make-list 5 "This paragraph wraps near the right margin of the original document."))
+         (body (concat "* Intro\n" (string-join lines " ")))
+         (answers (romacs-complete-file-tests--org-answers (concat "* Intro\n" (string-join lines "\n")))))
     (should (equal (car answers) body))
     (should (equal (cadr answers) body))
     (should-not (get-text-property 2 'face (cadr answers)))
     (should (get-text-property 2 'face (car answers)))))
+
+(ert-deftest romacs-complete-preview-markdown-long-paragraph ()
+  (with-temp-buffer
+    (require 'romacs-markdown-mode)
+    (romacs-markdown-mode)
+    (insert "# Title\n" (string-join (make-list 40 "One more sentence.") " "))
+    (let ((text (romacs-complete-file-tests--preview)))
+      (should (get-text-property (string-search "Title" text) 'face text)))))
 
 (ert-deftest romacs-complete-preview-home-gaps ()
   (require 'romacs-landing)
