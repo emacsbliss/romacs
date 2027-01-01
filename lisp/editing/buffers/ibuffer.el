@@ -1097,7 +1097,7 @@ a new window in the current frame, splitting vertically."
   "Display a buffer asking whether to perform OPERATION on NAMES."
   (or ibuffer-expert
       (if (= (length names) 1)
-	  (y-or-n-p (format "Really %s buffer %s? " operation (car names)))
+	  (y-or-n-p (romacs-icons-question 'delete (format "Really %s buffer %s? " operation (car names))))
 	(let ((buf (get-buffer-create "*Ibuffer confirmation*")))
 	  (with-current-buffer buf
 	    (setq buffer-read-only t)
@@ -1137,8 +1137,8 @@ a new window in the current frame, splitting vertically."
 	      (unwind-protect
 		  (progn
 		    (fit-window-to-buffer)
-		    (y-or-n-p (format "Really %s %d buffers? "
-				      operation (length names))))
+		    (y-or-n-p (romacs-icons-question
+			       'delete (format "Really %s %d buffers? " operation (length names)))))
 		(kill-buffer buf))))))))
 
 (defsubst ibuffer-map-lines-nomodify (function)
