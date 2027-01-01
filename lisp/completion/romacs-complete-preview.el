@@ -507,11 +507,16 @@ Other faces can outlive the markup that gave them to a buried buffer."
                      (part (substring answer (length prefix))))
            (funcall deliver (if markdown (romacs-complete--markdown-body text part block) part))))))))
 
-(defun romacs-complete--back-over-cut-word (start &optional more)
-  "Back up no farther than START if point cuts a word, possibly before a URL's @.
-MORE means the file continues past the bytes in the buffer."
-  (when (and (not (bolp)) (or (not (eolp)) (and more (eobp))))
-    (skip-chars-backward "^ \t\n\r" start)))
+(defun romacs-complete--omit-cut-authority (start &optional full)
+  "Back up to a URL's scheme if the cut could hide the @ after a password.
+Stop at START.  FULL means the file read reached its byte limit."
+  (when (and (not (bolp)) (or (not (eolp)) (and full (eobp))))
+    (let ((cut (point)))
+      (skip-chars-backward "^/?# \t\n\r" start)
+      (if (and (>= (- (point) 3) start)
+               (equal (buffer-substring-no-properties (- (point) 3) (point)) "://"))
+          (progn (backward-char 3) (skip-chars-backward "a-zA-Z0-9+.-" start))
+        (goto-char cut)))))
 
 (defun romacs-complete--buffer-text (lines deliver)
   "Show LINES around point.  Fill in missing colours only with known context."
@@ -532,7 +537,7 @@ MORE means the file continues past the bytes in the buffer."
       (save-restriction
         (widen)
         (goto-char end)
-        (romacs-complete--back-over-cut-word start)
+        (romacs-complete--omit-cut-authority start)
         (setq end (point))
         (goto-char start)
         (unless (bolp)
@@ -637,16 +642,20 @@ KEEP-HIDDEN preserves offsets for merging colours from a live buffer."
   "Read at most 16 KiB, colouring only the visible lines, in the worker."
   (let ((limit 16384))
     (with-temp-buffer
-      (romacs-media-preview-insert-text file limit)
-      (let ((binary (search-backward "\0" nil t))
-            (mode (cdr (assoc-string (or (file-name-extension file) "") romacs-complete--preview-modes))))
+      (let* ((full (= (romacs-media-preview-insert-text file limit) limit))
+             (binary (search-backward "\0" nil t))
+             (mode (cdr (assoc-string (or (file-name-extension file) "") romacs-complete--preview-modes))))
         (cons (concat (file-size-human-readable size 'si " " "B") " · " age
                       (cond (binary " · Binary") ((> size limit) " · First 16 KiB")))
               (unless binary
                 (goto-char (point-min))
                 (when (eq mode 'org-mode) (romacs-complete--org-title))
                 (forward-line lines)
-                (romacs-complete--back-over-cut-word (point-min) (> size limit))
+                (when (and full (eobp))
+                  ;; A split UTF-8 character leaves up to three raw bytes.
+                  (cl-loop repeat 3 while (eq (char-charset (char-before)) 'eight-bit)
+                           do (backward-char)))
+                (romacs-complete--omit-cut-authority (point-min) full)
                 (let ((text (if (eq mode 'org-mode) (buffer-substring (point-min) (point))
                               (romacs-complete--colour-head mode (buffer-substring-no-properties (point-min) (point))))))
                   (if (and (romacs-complete--prose-file-p file)

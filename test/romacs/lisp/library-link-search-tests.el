@@ -86,7 +86,20 @@
             (romacs-complete--buffer-text 18 (lambda (excerpt) (setq text excerpt)))
             (should (equal (string-trim text) "Read"))
             (setq text (cdr (romacs-complete--read-head file 18 nil nil romacs-complete-private-files)))
-            (should (equal (string-trim text) "Read")))
+            (should (equal (string-trim text) "Read"))
+            ;; The file grew between the size check and the read.
+            (should (equal (string-trim (cdr (romacs-complete--text-head file 0 "now" 18))) "Read")))
+        (delete-file file)))))
+
+(ert-deftest library-link-search-preview-keeps-long-words ()
+  (dolist (body (list (make-string 17000 ?x) (make-string 6000 ?日)
+                      (concat "https://example.invalid/" (make-string 17000 ?x))))
+    (let* ((coding-system-for-write 'utf-8)
+           (file (make-temp-file "preview" nil ".log" body)))
+      (unwind-protect
+          (let ((text (cdr (romacs-complete--read-head file 18 nil nil romacs-complete-private-files))))
+            (should (<= (- 16384 3) (string-bytes text) 16384))
+            (should (string-prefix-p text body)))
         (delete-file file)))))
 
 (ert-deftest library-link-search-private-url-home ()
