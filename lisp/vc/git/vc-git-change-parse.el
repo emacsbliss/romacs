@@ -104,38 +104,34 @@ and headers, and set :limited when omitting ordinary files."
   "OID, or nil for git's all-zero name of no object."
   (unless (string-match-p "\\`0*\\'" oid) oid))
 
+(defun vc-git--change-raw (fields path &optional destination)
+  "Read raw FIELDS and PATH, with DESTINATION for a copy or rename."
+  (list :file (or destination path) :old (and destination path)
+        :status (vc-git--change-status (aref (nth 4 fields) 0))
+        :old-oid (vc-git--change-oid (nth 2 fields)) :new-oid (vc-git--change-oid (nth 3 fields))))
+
+(defun vc-git--change-stat (added deleted)
+  "Read ADDED and DELETED from numstat, where a dash means a binary."
+  (list :added (string-to-number added) :deleted (string-to-number deleted) :binary (equal added "-")))
+
 (defun vc-git--change-records (output)
   "OUTPUT of `git diff --raw --numstat -z' as change-files plists."
-  (plist-get (vc-git--change-summary (split-string output "\0")) :files))
-
-(defun vc-git--change-summary (tokens)
-  "Read NUL-separated TOKENS as files and their totals in one pass.
-Raw records precede numstat in the same order.  A binary counts as a
-file but contributes no lines.  Mark the total binary only if all are."
-  (let ((plus 0) (minus 0) (binary 0) raws stats)
+  (let ((tokens (split-string output "\0")) raws stats)
     (while tokens
       (let ((token (pop tokens)))
         (cond
          ((string-empty-p token))
          ((string-prefix-p ":" token)
-          (let* ((fields (split-string (substring token 1) " "))
-                 (status (vc-git--change-status (aref (nth 4 fields) 0)))
-                 (paths (if (memq status '(renamed copied)) (list (pop tokens) (pop tokens)) (list (pop tokens)))))
-            (push (list :file (car (last paths)) :old (and (cdr paths) (car paths)) :status status
-                        :old-oid (vc-git--change-oid (nth 2 fields)) :new-oid (vc-git--change-oid (nth 3 fields)))
-                  raws)))
+          (let* ((fields (split-string token " "))
+                 (path (pop tokens))
+                 (to (when (memq (aref (nth 4 fields) 0) '(?R ?C)) (pop tokens))))
+            (push (vc-git--change-raw fields path to) raws)))
          (t
           (pcase-let ((`(,added ,deleted . ,path) (split-string token "\t"))) ; A path may hold tabs.
             (when (equal path '("")) (pop tokens) (pop tokens)) ; A rename's two follow.
-            (if (equal added "-")
-                (progn (cl-incf binary) (push (list :added 0 :deleted 0 :binary t) stats))
-              (let ((adds (string-to-number added)) (cuts (string-to-number deleted)))
-                (cl-incf plus adds)
-                (cl-incf minus cuts)
-                (push (list :added adds :deleted cuts :binary nil) stats))))))))
+            (push (vc-git--change-stat added deleted) stats))))))
     (let ((count (length raws)))
-      (list :file-count count :added plus :deleted minus :binary (and (> count 0) (= binary count))
-            :files (cl-mapcar #'append (nreverse raws) (append (nreverse stats) (make-list count nil)))))))
+      (cl-mapcar #'append (nreverse raws) (append (nreverse stats) (make-list count nil))))))
 
 (defun vc-git--change-untracked (output)
   "OUTPUT of `git ls-files -z --others' as change-files plists."

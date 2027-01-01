@@ -55,12 +55,16 @@ per file.  LAYOUT is how they are drawn now, as `vc-file-rows-layout-in' says."
   width path counts bar layout)
 
 (defun vc-file-row-bar (added deleted width)
-  "Divide WIDTH blocks between ADDED and DELETED, one per nonempty side at least."
+  "Divide WIDTH blocks between ADDED and DELETED, one per nonempty side at least.
+With equal counts and odd WIDTH, leave the middle block neutral."
   (let ((total (+ added deleted)) (least (min 1 added)) (most (- width (min 1 deleted))))
     (if (or (zerop total) (> least most)) ""
-      (let ((plus (max least (min most (round (* width added) total)))))
+      (let* ((middle (and (= added deleted) (cl-oddp width)))
+             (plus (if middle (/ width 2) (max least (min most (round (* width added) total)))))
+             (minus (if middle plus (- width plus))))
         (concat (propertize (apply #'concat (make-list plus vc-change-bar-glyph)) 'face 'vc-change-added)
-                (propertize (apply #'concat (make-list (- width plus) vc-change-bar-glyph)) 'face 'vc-change-removed))))))
+                (when middle (propertize vc-change-bar-glyph 'face 'romacs-ui-muted))
+                (propertize (apply #'concat (make-list minus vc-change-bar-glyph)) 'face 'vc-change-removed))))))
 
 (defun vc-file-row-counts (added deleted &optional widths)
   "ADDED and DELETED as `+N −M', flush right in WIDTHS (PLUS . MINUS)."

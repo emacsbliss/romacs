@@ -20,18 +20,22 @@
       (let ((text (concat prefix long "\nnext")))
         (should (equal (vc-commit-unfill text) text))))))
 
+(defun vc-commit-tests--parse (raw)
+  "Read RAW as Git's process buffer."
+  (with-temp-buffer (insert raw) (vc-git--commit-info-parse)))
+
 (defun vc-commit-tests--view (parents records &optional width)
   "Render a commit with PARENTS and raw diff RECORDS at WIDTH."
   (let ((raw (concat "abcdefg\0abcdefg\0" parents "\0\0Tess\0t@example.com\0" "100\0Tess\0" "100\0"
-                     "Subject\0A long explanation.\0\0\n" records)))
-    (vc-commit-format-view (vc-git--commit-info-parse raw) 200 nil width)))
+                     "Subject\0A long explanation.\0\n\n" records)))
+    (vc-commit-format-view (vc-commit-tests--parse raw) 200 nil width)))
 
 (ert-deftest vc-commit-summary-precedes-the-body-and-includes-files-beyond-the-preview ()
-  (let* ((records (concat (mapconcat (lambda (n) (format ":100644 100644 aaa bbb M\0a%d\0" n))
+  (let* ((records (concat (mapconcat (lambda (n) (format ":100644 100644 aaa bbb M\ta%d\n" n))
                                   (number-sequence 1 32) "")
-                          ":100644 100644 aaa bbb R080\0old\0new\0"
-                          (mapconcat (lambda (n) (format "1\t0\ta%d\0" n)) (number-sequence 1 32) "")
-                          "1\t12\t\0old\0new\0"))
+                          ":100644 100644 aaa bbb R080\told\tnew\n"
+                          (mapconcat (lambda (n) (format "1\t0\ta%d\n" n)) (number-sequence 1 32) "")
+                          "1\t12\told => new\n 33 files changed, 33 insertions(+), 12 deletions(-)\n"))
          (text (vc-commit-tests--view "p1 p2" records))
          (summary (nth 2 (split-string text "\n"))))
     (should (string-prefix-p "33 files  +33 −12 ■■■■■" summary))
@@ -47,16 +51,25 @@
 (ert-deftest vc-commit-summary-distinguishes-empty-binary-and-renamed-files ()
   (pcase-dolist (`(,records ,want)
                  '(("" "0 files")
-                   (":100644 100644 aaa bbb M\0a\0-\t-\ta\0" "1 file  binary")
-                   (":100644 100644 aaa aaa R100\0a\0b\0000\t0\t\0a\0b\0" "1 file  +0 −0")))
+                   (":100644 100644 aaa bbb M\ta\n-\t-\ta\n 1 file changed, 0 insertions(+), 0 deletions(-)\n"
+                    "1 file  binary")
+                   (":100644 100644 aaa aaa R100\ta\tb\n0\t0\ta => b\n 1 file changed, 0 insertions(+), 0 deletions(-)\n"
+                    "1 file  +0 −0")))
     (should (equal (nth 2 (split-string (vc-commit-tests--view "" records) "\n")) want))))
 
 (ert-deftest vc-commit-large-change-has-a-bounded-preview ()
-  (let* ((files (cl-loop for i below 1000 collect (list :file (format "file-%d" i) :status 'added)))
-         (text (vc-commit-format-view (list :files files) 0 nil 60)))
+  (let* ((names (number-sequence 0 999))
+         (raw (mapconcat (lambda (n) (format ":100644 100644 aaa bbb M\tfile-%d\n" n)) names ""))
+         (stats (mapconcat (lambda (n) (format "-\t-\tfile-%d\n" n)) names ""))
+         (total " 1000 files changed, 0 insertions(+), 0 deletions(-)\n")
+         (text (vc-commit-tests--view "" (concat raw stats total) 60)))
     (should (string-search "file-0" text))
     (should-not (string-search "file-999" text))
-    (should (string-search "968 more files" text))))
+    (should (string-search "968 more files" text))
+    (should (string-search "1000 files  binary" text))
+    ;; A mode-only change after the preview has the same shortstat.
+    (let ((mixed (string-replace "-\t-\tfile-999" "0\t0\tfile-999" stats)))
+      (should (string-search "1000 files  +0 −0" (vc-commit-tests--view "" (concat raw mixed total) 60))))))
 
 ;; The change view draws a file's icon as its row shows, the inspector at once:
 ;; once `vc-file-row' left it out for the first, the second had none.
@@ -136,9 +149,9 @@
   (let* ((raw (concat "a24c3c85b284081b788d0bb84e8154645f55d2fb\0a24c3c85b\0"
                       "8935c4b85c10134a755d05e9634b3258deeb154d\0HEAD -> refs/heads/main\0"
                       "Tess Tester\0tess@example.com\0" "1796492849\0Tess Tester\0" "1796492849\0"
-                      "Subject line\0Body line.\n\nReported-by: debacle\0\0\n"
-                      ":100644 100644 a123456 b123456 M\0a.txt\0" "2\t0\ta.txt\0"))
-         (info (vc-git--commit-info-parse raw)))
+                      "Subject line\0Body line.\n\nReported-by: debacle\0\n\n"
+                      ":100644 100644 a123456 b123456 M\ta.txt\n" "2\t0\ta.txt\n 1 file changed, 2 insertions(+)\n"))
+         (info (vc-commit-tests--parse raw)))
     (should (equal (plist-get info :id) "a24c3c85b284081b788d0bb84e8154645f55d2fb"))
     (should (equal (plist-get info :author) "Tess Tester"))
     (should (equal (plist-get info :email) "tess@example.com"))
@@ -167,6 +180,69 @@
     (dolist (break '("  Only" ".  only" ".   Only" ".  Only  aligned"))
       (let ((text (concat prefix break suffix)))
         (should (equal (vc-commit-unfill text) text))))))
+
+(ert-deftest vc-commit-keys-follow-the-displayed-commit-during-a-read ()
+  (let* ((a (make-string 40 ?a)) (b (make-string 40 ?b)) (root temporary-file-directory)
+         (first (list :id a :subject "First" :parents '("base") :files '((:file "one" :status added))))
+         (second (list :id b :subject "Second")) requested answer opened)
+    (cl-letf (((symbol-function 'vc-call-backend)
+               (lambda (_backend _op _root id callback) (setq requested id answer callback) #'ignore))
+              ((symbol-function 'vc-change-show-file)
+               (lambda (_root base target file _title) (setq opened (list base target file)))))
+      (let ((pane (save-window-excursion (vc-commit-show root 'Git a))))
+        (unwind-protect
+            (save-window-excursion
+              (with-current-buffer pane
+                (should (string-search "aaaaaaa" (vc-commit--header-line)))
+                (should-error (vc-commit-copy-id) :type 'user-error))
+              (funcall answer first nil)
+              (vc-commit-show root 'Git b)
+              (with-current-buffer pane
+                (vc-commit-copy-id)
+                (should (equal (current-kill 0) a))
+                (should (string-search "aaaaaaa" (vc-commit--header-line)))
+                (goto-char (point-min))
+                (search-forward "one")
+                (vc-commit-open-change)
+                (should (equal opened (list "base" a "one")))
+                (let ((late answer))
+                  (vc-commit-refresh)
+                  (should (equal requested a))
+                  (funcall late second nil)
+                  (should (string-search "First" (buffer-string))))
+                (funcall answer first nil)
+                (vc-commit-show root 'Git b)
+                (funcall answer second nil)
+                (should (string-search "Second" (buffer-string)))
+                (should (string-search "bbbbbbb" (vc-commit--header-line)))
+                (vc-commit-copy-id)
+                (should (equal (current-kill 0) b))))
+          (kill-buffer pane))))))
+
+(ert-deftest vc-commit-failure-and-quit-cannot-retarget-visible-text ()
+  (let ((root temporary-file-directory) answer)
+    (cl-letf (((symbol-function 'vc-call-backend)
+               (lambda (_backend _op _root _id callback) (setq answer callback) #'ignore)))
+      (save-window-excursion
+        (let ((pane (vc-commit-show root 'Git "a")))
+          (unwind-protect
+              (with-current-buffer pane
+                (funcall answer '(:id "a" :subject "First") nil)
+                (vc-commit-show root 'Git "b")
+                (funcall answer nil "Missing object")
+                (should (string-search "Missing object" (buffer-string)))
+                (should-error (vc-commit-copy-id) :type 'user-error)
+                (should-error (vc-commit-open-change) :type 'user-error)
+                (vc-commit-refresh)
+                (funcall answer '(:id "b" :subject "Second") nil)
+                (vc-commit-show root 'Git "c")
+                (run-hooks 'quit-window-hook)
+                (funcall answer '(:id "c" :subject "Late") nil)
+                (should (string-search "Second" (buffer-string)))
+                (vc-commit-show root 'Git "d"))
+            (kill-buffer pane))
+          (funcall answer '(:id "d" :subject "Gone") nil)
+          (should-not (buffer-live-p pane)))))))
 
 ;;;; Real git integration
 
@@ -208,6 +284,43 @@
     (while (and (not (funcall pred)) (< (float-time) deadline))
       (accept-process-output nil 0.02))
     (should (funcall pred))))
+
+(ert-deftest vc-commit-git-counts-the-whole-change-but-only-returns-the-preview ()
+  (vc-commit-tests--with-repo
+    (let ((default-directory root) preview full)
+      (dotimes (i 34)
+        (with-temp-file (format "%02d" i) (insert (if (= i 33) "last\nline\n" "line\n"))))
+      (should (zerop (call-process "git" nil nil nil "add" ".")))
+      (should (zerop (call-process "git" nil nil nil "commit" "-qm" "Many paths")))
+      (should (zerop (call-process "git" nil nil nil "config" "log.showRoot" "false")))
+      (vc-git-commit-info root "HEAD" (lambda (info err) (should-not err) (setq preview info)))
+      (vc-commit-tests--wait (lambda () preview))
+      (should (= (plist-get preview :file-count) 34))
+      (should (= (plist-get preview :added) 35))
+      (should (= (length (plist-get preview :files)) 32))
+      (vc-git-change-files root nil "HEAD" (lambda (files err) (should-not err) (setq full files)))
+      (vc-commit-tests--wait (lambda () full))
+      (should (= (length full) 34))
+      (cl-mapc (lambda (a b)
+                 (dolist (field '(:file :old :status :added :deleted :binary))
+                   (should (equal (plist-get a field) (plist-get b field)))))
+               (plist-get preview :files) full))))
+
+(ert-deftest vc-commit-start-failure-replaces-the-previous-commit ()
+  (vc-commit-tests--with-repo
+    (let* ((id (vc-commit-tests--commit root "file" "one" "First subject"))
+           (pane (save-window-excursion (vc-commit-show root 'Git id))))
+      (unwind-protect
+          (with-current-buffer pane
+            (vc-commit-tests--wait (lambda () vc-commit--info))
+            (let ((vc-git-program (expand-file-name "missing-git" root)))
+              (save-window-excursion (vc-commit-show root 'Git "bbbbbbbbbb")))
+            (should (string-search "failed" (vc-commit--header-line)))
+            (should (string-search "bbbbbbb" (vc-commit--header-line)))
+            (should-not (string-search "First subject" (buffer-string)))
+            (should-not vc-commit--pending)
+            (should-error (vc-commit-copy-id) :type 'user-error))
+        (kill-buffer pane)))))
 
 ;; A log shows the commit at point again after each command.
 (ert-deftest vc-commit-shown-again-stays-where-it-was-scrolled ()
