@@ -63,5 +63,16 @@ pick
   (dolist (selection '(nil lines))
     (vc-change-offset-tests--check 'vc-status-discard selection)))
 
+(ert-deftest vc-change-offset-of-a-file-stays-in-it ()
+  (let ((patch "diff --git a/a b/a
+@@ -1 +1,9 @@
+ x
+diff --git a/b b/b
+@@ -22,6 +22,7 @@
+ y
+"))
+    (should (equal (vc-git--selected-patch patch nil) patch))
+    (should (equal (vc-git--selected-patch patch t) patch))))
+
 (provide 'vc-change-offset-tests)
 ;;; vc-change-offset-tests.el ends here

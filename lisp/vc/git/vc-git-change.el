@@ -290,20 +290,23 @@ recently committed first, and nil; or nil and an error.  The property
                                                 (mapcar #'vc-git--change-ref-name (split-string text "\n" t)))))))
 
 (defun vc-git--selected-patch (patch reverse)
-  "Recount the result positions in PATCH of one file, backward if REVERSE.
-Git searches at the result line.  Only the hunks actually applied above
-this one shift it.  A zero-length range names the line before the gap."
+  "Recount the result positions in PATCH, backward if REVERSE.
+Git searches at the result line.  Only the hunks of the same file
+actually applied above this one shift it.  A zero-length range names the
+line before the gap."
   (let ((offset 0))
     (replace-regexp-in-string
-     "^@@ -\\([0-9]+\\)\\(?:,\\([0-9]+\\)\\)? \\+\\([0-9]+\\)\\(?:,\\([0-9]+\\)\\)? @@"
+     "^\\(?:@@ -\\([0-9]+\\)\\(?:,\\([0-9]+\\)\\)? \\+\\([0-9]+\\)\\(?:,\\([0-9]+\\)\\)? @@\\|diff --git \\)"
      (lambda (header)
-       (let* ((source (if reverse 3 1)) (result (if reverse 1 3))
-              (start (string-to-number (match-string source header)))
-              (before (string-to-number (or (match-string (1+ source) header) "1")))
-              (after (string-to-number (or (match-string (1+ result) header) "1")))
-              (line (+ start offset (if (zerop before) 1 0) (if (zerop after) -1 0))))
-         (cl-incf offset (- after before))
-         (replace-match (number-to-string line) t t header result)))
+       (if (not (match-beginning 1))
+           (progn (setq offset 0) header)
+         (let* ((source (if reverse 3 1)) (result (if reverse 1 3))
+                (start (string-to-number (match-string source header)))
+                (before (string-to-number (or (match-string (1+ source) header) "1")))
+                (after (string-to-number (or (match-string (1+ result) header) "1")))
+                (line (+ start offset (if (zerop before) 1 0) (if (zerop after) -1 0))))
+           (cl-incf offset (- after before))
+           (replace-match (number-to-string line) t t header result))))
      patch t t)))
 
 (cl-defun vc-git-apply-patch (root patch callback &key reverse cached index)
