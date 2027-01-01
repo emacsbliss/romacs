@@ -461,17 +461,27 @@ Join only where the next word would have passed a typical fill column."
 (defconst romacs-complete--colour-limit 4096
   "Maximum number of characters to colour in a preview.")
 
-(defun romacs-complete--colour-code (start end text deliver)
-  "Only parse cold code with its opening context, within the file preview limit."
-  (when (and (<= (- end (point-min)) romacs-complete--colour-limit)
-             (not (text-property-any start end 'fontified t)))
-    (let* ((prefix (romacs-complete--visible-text (point-min) start))
-           (head (substring-no-properties (concat prefix text))))
-      (when (romacs-complete--colourable-p major-mode head)
-        (romacs-complete--request
-         'romacs-complete--colour-head (list major-mode head)
-         (lambda (answer)
-           (when (equal head answer) (funcall deliver (substring answer (length prefix))))))))))
+(defun romacs-complete--markdown-body (text answer block)
+  "Keep source colours before hiding links and reflowing the visible TEXT."
+  (when-let* ((coloured (romacs-complete--keep-fontified text answer)))
+    (with-temp-buffer
+      (insert coloured)
+      (romacs-complete-preview-prose (romacs-complete--visible-text (point-min) (point-max)) block))))
+
+(defun romacs-complete--colour-from-start (start end text block deliver)
+  "Parse TEXT with its opening context, then return only the excerpt."
+  (let ((markdown (eq major-mode 'romacs-markdown-mode)))
+    (when-let* (((<= (- (if markdown start end) (point-min)) romacs-complete--colour-limit))
+                ((or markdown (not (text-property-any start end 'fontified t))))
+                (prefix (romacs-complete--visible-text (point-min) start))
+                (head (substring-no-properties (concat prefix text)))
+                ((romacs-complete--colourable-p major-mode head)))
+      (romacs-complete--request
+       'romacs-complete--colour-head (list major-mode head nil markdown)
+       (lambda (answer)
+         (when-let* (((equal head answer))
+                     (part (substring answer (length prefix))))
+           (funcall deliver (if markdown (romacs-complete--markdown-body text part block) part))))))))
 
 (defun romacs-complete--buffer-text (lines deliver)
   "Show LINES around point.  Fill in missing colours only with known context."
@@ -502,13 +512,9 @@ Join only where the next word would have passed a typical fill column."
           (when (and (romacs-complete--preview-mode-p major-mode)
                      (not (or (buffer-narrowed-p) (eq block 'unknown)))
                      (text-property-not-all start end 'fontified t))
-            (pcase major-mode
-              ('org-mode (romacs-complete--request-org body block show))
-              ('romacs-markdown-mode
-               (romacs-complete--request
-                'romacs-complete--colour-head (list major-mode (substring-no-properties text))
-                (lambda (answer) (when answer (funcall show (romacs-complete-preview-prose answer block))))))
-              (_ (romacs-complete--colour-code start end text deliver)))))))))
+            (if (eq major-mode 'org-mode)
+                (romacs-complete--request-org body block show)
+              (romacs-complete--colour-from-start start end text block deliver))))))))
 
 (defun romacs-complete--buffer-preview (name width lines deliver)
   "Show a bounded excerpt at point or the saved image, leaving NAME where it is."
@@ -555,10 +561,11 @@ Join only where the next word would have passed a typical fill column."
         (setq block next)
         (forward-line)))))
 
-(defun romacs-complete--colour-head (mode text &optional block)
+(defun romacs-complete--colour-head (mode text &optional block keep-hidden)
   "Colour a short excerpt in the worker.  TEXT never selects a mode.
 Start code modes on an empty buffer.  For markup use just the passive
-formatters, ignoring document settings and embedded languages."
+formatters, ignoring document settings and embedded languages.
+KEEP-HIDDEN preserves offsets for merging colours from a live buffer."
   (or (and (romacs-complete--preview-mode-p mode) (romacs-complete--colourable-p mode text)
            (ignore-errors
              (with-temp-buffer
@@ -575,7 +582,8 @@ formatters, ignoring document settings and embedded languages."
                    (_ (delay-mode-hooks (funcall mode))
                       (insert head)
                       (font-lock-ensure)))
-                 (let ((coloured (romacs-complete--visible-text (point-min) (point-max))))
+                 (let ((coloured (if keep-hidden (buffer-string)
+                                   (romacs-complete--visible-text (point-min) (point-max)))))
                    (if (eq head text) coloured (concat coloured (substring text limit))))))))
       text))
 

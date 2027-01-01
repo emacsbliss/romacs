@@ -322,6 +322,27 @@
     (should-not (get-text-property 2 'face (cadr answers)))
     (should (get-text-property 2 'face (car answers)))))
 
+(ert-deftest romacs-complete-preview-markdown-link ()
+  (require 'romacs-markdown-mode)
+  (with-temp-buffer
+    (romacs-markdown-mode)
+    (insert "# Guide\nRead the [manual](docs/guide.md) first.\n")
+    (let ((text (romacs-complete-file-tests--preview)))
+      (should (get-text-property (string-search "Guide" text) 'face text))
+      (should (string-search "Read the manual first." text)))))
+
+(ert-deftest romacs-complete-preview-markdown-inside-fence ()
+  (require 'romacs-markdown-mode)
+  (with-temp-buffer
+    (romacs-markdown-mode)
+    (insert "```sh\n" (apply #'concat (make-list 10 "echo hello\n"))
+            "# a shell comment\n```\n# Heading\n")
+    (goto-char (point-min))
+    (search-forward "shell")
+    (let ((text (romacs-complete-file-tests--preview)))
+      (should (eq (get-text-property (string-search "shell" text) 'face text) 'romacs-markdown-code-block))
+      (should (eq (get-text-property (string-search "Heading" text) 'face text) 'romacs-markdown-heading-1)))))
+
 (ert-deftest romacs-complete-preview-markdown-long-paragraph ()
   (with-temp-buffer
     (require 'romacs-markdown-mode)
