@@ -478,7 +478,8 @@ At capacity, replace the oldest idle worker or return `queued'."
     (when full
       (dolist (worker unspent)
         (unless (romacs--isolate-get worker :pending) (setq idle worker))))
-    (cond ((romacs--isolate-with-features unspent require))
+    (cond ((>= (romacs--isolate-running) (isolate--pool-size)) 'queued)
+          ((romacs--isolate-with-features unspent require))
           ((and full (null idle)) 'queued)
           (t
            ;; It counts as a process until it is reaped, so without one to
@@ -497,6 +498,14 @@ At capacity, replace the oldest idle worker or return `queued'."
 running their job, or prepared for one; not zygotes nor their children,
 nor a caller's own (`isolate-create')."
   (delq nil (mapcar (lambda (i) (and (isolate-live-p i) (eq (romacs--isolate-get i :role) 'pool) i)) romacs--isolates)))
+
+(defun romacs--isolate-running ()
+  "How many pooled jobs run, on forked children or on the pool's own
+workers: what `isolate-pool-size' bounds, whichever run them."
+  (let ((count (romacs--isolate-busy-children)))
+    (dolist (isolate (romacs--isolate-pooled) count)
+      (when (and (romacs--isolate-get isolate :tainted) (romacs--isolate-get isolate :pending))
+        (setq count (1+ count))))))
 
 (defun romacs--isolate-unspent ()
   "The live workers the pool made that have taken no job: the ones a

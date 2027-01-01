@@ -635,6 +635,29 @@ fn zygotes_past_their_limit_wait_their_turn() {
     eval(&mut vm, "(isolate-kill-all)");
 }
 
+/// The pool's width bounds forked jobs and those of features no zygote can
+/// hold together.
+#[test]
+fn a_refused_features_job_counts_toward_the_pools_width() {
+    for (first, second) in [("nil", "(isolate)"), ("(isolate)", "nil")] {
+        let mut vm = vm();
+        let out = eval(&mut vm, &format!("(let ((end (+ (float-time) 20))
+                                       (isolate-zygote-warm-functions
+                                        '((isolate . (lambda () (setq timer-list (cons 'zygote-test-timer timer-list)))))))
+            (setq isolate-pool-size 1)
+            (isolate-zygote '(isolate))
+            (while (and (eq (nth 1 (isolate-zygote '(isolate))) 'preparing) (< (float-time) end))
+              (romacs--isolate-pump 0.02))
+            (let* ((busy (isolate-spawn '(lambda () (while t)) :require '{first}))
+                   (next (isolate-spawn 'list 'next :require '{second}))
+                   (held (null (isolate-future-isolate next))))
+              (isolate-kill (isolate-future-isolate busy))
+              (list (nth 1 (isolate-zygote '(isolate))) held (isolate-await next 20))))"));
+        assert_eq!(out, "(refused t (next))", "{first} runs");
+        eval(&mut vm, "(isolate-kill-all)");
+    }
+}
+
 /// The live processes among PIDS and their children, from /proc: what
 /// runs, whatever the spawner's records believe.
 fn live_family(pids: &[i64]) -> Vec<i64> {

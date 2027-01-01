@@ -239,7 +239,7 @@ read beside others that were (mostly ones exiting) count for nothing."
 pool's width run, and its memory with the reservations of those and this
 one is in bounds.  With nothing running one always fits: no job's end would
 ever let it in."
-  (let ((busy (romacs--isolate-busy-children)))
+  (let ((busy (romacs--isolate-running)))
     (or (= busy 0)
         (and (< busy (isolate--pool-size zygote))
              (romacs--isolate-memory-room-p isolate-job-memory-headroom)))))
