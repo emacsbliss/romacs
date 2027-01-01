@@ -27,9 +27,9 @@ pub fn keep_query_decisions(store: PathBuf) {
 }
 
 /// LANGUAGE's file, for a bundled grammar in a process with a store. A
-/// world build has none: what it reads would be an input of the world.
+/// world build or a compile has none: what it reads would be an input of it.
 fn file(language: &Language) -> Option<PathBuf> {
-    let store = STORE.get().filter(|_| host::mode() != host::Mode::Build)?;
+    let store = STORE.get().filter(|_| host::mode() == host::Mode::Off)?;
     let bundled = super::bundled_grammars().iter()
         .find(|grammar| Language::from_function(grammar.language).address() == language.address())?;
     Some(store.join(ENGINE).join(bundled.name))

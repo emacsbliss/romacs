@@ -63,7 +63,8 @@ fn query_engine(root: &Path) -> std::io::Result<String> {
     let mut hash = Sha256::new();
     let mut files = rust_files(&root.join("src/treesit/query"));
     for source in ["romacs-grammars/Cargo.toml", "romacs-grammars/build.rs", "romacs-grammars/src",
-                   "romacs-grammars/kotlin", "romacs-grammars/kotlin/tree_sitter", "vendor/tree-sitter/src"] {
+                   "romacs-grammars/kotlin", "romacs-grammars/kotlin/tree_sitter", "vendor/tree-sitter/src",
+                   "vendor/tree-sitter/include/tree_sitter", "vendor/tree-sitter/binding_rust"] {
         files.extend(files_at(&root.join("..").join(source))?);
     }
     for path in files {
