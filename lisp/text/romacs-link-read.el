@@ -83,7 +83,9 @@ Leave DIRECTORY nil to skip file existence checks."
   (pcase type
     ("id" "Note")
     ("file" (file-name-nondirectory (directory-file-name path)))
-    (_ (and (string-match-p "://" link) (url-host (url-generic-parse-url link))))))
+    (_ (when-let* (((string-match-p "://" link)) (host (url-host (url-generic-parse-url link))))
+         ;; The parser splits at the first @, even in an email username.
+         (car (last (split-string host "@")))))))
 
 (defun romacs-link-read--static (types)
   "Stored links and pickers in TYPES as (LABEL GROUP ICON TARGET ORIGIN) rows.

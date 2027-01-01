@@ -42,16 +42,36 @@
         (should (= draws 1))))))
 
 (ert-deftest library-link-search-private-url ()
-  (let* ((url "https://demo:invented:word@example.invalid/page")
+  (let* ((url "https://me@corp.invalid:invented:word@example.invalid/page")
          (org-stored-links (list (list url "My page")))
          (types (romacs-link-read--prefixes))
          (reader (make-romacs-link-read--reader :types types :directory default-directory
                                                :base (romacs-link-read--static types)))
          snapshot)
     (romacs-link-read--preview reader "My page" 80 10 (lambda (text) (setq snapshot text)))
+    (should (equal "example.invalid" (nth 4 (assoc "My page" (romacs-link-read--rows reader)))))
     (should (string-search "example.invalid/page" snapshot))
     (should-not (string-search "invented" snapshot))
     (should (equal url (car (nth 3 (assoc "My page" (romacs-link-read--rows reader))))))))
+
+(ert-deftest library-link-search-private-url-excerpt ()
+  (dolist (tail '(" next" ""))
+    (with-temp-buffer
+      (insert "https://demo:" (make-string 5000 ?x) "invented@example.invalid/page" tail)
+      (let (text)
+        (romacs-complete--buffer-text 18 (lambda (excerpt) (setq text excerpt)))
+        (should (equal (string-trim text) (string-trim tail)))))))
+
+(ert-deftest library-link-search-private-url-home ()
+  (let* ((url "https://demo:invented@example.invalid/page")
+         (item (list :id 42 :title url :type 'book :path "/example.pdf"))
+         (card (library-ui-home--card item))
+         (inhibit-message t))
+    (dolist (text (list (romacs-page-item-text card) (romacs-page-item-help card)
+                        (library--say-opening item nil)))
+      (should (string-search "example.invalid/page" text))
+      (should-not (string-search "invented" text)))
+    (should (equal (plist-get item :title) url))))
 
 (ert-deftest library-link-search-private-url-rows ()
   (require 'romacs-browser-url)

@@ -16,7 +16,7 @@
 Keep the original URL for following the link."
   (if (not (string-search "://" text)) text
     (replace-regexp-in-string
-     (rx (group "://" (* (not (any "/?#@: \t\r\n"))) ":") (+ (not (any "/?# \t\r\n"))) "@")
+     (rx (group "://" (* (not (any "/?#: \t\r\n"))) ":") (+ (not (any "/?# \t\r\n"))) "@")
      "\\1***@" text t)))
 
 ;;; Cutting to a width

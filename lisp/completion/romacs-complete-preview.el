@@ -531,6 +531,10 @@ Other faces can outlive the markup that gave them to a buried buffer."
         (forward-line lines)
         (setq end (point)))
       (goto-char start)
+      ;; The cut may have dropped the scheme of a URL with credentials.
+      (unless (save-restriction (widen) (bolp))
+        (skip-chars-forward "^ \t\n\r" end)
+        (setq start (point)))
       (let* ((text (if (derived-mode-p 'dired-mode) (romacs-complete--dired-rows end)
                      (romacs-complete--visible-text start end)))
              (block (and prose (romacs-complete--preview-block-at start)))
