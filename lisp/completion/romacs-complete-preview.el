@@ -27,9 +27,6 @@ Playback starts only on request."
   :group 'romacs-complete
   :type 'boolean)
 
-(defvar-local romacs-preview-private nil
-  "Non-nil means never show this buffer's contents in a preview.")
-
 (defcustom romacs-complete-private-files
   (rx (or (seq (or string-start "/") (optional "#")
                (or ".authinfo" ".netrc" ".env" ".npmrc" ".pypirc" ".git-credentials" ".pgpass" ".my.cnf"

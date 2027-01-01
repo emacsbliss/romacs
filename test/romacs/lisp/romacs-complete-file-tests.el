@@ -206,11 +206,17 @@
     (unwind-protect
         (with-current-buffer buffer
           (romacs-pass--edit-fill buffer "private-value\n")
-          (should-not (string-match-p "private-value" (romacs-complete-file-tests--preview))))
+          (should-not (string-match-p "private-value" (romacs-complete-file-tests--preview)))
+          (rename-buffer "test-entry" t)
+          (text-mode)
+          (should-not (string-search "private-value" (romacs-complete-file-tests--preview)))
+          (with-current-buffer (make-indirect-buffer buffer "test-indirect-entry")
+            (should-not (string-search "private-value" (romacs-complete-file-tests--preview)))))
       (kill-buffer buffer)))
   (with-temp-buffer
     (insert "machine example.org login me password private-value\n")
     (authinfo-mode)
+    (text-mode)
     (should-not (string-match-p "private-value" (romacs-complete-file-tests--preview))))
   (with-temp-buffer
     (org-mode)
