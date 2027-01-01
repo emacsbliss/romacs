@@ -256,21 +256,21 @@
   (require 'mm-decode)
   (romacs-mail-test-buffers--excursion
     (ert-with-temp-file eml :suffix ".eml" :text "Content-Type: text/html\r\n\r\n<p>Hello <b>crypto</b></p>\r\n"
-      (let ((dissect (symbol-function 'mm-dissect-buffer)) (calls 0) saw-cr
+      (let ((dissect (symbol-function 'mm-dissect-buffer)) (calls 0) mime
             (msg (romacs-agent-rpc-object "id" 99 "from" "Alice <alice@example.org>" "to" "me@example.org"
                                           "subject" "Signed" "date" 1764900100 "tags" ["inbox"] "path" eml
                                           "body" "" "body_file" :null "encrypted" :false "signed" t "attachments" [])))
         (cl-letf (((symbol-function 'mm-dissect-buffer)
                    (lambda (force)
                      (cl-incf calls)
-                     (setq saw-cr (string-search "\r" (buffer-string)))
+                     (setq mime (buffer-string))
                      (list (propertize "multipart/signed" 'gnus-info "Good signature") (funcall dissect force)))))
           (with-temp-buffer
             (romacs-mail-show-mode)
             (setq romacs-mail-show--thread-id 9 romacs-mail-show--messages (list msg)
                   romacs-mail-show--expanded (romacs-mail-show--initial-expanded (list msg)))
-            (romacs-mail-show--render)
-            (should-not saw-cr)
+            (let ((inhibit-eol-conversion t)) (romacs-mail-show--render))
+            (should (equal mime "Content-Type: text/html\n\n<p>Hello <b>crypto</b></p>\n"))
             (should (= calls 1))
             (should (string-match-p "Hello crypto" (buffer-string)))
             (should-not (string-match-p "<b>" (buffer-string)))
