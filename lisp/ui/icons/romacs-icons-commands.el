@@ -51,7 +51,7 @@
            whitespace-cleanup-region unix-word-rubout unix-filename-rubout)
     ;; Red, so only for what loses work that nothing brings back.
     (delete "delete" ibuffer-do-delete ibuffer-do-kill-on-deletion-marks bookmark-bmenu-execute-deletions
-            "trash" "move-file-to-trash" "drop" "discard" "remove-worktree" "vc-ops-worktree-remove"
+            "trash" "move-file-to-trash" "drop" "discard" "reset-hard" "remove-worktree" "vc-ops-worktree-remove"
             "vc-status-worktrees-remove" "gnosis-model-author-remove" archive-expunge tar-expunge
             vc-revert vc-restore vc-revert-or-delete-revision ibuffer-do-revert
             image-dired-do-flagged-delete desktop-remove message-kill-buffer kill-all-abbrevs org-agenda-kill)
@@ -150,7 +150,6 @@
     (blame "blame" "annotate")
     (commit-merge "merge" "resolve")
     (commit-revert "revert" "uncommit")
-    (danger "reset-hard")
     (worktree "worktree" "worktrees")
     ;; Mail.
     (mail-replied "reply")

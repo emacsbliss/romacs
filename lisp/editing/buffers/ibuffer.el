@@ -1093,11 +1093,12 @@ a new window in the current frame, splitting vertically."
               (/ (frame-height)
 	         (length (window-list (selected-frame))))))))
 
-(defun ibuffer-confirm-operation-on (operation names)
-  "Display a buffer asking whether to perform OPERATION on NAMES."
+(defun ibuffer-confirm-operation-on (operation names &optional role)
+  "Display a buffer asking whether to perform OPERATION on NAMES.
+ROLE, if any, is that of the question's icon (`romacs-icons-question')."
   (or ibuffer-expert
       (if (= (length names) 1)
-	  (y-or-n-p (format "Really %s buffer %s? " operation (car names)))
+	  (y-or-n-p (romacs-icons-question role (format "Really %s buffer %s? " operation (car names))))
 	(let ((buf (get-buffer-create "*Ibuffer confirmation*")))
 	  (with-current-buffer buf
 	    (setq buffer-read-only t)
@@ -1137,8 +1138,7 @@ a new window in the current frame, splitting vertically."
 	      (unwind-protect
 		  (progn
 		    (fit-window-to-buffer)
-		    (y-or-n-p (format "Really %s %d buffers? "
-				      operation (length names))))
+		    (y-or-n-p (romacs-icons-question role (format "Really %s %d buffers? " operation (length names)))))
 		(kill-buffer buf))))))))
 
 (defsubst ibuffer-map-lines-nomodify (function)
@@ -1242,7 +1242,7 @@ Otherwise, toggle lock status."
   "Kill marked buffers as with `kill-this-buffer'."
   (:opstring "killed"
    :active-opstring "kill"
-   :dangerous t
+   :dangerous t :question delete
    :complex t
    :modifier-p t)
   (if (kill-buffer buf)
@@ -1253,7 +1253,7 @@ Otherwise, toggle lock status."
   "Kill buffers marked for deletion as with `kill-this-buffer'."
   (:opstring "killed"
    :active-opstring "kill"
-   :dangerous t
+   :dangerous t :question delete
    :complex t
    :mark :deletion
    :modifier-p t)

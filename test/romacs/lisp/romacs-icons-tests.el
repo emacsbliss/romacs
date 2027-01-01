@@ -307,6 +307,23 @@
       ;; The quiet one is derived, for a card as for the page: a theme's would win.
       (should (eq (plist-get (cdr (assq face romacs-theme-face-table)) :inherit) (and (not (eq hue 'dim)) 'romacs-icon))))))
 
+(ert-deftest romacs-icons-one-glyph-has-one-hue ()
+  "A worktree was a directory's filled folder in another hue.  Roles without
+a hue take their text's.  Nerd Fonts draws that folder under several names."
+  (let ((hues (make-hash-table :test #'equal)) shared)
+    (dolist (role romacs-icons-default-roles)
+      (when-let* ((face (nth 4 role)) (glyph (nth 1 role)))
+        (when (and (stringp glyph) (string-match-p "-\\(?:folder\\(?:_oct\\)?\\|file_directory\\(?:_fill\\)?\\)\\'" glyph))
+          (setq glyph "folder"))
+        (cl-pushnew face (gethash glyph hues))))
+    (maphash (lambda (glyph faces) (when (cdr faces) (push glyph shared))) hues)
+    (should (equal (sort shared #'string<)
+                   '("nf-md-alert_octagon_outline" ; Danger; the spam folder is no danger.
+                     "nf-md-archive_outline"       ; A stash; an obsolete package is a warning.
+                     "nf-md-check_circle_outline"  ; A command that checks; a package that is there.
+                     "nf-md-link_variant"          ; A link; a package only others need is quiet.
+                     "nf-md-trash_can_outline")))))  ; Deleting; a package already deleted is quiet.
+
 (ert-deftest romacs-icons-a-folder-is-one-icon-in-every-view ()
   "A file's completion, a Dired buffer, the buffer list and the landing."
   (require 'romacs-landing)
@@ -519,7 +536,7 @@ row or edits text that undo brings back has no bin; what loses work has."
   (dolist (command '(delete-file vc-ops-worktree-remove vc-review-remove-worktree vc-status-worktrees-remove
                      desktop-remove vc-status-discard vc-ops-stash-drop org-attach-delete-all bookmark-delete
                      kill-all-abbrevs message-kill-buffer package-delete archive-expunge tar-expunge
-                     vc-revert vc-restore vc-revert-or-delete-revision
+                     vc-revert vc-restore vc-revert-or-delete-revision vc-ops-reset-hard
                      ;; Of a draft nothing else keeps, and of a database saved at once.
                      gnosis-image-delete-target gnosis-image-delete-region gnosis-model-author-remove
                      image-dired-delete-tag image-dired-do-flagged-delete))

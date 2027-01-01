@@ -599,7 +599,7 @@ To evaluate a form without viewing the buffer, see `ibuffer-do-eval'."
 ;;;###autoload (autoload 'ibuffer-do-revert "ibuf-ext")
 (define-ibuffer-op revert ()
   "Revert marked buffers as with `revert-buffer'."
-  (:dangerous t
+  (:dangerous t :question delete
    :opstring "reverted"
    :active-opstring "revert"
    :modifier-p :maybe)

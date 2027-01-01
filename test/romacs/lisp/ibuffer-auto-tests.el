@@ -21,6 +21,28 @@
     (goto-char (point-min))
     (should (search-forward "ibuffer-visible" nil t))))
 
+(ert-deftest ibuffer-a-question-that-loses-edits-has-the-bin ()
+  "Reverting one marked buffer asks in the echo area, several under a list.
+Undo brings back what a shell command replaced: that question is plain."
+  (let* ((romacs-icons-mode t) (romacs-icons-source 'romacs) (romacs-icons-ascii nil) (romacs-icons--font t) (romacs-icons-surfaces '(question))
+         asked (buffers (list (generate-new-buffer "ibuffer-a") (generate-new-buffer "ibuffer-b"))))
+    (unwind-protect
+        (cl-letf (((symbol-function 'y-or-n-p) (lambda (question) (push question asked) nil)))
+          (save-window-excursion
+            (ibuffer nil "*ibuffer question*" '((name . "\\`ibuffer-[ab]")))
+            (dolist (buffer buffers)
+              (ibuffer-mark-on-buffer (lambda (other) (eq other buffer)))
+              (ibuffer-do-revert)
+              (ibuffer-do-shell-command-pipe-replace "true"))
+            (ibuffer-do-delete))
+          (let ((bin (concat (romacs-icons-for-role 'delete) " ")))
+            (should (equal (nreverse asked)
+                           (list (concat bin "Really revert buffer ibuffer-a? ") "Really replace buffer contents in buffer ibuffer-a? "
+                                 (concat bin "Really revert 2 buffers? ") "Really replace buffer contents in 2 buffers? "
+                                 (concat bin "Really kill 2 buffers? "))))))
+      (mapc #'kill-buffer buffers)
+      (kill-buffer "*ibuffer question*"))))
+
 (ert-deftest ibuffer-active-filters-show-once ()
   "Wherever the column titles are, and with room beside them or without.
 A `%' in one is text, no mode-line construct."
