@@ -178,7 +178,7 @@
   (dolist (owner '(plstore epa org-crypt))
     (with-temp-buffer
       (pcase owner
-        ('plstore (plstore-mode))
+        ('plstore (plstore-mode) (text-mode))
         ('epa (setq-local epa-file--decrypted t))
         ('org-crypt (setq-local org-crypt--decrypted t)))
       (insert "private-value")
@@ -215,7 +215,8 @@
       (kill-buffer buffer)))
   (with-temp-buffer
     (insert "machine example.org login me password private-value\n")
-    (authinfo-mode)
+    (setq-local buffer-file-name (expand-file-name "ordinary.txt"))
+    (let ((authinfo-hide-elements nil)) (authinfo-mode))
     (text-mode)
     (should-not (string-match-p "private-value" (romacs-complete-file-tests--preview))))
   (with-temp-buffer
@@ -659,6 +660,15 @@
       (should (get-text-property (string-search "bold" text) 'face text))
       (should (equal-including-properties before (buffer-string)))
       (should (= tick (buffer-modified-tick))))))
+
+(ert-deftest romacs-complete-preview-bounds-dired-rows ()
+  (require 'dired)
+  (with-temp-buffer
+    (insert (propertize (make-string 50000 ?x) 'dired-filename t))
+    (goto-char 4200)
+    (let ((major-mode 'dired-mode))
+      (should (< (length (romacs-complete-file-tests--preview)) 13000))
+      (should (= (point-max) 50001)))))
 
 (ert-deftest romacs-complete-preview-directory-rows-match-dired ()
   (require 'dired)

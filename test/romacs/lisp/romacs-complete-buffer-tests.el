@@ -74,6 +74,7 @@ grounds, at LEAST, or 4.5:1."
           (romacs-complete--candidates ["a.mp3" "b.mp3"])
           (display (generate-new-buffer romacs-complete--preview-buffer)) played)
       (set-window-buffer romacs-complete--preview-window display)
+      ;; SMELL(test-stub): record the requested file without launching an audio player.
       (cl-letf (((symbol-function 'romacs-media-preview--start)
                  (lambda (ov) (push (overlay-get ov 'romacs-media-file) played))))
         (unwind-protect
