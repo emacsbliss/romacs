@@ -322,6 +322,27 @@
     (should-not (get-text-property 2 'face (cadr answers)))
     (should (get-text-property 2 'face (car answers)))))
 
+(ert-deftest romacs-complete-preview-markdown-link ()
+  (require 'romacs-markdown-mode)
+  (with-temp-buffer
+    (romacs-markdown-mode)
+    (insert "# Guide\nRead the [manual](docs/guide.md) first.\n")
+    (let ((text (romacs-complete-file-tests--preview)))
+      (should (get-text-property (string-search "Guide" text) 'face text))
+      (should (string-search "Read the manual first." text)))))
+
+(ert-deftest romacs-complete-preview-markdown-inside-fence ()
+  (require 'romacs-markdown-mode)
+  (with-temp-buffer
+    (romacs-markdown-mode)
+    (insert "```sh\n" (apply #'concat (make-list 10 "echo hello\n"))
+            "# a shell comment\n```\n# Heading\n")
+    (goto-char (point-min))
+    (search-forward "shell")
+    (let ((text (romacs-complete-file-tests--preview)))
+      (should (eq (get-text-property (string-search "shell" text) 'face text) 'romacs-markdown-code-block))
+      (should (eq (get-text-property (string-search "Heading" text) 'face text) 'romacs-markdown-heading-1)))))
+
 (ert-deftest romacs-complete-preview-markdown-long-paragraph ()
   (with-temp-buffer
     (require 'romacs-markdown-mode)
@@ -501,6 +522,83 @@
     (goto-char (point-max))
     (should (string-search "Headline" (romacs-complete-file-tests--preview)))))
 
+(defun romacs-complete-file-tests--docstring (coloured)
+  (with-temp-buffer
+    (emacs-lisp-mode)
+    (insert "(defun here (x)\n  \"Starts.\n" (apply #'concat (make-list 12 "Docstring words\n"))
+            "Near the end.\"\n  (when x (setq y 1)))\n(defvar z 1)\n" (make-string 22 ?\n))
+    (goto-char (point-min))
+    (search-forward "Near")
+    (when coloured
+      (font-lock-ensure 1 (pos-eol 3))
+      (put-text-property 1 (pos-eol 3) 'fontified t))
+    (let ((text (romacs-complete-file-tests--preview)))
+      (should (eq (get-text-property (string-search "Near" text) 'face text) 'font-lock-doc-face))
+      (should (eq (get-text-property (string-search "when" text) 'face text) 'font-lock-keyword-face)))))
+
+(ert-deftest romacs-complete-preview-preserves-docstring-context ()
+  (romacs-complete-file-tests--docstring t))
+
+(ert-deftest romacs-complete-preview-cold-docstring ()
+  (romacs-complete-file-tests--docstring nil))
+
+(ert-deftest romacs-complete-preview-keeps-deep-org-heading ()
+  (with-temp-buffer
+    (org-mode)
+    (insert (make-string 5000 ?x) (make-string 10 ?\n) "* Shown\nmore\n")
+    (goto-char (point-min))
+    (search-forward "Shown")
+    (font-lock-ensure (pos-bol) (pos-eol))
+    (put-text-property (pos-bol) (pos-eol) 'fontified t)
+    (let ((text (romacs-complete-file-tests--preview)))
+      (should (equal (get-text-property (1- (point)) 'face)
+                     (get-text-property (string-search "Shown" text) 'face text))))))
+
+(ert-deftest romacs-complete-preview-org-pretty-scripts ()
+  (with-temp-buffer
+    (insert "E = mc^2 and H_2O\n")
+    (org-mode)
+    (setq-local org-pretty-entities t)
+    (font-lock-ensure)
+    (put-text-property 1 (point-max) 'fontified t)
+    (should (string-search "E = mc2 and H2O" (romacs-complete-file-tests--preview)))))
+
+(ert-deftest romacs-complete-preview-org-title-at-point ()
+  (require 'org-presentation-blocks)
+  (with-temp-buffer
+    (insert "#+title: An ordinary title" (propertize "private" 'romacs-secret t) "\n\n* Principles\n")
+    (org-mode)
+    (goto-char (point-min))
+    (org-presentation-blocks--reveal)
+    (set-buffer-modified-p nil)
+    (let ((before (buffer-string)) (tick (buffer-modified-tick))
+          (body (romacs-complete-file-tests--preview)))
+      (should (string-search "#+title: An ordinary title\n" body))
+      (should (eq (get-text-property (string-search "Principles" body) 'face body) 'org-level-1))
+      (should (equal-including-properties before (buffer-string)))
+      (should (= (point-min) (point)))
+      (should-not (buffer-modified-p))
+      (should (= tick (buffer-modified-tick))))))
+
+(ert-deftest romacs-complete-preview-keeps-emphasis-across-a-wrap ()
+  (with-temp-buffer
+    (org-mode)
+    (insert "The same paragraph can start with words on the first *line of this long\nsentence* and end here.\n")
+    (let ((body (romacs-complete-file-tests--preview)))
+      (should (string-search "long sentence" body))
+      (should (get-text-property (string-search "sentence" body) 'face body)))))
+
+(ert-deftest romacs-complete-preview-colours-past-the-first-line ()
+  (require 'romacs-markdown-mode)
+  (with-temp-buffer
+    (romacs-markdown-mode)
+    (insert (propertize "Introduction" 'face 'bold) "\n\n# Section\n")
+    (goto-char (point-min))
+    (put-text-property (point-min) (pos-bol 2) 'fontified t)
+    (let ((body (romacs-complete-file-tests--preview)))
+      (should (eq (get-text-property (string-search "Introduction" body) 'face body) 'bold))
+      (should (get-text-property (string-search "Section" body) 'face body)))))
+
 (ert-deftest romacs-complete-preview-colours-an-unseen-buffer ()
   (require 'org)
   (with-temp-buffer
@@ -566,7 +664,15 @@
       ;; One column for the right margin, one for the end of the line.
       (let ((row (car (romacs-complete--panel-lines (- (romacs-complete--list-width 140) 2)))))
         (should (string-search "add-change-log-entry-other-window" row))
-        (should (string-search "C-x 4 a" row))))))
+        (should (string-search "C-x 4 a" row)))
+      (save-window-excursion
+        (switch-to-buffer (current-buffer))
+        (emacs-lisp-mode)
+        (let* ((romacs-complete--list-columns nil)
+               (romacs-complete--candidates ["elisp-eval-region-or-buffer"])
+               (row (car (romacs-complete--panel-lines (- (romacs-complete--list-width 92) 2)))))
+          (should (string-search "elisp-eval-region-or-buffer" row))
+          (should (string-search "C-c C-e" row)))))))
 
 (ert-deftest romacs-complete-preview-pages-follow-the-selection ()
   "Scrolling in both directions and replacing the names must agree with a fresh page."
