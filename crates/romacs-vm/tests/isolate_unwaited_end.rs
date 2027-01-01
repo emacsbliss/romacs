@@ -136,13 +136,15 @@ fn jobs_a_retired_worker_sends_back_wait_in_the_order_they_were_submitted() {
 
 /// A callback that spawns as its job's slot frees does not take it from the
 /// jobs waiting already, and a full queue takes its job once one of them has
-/// the slot, whether the job answered, was killed or overran an interrupt.
+/// the slot, whether the job answered, died, was killed or overran an interrupt.
 #[test]
 fn a_job_spawned_by_a_callback_runs_after_those_already_waiting() {
     // It reports once no quit can end it: an interrupt before that could
     // find the worker at its preparation.
     let endless = "'(lambda () (let ((inhibit-quit t)) (isolate-send 'parent 'ready) (while t)))";
-    let ends = [("'list", "nil", "done"), (endless, "(isolate-kill (isolate-future-isolate a))", "isolate-killed"),
+    let crash = "'(lambda () (signal-process (emacs-pid) 9) (while t))";
+    let ends = [("'list", "nil", "done"), (crash, "nil", "isolate-died"),
+                (endless, "(isolate-kill (isolate-future-isolate a))", "isolate-killed"),
                 (endless, "(isolate-interrupt (isolate-future-isolate a))", "isolate-killed")];
     for (zygotes, (job, end, state)) in ["nil", "t"].into_iter().flat_map(|z| ends.map(|e| (z, e))) {
         let mut vm = vm(zygotes);
@@ -181,6 +183,26 @@ fn a_job_a_prepared_worker_fits_waits_behind_one_it_does_not() {
         (pump-until (lambda () (= (length order) 2)))
         (reverse order))");
     assert_eq!(out, "(other fits)");
+    eval(&mut vm, "(isolate-kill-all)");
+}
+
+/// Jobs that cannot start, whose callbacks spawn again, end the pump that
+/// tried them.
+#[test]
+fn waiting_jobs_that_cannot_start_and_respawn_do_not_hold_the_pump() {
+    let mut vm = vm("nil");
+    let out = eval(&mut vm, "(progn
+        (setq isolate-pool-size 1 busy (isolate-spawn '(lambda () (while t))) heard 0)
+        ;; A bound of its own, so a pump that goes on fails here, not hangs.
+        (setq again (lambda (_)
+                      (setq heard (1+ heard))
+                      (when (< heard 50) (isolate-on-done (isolate-spawn 'list) again))))
+        (isolate-on-done (isolate-spawn 'list) again)
+        (isolate-on-done (isolate-spawn 'list) again)
+        (setq isolate-pool-size 2 isolate-worker-program \"/nonexistent\")
+        (condition-case nil (romacs--isolate-pump 0) (error nil))
+        (list heard (length romacs--isolate-waiting)))");
+    assert_eq!(out, "(2 0)");
     eval(&mut vm, "(isolate-kill-all)");
 }
 

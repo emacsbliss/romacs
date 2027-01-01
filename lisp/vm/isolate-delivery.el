@@ -159,7 +159,9 @@ identity (`romacs--isolate-hello-check' held it to this process's)."
               (romacs--isolate-step-and-drain isolate (list 'memory (romacs--isolate-memory-error (aref (romacs--isolate-get isolate :zygote) 13))))))
            ((eq kind 'died)
             (romacs--isolate-dead isolate 'isolate-died value)))))))
-  (romacs--isolate-drain-waiting))
+  ;; Batched: the callback of a job that cannot start may spawn another,
+  ;; which this drain would take in turn without end.
+  (romacs--isolate-call-batched #'romacs--isolate-drain-waiting))
 
 (defun romacs--isolate-check-deadlines ()
   "End a worker whose interrupted job has not stopped in time, its calls
