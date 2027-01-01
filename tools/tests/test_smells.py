@@ -283,11 +283,11 @@ class RatchetTest(unittest.TestCase):
     def test_a_lisp_function_over_the_limit_is_held_to_its_merge_base(self):
         base = now(functions=(('a', 41), ('b', 10)))
         self.assertEqual(rises(base, now(functions=(('a', 41), ('b', 41)))), [
-            'long_functions: 2 over 40 code lines, above the 1 of the merge-base; new: b (lisp/vm/a.el:1); '
-            f'fix: split each into functions of one job, or {smells.lisp_functions.DECLARE}'])
+            'long_functions: lisp/vm/a.el:1: b is new at 41 code lines, over 40; '
+            f'fix: split it into functions of one job, or {smells.lisp_functions.DECLARE}'])
         (grown,) = rises(base, now(functions=(('a', 42),)))
         self.assertTrue(grown.startswith('long_functions: lisp/vm/a.el:1: a grew to 42 code lines from 41;'), grown)
-        self.assertEqual(rises(base, now(functions=(('a', 40), ('c', 41)))), [], 'one under, one over: no rise')
+        self.assertIn('c is new at 41 code lines', rises(base, now(functions=(('a', 40), ('c', 41))))[0])
 
     def test_a_new_generated_file_fails_and_a_gone_one_passes(self):
         self.assertEqual(rises(now(), now(generated=('fixture.txt', 'tools/new_index.json'))),
