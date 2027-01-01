@@ -515,9 +515,11 @@ fn a_helper_runs_its_shell_on_the_pty_its_spawner_made() {
     // The helper lives on after its shell and must not hold the pty open.
     service.send(id, b"exit\n").unwrap();
     wait(&mut service, id, &mut view, |v| !v.state.running);
-    let mut hangup = [rustix::event::PollFd::new(&kept, rustix::event::PollFlags::empty())];
+    // Darwin reports a hangup only to a poll that asks for one.
+    let mut hangup = [rustix::event::PollFd::new(&kept, rustix::event::PollFlags::HUP)];
     let timeout = rustix::event::Timespec { tv_sec: 5, tv_nsec: 0 };
     assert_eq!(rustix::event::poll(&mut hangup, Some(&timeout)).unwrap(), 1, "the pty outlived its shell");
+    assert!(hangup[0].revents().contains(rustix::event::PollFlags::HUP), "{:?}", hangup[0].revents());
     assert!(!spawn::wait(&child.pidfd).is_some_and(spawn::Status::ended));
     service.close(id).unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
