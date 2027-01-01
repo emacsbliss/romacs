@@ -542,7 +542,7 @@ when it exited before opening a conversation."
   (when-let* ((segments (romacs-agent-segments session))
               (start (romacs-agent--switched-from session)))
     (and (not (eq (intern start) (plist-get (car segments) :harness)))
-         (romacs-agent--ring-host-p session)
+         (or (romacs-agent--ring-host-p session) (romacs-agent--notes-host-p session))
          (cl-every (lambda (seg) (romacs-agent-history-paged-p (plist-get seg :harness))) segments))))
 
 ;;; Public entry point

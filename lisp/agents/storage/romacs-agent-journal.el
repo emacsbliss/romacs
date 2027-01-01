@@ -326,6 +326,12 @@ begins there.  The journal itself keeps them all."
               (meta (romacs-agent--read-json (expand-file-name "host.json" dir))))
     (eq (gethash "ring" meta) t)))
 
+(defun romacs-agent--notes-host-p (session)
+  "Whether SESSION's last supervisor only wrote notes, without a harness."
+  (when-let* ((dir (romacs-agent-dir session))
+              (meta (romacs-agent--read-json (expand-file-name "host.json" dir))))
+    (eq (gethash "notesOnly" meta) t)))
+
 (defun romacs-agent--cold-attach-host-p (session)
   "Whether SESSION's supervisor replays a cold summary to an attachment
 from seq 0: its `host.json' declares a ring, or a journal's hot tail

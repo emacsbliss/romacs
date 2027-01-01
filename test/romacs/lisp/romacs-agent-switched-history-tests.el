@@ -160,6 +160,23 @@ its journal holds, though that begins past record 1; Claude's come before."
       (cl-loop for (key value) in records for seq from 1 do
                (insert (json-serialize (romacs-mcp--object key value "seq" seq "t" 1.0)) "\n")))))
 
+(defun romacs-agent-switched-tests--late-note (dir saved)
+  "Reopen SAVED after a notes-only host replaced the ring host in DIR."
+  (romacs-agent--write-json (expand-file-name "status.json" dir)
+                            (romacs-mcp--object "state" "idle" "seq" 40 "doneSeq" 30))
+  (romacs-agent--write-json (expand-file-name "host.json" dir) (romacs-mcp--object "notesOnly" t))
+  (let ((note (romacs-mcp--object "type" "resume" "state" "cancelled")))
+    (write-region (concat (json-serialize (romacs-mcp--object "seq" 41 "t" 2.0 "note" note)) "\n")
+                  nil (expand-file-name "journal.jsonl" dir) t 'silent))
+  (let ((session (romacs-agent--of-manifest dir saved))
+        (romacs-agent-loaded-functions nil))
+    (romacs-agent--load-rest session saved)
+    (should-not (romacs-agent-renewing session))
+    (should (eq (romacs-agent-harness session) 'codex))
+    (should (equal (romacs-agent-harness-session session) "thread"))
+    (should (equal (romacs-agent-switched-tests--rows (romacs-agent-switched-tests--remote session 41))
+                   '("Turn 1")))))
+
 (ert-deftest romacs-agent-switched-before-first-id ()
   "The first Codex conversation survives an earlier harness failing to start."
   (dolist (start '(claude agy))
@@ -189,6 +206,7 @@ its journal holds, though that begins past record 1; Claude's come before."
                                      (romacs-agent-switched-tests--rows (romacs-agent-switched-tests--remote restored 40))
                                    (car (romacs-agent-switched-tests--read restored reader)))
                                  '("Turn 1")))))
+              (when (eq start 'agy) (romacs-agent-switched-tests--late-note dir saved))
               ;; Older writers kept only the id. Never displace an ambiguous journal.
               (remhash "segments" saved)
               (romacs-agent--write-json file saved)
