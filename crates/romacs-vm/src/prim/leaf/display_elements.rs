@@ -103,13 +103,21 @@ const POLL_STEPS: u32 = 1024;
 /// A display string's bytes decoded between polls.
 const DECODE_BYTES: usize = 1 << 20;
 
+/// Buffer byte anchors travel with the elements until the snapshot
+/// selects a range. A measurement can read well past that range.
+#[derive(Default)]
+pub(super) struct Annotations {
+    pub(super) indicators: Vec<(usize, Indicator)>,
+    pub(super) skipped_conditions: Vec<usize>,
+}
+
 pub(super) struct Source<'l, 'a> {
     leaf: &'l mut Leaf<'a>,
     view: View,
     look: Look,
     syms: Syms,
     slots: Vec<Elem>,
-    pub(super) indicators: Vec<(usize, Indicator)>,
+    pub(super) annotations: Annotations,
     /// Next buffer position to deliver, and its byte.
     next: i64,
     byte: usize,
@@ -172,7 +180,7 @@ impl<'l, 'a> Source<'l, 'a> {
         let look = Look::new(leaf)?;
         let byte = leaf.buffer_byte(view.buffer, start)?;
         let rule = leaf.vm.width_rule().map_err(Fault::Error)?;
-        Ok(Source { leaf, view, look, syms, slots: vec![], indicators: vec![], next: start, byte, run_end: start, stop_due: true,
+        Ok(Source { leaf, view, look, syms, slots: vec![], annotations: Annotations::default(), next: start, byte, run_end: start, stop_due: true,
             ended: false, rule, images: vec![], trees: vec![], polls: 0, plain: None, bidi_enabled: None, word_wrap: None })
     }
 
@@ -518,14 +526,19 @@ impl<'l, 'a> Source<'l, 'a> {
             _ => self.leaf.vm.note_read(spec),
         }
         if nested { return Ok(None); }
-        self.leaf.display_spec(&self.syms, spec, in_string.then_some(&self.view))
+        let result = self.leaf.display_spec(&self.syms, spec, in_string.then_some(&self.view))?;
+        if result.skipped_condition && self.leaf.vm.display_state.track_skipped_conditions() {
+            let skipped = &mut self.annotations.skipped_conditions;
+            if skipped.last() != Some(&self.byte) { skipped.push(self.byte); }
+        }
+        Ok(result.replacement)
     }
 
     fn replacement(&mut self, replacement: Replacement, origin: Origin) -> R<()> {
         match replacement {
             Replacement::Indicator(indicator) => {
                 let byte = self.leaf.buffer_byte(self.view.buffer, origin.charpos)?;
-                self.indicators.push((byte, indicator));
+                self.annotations.indicators.push((byte, indicator));
                 Ok(())
             }
             Replacement::Tree(spec, text_area) => self.tree_replacement(spec, text_area, origin),

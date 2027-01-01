@@ -144,6 +144,12 @@ fn within<T: Copy>(items: &[T], from: usize, to: usize, at: impl Fn(&T) -> usize
 }
 
 impl Walk {
+    pub(super) fn skipped_condition_in(&self, shown: &ShownText) -> bool {
+        let bytes = &self.marks.skipped_conditions;
+        let first = bytes.partition_point(|&b| b < shown.range.start);
+        bytes.get(first).is_some_and(|&b| b < shown.range.end || (shown.at_zv && b == shown.range.end))
+    }
+
     /// Its faces' handles index TABLE.
     pub(super) fn shows_in(&self, table: &TableRef) -> bool { self.table.id() == table.id() }
     /// A walk can answer a question whose text starts at FROM.
@@ -411,7 +417,14 @@ impl Vm {
             escape: self.named(ft, "escape-glyph"), terminal_faces: HashMap::new(), region_faces: HashMap::new(), faces };
         let mut walk = match elements {
             None => rows.characters(shown, !matches!(highlight, Highlight::Merged(_)) && styles.is_empty(), &mut sources)?,
-            Some(e) => rows.elements(shown, &e.shown, (&e.images, &e.trees), &mut sources)?,
+            Some(e) => {
+                let mut walk = rows.elements(shown, &e.shown, (&e.images, &e.trees), &mut sources)?;
+                let mut skipped = e.skipped_conditions;
+                // The iterator can look past the last delivered element.
+                if walk.to < b.accessible().end.0 { skipped.truncate(skipped.partition_point(|&at| at < walk.to)); }
+                walk.marks.skipped_conditions = skipped;
+                walk
+            }
         };
         let (own, lit) = rows.painted.runs(highlight);
         own.put(&mut walk.text);
