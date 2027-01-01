@@ -48,17 +48,13 @@
       (put-text-property 0 1 'display drawn text))
     (propertize text 'vc-commit-file (plist-get file :file) 'romacs-tiles (list :min 1 :max 1))))
 
-(defconst vc-commit--preview-limit 32
-  "Maximum number of files laid out automatically on a change of selection.")
-
 (defun vc-commit--files (files width &optional count)
   "Preview FILES in WIDTH columns.  COUNT is their total when known."
   (when files
-    (let* ((shown (seq-take files vc-commit--preview-limit))
-           (more (- (or count (length files)) (length shown)))
-           (rows (vc-file-rows shown)))
+    (let ((more (if count (- count (length files)) 0))
+          (rows (vc-file-rows files)))
       (setf (vc-file-rows-layout rows) (vc-file-rows-layout-in rows width))
-      (concat (mapconcat (lambda (file) (vc-commit--file-row file rows)) shown "\n")
+      (concat (mapconcat (lambda (file) (vc-commit--file-row file rows)) files "\n")
               (when (> more 0)
                 (propertize (format "\n%d more %s" more (if (= more 1) "file" "files"))
                             'face 'link 'help-echo "Open the full change"))))))
@@ -138,6 +134,7 @@ NOW is the listing time.  HIGHLIGHT marks matching message text."
 (defvar-local vc-commit--id nil "Full commit id being inspected.")
 (defvar-local vc-commit--info nil "Last fetched commit-info plist.")
 (defvar-local vc-commit--highlight nil "Active search regexp highlighted in the message.")
+(defvar-local vc-commit--pending nil "Requested (ID HIGHLIGHT LOG), separate from the displayed commit.")
 (defvar-local vc-commit--reading nil "The read of the commit, while it is awaited (`vc-request').")
 (defvar-local vc-commit--error nil "Error string from the last fetch, or nil.")
 
@@ -150,7 +147,8 @@ NOW is the listing time.  HIGHLIGHT marks matching message text."
 
 (defun vc-commit--header-line ()
   "Header line for `vc-commit-mode': short id, repo and live key hints."
-  (let* ((short (if vc-commit--id (vc-change-short vc-commit--id) ""))
+  (let* ((id (or vc-commit--id (car vc-commit--pending)))
+         (short (if id (vc-change-short id) ""))
          (status (cond (vc-commit--error (propertize "  failed" 'face 'error))
                        (vc-commit--reading (propertize "  ..." 'face 'shadow))
                        (t "")))
@@ -191,23 +189,48 @@ NOW is the listing time.  HIGHLIGHT marks matching message text."
 
 (add-hook 'romacs-icons-refresh-hook #'vc-commit--refresh-icons)
 
-(defun vc-commit--came (info error)
-  "The commit's INFO came, or the ERROR reading it."
-  (unless (and (eq vc-commit--log (window-buffer (selected-window)))
-               (not (equal vc-commit--id
-                           (with-current-buffer vc-commit--log
-                             (get-text-property (pos-bol) 'romacs-list-id)))))
-    (setq vc-commit--info info vc-commit--error error)
+(defun vc-commit--stop ()
+  "Discard an outstanding read without changing the displayed commit."
+  (vc-request-drop 'vc-commit--reading)
+  (setq vc-commit--pending nil))
+
+(defun vc-commit--present (id highlight log info error)
+  "Replace the pane and its command targets with ID's INFO or ERROR.
+HIGHLIGHT and LOG belong to the same selection as the message."
+  (let ((inhibit-quit t))
+    (unless (equal id vc-commit--id) (goto-char (point-min)))
+    (unless (eq log vc-commit--log)
+      (setq-local line-prefix (and (buffer-live-p log) (buffer-local-value 'line-prefix log))
+                  wrap-prefix line-prefix))
+    (setq vc-commit--id id vc-commit--log log vc-commit--highlight highlight
+          vc-commit--info info vc-commit--error error)
+    (vc-commit--render)))
+
+(defun vc-commit--read (id highlight log)
+  "Request ID with HIGHLIGHT and links into LOG, leaving the old pane usable."
+  (let ((request (list id highlight log)))
+    (setq vc-commit--pending request)
+    (cl-labels ((finish (info error)
+                  (setq vc-commit--pending nil)
+                  (unless (and (eq log (window-buffer (selected-window)))
+                               (not (equal id (with-current-buffer log
+                                                (get-text-property (pos-bol) 'romacs-list-id)))))
+                    (vc-commit--present id highlight log info error))))
+      (condition-case failure
+          (vc-request 'vc-commit--reading #'finish vc-commit--backend 'commit-info vc-commit--root id)
+        (error
+         (if (eq vc-commit--pending request)
+             (finish nil (error-message-string failure))
+           (signal (car failure) (cdr failure)))))))
+  (when (and vc-commit--reading (zerop (buffer-size)))
     (vc-commit--render)))
 
 (defun vc-commit-refresh ()
-  "Fetch and display the current commit's metadata, message and diffstat."
+  "Read the displayed commit again, even if another selection is pending."
   (interactive nil vc-commit-mode)
-  (setq vc-commit--error nil)
-  (vc-request 'vc-commit--reading #'vc-commit--came
-              vc-commit--backend 'commit-info vc-commit--root vc-commit--id)
-  (when (and vc-commit--reading (zerop (buffer-size)))
-    (vc-commit--render)))
+  (cond (vc-commit--id (vc-commit--read vc-commit--id vc-commit--highlight vc-commit--log))
+        (vc-commit--pending (apply #'vc-commit--read vc-commit--pending))
+        (t (user-error "No commit loaded"))))
 
 (defun vc-commit-open-change ()
   "Open the inspected commit's full diff in `vc-change-show'."
@@ -223,7 +246,7 @@ NOW is the listing time.  HIGHLIGHT marks matching message text."
 (defun vc-commit-copy-id ()
   "Copy the inspected commit's full id to the kill ring."
   (interactive nil vc-commit-mode)
-  (unless vc-commit--id (user-error "No commit loaded"))
+  (unless vc-commit--info (user-error "No commit loaded"))
   (kill-new vc-commit--id)
   (message "Copied %s" vc-commit--id))
 
@@ -239,6 +262,7 @@ NOW is the listing time.  HIGHLIGHT marks matching message text."
 \\{vc-commit-mode-map}"
   :interactive nil
   (romacs-set-page-default 160) ; Match the log above this pane.
+  (add-hook 'quit-window-hook #'vc-commit--stop nil t)
   (add-hook 'window-size-change-functions #'vc-commit--fit nil t)
   (setq-local header-line-format '((:eval (vc-commit--header-line)))
               revert-buffer-function (lambda (&rest _) (vc-commit-refresh))
@@ -285,24 +309,14 @@ in the caller's window.  LOG supplies parent links.  Return the buffer."
     (with-current-buffer buffer
       (unless (derived-mode-p 'vc-commit-mode)
         (vc-commit-mode))
-      (let ((same (and (equal vc-commit--root root)
-                       (equal vc-commit--id id)
-                       (or vc-commit--info vc-commit--reading)))
-            (marked (and (eq log vc-commit--log) (equal vc-commit--highlight highlight))))
-        (unless (eq log vc-commit--log)
-          (setq-local line-prefix (and (buffer-live-p log) (buffer-local-value 'line-prefix log))
-                      wrap-prefix line-prefix))
-        (setq vc-commit--log log default-directory root
-              vc-commit--root root
-              vc-commit--backend backend
-              vc-commit--id id
-              vc-commit--highlight highlight)
-        (cond ((not same)
-               (goto-char (point-min))
-               (setq vc-commit--info nil)
-               (vc-commit-refresh))
-              ;; Drawn as it is, it keeps where its window was scrolled to.
-              ((and (not marked) vc-commit--info) (vc-commit--render)))))
+      (setq default-directory root vc-commit--root root vc-commit--backend backend)
+      (cond
+       ((and vc-commit--info (equal vc-commit--id id))
+        (vc-commit--stop)
+        (unless (and (eq log vc-commit--log) (equal vc-commit--highlight highlight))
+          (vc-commit--present id highlight log vc-commit--info nil)))
+       ((not (and vc-commit--reading (equal vc-commit--pending (list id highlight log))))
+        (vc-commit--read id highlight log))))
     (if select
         (pop-to-buffer buffer)
       (vc-commit--display buffer))

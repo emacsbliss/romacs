@@ -127,18 +127,26 @@ A row's own text, and what is copied from it, stay whole."
 
 (ert-deftest vc-file-rows-show-the-split-within-each-file ()
   "A large file in the same commit cannot change another file's split."
-  (let ((changes '((15 1 4) (5 2 4) (6 12 2) (2 6 1) (26 0 5) (0 26 0) (1 99 1) (70 58 3))))
-    (vc-file-row-tests--rows
-     100
-     (lambda (file row _start end)
-       (let ((green (nth 2 (assq (plist-get file :added) changes))))
-         (should (string-suffix-p "■■■■■" row))
-         (should (= (cl-count ?■ row) 5))
-         (dotimes (i 5)
-           (should (eq (get-text-property (+ (- end 5) i) 'face)
-                       (if (< i green) 'vc-change-added 'vc-change-removed))))))
-     (cl-loop for (added deleted) in changes
-              collect (list :file (format "file-%d.el" added) :status 'modified :added added :deleted deleted)))))
+  (pcase-dolist (`(,width . ,changes)
+                 '((5 (15 1 "++++-") (5 2 "++++-") (6 12 "++---") (2 6 "+----")
+                      (26 0 "+++++") (0 26 "-----") (1 99 "+----") (70 58 "+++--")
+                      (1 1 "++=--") (1 2 "++---"))
+                   (7 (7 7 "+++=---"))
+                   (4 (1 1 "++--"))))
+    (let ((vc-change-bar-width width))
+      (vc-file-row-tests--rows
+       100
+       (lambda (file row _start end)
+         (let ((split (plist-get file :split)))
+           (should (string-suffix-p (make-string width ?■) row))
+           (should (= (cl-count ?■ row) width))
+           (dotimes (i width)
+             (should (eq (get-text-property (+ (- end width) i) 'face)
+                         (pcase (aref split i)
+                           (?+ 'vc-change-added) (?- 'vc-change-removed) (?= 'romacs-ui-muted)))))))
+       (cl-loop for (added deleted split) in changes
+                collect (list :file (format "file-%d-%d.el" added deleted) :status 'modified
+                              :added added :deleted deleted :split split))))))
 
 (ert-deftest vc-file-rows-of-a-moved-file-with-no-room-for-both-names ()
   "Two ellipses and an arrow would push the counts out of the window."
