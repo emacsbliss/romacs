@@ -10,8 +10,9 @@ pub(crate) fn symbol_address(
     name: &[u8],
 ) -> Result<*mut c_void, libloading::Error> {
     // UNSAFE(libloading's symbol lookup is an unsafe fn)
-    // SAFETY: the symbol is returned only as an opaque address, never
-    // dereferenced or invoked through this type, and LIBRARY is open.
+    // SAFETY: LIBRARY is open, the opener already vouched for running the
+    // library's code (including any IFUNC resolver dlsym runs), and the
+    // returned address is never dereferenced or called through this type.
     unsafe { library.get::<*mut c_void>(name) }.map(libloading::os::unix::Symbol::as_raw_ptr)
 }
 

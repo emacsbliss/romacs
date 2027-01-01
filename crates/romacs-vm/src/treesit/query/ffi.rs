@@ -86,8 +86,12 @@ impl Grammar for CGrammar<'_> {
     }
 
     fn symbol(&self, name: &[u8], named: bool) -> Option<Symbol> {
-        let name = crate::treesit::native::valid_c_name(name)?;
-        let name = std::str::from_utf8(name).ok()?;
+        // Grammars like Go declare an anonymous "\0" token; C compares it as "".
+        let name = if !named && name == b"\0" {
+            ""
+        } else {
+            std::str::from_utf8(crate::treesit::native::valid_c_name(name)?).ok()?
+        };
         nonzero(self.language.id_for_node_kind(name, named))
     }
 

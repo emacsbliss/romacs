@@ -359,4 +359,48 @@ mod tests {
         .expect("predicate literal may hold NUL");
         assert!(compiled.operands.iter().any(|op| op.as_ref() == b"a\0b"));
     }
+
+    #[test]
+    fn go_anonymous_nul_token_matches_while_trailing_bytes_are_rejected() {
+        use model::Grammar;
+        let go = romacs_grammars::BUNDLED
+            .iter()
+            .find(|grammar| grammar.name == "go")
+            .expect("bundled Go");
+        let language = tree_sitter::Language::new(go.language);
+        let mut parser = crate::treesit::native::runtime_parser();
+        parser.set_language(&language).expect("Go grammar");
+        let tree = parser.parse("package main\0", None).expect("Go tree");
+        let grammar = CGrammar::new(&language);
+
+        let sym_nul = grammar.symbol(b"\0", false);
+        let sym_empty = grammar.symbol(b"", false);
+        assert!(sym_nul.is_some(), "Go declares anonymous \"\\0\" token");
+        assert_eq!(sym_nul, sym_empty);
+        assert_eq!(grammar.symbol(b"\0", true), None);
+        assert_eq!(grammar.symbol(b"\0x", false), None);
+        assert_eq!(grammar.field(b"\0"), None);
+
+        let run = |source: &[u8]| {
+            let query = compile::compile(source, &grammar, None).expect("valid Go query");
+            let cursor = CCursor::for_node(&tree, Node::from(tree.root_node())).expect("cursor");
+            execute::matches(&query, cursor, (0, 0), None, std::convert::identity)
+                .expect("unstopped scan")
+                .into_iter()
+                .flat_map(|found| {
+                    found
+                        .captures
+                        .into_iter()
+                        .map(|(node, _)| (node.kind_id(), node.start_byte(), node.end_byte()))
+                })
+                .collect::<Vec<_>>()
+        };
+        let matched = run(br#""\0" @t"#);
+        assert_eq!(matched, vec![(sym_empty.unwrap(), 12, 13)]);
+        assert_eq!(matched, run(br#""" @t"#));
+        assert_eq!(
+            compile::compile(br#""\0x" @t"#, &grammar, None).err(),
+            Some(model::Error { offset: 1, kind: ErrorKind::NodeType })
+        );
+    }
 }
