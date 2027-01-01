@@ -672,9 +672,15 @@ Returns nil if any note names a harness switch or a null conversation id."
   "Non-nil when SESSION's existing legacy manifest could not derive exact segments."
   (and (not (romacs-agent-segments session))
        (when-let* ((manifest (romacs-agent--manifest-of session)))
-         (and (not (romacs-agent--segments-of (gethash "segments" manifest)))
+         (and (not (vectorp (gethash "segments" manifest)))
               (or (romacs-agent--value (gethash "startHarness" manifest))
                   (romacs-agent--value (gethash "harnessSession" manifest)))))))
+
+(defun romacs-agent--manifest-segments (session)
+  "Encode SESSION's known chain, including [] before the first id.
+Reserve null for older sessions whose prior history is unknown."
+  (if (romacs-agent--legacy-incomplete-p session) :null
+    (romacs-agent--segments-object (romacs-agent-segments session))))
 
 (defconst romacs-agent--option-keys
   '((:model . "model") (:effort . "effort") (:role . "role") (:parent . "parent") (:request . "clientRequestId")
