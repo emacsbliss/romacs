@@ -77,7 +77,7 @@ Look each key up in the whole list."
     (dolist (b strings)
       (unless (eq (equal (bibtex--fold-key a) (bibtex--fold-key b))
                   (and (assoc-string a (list b) t) t))
-        (ert-fail (list "folds otherwise" a b enable-multibyte-characters))))))
+        (ert-fail (list "folds otherwise" a b))))))
 
 (ert-deftest bibtex-fold-key-is-the-folding-of-assoc-string ()
   "Folded keys are equal when `assoc-string' finds the keys equal."
@@ -89,20 +89,23 @@ Look each key up in the whole list."
                   (list (unibyte-string ?a) (unibyte-string 233)
                         (unibyte-string 201) (unibyte-string ?A 233)
                         (propertize "a" 'face 'bold)))))
-    (dolist (multibyte '(t nil))
-      (with-temp-buffer
-        (set-buffer-multibyte multibyte)
+    (with-temp-buffer
+      (bibtex-parse-strings-tests--check-folding strings)
+      ;; A table of the buffer's own, in which z is the small form of A,
+      ;; and a letter stands alone.
+      (let* ((table (copy-case-table (standard-case-table)))
+             (up (copy-sequence (char-table-extra-slot table 0))))
+        (aset up ?z ?A)
+        (aset up ?é ?é)
+        (set-char-table-extra-slot table 0 up)
+        (set-case-table table)
+        (should (equal (bibtex--fold-key "z") (bibtex--fold-key "A")))
         (bibtex-parse-strings-tests--check-folding strings)
-        ;; A table of the buffer's own, in which z is the small form of A,
-        ;; and a letter stands alone.
-        (let* ((table (copy-case-table (standard-case-table)))
-               (up (copy-sequence (char-table-extra-slot table 0))))
-          (aset up ?z ?A)
-          (aset up ?é ?é)
-          (set-char-table-extra-slot table 0 up)
-          (set-case-table table)
-          (should (equal (bibtex--fold-key "z") (bibtex--fold-key "A")))
-          (bibtex-parse-strings-tests--check-folding strings))))))
+        ;; One that pairs raw bytes.
+        (set-case-syntax-pair #x3fffc9 #x3fffe9 table)
+        (should (equal (bibtex--fold-key (unibyte-string 201))
+                       (bibtex--fold-key (unibyte-string 233))))
+        (bibtex-parse-strings-tests--check-folding strings)))))
 
 (ert-deftest bibtex-fold-key-agrees-on-every-cased-letter ()
   "Each letter with another case folds to it as `assoc-string' has it."
@@ -120,6 +123,34 @@ Look each key up in the whole list."
                                       t))
                        (ert-fail (list "folds otherwise" char mate))))))))
     (should (> cased 2000))))
+
+(ert-deftest bibtex-parse-strings-in-a-unibyte-buffer-with-its-own-table ()
+  "A table that pairs two raw bytes does not pair the letters of their codes."
+  (let ((file (make-temp-file "bibtex-strings-" nil ".bib"))
+        ;; It has no case for é and É themselves.
+        (table (copy-case-table ascii-case-table)))
+    (unwind-protect
+        (let ((bibtex-string-files (list file))
+              (bibtex-predefined-strings nil)
+              (coding-system-for-read 'utf-8)
+              (coding-system-for-write 'utf-8))
+          (write-region "@String{é = {lower}}\n@String{É = {upper}}\n"
+                        nil file nil 'silent)
+          (set-case-syntax-pair #x3fffc9 #x3fffe9 table)
+          (with-temp-buffer
+            (set-buffer-multibyte nil)
+            (insert "@String{j = {first}}\n@String{J = {second}}\n")
+            (bibtex-mode)
+            (set-case-table table)
+            (should (equal (bibtex-strings)
+                           '(("j" . "first") ("É" . "upper") ("é" . "lower"))))
+            (let ((known (list (cons "É" "0"))))
+              (dolist (add '(t (("é" . "1") ("É" . "2") ("J" . "3"))))
+                (setq bibtex-strings known)
+                (should (equal (bibtex-parse-strings add)
+                               (bibtex-parse-strings-tests--scan
+                                known add)))))))
+      (delete-file file))))
 
 (ert-deftest bibtex-parse-strings-abort-leaves-the-old-strings ()
   "Input after a new definition aborts, and nothing half done is kept."
