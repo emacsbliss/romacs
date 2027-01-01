@@ -1,5 +1,6 @@
 //! A query compiles to the same program with its grammar's shared tables
-//! as with a scan of the grammar for that query alone
+//! as with a scan of the grammar for that query alone, and with the
+//! decision kept of it, written and read back
 //! (`crates/romacs-vm/src/treesit/query_memo.rs`). The queries are those
 //! the tree-sitter modes compile with the bundled grammars: each mode the
 //! autoloads name is set up in a buffer of sample text, at the default
@@ -24,8 +25,9 @@ const SETUP: &str = "(progn (require 'treesit) (require 'imenu) \
     (setq user-emacs-directory \"/nonexistent-romacs-user-emacs-directory/\" \
           treesit-extra-load-path nil treesit-auto-install-grammar 'never))";
 
-/// Every tree-sitter major mode the loaded autoloads name.
-const MODES: &str = "(let (modes) \
+/// Every tree-sitter major mode the loaded autoloads name, and those named
+/// otherwise.
+const MODES: &str = "(let ((modes (list \"blood-mode\" \"nix-mode\"))) \
     (mapatoms (lambda (symbol) \
       (when (and (string-suffix-p \"-ts-mode\" (symbol-name symbol)) (commandp symbol)) \
         (push (symbol-name symbol) modes)))) \
