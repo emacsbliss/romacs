@@ -784,11 +784,11 @@ the neutral glass where no theme sets that face and it still shows
           :hl-line (romacs-ui-faces--current-line))))
 
 (defun romacs-ui-faces-refresh (&rest _)
-  "Give the kit's faces the theme's colours (`romacs-ui-faces-derive').
-On `romacs-chrome-faces-functions', once the chrome set the glow and glass;
-a display without colours (batch) keeps their inherited specs."
+  "Give the kit's faces the theme's colours (`romacs-ui-faces-derive'), but
+one set by hand (`face-modified').  On `romacs-chrome-faces-functions', once the
+chrome set the glow and glass; without colours they keep their inherited specs."
   (pcase-dolist (`(,face . ,attributes) (romacs-ui-faces-derive (romacs-ui-faces-colours)))
-    (romacs-faces-derive face attributes)))
+    (unless (get face 'face-modified) (romacs-faces-derive face attributes))))
 
 (add-hook 'romacs-chrome-faces-functions #'romacs-ui-faces-refresh)
 ;; `hl-line' is defined as a list first highlights a row.

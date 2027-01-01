@@ -594,6 +594,25 @@ as the text is not quiet.  A worktree's row has the hue of its icon in menus."
        (dolist (face '(vc-status-worktree-path vc-review-path))
          (should (equal (funcall hex face) (funcall hex (nth 4 (romacs-icons--role 'worktree))))))))))
 
+(ert-deftest romacs-ui-a-face-set-by-hand-outlives-a-theme-switch ()
+  (let ((faces '(romacs-icons-dim romacs-menu-danger romacs-ui-success vc-status-clean vc-change-added vc-status-worktree-path))
+        (before custom-enabled-themes))
+    (unwind-protect
+        (progn
+          (dolist (face faces) (set-face-attribute face nil :foreground "#123456" :weight 'black))
+          (mapc #'disable-theme custom-enabled-themes)
+          (load-theme 'omarchy-catppuccin-latte t)
+          (romacs-ui-faces-refresh)
+          (dolist (face faces)
+            (should (equal (list face (face-attribute face :foreground) (face-attribute face :weight)) (list face "#123456" 'black)))))
+      (dolist (face faces)
+        (set-face-attribute face nil :foreground 'unspecified :weight 'unspecified)
+        (put face 'face-modified nil)
+        (face-spec-recalc face (selected-frame)))
+      (mapc #'disable-theme custom-enabled-themes)
+      (mapc #'enable-theme (or (reverse before) '(default)))
+      (romacs-ui-faces-refresh))))
+
 (ert-deftest romacs-ui-danger-is-one-red-and-additions-one-green-in-every-theme ()
   "Some themes' `error' washes out on a selected row, and the `success' of
 many is grey or blue: what destroys is red all the same, its icon as its

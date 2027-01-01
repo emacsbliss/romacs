@@ -319,11 +319,12 @@
          (should (equal-including-properties icon folder)))))))
 
 (ert-deftest romacs-icons-red-and-near-red-are-for-danger ()
-  "On dark themes orange is nearly danger's red: Git's mark has it where it
-names Git, but is quiet on the many commands that are only Git's."
+  "On dark themes orange is nearly danger's red: Git's mark is quiet, on its
+views, its files and the many commands that are only Git's."
   (let ((face (lambda (icon) (car (ensure-list (get-text-property 0 'face icon))))))
     (romacs-icons-tests--shown
-     (should (eq (funcall face (romacs-icons-for-mode 'vc-status-mode)) 'romacs-icons-orange))
+     (dolist (icon (list (romacs-icons-for-mode 'vc-status-mode) (romacs-icons-for-mode 'vc-dir-mode) (romacs-icons-for-file ".gitignore")))
+       (should (eq (funcall face icon) 'romacs-icons-dim)))
      (dolist (command '(vc-dir vc-status vc-ignore))
        (should (eq (funcall face (romacs-icons-for-command command)) 'romacs-icons-dim))
        (should-not (romacs-icons-for-command command t)))

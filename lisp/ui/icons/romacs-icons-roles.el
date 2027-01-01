@@ -59,11 +59,12 @@ one it leaves out is off.")
 beside each file; `ibuffer', beside each buffer; `completion', beside
 files, buffers, modes and commands as completion offers them; `vc', in the
 views of version control (change views, branches, worktrees); `menu',
-beside each action of a menu; `list', beside the rows of other lists, as
-packages; `toast' and `question', before a notice's and a question's words,
-for what it is about.  Leave out one of the first four to turn it off.  Turn any
-other off with (not SURFACE), as (not menu): one this list does not name
-shows icons.  The empty list turns every place off."
+beside each action of a menu and of the welcome page; `list', beside the
+rows of other lists, as packages; `toast' and `question', before a notice's
+and a question's words, for what it is about.  Leave out one of the first
+four to turn it off.  Turn any other off with (not SURFACE), as (not menu):
+one this list does not name shows icons.  The empty list turns every
+place off."
   :type '(repeat (choice symbol (list (const not) symbol)))
   :set (lambda (symbol value)
          (set-default symbol value)
@@ -272,9 +273,9 @@ for nil and for a name Romacs Icons lacks."
     (calculator "nf-md-calculator" nil nil romacs-icons-dim) (mouse "nf-md-mouse" nil nil romacs-icons-dim)
     (menu "nf-md-menu" nil nil romacs-icons-dim)
     ;; Whose a command is, in the hue of its owner's buffers; on a command,
-    ;; of which it tells no act, it is quiet.  An owner's mode above has the
-    ;; icon already where it has one.
-    (vc "nf-dev-git" nil nil romacs-icons-orange) (project "nf-md-briefcase_outline" nil nil romacs-icons-yellow)
+    ;; of which it tells no act, it is quiet.  Git's own orange is too near
+    ;; danger's red.  An owner's mode above has the icon already where it has one.
+    (vc "nf-dev-git" nil nil romacs-icons-dim) (project "nf-md-briefcase_outline" nil nil romacs-icons-yellow)
     (package "nf-md-package_variant_closed" nil nil romacs-icons-yellow) (buffer "nf-md-file_multiple_outline" nil nil romacs-icons-dim)
     ;; What a commit does, by its subject's prefix or its parents.
     (commit-merge "nf-oct-git_merge" "⋎" nil romacs-icons-yellow) (commit-fix "nf-md-wrench_outline" nil nil romacs-icons-yellow)
