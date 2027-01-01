@@ -144,15 +144,20 @@
     (let ((romacs-icons-ascii t))
       (should (equal (vc-log-graph--graph row 4) "*--+")))))
 
-(ert-deftest vc-log-lanes-respect-themes-with-one-or-all-grey-inks ()
-  "Only a mixed palette with repeated greys needs the hue wheel."
+(ert-deftest vc-log-lanes-and-crossings-follow-the-settled-theme ()
+  "Only repeated greys in a mixed palette need the wheel, in its new colours."
+  (require 'romacs-chrome)
   (let ((enabled custom-enabled-themes) (stock romacs-theme--stock)
         (ink (lambda (face) (romacs-color-hex (face-foreground face nil t)))))
     (unwind-protect
-        (dolist (theme '(omarchy-matte-black manegarm plain plain-dark
-                         omarchy-solitude omarchy-vantablack omarchy-white))
+        ;; White to matte black changes the wheel after the theme hooks run.
+        (dolist (theme '(omarchy-white omarchy-matte-black manegarm plain plain-dark
+                         omarchy-solitude omarchy-vantablack))
           (ert-info ((symbol-name theme))
             (load-theme theme t)
+            (dolist (lane (append vc-log-track--bright vc-log-graph--lanes nil))
+              (let ((cross (alist-get lane vc-log-track--strikes)))
+                (should (equal (face-attribute cross :strike-through) (face-foreground lane nil t)))))
             (let* ((icons (mapcar ink vc-log-track--palette))
                    (palette (vc-log-track--choose-palette icons))
                    (lanes (mapcar ink vc-log-graph--lanes)))

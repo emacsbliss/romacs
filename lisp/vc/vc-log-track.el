@@ -7,6 +7,7 @@
 (require 'vc-log-lanes)
 (require 'romacs-list-rows)
 (require 'romacs-theme)
+(require 'romacs-chrome)
 (require 'romacs-ui-faces)
 (require 'romacs-icons-roles)
 
@@ -59,7 +60,7 @@
   (if (< 1 (cl-count-if #'romacs-color-grey-p inks) (length inks))
       vc-log-track--fallback vc-log-track--palette))
 
-(defun vc-log-track--colours (&rest _)
+(defun vc-log-track--colours ()
   "Keep inactive lines quieter than the selected path across theme changes."
   (when-let* ((bg (romacs-color-hex (face-background 'default nil t))))
     (let* ((ink (lambda (face) (or (romacs-color-hex (face-foreground face nil t)) bg)))
@@ -75,8 +76,8 @@
       (pcase-dolist (`(,lane . ,edge) vc-log-track--strikes)
         (set-face-attribute edge nil :strike-through (face-foreground lane nil t))))))
 
-(add-hook 'enable-theme-functions #'vc-log-track--colours)
-(add-hook 'disable-theme-functions #'vc-log-track--colours)
+;; The crossing inks depend on the wheel set by `romacs-ui-faces-refresh'.
+(add-hook 'romacs-chrome-faces-functions #'vc-log-track--colours 20)
 (vc-log-track--colours)
 
 (defun vc-log-graph--lane (index)
