@@ -271,7 +271,8 @@ the job running after it is not hit in its place."
   ;; Even a hook escaping from the pump must not strand the job.
   (unwind-protect (romacs--isolate-pump 0)
     (when (eq (aref future 3) 'pending)
-      (romacs--isolate-call-batched (lambda () (romacs--isolate-cancel-pending future))))))
+      ;; A waiting job gone may let the one behind it run.
+      (romacs--isolate-drain-after (lambda () (romacs--isolate-cancel-pending future))))))
 
 (defun romacs--isolate-cancel-pending (future)
   "Cancel pending FUTURE (`isolate-future-cancel'), in a batch."

@@ -50,14 +50,24 @@ while a lifecycle batch's effects run, once they are done
 
 (defun romacs--isolate-mark-resolved (future state value)
   "Resolve FUTURE as STATE with VALUE, waking the turns parked on isolate
-waits, running none of its callbacks: \(FUTURE . CALLBACKS), them in
+waits, running none of its callbacks but the pool's own
+\(`romacs--isolate-on-settled'): \(FUTURE . CALLBACKS), them in
 order, for `romacs--isolate-notify'; nil when it was resolved already."
   (when (eq (aref future 3) 'pending)
-    (aset future 3 state)
-    (aset future 4 value)
-    (romacs--isolate-wake)
-    (prog1 (cons future (reverse (aref future 5)))
-      (aset future 5 nil))))
+    (let* ((own (assq 'settled (aref future 5)))
+           (callbacks (reverse (delq own (aref future 5)))))
+      (aset future 3 state)
+      (aset future 4 value)
+      (aset future 5 nil)
+      (romacs--isolate-wake)
+      (when own (funcall (cdr own) future))
+      (cons future callbacks))))
+
+(defun romacs--isolate-on-settled (future function)
+  "Call FUNCTION with pending FUTURE as it is resolved: an effect of the
+batch that resolves it, before the waiting jobs are dispatched and where
+no quit comes.  A future has one at most."
+  (aset future 5 (cons (cons 'settled function) (aref future 5))))
 
 (defun romacs--isolate-notify (resolved)
   "Run the callbacks RESOLVED, from `romacs--isolate-mark-resolved', names."

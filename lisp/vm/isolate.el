@@ -574,23 +574,29 @@ no job is live, or the pool is full, or no worker may start
   "A worker for background work with REQUIRE's features: an idle prepared
 one (a zygote's spare child first), else a pooled one started now while the
 pool has room, else one still preparing for its first job.  If jobs
-wait for room, its queue is full or an ending worker can free room,
-return IF-BUSY.  Otherwise
-return nil when no worker can take the job.
+wait for room, as many run as the pool allows, the worker's queue is full
+or one ending can free room, return IF-BUSY.  Otherwise return nil when no
+worker can take the job.
 Unlike `isolate-spawn', never kill a worker of other features to make room."
-  (cond
-   (romacs--isolate-waiting if-busy)
-   ((or (null isolate-queue-limit) (> isolate-queue-limit 0))
-    (let* ((key (romacs--isolate-zygote-key require))
-           (worker (or (isolate-idle-worker require)
-                      (condition-case nil (romacs--isolate-zygote-worker key t)
-                        ((isolate-process-limit isolate-queue-full) nil))
-                      (and (not (romacs--isolate-zygote-live-p key))
-                           ;; A worker that cannot start, or prepare, is none.
-                           (condition-case nil (romacs--isolate-warm-pooled require) (error nil)))
-                      (romacs--isolate-with-features (romacs--isolate-unspent) require))))
-      (cond ((and worker (or (null isolate-queue-limit) (< (isolate-pending worker) isolate-queue-limit))) worker)
-            ((or worker (romacs--isolate-ending-p)) if-busy))))))
+  (let ((key (romacs--isolate-zygote-key require)))
+    (cond
+     ((or romacs--isolate-waiting
+          (>= (romacs--isolate-running) (isolate--pool-size (gethash key romacs--isolate-zygotes))))
+      if-busy)
+     ((or (null isolate-queue-limit) (> isolate-queue-limit 0))
+      (let* ((forked (or (isolate-idle-worker require)
+                         (condition-case nil (romacs--isolate-zygote-worker key t)
+                           ((isolate-process-limit isolate-queue-full) nil))))
+             ;; Its zygote waits for a place: no reason to run elsewhere.
+             (held (and (romacs--isolate-zygotes-p) (null (gethash key romacs--isolate-zygotes))
+                        (romacs--isolate-zygotes-full-p)))
+             (worker (or forked
+                         (and (not held) (not (romacs--isolate-zygote-live-p key))
+                              ;; A worker that cannot start, or prepare, is none.
+                              (condition-case nil (romacs--isolate-warm-pooled require) (error nil)))
+                         (romacs--isolate-with-features (romacs--isolate-unspent) require))))
+        (cond ((and worker (or (null isolate-queue-limit) (< (isolate-pending worker) isolate-queue-limit))) worker)
+              ((or worker held (romacs--isolate-ending-p)) if-busy)))))))
 
 (defun romacs--isolate-with-features (isolates require)
   "The first of ISOLATES whose features are REQUIRE, or nil."
@@ -741,18 +747,18 @@ as without an image."
                         (t (romacs--isolate-admit require)))))
     (if (eq isolate 'queued)
         (romacs--isolate-enqueue function plain (plist-get keys :bindings) require (plist-get keys :directory) prepared)
-      (let* ((degraded (romacs--isolate-refuse-degraded (romacs--isolate-degradation isolate chosen)))
-             (future (condition-case err
-                         (romacs--isolate-submit isolate function plain (plist-get keys :bindings) require
-                                                 (plist-get keys :directory) prepared)
-                       (error
-                        ;; A fresh worker ends even if admission failed.
-                        (when (and (plist-get keys :fresh) (not chosen))
-                          (romacs--isolate-put isolate :tainted t)
-                          (isolate-retire isolate))
-                        (signal (car err) (cdr err))))))
-        (aset future 7 degraded)
-        future))))
+      (let ((future nil))
+        (unwind-protect
+            (let ((degraded (romacs--isolate-refuse-degraded (romacs--isolate-degradation isolate chosen))))
+              (setq future (romacs--isolate-submit isolate function plain (plist-get keys :bindings) require
+                                                   (plist-get keys :directory) prepared))
+              (aset future 7 degraded)
+              future)
+          ;; A fresh worker that got no job ends, however that came about.
+          (when (and (null future) (plist-get keys :fresh) (not chosen)
+                     (null (romacs--isolate-get isolate :tainted)))
+            (romacs--isolate-put isolate :tainted t)
+            (isolate-retire isolate)))))))
 
 (defun romacs--isolate-degradation (isolate &optional chosen)
   "How a job on ISOLATE would run other than this VM asks, as

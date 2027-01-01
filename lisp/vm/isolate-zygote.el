@@ -79,9 +79,10 @@ loads nothing more; any other from the world, loading KEY's features.
     (romacs--isolate-put isolate :role 'zygote)
     (unwind-protect
         (progn
-          (isolate-on-done (romacs--isolate-submit isolate 'romacs--isolate-become-zygote
-                                                   (list isolate-job-memory-headroom) nil nil nil)
-                           (lambda (future) (romacs--isolate-zygote-ready zygote future)))
+          (romacs--isolate-on-settled
+           (romacs--isolate-submit isolate 'romacs--isolate-become-zygote
+                                   (list isolate-job-memory-headroom) nil nil nil)
+           (lambda (future) (romacs--isolate-zygote-ready zygote future)))
           (puthash key zygote romacs--isolate-zygotes))
       (unless (eq zygote (gethash key romacs--isolate-zygotes))
         (romacs--isolate-end isolate)))))
@@ -148,9 +149,12 @@ files it loads are not known yet."
 (defun romacs--isolate-zygote-retire (zygote)
   "Forget ZYGOTE and end it, its spare with it (`isolate-retire'), without
 waiting."
-  (remhash (aref zygote 2) romacs--isolate-zygotes)
-  (aset zygote 4 nil)
-  (romacs--isolate-end (aref zygote 1)))
+  ;; Batched: a quit between would leave it live and in no record.
+  (romacs--isolate-call-batched
+   (lambda ()
+     (remhash (aref zygote 2) romacs--isolate-zygotes)
+     (aset zygote 4 nil)
+     (romacs--isolate-end (aref zygote 1)))))
 
 (defun romacs--isolate-end (isolate)
   "End ISOLATE without waiting for it: retired when idle, else signalled,
@@ -166,16 +170,19 @@ death delivered or not (`romacs--isolate-transition')."
              romacs--isolate-zygotes)
     count))
 
+(defun romacs--isolate-zygotes-full-p ()
+  "Whether as many zygotes live as `isolate-zygote-limit' allows."
+  (and isolate-zygote-limit
+       (>= (romacs--isolate-zygote-count) (max 1 isolate-zygote-limit))))
+
 (defun romacs--isolate-zygote-place-p (key)
   "Whether `isolate-zygote-limit' leaves a place for KEY's zygote, the
 least recently used idle ones retired to make it.  One preparing or with
 a job running is not: two jobs would end each other's in turn."
-  (or (null isolate-zygote-limit)
-      (let ((limit (max 1 isolate-zygote-limit)) (idle t))
-        (while (and idle (>= (romacs--isolate-zygote-count) limit))
-          (when (setq idle (romacs--isolate-idle-zygote key))
-            (romacs--isolate-zygote-retire idle)))
-        (and idle t))))
+  (let (idle)
+    (while (and (romacs--isolate-zygotes-full-p) (setq idle (romacs--isolate-idle-zygote key)))
+      (romacs--isolate-zygote-retire idle))
+    (not (romacs--isolate-zygotes-full-p))))
 
 (defun romacs--isolate-zygote-room-p (key)
   "Whether KEY's zygote may start now: its process

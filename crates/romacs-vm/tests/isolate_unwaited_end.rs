@@ -284,6 +284,67 @@ fn a_background_worker_is_busy_while_jobs_wait() {
     eval(&mut vm, "(isolate-kill-all)");
 }
 
+/// A quit that comes as a zygote gets ready, or ends, or as a fresh worker
+/// waits for its job, strands no job and no worker.
+#[test]
+fn a_quit_around_a_zygote_or_a_fresh_worker_strands_nothing() {
+    let cases = [
+        ("romacs--isolate-zygote-ready", "(setq jobs (list (isolate-spawn 'list 'a) (isolate-spawn 'list 'b :require '(isolate))))",
+         "(memq 'pending (mapcar (lambda (job) (aref job 3)) jobs))"),
+        ("romacs--isolate-end", "(progn (isolate-zygote nil)
+                                        (pump-until (lambda () (eq (nth 1 (isolate-zygote nil)) 'ready)))
+                                        (romacs--isolate-zygote-retire (gethash nil romacs--isolate-zygotes)))",
+         "romacs--isolates"),
+        ("romacs--isolate-degradation", "(isolate-spawn 'list 'a :fresh t)", "romacs--isolates"),
+    ];
+    for (function, act, left) in cases {
+        let mut vm = vm("t");
+        let out = eval(&mut vm, &format!("(progn
+            (setq isolate-pool-size 2 isolate-zygote-limit 1 quits 1 real (symbol-function '{function}))
+            (fset '{function} (lambda (&rest args)
+                                (when (and (not inhibit-quit) (> quits 0)) (setq quits 0) (signal 'quit nil))
+                                (apply real args)))
+            (condition-case nil {act} (quit nil))
+            (pump-until (lambda () (condition-case nil (romacs--isolate-pump 0) (quit nil)) (null {left}))))"));
+        assert_eq!(out, "t", "{function}");
+        eval(&mut vm, "(isolate-kill-all)");
+    }
+}
+
+/// Background work keeps to the pool's width and to the zygotes' limit,
+/// whichever kind of worker it would get.
+#[test]
+fn a_background_worker_keeps_to_the_pools_limits() {
+    for (width, limit, refused) in [(2, 1, "nil"), (1, 2, "t")] {
+        let mut vm = vm("t");
+        let out = eval(&mut vm, &format!("(let ((isolate-zygote-warm-functions
+                       (and {refused} '((isolate . (lambda () (setq timer-list (cons 'zygote-test-timer timer-list))))))))
+            (setq isolate-pool-size {width} isolate-zygote-limit {limit})
+            (when {refused}
+              (isolate-zygote '(isolate))
+              (pump-until (lambda () (eq (nth 1 (isolate-zygote '(isolate))) 'refused))))
+            (isolate-spawn '(lambda () (while t)))
+            (list (isolate-pooled-worker '(isolate) 'busy) (romacs--isolate-pooled)))"));
+        assert_eq!(out, "(busy nil)", "isolate-pool-size {width}, isolate-zygote-limit {limit}");
+        eval(&mut vm, "(isolate-kill-all)");
+    }
+}
+
+/// A job waiting behind one that is cancelled runs at once if it has room.
+#[test]
+fn cancelling_a_waiting_job_lets_the_next_one_run() {
+    let mut vm = vm("t");
+    let out = eval(&mut vm, "(progn
+        (setq isolate-pool-size 2 isolate-zygote-limit 1)
+        (isolate-spawn '(lambda () (while t)))
+        (setq head (isolate-spawn 'list 'head :require '(isolate)) next (isolate-spawn 'list 'next))
+        (let ((held (null (isolate-future-isolate next))))
+          (isolate-future-cancel head)
+          (list held (aref head 3) (null (isolate-future-isolate next)))))");
+    assert_eq!(out, "(t cancelled nil)");
+    eval(&mut vm, "(isolate-kill-all)");
+}
+
 /// The session's end is the host's, after the close was accepted: it kills
 /// the worker with no evaluation, whose first safepoint would collect and
 /// run what a collection does.
