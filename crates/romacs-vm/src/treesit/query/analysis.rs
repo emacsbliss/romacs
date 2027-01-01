@@ -88,8 +88,8 @@ pub(crate) struct GrammarGraphs {
 }
 
 impl GrammarGraphs {
-    /// A grammar's graphs with the decisions KEPT holds, and whether all of
-    /// KEPT was sound.
+    /// A grammar's graphs with the decisions KEPT holds, and whether KEPT is
+    /// sound and can take more.
     pub(crate) fn deciding(kept: &[u8]) -> (Self, bool) {
         let (decisions, sound) = Decisions::decode(kept);
         (Self { tables: None, decisions }, sound)

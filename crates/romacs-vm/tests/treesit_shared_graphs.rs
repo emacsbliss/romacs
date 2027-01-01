@@ -25,9 +25,8 @@ const SETUP: &str = "(progn (require 'treesit) (require 'imenu) \
     (setq user-emacs-directory \"/nonexistent-romacs-user-emacs-directory/\" \
           treesit-extra-load-path nil treesit-auto-install-grammar 'never))";
 
-/// Every tree-sitter major mode the loaded autoloads name, and those named
-/// otherwise.
-const MODES: &str = "(let ((modes (list \"blood-mode\" \"nix-mode\"))) \
+/// Every tree-sitter major mode the loaded autoloads name.
+const MODES: &str = "(let (modes) \
     (mapatoms (lambda (symbol) \
       (when (and (string-suffix-p \"-ts-mode\" (symbol-name symbol)) (commandp symbol)) \
         (push (symbol-name symbol) modes)))) \

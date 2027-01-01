@@ -124,11 +124,12 @@ pub(super) struct Decisions {
 }
 
 impl Decisions {
-    /// The decisions BYTES hold, and whether all of BYTES was read: a
-    /// record cut short or damaged ends them.
+    /// The decisions BYTES hold, and whether BYTES can take more: a record
+    /// cut short or damaged ends them, and so does the most kept.
     pub(super) fn decode(mut bytes: &[u8]) -> (Self, bool) {
-        let known = std::iter::from_fn(|| record(&mut bytes)).take(CAPACITY).collect();
-        (Self { known, fresh: Vec::new() }, bytes.is_empty())
+        let known: HashMap<_, _> = std::iter::from_fn(|| record(&mut bytes)).take(CAPACITY).collect();
+        let sound = bytes.is_empty() && known.len() < CAPACITY;
+        (Self { known, fresh: Vec::new() }, sound)
     }
 
     /// The decision for the text of KEY, which parsed to STEPS steps.
