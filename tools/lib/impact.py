@@ -400,8 +400,8 @@ def users_of(gone, root):
     command = ['git', 'grep', '--untracked', '-lzE', *(arg for term in terms for arg in ('-e', term)),
                '--', '.', *(f':(exclude){docs}' for docs in ('*.md', '*.org', 'ledger'))]
     done = subprocess.run(command, cwd=root, capture_output=True, text=True)
-    if done.returncode > 1:
-        raise RuntimeError(f'git grep: {done.stderr.strip()}')
+    if done.returncode not in (0, 1):
+        raise RuntimeError(f'git grep ({done.returncode}): {done.stderr.strip()}')
     found = {name for name in done.stdout.split('\0') if name}
     if test := re.fullmatch(r'(crates/[^/]+)/tests/([^/]+)\.rs', gone):
         package = test[1].removeprefix('crates/')

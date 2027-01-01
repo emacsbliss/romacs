@@ -786,6 +786,18 @@ class Select(unittest.TestCase):
                 self.assertEqual(set(found['harnesses']), {'scaling', 'world'})
                 self.assertEqual(impact.runs(found, self.root), [])
 
+    def test_failed_git_grep_cannot_settle_a_deletion(self):
+        gone, match = 'tools/my-tool', 'tools/caller\0'
+        for code, out, answer in ((0, match, ({'tools/caller'}, {gone}, [])), (1, '', (set(), {gone}, [gone])),
+                                  (2, '', None), (2, match, None), (-9, '', None), (-9, match, None)):
+            done = subprocess.CompletedProcess(['git', 'grep'], code, out, '')
+            with self.subTest(code=code, out=out), patch.object(impact.subprocess, 'run', return_value=done):
+                if answer is None:
+                    with self.assertRaises(RuntimeError):
+                        impact.settle_deleted([gone], self.root)
+                else:
+                    self.assertEqual(impact.settle_deleted([gone], self.root), answer)
+
     def test_what_cannot_be_mapped_runs_everything(self):
         for path in ('Cargo.lock', 'tools/test', 'tools/lib/ert_runner.py', 'tools/lib/preflight.py', 'tools/lib/impact.py', 'tools/lib/ert_index.py', 'rust-toolchain.toml'):
             with self.subTest(path):
