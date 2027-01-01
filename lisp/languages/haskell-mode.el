@@ -54,6 +54,8 @@
 (defconst haskell--prose
   (syntax-propertize-rules
    ("^\\([^>\n]\\)" (1 "<"))
+   ;; Let forward-comment skip empty tracks along with blank lines.
+   ("^\\(>\\)[ \t]*$" (1 " "))
    ;; Let comment commands skip the track.  In >-- the dashes start
    ;; a comment even though the operator rule above saw a leading >.
    ("^\\(>\\)[ \t]*\\(--+\\)\\(?:[^!#$%&*+./:<=>?@\\^|~-]\\|$\\)"
@@ -78,12 +80,18 @@
                 "infix" "infixl" "infixr" "instance" "let" "module" "newtype"
                 "of" "pattern" "qualified" "then" "type" "where") 'symbols))
 
+(defconst haskell--definition
+  (let ((non-operator "[^!#$%&*+./:<=>?@\\^|~{\n-]"))
+    (concat "^>?[ \t]*\\([[:lower:]_][[:alnum:]_']*\\)\\_>"
+            "\\(?:[ \t]*::\\|\\(?:[^={\n]*" non-operator "\\)?="
+            "\\(?:" non-operator "\\|$\\)\\)"))
+  "A type signature or binding with a standalone equals sign.")
+
 (defconst haskell--font-lock
   `((,haskell--keywords . font-lock-keyword-face)
     ("^>?[ \t]*import\\_>[^\n]*\\_<\\(as\\)\\_>" 1 font-lock-keyword-face)
     ("\\_<[[:upper:]][[:alnum:]_']*" . font-lock-type-face)
-    ("^>?[ \t]*\\([[:lower:]_][[:alnum:]_']*\\)\\_>\\(?:[ \t]*::\\|[^={\n]*=\\(?:[^=>\n]\\|$\\)\\)"
-     1 font-lock-function-name-face)))
+    (,haskell--definition 1 font-lock-function-name-face)))
 
 (defconst haskell--opener
   "\\(?:\\_<\\(?:do\\|where\\|of\\|let\\|then\\|else\\)\\|=\\|->\\|[({[]\\)\\'")
@@ -157,13 +165,21 @@ Continue Bird tracks and indent a split expression by one layout step."
       (forward-char (- start bol)))
      (t
       (let ((bird (haskell--bird-p))
-            (split (and (not (eolp))
-                        (+ (save-excursion (goto-char start) (current-column))
-                           haskell-indent-spaces))))
+            (column (save-excursion (goto-char start) (current-column))))
         (delete-horizontal-space)
-        (haskell-plain-newline arg)
-        (when bird (insert ">"))
-        (if split (indent-to split) (haskell-indent-line)))))))
+        (let ((split (not (eolp))))
+          (haskell-plain-newline arg)
+          (when bird
+            (insert ">")
+            ;; Electric Pair may have moved the suffix onto a second line.
+            (when (and split (eolp))
+              (save-excursion
+                (forward-line)
+                (insert ">")
+                (indent-to column))))
+          (if split
+              (indent-to (+ column haskell-indent-spaces))
+            (haskell-indent-line))))))))
 
 (defun haskell-newline (&optional arg)
   "Insert ARG newlines, using Haskell layout when electric indentation is on."
@@ -178,6 +194,10 @@ Continue Bird tracks and indent a split expression by one layout step."
   (if electric-indent-mode
       (haskell-plain-newline arg)
     (haskell-newline-and-indent arg)))
+
+(put 'haskell-newline 'delete-selection t)
+(put 'haskell-newline-and-indent 'delete-selection t)
+(put 'haskell-electric-newline 'delete-selection t)
 
 (defun haskell-newline-or-comment ()
   "Continue a comment with the standard command or split Haskell code."
@@ -228,28 +248,63 @@ Continue Bird tracks and indent a split expression by one layout step."
         (fill-comment-paragraph justify))))
   t)
 
-(defun haskell--map-code-lines (function beg end arg)
-  "Apply FUNCTION to code between BEG and END with comment argument ARG."
+(defun haskell--code-ranges (beg end)
+  "Collect contiguous code ranges between BEG and END in reverse edit order."
   (save-excursion
     (goto-char end)
-    (save-excursion
-      (while (> (point) beg)
-        (backward-char)
-        (beginning-of-line)
-        (unless (eolp)
-          (let ((start (haskell--code-start))
-                (limit (min end (line-end-position))))
-            (when (and start (< start limit))
-              (save-excursion
-                (funcall function (max beg start) limit arg)))))))
+    (setq end (line-end-position))
+    (goto-char beg)
+    (beginning-of-line)
+    (let ((case-fold-search nil)
+          (latex (and (haskell--in-code-block-p) (point)))
+          (next (concat "^>\\|" haskell--code-marker))
+          ranges)
+      (while (re-search-forward (if latex haskell--code-marker next) end t)
+        (cond
+         (latex
+          (push (list latex (match-beginning 0) nil) ranges)
+          (setq latex nil))
+         ((eq (char-before) ?>)
+          (let ((start (match-beginning 0)))
+            (goto-char (if (re-search-forward "^[^>]" end t)
+                           (match-beginning 0) end))
+            (push (list start (point) t) ranges)))
+         ((equal (match-string 1) "begin")
+          (setq latex (line-beginning-position 2)))))
+      (when latex (push (list latex end nil) ranges))
+      ranges)))
+
+(defun haskell--comment-tracks (beg end arg)
+  "Comment the Bird tracks between BEG and END after their prefixes."
+  (let ((prefix (comment-padright comment-start (comment-add arg))))
+    (combine-change-calls beg end
+      (replace-regexp-in-region "\\(\\(?:\\`\\|^>\\)[ \t]*\\)\\([^ \t\n]\\)"
+                                (concat "\\1" prefix "\\2") beg end))))
+
+(defun haskell--edit-comments (beg end arg uncomment)
+  "Comment or UNCOMMENT contiguous code ranges between BEG and END with ARG."
+  (save-excursion
+    (goto-char end)
+    (pcase-dolist (`(,from ,to ,bird) (haskell--code-ranges beg end))
+      ;; The first selected track may start after its marker.
+      (let ((start (max beg (if (and bird (not uncomment)) (1+ from) from)))
+            (limit (min end to)))
+        (save-excursion
+          (goto-char start)
+          (when (and (< start limit) (re-search-forward "[^ \t\n]" limit t))
+            (cond (uncomment (uncomment-region-default start limit arg))
+                  (bird (haskell--comment-tracks start limit arg))
+                  (t (comment-region-default start limit arg)))))))
     ;; An immediate uncomment uses forward-comment before redisplay.
     (syntax-propertize (point))))
 
 (defun haskell--comment-region (beg end &optional arg)
-  (haskell--map-code-lines #'comment-region-default beg end arg))
+  (if (or (consp arg) (< (prefix-numeric-value arg) 0))
+      (uncomment-region beg end (and (numberp arg) (- arg)))
+    (haskell--edit-comments beg end arg nil)))
 
 (defun haskell--uncomment-region (beg end &optional arg)
-  (haskell--map-code-lines #'uncomment-region-default beg end arg))
+  (haskell--edit-comments beg end arg t))
 
 (defun haskell--ghci ()
   "Start or reuse the GHCi Comint buffer."

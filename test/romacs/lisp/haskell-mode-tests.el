@@ -3,6 +3,8 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (require 'ert)
+(require 'delsel)
+(require 'elec-pair)
 (require 'romacs-bundled-autoloads)
 
 (defmacro haskell-tests--visit (extension text &rest body)
@@ -198,6 +200,69 @@
       (haskell-tests--press "RET" 2)
       (should (equal (buffer-string) "main = do\n\n")))))
 
+(ert-deftest haskell-mode-blank-tracks-preserve-layout ()
+  (dolist (sample '(("> module X where\n> f = 1" "> g = 2")
+                    ("> main = do\n>   print 1" ">   print 2")))
+    (with-temp-buffer
+      (literate-haskell-mode)
+      (insert (car sample))
+      (let ((electric-indent-mode t))
+        (haskell-tests--press "RET")
+        (haskell-tests--press "RET"))
+      (insert (substring (cadr sample) (string-match "[^> ]" (cadr sample))))
+      (should (equal (buffer-string) (concat (car sample) "\n>\n" (cadr sample))))))
+  (with-temp-buffer
+    (literate-haskell-mode)
+    (insert "> main = do\n>   print 1\n>  \n>\n>")
+    (haskell-tests--press "TAB")
+    (should (= (current-column) 4))))
+
+(ert-deftest haskell-mode-newline-replaces-selection ()
+  (dolist (mode '(haskell-mode literate-haskell-mode))
+    (dolist (key '("RET" "C-j" "C-c RET"))
+      (with-temp-buffer
+        (funcall mode)
+        (use-local-map (copy-keymap (current-local-map)))
+        (local-set-key (kbd "C-c RET") #'newline-and-indent)
+        (let ((transient-mark-mode t) (delete-selection-mode t)
+              (this-command (key-binding (kbd key))))
+          (when (eq mode 'literate-haskell-mode) (insert "> "))
+          (insert "f = 1 SELECTED")
+          (set-mark (- (point) 8))
+          (should (use-region-p))
+          (delete-selection-pre-hook)
+          (call-interactively this-command)
+          (should-not (string-match-p "SELECTED" (buffer-string)))
+          (should (= (line-number-at-pos) 2)))))))
+
+(ert-deftest haskell-mode-bird-paired-newline ()
+  (with-temp-buffer
+    (literate-haskell-mode)
+    (electric-pair-local-mode 1)
+    (let ((electric-indent-mode t)
+          (electric-pair-open-newline-between-pairs t))
+      (insert "> r = R {}")
+      (backward-char)
+      (haskell-tests--press "RET")
+      (should (equal (buffer-string) "> r = R {\n>   \n> }"))
+      (should (= (current-column) 4))
+      (should (= (line-number-at-pos) 2)))))
+
+(ert-deftest haskell-mode-trailing-space-is-not-a-split ()
+  (with-temp-buffer
+    (haskell-mode)
+    (insert "main = do\n  print 1  ")
+    (backward-char 2)
+    (let ((electric-indent-mode t)) (haskell-tests--press "RET"))
+    (should (equal (buffer-string) "main = do\n  print 1\n  "))))
+
+(ert-deftest haskell-mode-operator-expressions ()
+  (haskell-tests--visit ".hs"
+      (concat "main = do\n  when (a /= b) x\n  guard (a <= b)\n"
+              "  print $ x /= y\n  x >>= f\n  f =<< x\n")
+    (dolist (expr '("when" "guard" "print" "x >>=" "f =<<"))
+      (should-not (eq (haskell-tests--face expr) 'font-lock-function-name-face)))))
+
 (ert-deftest haskell-mode-literate-breaks-and-comments ()
   (with-temp-buffer
     (literate-haskell-mode)
@@ -227,6 +292,21 @@
     (insert "  -- hello")
     (haskell-tests--press "M-j")
     (should (equal (buffer-string) "  -- hello\n  -- "))))
+
+(ert-deftest haskell-mode-mixed-comment-ranges ()
+  (with-temp-buffer
+    (literate-haskell-mode)
+    (insert "> f = 1\n>   x = 2\n>\n>g = 3\n\nText -- y\n"
+            "\\begin{code}\nx = 2\nz = x\n\\end{code}\n> h = 3\n\nEnd")
+    (let ((original (buffer-string))
+          (beg (haskell-tests--at "f =")))
+      (comment-region beg (point-max))
+      (should (equal (buffer-string)
+                     (concat "> -- f = 1\n>   -- x = 2\n>\n>-- g = 3\n\nText -- y\n"
+                             "\\begin{code}\n-- x = 2\n-- z = x\n\\end{code}\n"
+                             "> -- h = 3\n\nEnd")))
+      (uncomment-region beg (point-max))
+      (should (equal original (buffer-string))))))
 
 (ert-deftest haskell-mode-literate-comment-roundtrip ()
   (with-temp-buffer
