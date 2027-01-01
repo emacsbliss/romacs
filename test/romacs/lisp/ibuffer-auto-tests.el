@@ -49,6 +49,69 @@ A `%' in one is text, no mode-line construct."
              ,@body))
        (kill-buffer "*ibuffer moving*"))))
 
+(ert-deftest ibuffer-name-and-path-share-the-window ()
+  "Leave whole paths alone, up to the point where even a short name must fit."
+  (should (= (ibuffer--name-room 117 51 45) 37))
+  (should (= (ibuffer--name-room 117 25 45) 25))
+  (should (= (ibuffer--name-room 117 51 15) 51))
+  (should (= (ibuffer--name-room 77 51 45) 18)))
+
+(ert-deftest ibuffer-long-name-keeps-its-end-and-leaves-paths-whole ()
+  (with-temp-buffer
+    (rename-buffer "*ibuffer-sample: a long path to the checkout/ui-b4-menus*" t)
+    (with-temp-buffer
+      (rename-buffer "ibuffer-sample.el" t)
+      (let ((buffer-file-name "/home/reader/Work/seminar/lisp/outline-57.el"))
+        (cl-letf (((symbol-function 'romacs-fit-columns) (lambda () 117))
+                  ((symbol-function 'window-body-width) (lambda (&rest _) 120)))
+          (ibuffer-auto-tests--moving '((name . "ibuffer-sample"))
+            (should (string-search "ui-b4-menus*" (buffer-string)))
+            (goto-char (point-min))
+            (search-forward "/home/reader/")
+            (end-of-line)
+            (should (<= (current-column) 117))))))))
+
+(ert-deftest ibuffer-refit-keeps-each-windows-rows ()
+  "A narrower layout must not change the target of the next mark."
+  (let ((buffers (cl-loop repeat 16 collect (generate-new-buffer "ibuffer-resize-long-name"))))
+    (unwind-protect
+        (save-window-excursion
+          (delete-other-windows)
+          (ibuffer nil "*ibuffer-resize*" '((name . "^ibuffer-resize")))
+          (ibuffer-invert-sorting)
+          (unwind-protect
+              (let* ((left (selected-window)) (width ibuffer--name-width)
+                     (order (ibuffer-current-state-list))
+                     (right (split-window-right)))
+                (cl-flet ((line (n) (save-excursion (goto-char (point-min)) (pos-bol n)))
+                          (rows (w) (mapcar #'line-number-at-pos (list (window-start w) (window-point w)))))
+                  (set-window-point left (line 5))
+                  (set-window-start left (line 3))
+                  (set-window-point right (line 12))
+                  (set-window-start right (line 9))
+                  (run-hook-with-args 'window-size-change-functions right)
+                  (should (< ibuffer--name-width width))
+                  (should (equal (rows left) '(3 5)))
+                  (should (equal (rows right) '(9 12)))
+                  (should (equal order (ibuffer-current-state-list)))
+                  (let ((tick (buffer-chars-modified-tick)))
+                    (run-hook-with-args 'window-size-change-functions left)
+                    (should (= tick (buffer-chars-modified-tick))))))
+            (kill-buffer "*ibuffer-resize*")))
+      (mapc #'kill-buffer buffers))))
+
+(ert-deftest ibuffer-refit-when-shown-in-a-narrower-window ()
+  (with-temp-buffer
+    (rename-buffer "ibuffer-reshown-long-name" t)
+    (ibuffer-auto-tests--moving '((name . "^ibuffer-reshown"))
+      (let ((width ibuffer--name-width) (list (current-buffer)))
+        (switch-to-buffer "*scratch*")
+        (let ((right (split-window-right)))
+          (set-window-buffer right list)
+          (with-current-buffer list
+            (run-hook-with-args 'window-buffer-change-functions right)
+            (should (< ibuffer--name-width width))))))))
+
 (ert-deftest ibuffer-default-name-fits-the-window ()
   "The stock name can grow.  A user column and raw sizes stay literal."
   (with-temp-buffer
@@ -76,7 +139,9 @@ A `%' in one is text, no mode-line construct."
 (ert-deftest ibuffer-no-synthetic-heading ()
   (ibuffer-auto-tests--moving '((name . "scratch"))
     (goto-char (point-min))
-    (should-not (get-text-property (point) 'ibuffer-filter-group-name))))
+    (should-not (get-text-property (point) 'ibuffer-filter-group-name))
+    (ibuffer-backward-filter-group)
+    (should (bobp))))
 
 (ert-deftest ibuffer-backward-line-wraps-at-the-top ()
   "Whether the list's first line follows the column titles or is the buffer's."
@@ -94,7 +159,9 @@ A `%' in one is text, no mode-line construct."
             (should-not (ibuffer-current-buffer))
             (should (equal "Work" (get-text-property top 'ibuffer-filter-group-name)))
             (should (search-forward "▾ Work" (line-end-position) t))
-            (goto-char top)
+            (goto-char (point-max))
+            (ibuffer-jump-to-filter-group "Work")
+            (should (= top (point)))
             (ibuffer-backward-line)
             (should (eq only (ibuffer-current-buffer)))
             (ibuffer-backward-line)

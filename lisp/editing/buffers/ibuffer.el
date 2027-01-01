@@ -48,6 +48,7 @@
   (require 'ibuf-macs)
   (require 'dired))
 
+(require 'romacs-fit)
 (require 'path-fit)
 (require 'seq)
 
@@ -1413,28 +1414,19 @@ If point is on a group name, this function operates on that group."
     buf))
 
 (defun ibuffer-active-formats-name ()
-  (if (boundp 'ibuffer-filter-format-alist)
-      (let ((ret nil))
-	(dolist (filter ibuffer-filtering-qualifiers ret)
-	  (let ((val (assq (car filter) ibuffer-filter-format-alist)))
-	    (when val
-	      (setq ret (car filter)))))
-	(if ret
-	    ret
-	  :ibuffer-formats))
-    :ibuffer-formats))
+  (let ((name :ibuffer-formats))
+    (when (boundp 'ibuffer-filter-format-alist)
+      (dolist (filter ibuffer-filtering-qualifiers)
+        (when (assq (car filter) ibuffer-filter-format-alist)
+          (setq name (car filter)))))
+    name))
 
 (defun ibuffer-current-formats (uncompiledp)
-  (let* ((name (ibuffer-active-formats-name)))
+  (let ((name (ibuffer-active-formats-name)))
     (ibuffer-check-formats)
     (if (eq name :ibuffer-formats)
-	(if uncompiledp
-	    ibuffer-formats
-	  ibuffer-compiled-formats)
-      (cadr (assq name
-		  (if uncompiledp
-		      ibuffer-filter-format-alist
-		    ibuffer-compiled-filter-formats))))))
+        (if uncompiledp ibuffer-formats ibuffer-compiled-formats)
+      (cadr (assq name (if uncompiledp ibuffer-filter-format-alist ibuffer-compiled-filter-formats))))))
 
 (defun ibuffer-current-format (&optional uncompiledp)
   (or ibuffer-current-format
@@ -1443,38 +1435,44 @@ If point is on a group name, this function operates on that group."
 
 (defvar-local ibuffer--name-width nil)
 
-(defun ibuffer--fit-names (buffers)
-  "Leave room for flags, Size, Mode and part of the path in the stock format."
-  (let ((width
-         (when (eq ibuffer-formats (custom--standard-value 'ibuffer-formats))
-           (let ((longest (cl-loop for (buf) in buffers maximize (string-width (buffer-name buf)))))
-             (max 18 (min 60 (or longest 0) (- (window-body-width (get-buffer-window)) 58)))))))
+(defun ibuffer--name-room (columns name path)
+  "Name width for COLUMNS and the longest NAME and PATH in the stock format.
+Flags and icon take 7 columns, Size and Mode with their spaces 28.
+Keep at least 20 for Filename/Process and at least 18 for Name."
+  (max 18 (min name 60 (- columns 35 (max 20 path)))))
+
+(defvar-local ibuffer--name-limits nil "Longest name and path among the rows shown.")
+
+(defun ibuffer--measure-names (groups)
+  "Measure the stock format once per listing, excluding collapsed groups."
+  (when (and (zerop (or ibuffer-current-format 0)) (eq (ibuffer-active-formats-name) :ibuffer-formats)
+             (eq ibuffer-formats (custom--standard-value 'ibuffer-formats)))
+    (let ((name 0) (path 0))
+      (dolist (group groups)
+        (unless (member (car group) ibuffer-hidden-filter-groups)
+          (pcase-dolist (`(,buf . ,mark) (cdr group))
+            (setq name (max name (string-width (buffer-name buf)))
+                  path (max path (string-width (ibuffer-make-column-filename buf mark)))))))
+      (list name path))))
+
+(defun ibuffer--fit-names ()
+  "Recompile the format only when its name width changes."
+  (let ((width (and ibuffer--name-limits
+                    (apply #'ibuffer--name-room (romacs-fit-columns) ibuffer--name-limits))))
     (unless (eq ibuffer--name-width width)
-      (setq ibuffer--name-width width ibuffer-compiled-formats nil))))
+      (setq ibuffer--name-width width ibuffer-compiled-formats nil)
+      t)))
 
 (defun ibuffer-expand-format-entry (form)
-  (when (and ibuffer--name-width (eq form (assq 'name (car ibuffer-formats))))
-    (setq form (list 'name ibuffer--name-width ibuffer--name-width :left :elide)))
-  (if (or (consp form)
-	  (symbolp form))
-      (let ((sym (intern (concat "ibuffer-make-column-"
-				 (symbol-name (if (consp form)
-						  (car form)
-						form))))))
-	(unless (or (fboundp sym)
-		    (assq sym ibuffer-inline-columns))
-	  (error "Unknown column %s in ibuffer-formats" form))
-	(let (min max align elide)
-	  (if (consp form)
-	      (setq min (or (nth 1 form) 0)
-		    max (or (nth 2 form) -1)
-		    align (or (nth 3 form) :left)
-		    elide (or (nth 4 form) nil))
-	    (setq min 0
-		  max -1
-		  align :left
-		  elide nil))
-	  (list sym min max align elide)))
+  (if (or (consp form) (symbolp form))
+      (let* ((column (if (consp form) form (list form)))
+             (sym (intern (concat "ibuffer-make-column-" (symbol-name (car column))))))
+        (unless (or (fboundp sym) (assq sym ibuffer-inline-columns))
+          (error "Unknown column %s in ibuffer-formats" form))
+        (if (and ibuffer--name-width (eq form (assq 'name (car ibuffer-formats))))
+            (list sym ibuffer--name-width ibuffer--name-width :left :middle)
+          (list sym (or (nth 1 column) 0) (or (nth 2 column) -1)
+                (or (nth 3 column) :left) (nth 4 column))))
     form))
 
 (defun ibuffer-compile-make-eliding-form (strvar elide from-end-p)
@@ -1525,12 +1523,7 @@ If point is on a group name, this function operates on that group."
        (if (stringp form)
 	   ;; It's a string; all we need to do is insert it.
 	   `(insert ,form)
-	 (let* ((form (ibuffer-expand-format-entry form))
-		(sym (nth 0 form))
-		(min (nth 1 form))
-		(max (nth 2 form))
-		(align (nth 3 form))
-		(elide (nth 4 form)))
+         (pcase-let ((`(,sym ,min ,max ,align ,elide) (ibuffer-expand-format-entry form)))
 	   (let* ((from-end-p (when (minusp min)
 				(setq min (- min))
 				t))
@@ -1572,7 +1565,7 @@ If point is on a group name, this function operates on that group."
 				      ,(ibuffer-compile-make-eliding-form
                                         'str elide from-end-p)))))
 	     ;; Now, put these forms together with the rest of the code.
-	     (let ((callform
+	     (let* ((raw
 		    ;; Is this an "inline" column?  This means we have
 		    ;; to get the code from the
 		    ;; `ibuffer-inline-columns' alist and insert it
@@ -1581,6 +1574,7 @@ If point is on a group name, this function operates on that group."
                     (if-let* ((it (assq sym ibuffer-inline-columns)))
 			(nth 1 it)
 		      `(or (,sym buffer mark) "")))
+                    (callform (if (eq elide :middle) `(romacs-truncate-middle ,raw ,max) raw))
 		   ;; You're not expected to understand this.  Hell, I
 		   ;; don't even understand it, and I wrote it five
 		   ;; minutes ago.
@@ -2265,18 +2259,9 @@ If optional arg SILENT is non-nil, do not display progress messages."
   (unless ibuffer-sorting-functions-alist
     ;; make sure the sorting functions are loaded
     (require 'ibuf-ext))
-  (let* ((sortdat (assq ibuffer-sorting-mode
-			ibuffer-sorting-functions-alist))
-	 (func (nth 2 sortdat)))
-    (let ((result
-	   ;; actually sort the buffers
-	   (if (and sortdat func)
-	       (sort bmarklist func)
-	     bmarklist)))
-      ;; perhaps reverse the sorted buffer list
-      (if ibuffer-sorting-reversep
-	  (nreverse result)
-	result))))
+  (let* ((order (nth 2 (assq ibuffer-sorting-mode ibuffer-sorting-functions-alist)))
+         (result (if order (sort bmarklist order) bmarklist)))
+    (if ibuffer-sorting-reversep (nreverse result) result)))
 
 (defun ibuffer-insert-filter-group (name display-name filter-string format bmarklist)
   "Insert the rows for NAME, leaving out the heading if DISPLAY-NAME is nil."
@@ -2307,15 +2292,20 @@ If optional arg SILENT is non-nil, do not display progress messages."
 
 (defun ibuffer-redisplay-engine (bmarklist &optional _ignore)
   (ibuffer-assert-ibuffer-mode)
-  (ibuffer--fit-names bmarklist)
+  (let ((groups (ibuffer--shown-groups bmarklist)))
+    (setq ibuffer--name-limits (ibuffer--measure-names groups))
+    (ibuffer--fit-names)
+    (ibuffer--draw-groups groups nil)))
+
+(defun ibuffer--draw-groups (groups refit)
+  "On REFIT the rows of GROUPS are already in display order."
   (let* ((format (ibuffer-current-format))
 	 (--ibuffer-expanded-format (mapcar #'ibuffer-expand-format-entry
 					    (ibuffer-current-format t)))
 	 (orig (count-lines (point-min) (point)))
 	 ;; Inhibit font-lock caching tricks, since we're modifying the
 	 ;; entire buffer at once
-	 (inhibit-modification-hooks t)
-         (groups (ibuffer--shown-groups bmarklist)))
+	 (inhibit-modification-hooks t))
     (ibuffer-clear-summary-columns --ibuffer-expanded-format)
     (unwind-protect
 	(progn
@@ -2328,7 +2318,7 @@ If optional arg SILENT is non-nil, do not display progress messages."
                    (heading (or hidden (cdr groups) (not (equal name "Default")))))
               (ibuffer-insert-filter-group
                name (and heading name) (and heading (ibuffer-format-filter-group-data name))
-               format (unless hidden (ibuffer-sort-bufferlist (cdr group))))))
+               format (unless hidden (if refit (cdr group) (ibuffer-sort-bufferlist (cdr group)))))))
 	  (ibuffer-update-title-and-summary --ibuffer-expanded-format))
       (setq buffer-read-only t)
       (set-buffer-modified-p ibuffer-did-modification)
@@ -2464,13 +2454,19 @@ Beside the column titles they do where they fit whole."
       (<= (+ ibuffer--titles-width (string-width (ibuffer--filter-text))) (window-width))
     header-line-format))
 
-(defun ibuffer--refit-filters (window)
-  "Place the filters anew in WINDOW, whose size changed.
-The pane header keeps a text until its buffer asks for another."
-  (with-selected-window window
-    (when (and ibuffer--name-width (/= (window-old-pixel-width window) (window-pixel-width window)))
-      (ibuffer-redisplay t))
-    (force-mode-line-update)))
+(defun ibuffer--refit-filters (&optional _window)
+  "Refit the list to its windows without moving any window to another row."
+  (when (ibuffer--fit-names)
+    (romacs-list-keep-places
+     (lambda (window) (cons (line-number-at-pos (window-start window)) (line-number-at-pos)))
+     (lambda (window place)
+       (goto-char (point-min))
+       (forward-line (1- (car place)))
+       (set-window-start window (point) t)
+       (forward-line (- (cdr place) (car place))))
+     (lambda () (ibuffer--draw-groups (ibuffer--shown-groups (ibuffer-current-state-list)) t)))
+    (romacs-list-highlight))
+  (force-mode-line-update))
 
 (defun ibuffer--row-name ()
   "What names the row at point, a buffer's or a filter group's, or nil."
@@ -2692,7 +2688,8 @@ will be inserted before the group at point."
           `("" header-line-indent
             ,(propertize " " 'display '(space :align-to header-line-indent-width))
             ,mode-name ,@state (:eval (ibuffer--filter-construct)))))
-  (add-hook 'window-size-change-functions #'ibuffer--refit-filters nil t)
+  (dolist (hook '(window-size-change-functions window-buffer-change-functions romacs-window-left-hook text-scale-mode-hook))
+    (add-hook hook #'ibuffer--refit-filters nil t))
 
   (setq buffer-read-only t)
   (buffer-disable-undo)
