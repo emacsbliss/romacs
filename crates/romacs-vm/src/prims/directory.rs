@@ -500,6 +500,37 @@ pub(super) mod wait_tests {
         }
     }
 
+    /// A quit during user lookup must reach the scan before it asks for
+    /// the group. The first result poll would otherwise hide the delay.
+    #[test]
+    fn a_quit_in_place_during_user_lookup_prevents_group_lookup() -> std::io::Result<()> {
+        use crate::host::{Since, as_evaluator, blocking_now, take_blocked_by};
+        use crate::quit::query_polls;
+        fn teardown() {
+            if blocking_now().is_some_and(|call| call.api == "getpwuid") {
+                // Trigger the single probe armed by query_polls::press.
+                assert!(super::NativeStop::never().due());
+            }
+        }
+
+        let dir = tempfile::tempdir()?;
+        let mut vm = vm();
+        // COUNT takes just the synthetic dot, so no directory read probes for quit.
+        let form = format!("(length (directory-files-and-attributes {:?} nil nil nil 'string 1))", dir.path());
+        let (answer, calls) = as_evaluator(Some(teardown), || {
+            let _ = take_blocked_by(Since::Take);
+            let (answer, _) = query_polls::press(&vm.quit_signal(), 1, || {
+                text(&mut vm, &format!("(condition-case nil {form} (quit 'quit))"))
+            });
+            (answer, take_blocked_by(Since::Take))
+        });
+        assert_eq!(answer, "quit");
+        let count = |api| calls.iter().filter(|t| t.api == api).map(|t| t.calls).sum::<u64>();
+        assert_eq!([count("getpwuid"), count("getgrgid")], [1, 0]);
+        assert_eq!(text(&mut vm, &form), "1");
+        Ok(())
+    }
+
     #[test]
     fn directory_files_waits_and_answers_sorted_exact_bytes() {
         held_then_released(r#"(directory-files DIR nil "\\`[^.]")"#, "(mapcar (lambda (s) (append s nil)) r)",
