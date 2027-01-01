@@ -331,9 +331,13 @@ Only FIRST, the document's first line, can start front matter."
      ((eq block 'unknown) block)
      (block (unless (string-match-p block line) block))
      ((and first (equal line "---")) (rx bos (or "---" "...") eos))
-     ((string-match-p (rx bos (* blank) "```") line) (rx bos (* blank) "```" (* blank) eos))
-     ((string-match-p (rx bos (* blank) "~~~") line) (rx bos (* blank) "~~~" (* blank) eos))
-     ((string-match-p (rx bos (* blank) "#+begin_") line) (rx bos (* blank) "#+end_"))
+     ((and first (equal line "+++")) (rx bos "+++" eos))
+     ((string-match (rx bos (* blank) (group (or (>= 3 "`") (>= 3 "~")))) line)
+      (concat (rx bos (* blank)) (match-string 1 line) (rx (* blank) eos)))
+     ((string-match (rx bos (* blank) "#+begin_" (group (+ (any alnum "_-")))) line)
+      (concat (rx bos (* blank) "#+end_") (match-string 1 line) (rx (* blank) eos)))
+     ((string-match-p (rx bos (* blank) ":" (+ (any alnum "_-")) ":" (* blank) eos) line)
+      (rx bos (* blank) ":end:" (* blank) eos))
      ((string-match-p (rx bos (* blank) "\\begin{") line) (rx bos (* blank) "\\end{")))))
 
 (defun romacs-complete--preview-block-at (start)
@@ -342,7 +346,7 @@ Only FIRST, the document's first line, can start front matter."
     (save-excursion
       (goto-char (point-min))
       (let (block)
-        (while (re-search-forward (rx bol (* blank) (any "#`~\\.-")) start t)
+        (while (re-search-forward (rx bol (* blank) (any "#`~\\.:+-")) start t)
           (setq block (romacs-complete--preview-block
                        block (buffer-substring-no-properties (match-beginning 0) (pos-eol))
                        (= (match-beginning 0) (point-min)))))
@@ -352,7 +356,9 @@ Only FIRST, the document's first line, can start front matter."
   "Exclude structure and alignment, including tables in documentation."
   (not (string-match-p
         (rx (or (seq bos (or eos blank ">" "<" "#" ":" "[" "\\" "(fn " "---" "==="
-                             "SCHEDULED:" "DEADLINE:" "CLOSED:"
+                             "SCHEDULED:" "DEADLINE:" "CLOSED:" "http://" "https://"
+                             (seq (= 4 digit) "-" (= 2 digit) "-") (seq (= 2 digit) ":" (= 2 digit) ":")
+                             (seq (+ (not (any ", "))) "," (not blank))
                              (seq (or (+ "*") "-" "+" (seq (+ digit) (any ")."))) blank)))
                 (seq (or blank "\\") eos) "|" "\t" (seq (not (any ".!?")) "  ")))
         line)))
@@ -389,6 +395,10 @@ Join only where the next word would have passed a typical fill column."
   '(("el" . emacs-lisp-mode) ("py" . python-mode) ("c" . c-mode) ("rs" . rust-ts-mode)
     ("org" . org-mode) ("md" . romacs-markdown-mode)))
 
+(defun romacs-complete--preview-mode-p (mode)
+  "Accept the file modes and their shipped tree-sitter replacements."
+  (or (memq mode '(python-ts-mode c-ts-mode)) (rassq mode romacs-complete--preview-modes)))
+
 (defun romacs-complete--buffer-text (lines deliver)
   "Show LINES around point before sending the visible excerpt to a worker."
   (save-excursion
@@ -413,11 +423,11 @@ Join only where the next word would have passed a typical fill column."
         (if page
             (funcall deliver (propertize (string-trim-left text) 'romacs-preview-prose t))
           (funcall show text)
-          (when (and (rassq major-mode romacs-complete--preview-modes)
+          (when (and (romacs-complete--preview-mode-p major-mode)
                      (not (get-text-property start 'fontified))
                      (romacs-complete--short-head-p text))
             (romacs-complete--request 'romacs-complete--colour-head
-                                      (list major-mode (substring-no-properties text)) show)))))))
+                                      (list major-mode (substring-no-properties text) block) show)))))))
 
 (defun romacs-complete--buffer-preview (name width lines deliver)
   "Show a bounded excerpt at point or the saved image, leaving NAME where it is."
@@ -443,29 +453,35 @@ Join only where the next word would have passed a typical fill column."
 (declare-function org-do-emphasis-faces "org" (limit))
 (declare-function romacs-markdown--fontify-buffer "markdown.rs" (beg end faces))
 
-(defun romacs-complete--colour-org ()
-  "Apply heading and emphasis faces without starting Org or activating links."
+(defun romacs-complete--colour-org (block)
+  "Colour headings and ordinary text, leaving literal lines in BLOCK alone."
   (require 'org)
   (require 'org-element)
   (goto-char (point-min))
-  (while (re-search-forward org-heading-regexp nil t)
-    (let ((level (- (match-end 1) (match-beginning 1) 1)))
-      (put-text-property (match-beginning 0) (match-end 0)
-                         'face (nth (% level (length org-level-faces)) org-level-faces))))
-  (goto-char (point-min))
-  (let ((org-hide-emphasis-markers t))
-    (while (org-do-emphasis-faces (point-max)))))
+  (let ((org-hide-emphasis-markers nil))
+    (while (not (eobp))
+      (let* ((end (pos-eol))
+             (next (romacs-complete--preview-block block (buffer-substring-no-properties (point) end) (bobp))))
+        (unless (or block next (looking-at-p (rx (* blank) (any "#:"))))
+          (when (looking-at org-heading-regexp)
+            (let ((level (- (match-end 1) (match-beginning 1) 1)))
+              (put-text-property (point) end 'face (nth (% level (length org-level-faces)) org-level-faces))))
+          (save-restriction
+            (narrow-to-region (point) end)
+            (while (org-do-emphasis-faces end))))
+        (setq block next)
+        (forward-line)))))
 
-(defun romacs-complete--colour-head (mode text)
+(defun romacs-complete--colour-head (mode text &optional block)
   "Colour a short excerpt in the worker.  TEXT never selects a mode.
 Start code modes on an empty buffer.  For markup use just the passive
 formatters, ignoring document settings and embedded languages."
-  (or (and (rassq mode romacs-complete--preview-modes) (romacs-complete--short-head-p text)
+  (or (and (romacs-complete--preview-mode-p mode) (romacs-complete--short-head-p text)
            (ignore-errors
              (with-temp-buffer
                (let ((inhibit-message t) (message-log-max nil))
                  (pcase mode
-                   ('org-mode (insert text) (romacs-complete--colour-org))
+                   ('org-mode (insert text) (romacs-complete--colour-org block))
                    ('romacs-markdown-mode
                     (require 'romacs-markdown)
                     (insert text)
