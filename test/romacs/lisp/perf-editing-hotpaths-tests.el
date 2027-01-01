@@ -155,6 +155,68 @@
       (should (= (eglot-move-to-utf-16-linepos 6) (+ bol 4)))
       (should (= (eglot-move-to-utf-16-linepos 99) (+ bol 4))))))
 
+(defun perf-1d--step-to-utf-8-linepos (n)
+  "Move to byte N of the line one character at a time."
+  (let* ((bol (pos-bol))
+         (eol (pos-eol))
+         (goal (+ (position-bytes bol) n)))
+    (goto-char bol)
+    (while (and (< (position-bytes (point)) goal) (< (point) eol))
+      ;; A raw byte is one byte to the server and two in the buffer.
+      (when (>= (char-after) #x3fff80) (setq goal (1+ goal)))
+      (forward-char 1))
+    (point)))
+
+(ert-deftest perf-1d-eglot-utf-8-linepos-matches-stepping ()
+  "Moving over whole spans stops where single steps do, on any text."
+  (random "utf-8-linepos")
+  (let ((pieces '("a" "xyz " "\t" "é" "α" "ﬁ" "日本" "😀" "\x10ffff"
+                  "\x3fff80" "\x3fffe9\x3fffff\x3fff80" "e\u0301")))
+    (dotimes (_ 60)
+      (with-temp-buffer
+        (insert "é\x3fff80 before\n")
+        (let ((line (point)))
+          (dotimes (_ (random 12))
+            (insert (nth (random (length pieces)) pieces)))
+          (let ((end (point)))
+            (insert "\nafter é\n")
+            (dolist (range (list (cons (point-min) (point-max))
+                                 (cons (+ line (random (1+ (- end line)))) end)
+                                 (cons line (+ line (random (1+ (- end line)))))))
+              (save-restriction
+                (narrow-to-region (car range) (cdr range))
+                (let ((start (max line (point-min))))
+                  (cl-loop
+                   for n from -3 to (+ 6 (- (position-bytes (min end (point-max)))
+                                            (position-bytes start)))
+                   do (should (= (progn (goto-char start)
+                                        (eglot-move-to-utf-8-linepos n))
+                                 (progn (goto-char start)
+                                        (perf-1d--step-to-utf-8-linepos n)))))
+                  ;; The column Eglot gives a position leads back to it.
+                  (cl-loop for pos from start to (min end (point-max)) do
+                           (goto-char pos)
+                           (should (= (eglot-move-to-utf-8-linepos
+                                       (eglot-utf-8-linepos))
+                                      pos))))))))))))
+
+(ert-deftest perf-1d-eglot-utf-8-linepos-moves-over-spans ()
+  "The steps taken for one column do not grow with the column."
+  (let ((asked 0)
+        (position-bytes (symbol-function 'position-bytes)))
+    (cl-letf (((symbol-function 'position-bytes)
+               (lambda (pos) (cl-incf asked) (funcall position-bytes pos))))
+      (with-temp-buffer
+        (insert (apply #'concat (make-list 200 "α😀 ")))
+        (let (counts)
+          (dolist (n '(70 700 1400))
+            (setq asked 0)
+            (should (= (eglot-move-to-utf-8-linepos n) (1+ (* 3 (/ n 7)))))
+            (push asked counts)
+            ;; Inside a character it goes on to the next one.
+            (should (= (eglot-move-to-utf-8-linepos (- n 2)) (* 3 (/ n 7)))))
+          (should (< 0 (apply #'min counts) (1+ (apply #'max counts)) 10)))))))
+
 (ert-deftest perf-1d-eglot-apply-text-edits-edge-cases ()
   "Monotonic bulk LSP edits handle unsorted, same-line, eobp, emoji, and narrowing."
   (with-temp-buffer
