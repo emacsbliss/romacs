@@ -134,7 +134,13 @@
      ;; A mode command shows its mode's icon; other commands keep the column.
      (should (equal (substring-no-properties (romacs-icons-for-completion 'command "emacs-lisp-mode")) (funcall icon "nf-custom-emacs")))
      (should (equal (substring-no-properties (romacs-icons-for-completion 'command "find-file")) (funcall icon "nf-md-folder_open_outline")))
-     (should (equal (romacs-icons-for-completion 'command "ignore") "  "))
+     ;; One that says nothing of itself has a quiet dot, so the column has
+     ;; no holes; a menu, which shows icons only to tell rows apart, none.
+     (let ((none (romacs-icons-for-completion 'command "ignore")))
+       (should (equal (substring-no-properties none) "• "))
+       (should (memq 'romacs-icons-dim (ensure-list (get-text-property 0 'face none)))))
+     (let ((romacs-icons-ascii t)) (should (equal (substring-no-properties (romacs-icons-for-completion 'command "ignore")) ". ")))
+     (should-not (romacs-icons-for-command 'ignore))
      (should (equal (romacs-icons-for-completion 'buffer "no such buffer") "  "))
      (should (equal (substring-no-properties
                      (romacs-icons-for-completion 'multi-category (propertize "x" 'multi-category '(file . "b.rs"))))

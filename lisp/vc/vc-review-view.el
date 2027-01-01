@@ -31,7 +31,7 @@
   "A branch's name.")
 (defface vc-review-detached '((t :inherit font-lock-comment-face))
   "A detached worktree's commit.")
-(defface vc-review-ahead '((t :inherit success))
+(defface vc-review-ahead '((t :inherit romacs-ui-success))
   "The commits a branch has that the trunk lacks.")
 (defface vc-review-behind '((t :inherit warning))
   "The commits the trunk has that a branch lacks.")
