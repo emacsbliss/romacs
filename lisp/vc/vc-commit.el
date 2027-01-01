@@ -177,7 +177,10 @@ NOW is the listing time.  HIGHLIGHT marks matching message text."
      (vc-commit--info
       (insert (vc-commit-format-view vc-commit--info (float-time) vc-commit--highlight (max 18 (- width 4)))))
      (t
-      (insert (propertize "  Reading commit...\n" 'face 'shadow))))
+      (insert (propertize (cond (vc-commit--reading "  Reading commit...\n")
+                                (vc-commit--pending "  Read stopped.\n")
+                                (t "  No commit.\n"))
+                          'face 'shadow))))
     (goto-char (min pos (point-max)))
     (force-mode-line-update)))
 
@@ -191,18 +194,20 @@ NOW is the listing time.  HIGHLIGHT marks matching message text."
 (add-hook 'romacs-icons-refresh-hook #'vc-commit--refresh-icons)
 
 (defun vc-commit--resume (window)
-  "Resume an interrupted restore when WINDOW shows the inspector again."
+  "Resume an interrupted first read when WINDOW shows the inspector again."
   (when (and (window-live-p window) (eq (window-buffer window) (current-buffer)))
     (remove-hook 'window-buffer-change-functions #'vc-commit--resume t)
-    (romacs-desktop-view-refill)))
+    (when (and vc-commit--pending (not vc-commit--reading))
+      (vc-commit-refresh))))
 
 (defun vc-commit--stop ()
-  "Discard an outstanding read without changing the displayed commit."
-  ;; The quit hook runs while the window still shows this buffer.
-  (when (and vc-commit--reading (romacs-desktop-view-recipe))
-    (add-hook 'window-buffer-change-functions #'vc-commit--resume nil t))
+  "Keep the displayed commit, or the interrupted first request for retry."
   (vc-request-drop 'vc-commit--reading)
-  (setq vc-commit--pending nil))
+  (cond (vc-commit--id (setq vc-commit--pending nil))
+        (vc-commit--pending
+         ;; The quit hook runs while the window still shows this buffer.
+         (add-hook 'window-buffer-change-functions #'vc-commit--resume nil t)
+         (vc-commit--render))))
 
 (defun vc-commit--present (id highlight log info error)
   "Replace the pane and its command targets with ID's INFO or ERROR.
@@ -221,12 +226,14 @@ HIGHLIGHT and LOG belong to the same selection as the message."
   (let ((request (list id highlight log)))
     (setq vc-commit--pending request)
     (cl-labels ((finish (info error)
-                  (setq vc-commit--pending nil)
                   ;; A restored log may still be waiting for its rows.
-                  (unless (and (not (romacs-desktop-view-recipe))
-                               (eq log (window-buffer (selected-window)))
-                               (not (equal id (with-current-buffer log
-                                                (get-text-property (pos-bol) 'romacs-list-id)))))
+                  (if (and (not (romacs-desktop-view-recipe))
+                           (eq log (window-buffer (selected-window)))
+                           (not (equal id (with-current-buffer log
+                                            (get-text-property (pos-bol) 'romacs-list-id)))))
+                      ;; Until the first commit is shown, refresh retries this request.
+                      (when vc-commit--id (setq vc-commit--pending nil))
+                    (setq vc-commit--pending nil)
                     (vc-commit--present id highlight log info error)
                     (when info (romacs-desktop-view-settle)))))
       (condition-case failure
@@ -235,7 +242,7 @@ HIGHLIGHT and LOG belong to the same selection as the message."
          (if (eq vc-commit--pending request)
              (finish nil (error-message-string failure))
            (signal (car failure) (cdr failure)))))))
-  (when (and vc-commit--reading (zerop (buffer-size)))
+  (when (and vc-commit--reading (not vc-commit--id))
     (vc-commit--render)))
 
 (defun vc-commit-refresh ()
