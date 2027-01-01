@@ -343,8 +343,8 @@ shows all of it.  A bounded part of TEXT is read, its end for the outcome."
       (let ((outcome (romacs-agent-log--outcome (substring text (- size (min size limit))) limit)))
         (concat (string-trim-right (truncate-string-to-width row (- limit (string-width outcome) 1))) "…" outcome)))))
 
-(defconst romacs-agent-log--outcome-regexp " · [^·\n\r]+\\'\\| +\\+[0-9]+\\(?: −[0-9]+\\)?\\(?: [^ [:alnum:]]+\\)?\\'"
-  "What a row says last: its lines, or those changed and their bar.")
+(defconst romacs-agent-log--outcome-regexp " · [^·\n\r]+\\'\\| +\\+[0-9]+\\(?: −[0-9]+\\)?\\'"
+  "What a row says last: its lines, or those changed.")
 
 (defun romacs-agent-log--outcome (row limit)
   "What ROW, cut to LIMIT columns, says last: its outcome, unless that is long."

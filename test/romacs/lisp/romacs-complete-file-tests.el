@@ -501,6 +501,47 @@
     (goto-char (point-max))
     (should (string-search "Headline" (romacs-complete-file-tests--preview)))))
 
+(defun romacs-complete-file-tests--docstring (coloured)
+  (with-temp-buffer
+    (emacs-lisp-mode)
+    (insert "(defun here (x)\n  \"Starts.\n" (apply #'concat (make-list 12 "Docstring words\n"))
+            "Near the end.\"\n  (when x (setq y 1)))\n(defvar z 1)\n" (make-string 22 ?\n))
+    (goto-char (point-min))
+    (search-forward "Near")
+    (when coloured
+      (font-lock-ensure 1 (pos-eol 3))
+      (put-text-property 1 (pos-eol 3) 'fontified t))
+    (let ((text (romacs-complete-file-tests--preview)))
+      (should (eq (get-text-property (string-search "Near" text) 'face text) 'font-lock-doc-face))
+      (should (eq (get-text-property (string-search "when" text) 'face text) 'font-lock-keyword-face)))))
+
+(ert-deftest romacs-complete-preview-preserves-docstring-context ()
+  (romacs-complete-file-tests--docstring t))
+
+(ert-deftest romacs-complete-preview-cold-docstring ()
+  (romacs-complete-file-tests--docstring nil))
+
+(ert-deftest romacs-complete-preview-keeps-deep-org-heading ()
+  (with-temp-buffer
+    (org-mode)
+    (insert (make-string 5000 ?x) (make-string 10 ?\n) "* Shown\nmore\n")
+    (goto-char (point-min))
+    (search-forward "Shown")
+    (font-lock-ensure (pos-bol) (pos-eol))
+    (put-text-property (pos-bol) (pos-eol) 'fontified t)
+    (let ((text (romacs-complete-file-tests--preview)))
+      (should (equal (get-text-property (1- (point)) 'face)
+                     (get-text-property (string-search "Shown" text) 'face text))))))
+
+(ert-deftest romacs-complete-preview-org-pretty-scripts ()
+  (with-temp-buffer
+    (insert "E = mc^2 and H_2O\n")
+    (org-mode)
+    (setq-local org-pretty-entities t)
+    (font-lock-ensure)
+    (put-text-property 1 (point-max) 'fontified t)
+    (should (string-search "E = mc2 and H2O" (romacs-complete-file-tests--preview)))))
+
 (ert-deftest romacs-complete-preview-org-title-at-point ()
   (require 'org-presentation-blocks)
   (with-temp-buffer
@@ -530,10 +571,11 @@
   (require 'romacs-markdown-mode)
   (with-temp-buffer
     (romacs-markdown-mode)
-    (insert "Introduction\n\n# Section\n")
+    (insert (propertize "Introduction" 'face 'bold) "\n\n# Section\n")
     (goto-char (point-min))
     (put-text-property (point-min) (pos-bol 2) 'fontified t)
     (let ((body (romacs-complete-file-tests--preview)))
+      (should (eq (get-text-property (string-search "Introduction" body) 'face body) 'bold))
       (should (get-text-property (string-search "Section" body) 'face body)))))
 
 (ert-deftest romacs-complete-preview-colours-an-unseen-buffer ()

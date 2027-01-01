@@ -311,6 +311,13 @@ callback for its snapshot.  It runs in the reader, after a short idle.")
                  (concat (romacs-complete--preview-heading 'command name (if key (key-description key) "") width)
                          (when doc (romacs-complete-preview-prose doc))))))))
 
+(defun romacs-complete--replacement (display)
+  "Keep DISPLAY unless it only changes the size or position of the text."
+  (when display
+    (let ((specs (if (or (vectorp display) (consp (car-safe display))) display (list display))))
+      (unless (seq-every-p (lambda (spec) (memq (car-safe spec) '(raise height min-width space-width))) specs)
+        display))))
+
 (defun romacs-complete--excerpt-part (at next display)
   "Copy visible text between AT and NEXT, replacing DISPLAY gaps with blanks."
   (unless (or (get-char-property at 'romacs-secret) (get-char-property at 'invisible))
@@ -319,6 +326,8 @@ callback for its snapshot.  It runs in the reader, after a short idle.")
       (let ((text (buffer-substring-no-properties at next)))
         (when-let* ((face (get-char-property at 'face)))
           (put-text-property 0 (length text) 'face face text))
+        (when (eq (get-text-property at 'fontified) t)
+          (put-text-property 0 (length text) 'fontified t text))
         text))
      ((and (stringp display) (string-blank-p display)) (make-string (length display) ?\s))
      ((or (memq (car-safe display) '(space margin align-to))
@@ -328,9 +337,7 @@ callback for its snapshot.  It runs in the reader, after a short idle.")
   "Take only visible text with its faces from AT to END."
   (let ((page (bound-and-true-p romacs-page-mode)) parts)
     (while (< at end)
-      ;; A raised line still displays its text, including any changes of visibility.
-      (let* ((display (get-char-property at 'display))
-             (replacement (unless (eq (car-safe display) 'raise) display))
+      (let* ((replacement (romacs-complete--replacement (get-char-property at 'display)))
              (next (if replacement (next-single-char-property-change at 'display nil end)
                      (next-char-property-change at end))))
         (when (and page (> at (point-min)))
@@ -441,8 +448,33 @@ Join only where the next word would have passed a typical fill column."
   "Accept the file modes and their shipped tree-sitter replacements."
   (or (memq mode '(python-ts-mode c-ts-mode)) (rassq mode romacs-complete--preview-modes)))
 
+(defun romacs-complete--keep-fontified (body coloured)
+  "Keep BODY's fontified runs when filling gaps with COLOURED markup."
+  (when (equal body coloured)
+    (let ((at 0) (end (length body)))
+      (while (setq at (text-property-any at end 'fontified t body))
+        (let ((next (next-property-change at body end)))
+          (put-text-property at next 'face (get-text-property at 'face body) coloured)
+          (setq at next))))
+    coloured))
+
+(defconst romacs-complete--colour-limit 4096
+  "Maximum number of characters to colour in a preview.")
+
+(defun romacs-complete--colour-code (start end text deliver)
+  "Only parse cold code with its opening context, within the file preview limit."
+  (when (and (<= (- end (point-min)) romacs-complete--colour-limit)
+             (not (text-property-any start end 'fontified t)))
+    (let* ((prefix (romacs-complete--visible-text (point-min) start))
+           (head (substring-no-properties (concat prefix text))))
+      (when (romacs-complete--colourable-p major-mode head)
+        (romacs-complete--request
+         'romacs-complete--colour-head (list major-mode head)
+         (lambda (answer)
+           (when (equal head answer) (funcall deliver (substring answer (length prefix))))))))))
+
 (defun romacs-complete--buffer-text (lines deliver)
-  "Show LINES around point before sending the visible excerpt to a worker."
+  "Show LINES around point.  Fill in missing colours only with known context."
   (save-excursion
     (let* ((page (bound-and-true-p romacs-page-mode))
            (prose (and (not page) (derived-mode-p 'text-mode) (romacs-complete--prose-file-p buffer-file-name)))
@@ -462,17 +494,21 @@ Join only where the next word would have passed a typical fill column."
              (block (and prose (romacs-complete--preview-block-at start)))
              (body (if prose (romacs-complete-preview-prose text block) text))
              (show (lambda (result)
-                     (when result (funcall deliver (if prose (romacs-complete-preview-prose result block) result))))))
+                     (when-let* ((coloured (romacs-complete--keep-fontified body result)))
+                       (funcall deliver coloured)))))
         (if (or page (derived-mode-p 'messages-buffer-mode))
             (funcall deliver (propertize (if page (string-trim-left text) text) 'romacs-preview-prose t))
           (funcall deliver body)
           (when (and (romacs-complete--preview-mode-p major-mode)
-                     (text-property-not-all start end 'fontified t)
-                     (romacs-complete--colourable-p major-mode text))
-            (if (eq major-mode 'org-mode)
-                (romacs-complete--request-org body block deliver)
-              (romacs-complete--request 'romacs-complete--colour-head
-                                        (list major-mode (substring-no-properties text) block) show))))))))
+                     (not (or (buffer-narrowed-p) (eq block 'unknown)))
+                     (text-property-not-all start end 'fontified t))
+            (pcase major-mode
+              ('org-mode (romacs-complete--request-org body block show))
+              ('romacs-markdown-mode
+               (romacs-complete--request
+                'romacs-complete--colour-head (list major-mode (substring-no-properties text))
+                (lambda (answer) (when answer (funcall show (romacs-complete-preview-prose answer block))))))
+              (_ (romacs-complete--colour-code start end text deliver)))))))))
 
 (defun romacs-complete--buffer-preview (name width lines deliver)
   "Show a bounded excerpt at point or the saved image, leaving NAME where it is."
@@ -487,9 +523,6 @@ Join only where the next word would have passed a typical fill column."
             (romacs-complete--request-file buffer-file-name width lines deliver))
            (t (romacs-complete--buffer-text lines (lambda (body) (funcall deliver (concat heading body))))))))
     (funcall deliver nil)))
-
-(defconst romacs-complete--colour-limit 4096
-  "Maximum number of characters to colour in a preview.")
 
 (defun romacs-complete--colourable-p (mode text)
   "Colour markup by prefix, and code only for small, short-lined excerpts."
