@@ -17,7 +17,7 @@
 
 (defconst vc-git--commit-info-format
   "%H%x00%h%x00%P%x00%D%x00%aN%x00%aE%x00%at%x00%cN%x00%ct%x00%s%x00%b%x00"
-  "Commit fields separated by NUL, then raw file records and numstat.")
+  "NUL-separated commit fields, then raw, numstat and shortstat lines.")
 
 (defun vc-git--log-filter-args (scope)
   "Return git log filter flags for SCOPE's search and filter keys."
@@ -104,13 +104,53 @@ DONE receives nil when complete or the error."
           :author author :time (string-to-number time)
           :subject (string-join subject "\0"))))
 
-(defun vc-git--commit-info-parse (text)
-  "Parse `vc-git--commit-info-format' output TEXT into a commit-info plist."
-  (pcase-let ((`(,id ,short ,parents ,refs ,author ,email ,time ,committer ,ctime ,subject ,body . ,stat)
-               (split-string text "\0")))
-    ;; The format terminator and the separator before the first raw record.
-    (when (equal (car stat) "") (pop stat))
-    (when stat (setq stat (cons (string-trim-left (car stat) "\n+") (cdr stat))))
+(defconst vc-git--commit-preview-limit 32
+  "Maximum number of files returned automatically for a log selection.")
+
+(defun vc-git--commit-lines (count)
+  "Read COUNT lines here, leaving the rest in the process buffer."
+  (let ((start (point)))
+    (forward-line count)
+    (split-string (buffer-substring-no-properties start (point)) "\n" t)))
+
+(defun vc-git--commit-file (raw stat)
+  "Combine one quoted RAW line with the matching numstat line STAT."
+  (pcase-let ((`(,header ,path ,destination) (split-string raw "\t"))
+              (`(,added ,deleted . ,_) (split-string stat "\t")))
+    (append (vc-git--change-raw (split-string header " ") (vc-git--unquote path)
+                               (and destination (vc-git--unquote destination)))
+            (vc-git--change-stat added deleted))))
+
+(defun vc-git--commit-preview ()
+  "Read Git's shortstat and only the visible raw and numstat rows.
+Without -z, Git quotes tabs and newlines in paths.  Each section has
+one line per file, even for renames.  Jump by line index between them."
+  (if (eobp) '(:file-count 0 :added 0 :deleted 0 :files nil)
+    (let* ((case-fold-search nil)
+           (total (save-excursion
+                    (goto-char (point-max))
+                    (forward-line -1)
+                    (buffer-substring-no-properties (point) (pos-eol))))
+           (count (string-to-number (string-trim-left total)))
+           (plus (if (string-match "\\([0-9]+\\) insertion" total) (string-to-number (match-string 1 total)) 0))
+           (minus (if (string-match "\\([0-9]+\\) deletion" total) (string-to-number (match-string 1 total)) 0))
+           (size (min vc-git--commit-preview-limit count))
+           (raw (vc-git--commit-lines size)))
+      (forward-line (- count size))
+      (let* ((files (cl-mapcar #'vc-git--commit-file raw (vc-git--commit-lines size)))
+             ;; Shortstat counts binary and mode-only changes alike.  A
+             ;; literal zero pair anywhere rules out an all-binary change.
+             (binary (and files (= plus minus 0) (seq-every-p (lambda (f) (plist-get f :binary)) files)
+                          (or (= count size) (not (search-forward "0\t0\t" nil t))))))
+        (list :file-count count :added plus :deleted minus :binary binary :files files)))))
+
+(defun vc-git--commit-info-parse ()
+  "Read the commit fields and bounded file preview from Git's buffer."
+  (goto-char (point-min))
+  (search-forward "\0" nil nil 11)
+  (pcase-let ((`(,id ,short ,parents ,refs ,author ,email ,time ,committer ,ctime ,subject ,body . ,_)
+               (split-string (buffer-substring-no-properties (point-min) (point)) "\0")))
+    (skip-chars-forward "\n")
     (cl-list* :id id
               :short short
               :parents (split-string (or parents "") " " t)
@@ -122,16 +162,18 @@ DONE receives nil when complete or the error."
               :commit-time (and ctime (not (string-empty-p ctime)) (string-to-number ctime))
               :subject (or subject "")
               :body (string-trim-right (or body ""))
-              (vc-git--change-summary stat))))
+              (vc-git--commit-preview))))
 
 (defun vc-git-commit-info (root id callback)
   "Start reading structured metadata, message and diffstat for commit ID in ROOT.
 Return a stopper.  CALLBACK receives (INFO ERROR)."
-  (vc-git--async root (list "show" "--no-color" "--no-show-signature" "--no-ext-diff" "--raw" "--numstat" "-z"
-                            "--diff-merges=first-parent" "--decorate=full"
+  (vc-git--async root (list "show" "--no-color" "--no-show-signature" "--no-ext-diff" "-M"
+                            "--raw" "--numstat" "--shortstat" "--diff-merges=first-parent" "--decorate=full"
                             (concat "--format=" vc-git--commit-info-format)
                             "--end-of-options" id "--")
-                 (vc-git--change-output callback #'vc-git--commit-info-parse)))
+                 (lambda (out error)
+                   (funcall callback (and out (with-current-buffer out (vc-git--commit-info-parse))) error))
+                 :environment (cons "LC_ALL=C" vc-git--query-environment)))
 
 (defun vc-git-log-upstream (root callback)
   "Start resolving HEAD's upstream tracking ref in ROOT; return a stopper.

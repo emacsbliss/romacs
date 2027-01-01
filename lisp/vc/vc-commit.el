@@ -48,17 +48,13 @@
       (put-text-property 0 1 'display drawn text))
     (propertize text 'vc-commit-file (plist-get file :file) 'romacs-tiles (list :min 1 :max 1))))
 
-(defconst vc-commit--preview-limit 32
-  "Maximum number of files laid out automatically on a change of selection.")
-
 (defun vc-commit--files (files width &optional count)
   "Preview FILES in WIDTH columns.  COUNT is their total when known."
   (when files
-    (let* ((shown (seq-take files vc-commit--preview-limit))
-           (more (- (or count (length files)) (length shown)))
-           (rows (vc-file-rows shown)))
+    (let ((more (if count (- count (length files)) 0))
+          (rows (vc-file-rows files)))
       (setf (vc-file-rows-layout rows) (vc-file-rows-layout-in rows width))
-      (concat (mapconcat (lambda (file) (vc-commit--file-row file rows)) shown "\n")
+      (concat (mapconcat (lambda (file) (vc-commit--file-row file rows)) files "\n")
               (when (> more 0)
                 (propertize (format "\n%d more %s" more (if (= more 1) "file" "files"))
                             'face 'link 'help-echo "Open the full change"))))))
