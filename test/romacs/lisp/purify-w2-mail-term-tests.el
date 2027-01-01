@@ -288,6 +288,37 @@
       (purify-w2--osc-feed fn "\e]2;inside\e]0;payload\a")
       (should (equal ansi-osc-window-title "inside\e]0;payload")))))
 
+(ert-deftest purify-w2-osc-filter-edited-prefix ()
+  "An edit can invalidate a previously checked compilation control."
+  (with-temp-buffer
+    (compilation-mode)
+    (let ((inhibit-read-only t)
+          (ansi-osc-for-compilation-buffer 'filter)
+          (compilation-filter-start (point)))
+      (insert "\e]2;abc")
+      (ansi-osc-compilation-filter)
+      (goto-char 6)
+      (insert "λ")
+      (goto-char (point-max))
+      (setq compilation-filter-start (point))
+      (insert "\a after")
+      (ansi-osc-compilation-filter)
+      (should (equal (buffer-string) "\e]2;aλbc\a after"))
+      (should-not ansi-osc--marker))))
+
+(ert-deftest purify-w2-osc-apply-edited-prefix ()
+  "A newly inserted terminator ends the pending title before the next chunk."
+  (dolist (silent '(nil t))
+    (with-temp-buffer
+      (purify-w2--osc-feed #'ansi-osc-apply-on-region "\e]2;abc")
+      (goto-char 6)
+      (let ((inhibit-modification-hooks silent))
+        (insert "\a"))
+      (purify-w2--osc-feed #'ansi-osc-apply-on-region " after")
+      (should (equal ansi-osc-window-title "a"))
+      (should (equal (buffer-string) "bc after"))
+      (should-not (overlays-in (point-min) (point-max))))))
+
 (ert-deftest purify-w2-osc-apply-resume-after-edit ()
   "Discard invalidated state and detach pending markers before dispatch."
   (with-temp-buffer
@@ -307,6 +338,17 @@
         (should-not ansi-osc--marker)
         (should-not (overlays-in (point-min) (point-max))))
       (should (equal (buffer-string) "0;old text")))))
+
+(ert-deftest purify-w2-osc-advanced-boundary ()
+  "An insertion moving the pending end must not skip the new input."
+  (dolist (fn '(ansi-osc-filter-region ansi-osc-apply-on-region))
+    (with-temp-buffer
+      (purify-w2--osc-feed fn "\e]2;abc")
+      (let ((beg (point-max)))
+        (insert-before-markers "\a next")
+        (funcall fn beg (point-max)))
+      (should (equal (buffer-string) " next"))
+      (should-not ansi-osc--marker))))
 
 (ert-deftest purify-w2-osc-incremental-payload ()
   "Bound search ranges on a long unfinished link with no early dispatch."
