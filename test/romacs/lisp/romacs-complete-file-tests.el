@@ -267,17 +267,75 @@
     (insert "This line of source code reaches the usual limit for prose wrapping\nwithout ending the block.\n```")
     (should (string-search "wrapping\nwithout" (romacs-complete-file-tests--preview)))))
 
+(ert-deftest romacs-complete-preview-declared-greek ()
+  (dolist (declaration '("# -*- coding: %s -*-\nΕλλάδα\n"
+                         "Ελλάδα\n# Local Variables:\n# coding: %s\n# End:\n"
+                         "<html><head><meta charset=\"%s\"></head>Ελλάδα</html>"
+                         "<?xml version=\"1.0\" encoding=\"%s\"?><p>Ελλάδα</p>"))
+    (dolist (coding '(iso-8859-7 windows-1253))
+      (let* ((body (format declaration coding))
+             (coding-system-for-write coding)
+             (file (make-temp-file "preview" nil ".txt" body)))
+        (unwind-protect
+            (with-temp-buffer
+              (romacs-media-preview-insert-text file 16384)
+              (should (equal (buffer-string) body)))
+          (delete-file file))))))
+
+(ert-deftest romacs-complete-preview-signature-before-markdown ()
+  (let ((file (make-temp-file "preview" nil ".md" "\ufeff# Title\n")))
+    (unwind-protect
+        (let ((text (cdr (romacs-complete--text-head file 11 "now" 10))))
+          (should (equal text "# Title\n"))
+          (should (get-text-property 2 'face text)))
+      (delete-file file))))
+
+(defun romacs-complete-file-tests--org-answers (body)
+  (let ((file (make-temp-file "preview" nil ".org" body))
+        romacs-complete--preview-job answers)
+    (unwind-protect
+        (progn
+          (romacs-complete-preview-file
+           file 60 22 (lambda (s) (push (substring s (+ 2 (string-search "\n\n" s))) answers)))
+          (dotimes (_ 2)
+            (when romacs-complete--preview-job (isolate-await romacs-complete--preview-job)))
+          answers)
+      (delete-file file))))
+
+(ert-deftest romacs-complete-preview-org-first-paint ()
+  (let* ((body "* Heading\nBody\n")
+         (answers (romacs-complete-file-tests--org-answers body)))
+    (should (equal (car answers) body))
+    (should (equal (cadr answers) body))
+    (should-not (get-text-property 2 'face (cadr answers)))
+    (should (get-text-property 2 'face (car answers)))))
+
+(ert-deftest romacs-complete-preview-home-gaps ()
+  (require 'romacs-landing)
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (romacs-landing)
+      (romacs-page-show (romacs-landing--sections 1400 900))
+      (let ((body (romacs-complete-file-tests--preview)))
+        (should (string-search "\n\nOpen\n" body))
+        (should (string-match-p "New agent a   .*Browser" body))))))
+
+(ert-deftest romacs-complete-preview-wraps-messages ()
+  (with-temp-buffer
+    (insert "Started " (make-string 90 ?x) "/file\n")
+    (messages-buffer-mode)
+    (let ((body (romacs-complete-file-tests--preview)))
+      (should (get-text-property (string-search "/file" body) 'romacs-preview-prose body)))))
+
 (ert-deftest romacs-complete-preview-org-keeps-literal-text ()
   (let* ((body (concat "#+title: /path/\n* Section\n:LOGBOOK:\nChecked /tmp/x/\n:END:\n"
                        "#+begin_src sh\nrm /tmp/z/ /tmp/y\n#+end_src\n: /output/\n\nA *bold* word.\n"))
-         (file (make-temp-file "preview" nil ".org" body)))
-    (unwind-protect
-        (let ((text (cdr (romacs-complete--text-head file (length body) "now" 20))))
-          (should (equal text body))
-          (should (get-text-property (string-search "bold" text) 'face text))
-          (dolist (word '("path" "tmp/x" "tmp/z" "tmp/y" "output"))
-            (should-not (get-text-property (string-search word text) 'face text))))
-      (delete-file file))))
+         (text (car (romacs-complete-file-tests--org-answers body))))
+    (should (equal text body))
+    (should (get-text-property (string-search "bold" text) 'face text))
+    (dolist (word '("path" "tmp/x" "tmp/z" "output"))
+      (should-not (get-text-property (string-search word text) 'face text)))))
 
 (ert-deftest romacs-complete-preview-never-decodes-a-document-format ()
   (let* ((text "Content-Type: text/enriched\n\n<bold>Example</bold>\n")

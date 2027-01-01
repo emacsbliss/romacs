@@ -155,7 +155,9 @@ callback for its snapshot.  It runs in the reader, after a short idle.")
       (setq romacs-complete--preview-window side)
       (set-window-parameter side 'no-other-window t)
       (with-current-buffer buffer
-        (setq-local face-remapping-alist `((vertical-border (:foreground ,(romacs-complete--rule-colour))))
+        (setq-local face-remapping-alist `((default romacs-complete-name default)
+                                           (romacs-markdown-html romacs-complete-name)
+                                           (vertical-border (:foreground ,(romacs-complete--rule-colour))))
                     truncate-lines t cursor-type nil mode-line-format nil
                     header-line-format nil buffer-undo-list t
                     buffer-display-table (romacs-layer-make-display-table 0 ?\s 1 ?\s))
@@ -206,6 +208,15 @@ callback for its snapshot.  It runs in the reader, after a short idle.")
         (erase-buffer))
       (romacs--release-claim buffer))))
 
+(defun romacs-complete--whole-rows (window)
+  "Stop the snapshot before a partial last row, including a wrapped one."
+  (when-let* ((y (1- (window-body-height window t)))
+              (hit (ignore-errors (posn-at-x-y 0 y window)))
+              (start (posn-point hit))
+              (cut (nth 3 (pos-visible-in-window-p start window t)))
+              ((> cut 0)))
+    (narrow-to-region (point-min) start)))
+
 (defun romacs-complete--preview-draw (state content)
   "Draw CONTENT only while STATE is still the active request."
   (when (and (eq state romacs-complete--preview-state)
@@ -234,7 +245,9 @@ callback for its snapshot.  It runs in the reader, after a short idle.")
            (when (eq (plist-get properties :type) 'gif)
              (insert "\n" (romacs-complete--preview-hint)))))
         (goto-char (point-min)))
-      (set-window-start romacs-complete--preview-window (point-min)))))
+      (set-window-start romacs-complete--preview-window (point-min))
+      (when (stringp content)
+        (romacs-complete--whole-rows romacs-complete--preview-window)))))
 
 (defun romacs-complete--preview-start (state)
   "Request STATE's preview in the reader which asked for it."
@@ -297,11 +310,18 @@ callback for its snapshot.  It runs in the reader, after a short idle.")
 
 (defun romacs-complete--visible-text (at end)
   "Take only visible text with its faces from AT to END."
-  (let (parts)
+  (let ((page (bound-and-true-p romacs-page-mode)) parts)
     (while (< at end)
       (let ((next (if (get-char-property at 'display)
                       (next-single-char-property-change at 'display nil end)
                     (next-char-property-change at end))))
+        (when (and page (> at (point-min)))
+          (cond ((and (eq (char-before at) ?\n) (eq (get-char-property at 'face) 'romacs-landing-label))
+                 (push "\n" parts))
+                ((and (eq (get-char-property at 'romacs-page-stop) 'chip)
+                      (eq (char-before at) ?\s)
+                      (not (get-char-property (1- at) 'romacs-page-stop)))
+                 (push "  " parts))))
         (push (romacs-complete--excerpt-part at next) parts)
         (setq at next)))
     (apply #'concat (nreverse parts))))
@@ -420,8 +440,8 @@ Join only where the next word would have passed a typical fill column."
              (block (and prose (romacs-complete--preview-block-at start)))
              (show (lambda (body)
                      (when body (funcall deliver (if prose (romacs-complete-preview-prose body block) body))))))
-        (if page
-            (funcall deliver (propertize (string-trim-left text) 'romacs-preview-prose t))
+        (if (or page (derived-mode-p 'messages-buffer-mode))
+            (funcall deliver (propertize (if page (string-trim-left text) text) 'romacs-preview-prose t))
           (funcall show text)
           (when (and (romacs-complete--preview-mode-p major-mode)
                      (not (get-text-property start 'fontified))
@@ -505,7 +525,8 @@ formatters, ignoring document settings and embedded languages."
                 (goto-char (point-min))
                 (forward-line lines)
                 (let* ((mode (cdr (assoc-string (or (file-name-extension file) "") romacs-complete--preview-modes)))
-                       (text (romacs-complete--colour-head mode (buffer-substring-no-properties (point-min) (point)))))
+                       (head (buffer-substring-no-properties (point-min) (point)))
+                       (text (if (eq mode 'org-mode) head (romacs-complete--colour-head mode head))))
                   (if (and (romacs-complete--prose-file-p file)
                            (string-match-p "\\.\\(txt\\|md\\|org\\|rst\\)\\'" file))
                       (romacs-complete-preview-prose text)
@@ -533,8 +554,6 @@ formatters, ignoring document settings and embedded languages."
      (t '("Unavailable")))))
 
 (defun romacs-complete--file-snapshot (file result width lines)
-  (when (and (equal (file-name-extension file) "org") (not (facep 'org-level-1)))
-    (require 'org-faces))
   (if (eq (car result) 'image)
       (romacs-complete--image file (cdr result) (romacs-chrome-root-frame) width lines)
     (let ((dir (eq (car result) 'directory))
@@ -559,12 +578,25 @@ formatters, ignoring document settings and embedded languages."
                (funcall deliver (ignore-errors (isolate-await done)))))))))
 
 (defun romacs-complete--request-file (file width lines deliver)
-  (let ((type (or (and (romacs-media-preview-file-p file) 'media) (image-supported-file-p file))))
+  (let ((type (or (and (romacs-media-preview-file-p file) 'media) (image-supported-file-p file)))
+        (state romacs-complete--preview-state)
+        (show (lambda (answer)
+                (funcall deliver (and answer (ignore-errors (romacs-complete--file-snapshot file answer width lines)))))))
     (romacs-complete--request
      'romacs-complete--read-head
      (list file (max 1 (- lines 2)) type large-file-warning-threshold romacs-complete-private-files)
      (lambda (result)
-       (funcall deliver (and result (ignore-errors (romacs-complete--file-snapshot file result width lines))))))))
+       (funcall show result)
+       ;; Loading Org can take longer than reading the file.
+       (when (and (eq state romacs-complete--preview-state)
+                  (stringp (cdr result)) (equal (file-name-extension file) "org")
+                  (romacs-complete--short-head-p (cdr result)))
+         (romacs-complete--request
+          'romacs-complete--colour-head (list 'org-mode (substring-no-properties (cdr result)))
+          (lambda (text)
+            (when text
+              (unless (facep 'org-level-1) (require 'org-faces))
+              (funcall show (cons (car result) (propertize text 'romacs-preview-prose t)))))))))))
 
 (defun romacs-complete-preview-file (name width lines deliver)
   "Fetch a local preview of NAME without visiting it."
