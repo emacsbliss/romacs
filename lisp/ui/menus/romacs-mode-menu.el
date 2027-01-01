@@ -436,7 +436,7 @@ is enabled."
          (kw (max key-width width))
          (lead (make-string (- kw width) ?\s))
          (key-str (concat lead shown
-                          (propertize "  " 'romacs-grid-align (+ 4 kw) 'romacs-grid-local t)))
+                          (propertize "  " 'romacs-grid-align (+ 4 kw))))
          (text (romacs-menu-row command (propertize label 'face 'romacs-popup-description) prefix-p)))
     (concat "  " key-str text)))
 

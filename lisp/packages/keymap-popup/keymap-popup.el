@@ -1192,7 +1192,7 @@ the label's text properties are kept."
          (mouse-props (unless inapt (list 'keymap-popup--entry entry 'mouse-face 'highlight)))
          (click-key (apply #'propertize shown-key mouse-props))
          (key-str (concat lead click-key
-                          (propertize "  " 'romacs-grid-align (+ 4 key-width) 'romacs-grid-local t)))
+                          (propertize "  " 'romacs-grid-align (+ 4 key-width))))
          (value-str (cond ((not (eq type 'switch)) "")
                           ((symbol-value (plist-get entry :variable))
                            (propertize " [on]" 'face 'keymap-popup-value))

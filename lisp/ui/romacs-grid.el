@@ -300,10 +300,9 @@ spaces displayed as one stretch to TARGET."
       (dolist (line lines) (push line out)))))
 
 (defun romacs-grid--key-stop (line)
-  "The first shared stop on LINE, nil for headings and group-local stops."
+  "The first shared stop on LINE, nil for headings."
   (when-let* ((pos (text-property-not-all 0 (length line) 'romacs-grid-align nil line)))
-    (unless (get-text-property pos 'romacs-grid-local line)
-      (get-text-property pos 'romacs-grid-align line))))
+    (get-text-property pos 'romacs-grid-align line)))
 
 (defun romacs-grid--shift-key (line stop)
   "Right-align LINE's key at STOP, leaving unmarked lines alone."
@@ -350,9 +349,9 @@ POSITIONS, the blocks at each (`romacs-grid--positions')."
   "BLOCKS in pages whose columns start at the same places on each, as lines.
 A page has at most MOST columns: of those that make the fewest pages, then the
 shortest, the most."
-  (let* ((stop (cdr (romacs-grid--column-measure blocks)))
-         (blocks (mapcar (lambda (block) (mapcar (lambda (line) (romacs-grid--shift-key line stop)) block)) blocks))
-         best least)
+  ;; Slots fix the column starts.  Only the keys stacked in each one
+  ;; need the same stop, which `romacs-grid--page-lines' supplies.
+  (let (best least)
     (cl-loop for n from most downto 1
              do (let* ((romacs-grid--slot (max 1 (/ (- columns (* romacs-grid-gap (1- n))) n)))
                        (pages (romacs-grid--flow-pages blocks rows columns))
