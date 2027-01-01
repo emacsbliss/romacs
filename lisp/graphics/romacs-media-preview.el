@@ -27,8 +27,13 @@ visited file is checked against it before that."
   :group 'romacs-media)
 
 (defun romacs-media-preview-insert-text (file bytes)
-  "Insert at most BYTES from FILE without visiting it."
-  (insert-file-contents file nil 0 bytes)
+  "Insert at most BYTES of local FILE using native encoding detection.
+Preview the text itself, without format handlers or coding cookies."
+  (let ((coding-system-for-read 'undecided)
+        (file-name-handler-alist nil)
+        (format-alist nil)
+        (after-insert-file-functions nil))
+    (insert-file-contents file nil 0 bytes))
   (goto-char (point-max)))
 
 (defun romacs-media-preview-file-p (file)

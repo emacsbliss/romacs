@@ -96,7 +96,9 @@ in, for their text to start where what is typed does.")
 ;; Romacs: the rows are as wide as the layer's candidate window.
 (defun romacs-complete--window-width ()
   "The width of the window showing the candidates, in columns of their text."
-  (let ((window (frame-first-window (romacs-complete--frame))))
+  ;; A batch reader still prepares the rows, including their affixes.
+  (let ((window (if (display-graphic-p) (frame-first-window (romacs-complete--frame))
+                  (minibuffer-window))))
     (if (romacs-complete--text) (/ (window-body-width window t) (default-font-width))
       (window-width window))))
 
@@ -108,8 +110,28 @@ in, for their text to start where what is typed does.")
              (romacs-icons-for-completion category (if (and (eq category 'multi-category) (> romacs-complete--total 0))
                                                        (aref romacs-complete--candidates 0) ""))))))
 
+(defun romacs-complete-toggle-preview ()
+  "Toggle previews for this and subsequent readers."
+  (interactive nil minibuffer-mode)
+  (let ((shown (window-live-p romacs-complete--preview-window)))
+    (customize-set-variable 'romacs-complete-file-preview (not romacs-complete-file-preview))
+    (romacs-complete--preview-resize)
+    (unless (or shown (window-live-p romacs-complete--preview-window))
+      (message (if romacs-complete--provider "No room for a preview" "No preview for this list")))))
+
+(defun romacs-complete--toggle-hint ()
+  "The preview key on input glass, only for readers with a provider."
+  (when-let* ((label (if romacs-complete--preview-limit "hide preview" "preview"))
+              (hint (romacs-key-hints (list (cons 'romacs-complete-toggle-preview label)) 'romacs-complete-note))
+              ((not (string-empty-p hint))))
+    (let ((line (copy-sequence hint)))
+      (put-text-property 0 (next-single-property-change 0 'face line) 'face 'romacs-input-key line)
+      line)))
+
 (defun romacs-complete--display-count ()
   "Align the prompt with candidate names and the count with the right edge."
+  (when (and romacs-complete--provider (not (romacs-layer-question-reads-p)))
+    (setq romacs-complete-count-hint (romacs-complete--toggle-hint)))
   (romacs-complete--align-count
    (and (romacs-complete--icon-column-p) (if (romacs-complete--given) "  " "   "))))
 
@@ -681,8 +703,9 @@ show, of a mark or a selected row."
 (defun romacs-complete--show (buffer rows &optional selection)
   "Show the minibuffer's layer with BUFFER's ROWS candidate rows, SELECTION
 the current one's, running `romacs-floater-show-functions' when shown anew."
-  (let* ((frame (romacs-complete--frame))
-         (window (frame-first-window frame)))
+  (when-let* (((display-graphic-p))
+              (frame (romacs-complete--frame))
+              (window (frame-first-window frame)))
     (unless (eq (frame-parameter frame 'romacs-layer-selection) selection)
       (set-frame-parameter frame 'romacs-layer-selection selection))
     (unless (eq (window-buffer window) buffer) (set-window-buffer window buffer))

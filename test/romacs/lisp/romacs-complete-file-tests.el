@@ -128,8 +128,9 @@
       (should (= (romacs-complete--snap-top 93 68) 93)))))
 
 (defun romacs-complete-file-tests--preview ()
-  (let (text)
+  (let (text romacs-complete--preview-job)
     (romacs-complete--buffer-preview (buffer-name) 80 18 (lambda (s) (setq text s)))
+    (when romacs-complete--preview-job (isolate-await romacs-complete--preview-job))
     text))
 
 (ert-deftest romacs-complete-preview-keeps-gaps-without-revealing-text ()
@@ -245,6 +246,170 @@
 (ert-deftest romacs-complete-preview-keeps-line-breaks ()
   (let ((text "- one\n- two\n\n| a | b |\n| c | d |\n"))
     (should (equal text (romacs-complete-preview-prose text)))))
+
+(ert-deftest romacs-complete-preview-reflows-only-paragraphs ()
+  (let ((line "This is a sentence.  The rest of the paragraph continues on the"))
+    (should (equal (concat line " following line.")
+                   (romacs-complete-preview-prose (concat line "\nfollowing line."))))
+    (dolist (body (list "requirements\nnext" "cmake_minimum_required(VERSION 3)\nproject(example)"
+                        "---\ntitle: Some text\nauthor: Someone\n---" "Title\n=====" "a | b\nc | d"
+                        (concat line "  \nfollowing line.") (concat line "\nSCHEDULED: <2030-01-01>")
+                        (concat "\\begin{align}\n" line "\nfollowing line.\n\\end{align}")
+                        (concat line "\n[fn:example] A note") (concat line "\nC-x C-s\t\tsave-buffer")
+                        (concat line "\nC-x C-s    save-buffer")
+                        "- first\n- second\n  indented\n  example\n(fn X)\n\n```\ncode\nlines\n```"))
+      (should (equal body (romacs-complete-preview-prose body))))))
+
+(ert-deftest romacs-complete-preview-inside-a-fence ()
+  (with-temp-buffer
+    (text-mode)
+    (insert "```\na\nb\nc\nd\ne\nf\ng\nh\ni\n")
+    (insert "This line of source code reaches the usual limit for prose wrapping\nwithout ending the block.\n```")
+    (should (string-search "wrapping\nwithout" (romacs-complete-file-tests--preview)))))
+
+(ert-deftest romacs-complete-preview-org-keeps-literal-text ()
+  (let* ((body (concat "#+title: /path/\n* Section\n:LOGBOOK:\nChecked /tmp/x/\n:END:\n"
+                       "#+begin_src sh\nrm /tmp/z/ /tmp/y\n#+end_src\n: /output/\n\nA *bold* word.\n"))
+         (file (make-temp-file "preview" nil ".org" body)))
+    (unwind-protect
+        (let ((text (cdr (romacs-complete--text-head file (length body) "now" 20))))
+          (should (equal text body))
+          (should (get-text-property (string-search "bold" text) 'face text))
+          (dolist (word '("path" "tmp/x" "tmp/z" "tmp/y" "output"))
+            (should-not (get-text-property (string-search word text) 'face text))))
+      (delete-file file))))
+
+(ert-deftest romacs-complete-preview-never-decodes-a-document-format ()
+  (let* ((text "Content-Type: text/enriched\n\n<bold>Example</bold>\n")
+         (file (make-temp-file "preview" nil ".txt" text)))
+    (unwind-protect
+        (with-temp-buffer
+          (romacs-media-preview-insert-text file 1024)
+          (should (equal (buffer-string) text)))
+      (delete-file file))))
+
+(ert-deftest romacs-complete-preview-ignores-coding-callbacks ()
+  (let* ((text "# -*- coding: utf-7 -*-\nExample\n")
+         (file (make-temp-file "preview" nil ".txt" text)))
+    (unwind-protect
+        (with-temp-buffer
+          (let ((after-insert-file-functions (list (lambda (_) (ert-fail "Ran an insertion hook")))))
+            (romacs-media-preview-insert-text file 1024))
+          (should (equal (buffer-string) text)))
+      (delete-file file))))
+
+(ert-deftest romacs-complete-preview-colours-remapped-buffers ()
+  (dolist (sample '((python-ts-mode "def example():\n    return 42\n")
+                    (c-ts-mode "int example(void) { return 42; }\n")))
+    (with-temp-buffer
+      (insert (cadr sample))
+      (funcall (car sample))
+      (let ((text (romacs-complete-file-tests--preview)))
+        (should (get-text-property (string-search "return" text) 'face text)))
+      (should-not (text-property-not-all (point-min) (point-max) 'face nil)))))
+
+(ert-deftest romacs-complete-preview-keeps-records-and-nested-fences ()
+  (let ((line "This sentence is long enough to reach the margin where prose wraps"))
+    (dolist (body (list (concat "+++\ntitle = " line "\ndate = x\n+++")
+                        (concat "````\n```\n" line "\nx\n```\n````")
+                        (concat "#+begin_src org\n#+begin_example\n#+end_example\n" line "\nx\n#+end_src")
+                        (concat "2026-01-01 10:00:00 " line "\n2026-01-01 10:00:01 continued")
+                        (concat "10:00:00 " line "\n10:00:01 continued")
+                        (concat "https://example.org/" (make-string 60 ?a) "\nhttps://example.org/b")
+                        (concat "a,b," (make-string 60 ?x) "\na,b,c")))
+      (should (equal body (romacs-complete-preview-prose body))))))
+
+(ert-deftest romacs-complete-preview-ignores-document-instructions ()
+  (require 'org)
+  (require 'savehist)
+  (let (calls)
+    (cl-letf (((symbol-function 'savehist-mode) (lambda (&rest _) (push 'mode calls)))
+              ((symbol-function 'org-file-contents) (lambda (&rest _) (push 'read calls) "")))
+      (romacs-complete--colour-head
+       'org-mode "#+SETUPFILE: setup.org\n#+begin_src savehist\nexample\n#+end_src\n")
+      (should-not calls))))
+
+(ert-deftest romacs-complete-preview-leaves-markdown-fences-passive ()
+  (require 'romacs-markdown-mode)
+  (let ((text (romacs-complete--colour-head
+               'romacs-markdown-mode "# Heading\n```elisp\n(defun example () nil)\n```\n")))
+    (should (get-text-property (string-search "Heading" text) 'face text))
+    (should (eq (get-text-property (string-search "example" text) 'face text)
+                'romacs-markdown-code-block))))
+
+(ert-deftest romacs-complete-preview-does-not-fold-at-startup ()
+  (should (string-search "Body" (romacs-complete--colour-head 'org-mode "#+STARTUP: overview\n* Title\nBody\n"))))
+
+(ert-deftest romacs-complete-preview-reuses-faces-at-end-of-buffer ()
+  (with-temp-buffer
+    (emacs-lisp-mode)
+    (insert "(defun example () t)\n")
+    (put-text-property (point-min) (point-max) 'fontified t)
+    (let (romacs-complete--preview-job)
+      (unwind-protect
+          (progn (romacs-complete--buffer-text 10 #'ignore)
+                 (should-not romacs-complete--preview-job))
+        (romacs-complete--preview-stop)))))
+
+(ert-deftest romacs-complete-preview-clips-code-with-an-ellipsis ()
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (let ((romacs-complete--preview-window (selected-window))
+            (romacs-complete--preview-state (list (current-buffer) "a" 12 20)))
+        (romacs-complete--preview-draw romacs-complete--preview-state "first\n  code in a long line\nlast")
+        (should (equal (buffer-string) "first\n  code in a…\nlast"))))))
+
+(ert-deftest romacs-complete-preview-page-starts-at-the-headline ()
+  (require 'romacs-page)
+  (with-temp-buffer
+    (insert "Headline\nIntro\n")
+    (dotimes (_ 10) (insert "Action\n"))
+    (romacs-page-mode 1)
+    (goto-char (point-max))
+    (should (string-search "Headline" (romacs-complete-file-tests--preview)))))
+
+(ert-deftest romacs-complete-preview-colours-an-unseen-buffer ()
+  (require 'org)
+  (with-temp-buffer
+    (org-mode)
+    (insert (propertize "Title" 'face 'org-document-title) "\n* Principles\n\nA *bold* word.\n")
+    (let ((before (buffer-string)) (tick (buffer-modified-tick)) romacs-complete--preview-job text
+          (org-mode-hook (list (lambda () (error "Preview ran the mode hook")))))
+      (romacs-complete--buffer-preview (buffer-name) 50 12 (lambda (s) (setq text s)))
+      (should (string-search "Principles" text))
+      (when romacs-complete--preview-job (isolate-await romacs-complete--preview-job))
+      (should (eq (get-text-property (string-search "Principles" text) 'face text) 'org-level-1))
+      (should (string-search "A *bold* word." text))
+      (should (get-text-property (string-search "bold" text) 'face text))
+      (should (equal-including-properties before (buffer-string)))
+      (should (= tick (buffer-modified-tick))))))
+
+(ert-deftest romacs-complete-preview-directory-rows-match-dired ()
+  (require 'dired)
+  (let ((dir (make-temp-file "picker" t))
+        (romacs-icons-mode t) (romacs-icons--font t) (romacs-icons-ascii nil)
+        (romacs-icons-source 'romacs) (romacs-icons-surfaces '(completion)))
+    (unwind-protect
+        (progn
+          (make-directory (expand-file-name "menus" dir))
+          (with-current-buffer (dired-noselect dir)
+            (unwind-protect
+                (should (string-search (concat (romacs-icons-for-completion 'file "menus/") "menus/")
+                                       (romacs-complete-file-tests--preview)))
+              (kill-buffer))))
+      (delete-directory dir t))))
+
+(ert-deftest romacs-complete-preview-label-follows-the-pane ()
+  (with-temp-buffer
+    (use-local-map romacs-complete-map)
+    (let ((romacs-complete--provider #'ignore) (romacs-complete--preview-limit 12)
+          (romacs-complete--count-ov (make-overlay 1 1)))
+      (romacs-complete--display-count)
+      (should (string-suffix-p "hide preview" romacs-complete-count-hint))
+      (setq romacs-complete--preview-limit nil)
+      (romacs-complete--display-count)
+      (should (string-suffix-p "C-c C-p preview" romacs-complete-count-hint)))))
 
 (ert-deftest romacs-complete-private-files-need-no-read ()
   (dolist (name '(".authinfo" ".netrc" ".env.local" "id_ed25519" "client.key" "client.pem" "notes.gpg"
