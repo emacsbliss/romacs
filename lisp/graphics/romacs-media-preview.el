@@ -39,16 +39,21 @@ visited file is checked against it before that."
       'undecided)))
 
 (defun romacs-media-preview-insert-text (file bytes)
-  "Insert at most BYTES of local FILE without format or conversion hooks."
-  (let ((coding-system-for-read nil)
-        (set-auto-coding-function #'romacs-media-preview--coding)
-        (file-coding-system-alist nil)
-        (file-name-handler-alist nil)
-        (format-alist nil)
-        (after-insert-file-functions nil))
+  "Insert at most BYTES of local FILE without format or conversion hooks.
+In an empty buffer return the number of bytes read before decoding."
+  (let* ((count 0)
+         (coding-system-for-read nil)
+         (set-auto-coding-function (lambda (name size)
+                                     (setq count size)
+                                     (romacs-media-preview--coding name size)))
+         (file-coding-system-alist nil)
+         (file-name-handler-alist nil)
+         (format-alist nil)
+         (after-insert-file-functions nil))
     (insert-file-contents file nil 0 bytes)
-    (when (eq (char-after) ?\ufeff) (delete-char 1)))
-  (goto-char (point-max)))
+    (when (eq (char-after) ?\ufeff) (delete-char 1))
+    (goto-char (point-max))
+    count))
 
 (defun romacs-media-preview-file-p (file)
   "Whether FILE has a configured local audio or video extension."
