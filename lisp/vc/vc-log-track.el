@@ -7,6 +7,8 @@
 (require 'vc-log-lanes)
 (require 'romacs-list-rows)
 (require 'romacs-theme)
+(require 'romacs-chrome)
+(require 'romacs-ui-faces)
 (require 'romacs-icons-roles)
 
 (defface vc-log-graph-commit '((t :inherit bold))
@@ -27,12 +29,15 @@
   [romacs-icons-cyan romacs-icons-magenta romacs-icons-green
    romacs-icons-yellow romacs-icons-blue romacs-icons-orange])
 
+(defconst vc-log-track--fallback
+  [romacs-ui-hue-4 romacs-ui-hue-6 romacs-ui-hue-1 romacs-ui-hue-3 romacs-ui-hue-0 romacs-ui-hue-5])
+
 (defvar vc-log-track--bright vc-log-track--palette)
 
 (defconst vc-log-track--strikes
   (mapcar (lambda (face)
             (cons face (make-face (intern (format "vc-log-cross-%s" face)))))
-          (append vc-log-graph--lanes vc-log-track--palette nil))
+          (append vc-log-graph--lanes vc-log-track--palette vc-log-track--fallback nil))
   "One horizontal ink per lane face, shared by all crossings across theme changes.")
 
 (defun vc-log-track--order (tones)
@@ -50,23 +55,29 @@
                           i)))
     order))
 
-(defun vc-log-track--colours (&rest _)
+(defun vc-log-track--choose-palette (inks)
+  "Use the hue wheel for repeated greys in INKS unless all are grey."
+  (if (< 1 (cl-count-if #'romacs-color-grey-p inks) (length inks))
+      vc-log-track--fallback vc-log-track--palette))
+
+(defun vc-log-track--colours ()
   "Keep inactive lines quieter than the selected path across theme changes."
   (when-let* ((bg (romacs-color-hex (face-background 'default nil t))))
-    (let* ((tones (cl-map 'vector
+    (let* ((ink (lambda (face) (or (romacs-color-hex (face-foreground face nil t)) bg)))
+           (palette (vc-log-track--choose-palette (mapcar ink vc-log-track--palette)))
+           (tones (cl-map 'vector
                           (lambda (face)
-                            (let ((fg (or (romacs-color-hex (face-foreground face nil t)) bg)))
-                              (romacs-color-floor (romacs-color-mix fg bg 0.3) bg 3.0)))
-                          vc-log-track--palette))
+                            (romacs-color-floor (romacs-color-mix (funcall ink face) bg 0.3) bg 3.0))
+                          palette))
            (order (vc-log-track--order tones)))
-      (setq vc-log-track--bright (cl-map 'vector (lambda (i) (aref vc-log-track--palette i)) order))
+      (setq vc-log-track--bright (cl-map 'vector (lambda (i) (aref palette i)) order))
       (dotimes (i (length order))
         (set-face-foreground (aref vc-log-graph--lanes i) (aref tones (aref order i))))
       (pcase-dolist (`(,lane . ,edge) vc-log-track--strikes)
         (set-face-attribute edge nil :strike-through (face-foreground lane nil t))))))
 
-(add-hook 'enable-theme-functions #'vc-log-track--colours)
-(add-hook 'disable-theme-functions #'vc-log-track--colours)
+;; The crossing inks depend on the wheel set by `romacs-ui-faces-refresh'.
+(add-hook 'romacs-chrome-faces-functions #'vc-log-track--colours 20)
 (vc-log-track--colours)
 
 (defun vc-log-graph--lane (index)
