@@ -54,15 +54,19 @@
                           i)))
     order))
 
+(defun vc-log-track--choose-palette (inks)
+  "Use the hue wheel for repeated greys in INKS unless all are grey."
+  (if (< 1 (cl-count-if #'romacs-color-grey-p inks) (length inks))
+      vc-log-track--fallback vc-log-track--palette))
+
 (defun vc-log-track--colours (&rest _)
   "Keep inactive lines quieter than the selected path across theme changes."
   (when-let* ((bg (romacs-color-hex (face-background 'default nil t))))
-    (let* ((grey (lambda (ink) (romacs-color-grey-p (or (romacs-color-hex (face-foreground ink nil t)) bg))))
-           (palette (if (seq-some grey vc-log-track--palette) vc-log-track--fallback vc-log-track--palette))
+    (let* ((ink (lambda (face) (or (romacs-color-hex (face-foreground face nil t)) bg)))
+           (palette (vc-log-track--choose-palette (mapcar ink vc-log-track--palette)))
            (tones (cl-map 'vector
                           (lambda (face)
-                            (let ((fg (or (romacs-color-hex (face-foreground face nil t)) bg)))
-                              (romacs-color-floor (romacs-color-mix fg bg 0.3) bg 3.0)))
+                            (romacs-color-floor (romacs-color-mix (funcall ink face) bg 0.3) bg 3.0))
                           palette))
            (order (vc-log-track--order tones)))
       (setq vc-log-track--bright (cl-map 'vector (lambda (i) (aref palette i)) order))

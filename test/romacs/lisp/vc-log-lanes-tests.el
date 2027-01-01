@@ -144,6 +144,27 @@
     (let ((romacs-icons-ascii t))
       (should (equal (vc-log-graph--graph row 4) "*--+")))))
 
+(ert-deftest vc-log-lanes-respect-themes-with-one-or-all-grey-inks ()
+  "Only a mixed palette with repeated greys needs the hue wheel."
+  (let ((enabled custom-enabled-themes) (stock romacs-theme--stock)
+        (ink (lambda (face) (romacs-color-hex (face-foreground face nil t)))))
+    (unwind-protect
+        (dolist (theme '(omarchy-matte-black manegarm plain plain-dark
+                         omarchy-solitude omarchy-vantablack omarchy-white))
+          (ert-info ((symbol-name theme))
+            (load-theme theme t)
+            (let* ((icons (mapcar ink vc-log-track--palette))
+                   (palette (vc-log-track--choose-palette icons))
+                   (lanes (mapcar ink vc-log-graph--lanes)))
+              (should (eq palette (if (eq theme 'omarchy-matte-black)
+                                      vc-log-track--fallback vc-log-track--palette)))
+              (if (memq theme '(omarchy-matte-black manegarm))
+                  (should (length= (delete-dups lanes) 6))
+                (should (seq-every-p #'romacs-color-grey-p lanes))))))
+      (mapc #'disable-theme custom-enabled-themes)
+      (mapc #'enable-theme (reverse enabled))
+      (setq romacs-theme--stock stock))))
+
 (ert-deftest vc-log-crossing-keeps-both-inks-even-when-lit ()
   (let* ((romacs-icons-ascii nil)
          (row (cdr (vc-log-lanes-step [tip rail nil parent] 'tip '(parent)))))

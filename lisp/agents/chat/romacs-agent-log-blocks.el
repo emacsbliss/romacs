@@ -388,9 +388,11 @@ shows all of it.  A bounded part of TEXT is read, its end for the outcome."
     (goto-char at)
     (let ((beg (pos-bol)) (end (pos-eol)))
       (setf (vc-file-rows-layout rows) (vc-file-rows-layout-in rows (1- width)))
-      (romacs-agent-log--writing
-        (remove-list-of-text-properties (text-property-any beg end 'vc-file-part 'path) end '(display))
-        (vc-file-row-fit entry rows 0 beg end))
+      (unless (equal (vc-file-rows-layout rows) (get-text-property beg 'romacs-agent-log-file-layout))
+        (romacs-agent-log--writing
+          (remove-list-of-text-properties (text-property-any beg end 'vc-file-part 'path) end '(display))
+          (vc-file-row-fit entry rows 0 beg end)
+          (put-text-property beg end 'romacs-agent-log-file-layout (vc-file-rows-layout rows))))
       end)))
 
 (defun romacs-agent-log--fit-cut (at width out)
