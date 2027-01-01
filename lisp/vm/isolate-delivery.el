@@ -58,7 +58,15 @@ loops, and nests only past an exit."
 and had not retired get SIGHUP to their groups (what its own shutdown would
 have sent), its futures settle, the event is reported, and it is forgotten
 \(`romacs--isolate-transition')."
-  (romacs--isolate-step isolate (list 'death event data)))
+  (romacs--isolate-step-and-drain isolate (list 'death event data)))
+
+(defun romacs--isolate-step-and-drain (isolate event)
+  "Carry out EVENT on ISOLATE and give the room it frees to the jobs
+waiting, before any callback: one that spawns waits behind them."
+  (romacs--isolate-call-batched
+   (lambda ()
+     (romacs--isolate-step isolate event)
+     (romacs--isolate-drain-waiting))))
 
 (defun romacs--isolate-memory-error (budget)
   "A job's reply when its child ended for growing past BUDGET bytes."
@@ -133,7 +141,7 @@ identity (`romacs--isolate-hello-check' held it to this process's)."
            ((memq kind '(result error))
             ;; Resolved, and its worker's end begun, by one transition: a
             ;; callback sees a spent worker retired.
-            (romacs--isolate-step isolate (list 'answered kind generation value)))
+            (romacs--isolate-step-and-drain isolate (list 'answered kind generation value)))
            ((eq kind 'message)
             (run-hook-with-args 'isolate-message-functions isolate value))
            ;; A text frame, or a message that could not be read: the frame.
@@ -145,7 +153,7 @@ identity (`romacs--isolate-hello-check' held it to this process's)."
             ;; `isolate-memory-exhausted', and its end no news. Only a job's
             ;; child sends it.
             (when (eq (romacs--isolate-get isolate :role) 'job)
-              (romacs--isolate-step isolate (list 'memory (romacs--isolate-memory-error (aref (romacs--isolate-get isolate :zygote) 13))))))
+              (romacs--isolate-step-and-drain isolate (list 'memory (romacs--isolate-memory-error (aref (romacs--isolate-get isolate :zygote) 13))))))
            ((eq kind 'died)
             (romacs--isolate-dead isolate 'isolate-died value)))))))
   (romacs--isolate-drain-waiting))

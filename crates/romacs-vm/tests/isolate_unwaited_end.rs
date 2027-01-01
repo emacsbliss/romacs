@@ -2,7 +2,7 @@
 //! ignores its signals (stopped here) holds neither the pump that finds it
 //! overdue nor the submission that replaces it, and is killed at a later
 //! wait point. Jobs sent back meanwhile wait in the order they were
-//! submitted.
+//! submitted, and a new one waits behind them.
 //!
 //! Linux's: the zygote needs fork and pidfds, and the tests read /proc.
 #![cfg(target_os = "linux")]
@@ -132,6 +132,30 @@ fn jobs_a_retired_worker_sends_back_wait_in_the_order_they_were_submitted() {
               (mapcar (lambda (future) (nth 0 (thaw (nth 1 (aref future 6))))) romacs--isolate-waiting)))");
     assert_eq!(out, "(t (b c d later))");
     eval(&mut vm, "(isolate-kill-all)");
+}
+
+/// A callback that spawns as its job's slot frees does not take it from the
+/// jobs waiting already, and a full queue takes its job once one of them has
+/// the slot.
+#[test]
+fn a_job_spawned_by_a_callback_runs_after_those_already_waiting() {
+    for zygotes in ["nil", "t"] {
+        let mut vm = vm(zygotes);
+        let out = eval(&mut vm, "(progn
+            (setq isolate-pool-size 1 isolate-queue-limit 2 order nil refused nil
+                  note (lambda (future) (push (car (isolate-await future 0)) order)))
+            (isolate-on-done (isolate-spawn 'list 'a)
+                             (lambda (future)
+                               (funcall note future)
+                               (condition-case err (isolate-on-done (isolate-spawn 'list 'resubmitted) note)
+                                 (error (setq refused err)))))
+            (isolate-on-done (isolate-spawn 'list 'b) note)
+            (isolate-on-done (isolate-spawn 'list 'c) note)
+            (pump-until (lambda () (or refused (= (length order) 4))))
+            (list refused (reverse order)))");
+        assert_eq!(out, "(nil (a b c resubmitted))", "isolate-zygotes {zygotes}");
+        eval(&mut vm, "(isolate-kill-all)");
+    }
 }
 
 /// The session's end is the host's, after the close was accepted: it kills
