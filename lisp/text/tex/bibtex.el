@@ -3195,6 +3195,13 @@ for parsing BibTeX keys.  If parsing fails, try to set this variable to nil."
               ;; successful operation --> return `bibtex-reference-keys'
               (setq bibtex-reference-keys (nreverse ref-keys))))))))
 
+(defun bibtex--fold-key (key)
+  "Return KEY folded as `assoc-string' folds case in the current buffer.
+Two keys it finds equal without regard to case give `equal' results.
+It compares one character at a time, unlike `upcase' of a whole string,
+which makes \"SS\" of a sharp s."
+  (concat (mapcar #'upcase (string-to-multibyte key))))
+
 (defun bibtex-parse-strings (&optional add abortable)
   "Set `bibtex-strings' to the string definitions in the whole buffer.
 If ADD is non-nil add the new strings to `bibtex-strings' instead of
@@ -3206,10 +3213,13 @@ Return alist of strings if parsing was completed, `aborted' otherwise."
       (goto-char (point-min))
       (let ((strings (if (and add (not (functionp bibtex-strings)))
                          bibtex-strings))
+            (seen (make-hash-table :test 'equal))
             bounds key)
+        (dolist (string strings)
+          (puthash (bibtex--fold-key (car string)) t seen))
         (if (listp add)
             (dolist (string add)
-              (unless (assoc-string (car string) strings t)
+              (when (bibtex--first-p (bibtex--fold-key (car string)) seen)
                 (push string strings))))
         (catch 'userkey
           (while (setq bounds (bibtex-search-forward-string))
@@ -3218,7 +3228,7 @@ Return alist of strings if parsing was completed, `aborted' otherwise."
                 ;; user has aborted by typing a key --> return `aborted'
                 (throw 'userkey 'aborted))
             (setq key (bibtex-reference-key-in-string bounds))
-            (unless (assoc-string key strings t)
+            (when (bibtex--first-p (bibtex--fold-key key) seen)
               (push (cons key (bibtex-text-in-string bounds t))
                     strings))
             (goto-char (bibtex-end-of-text-in-string bounds)))
