@@ -80,14 +80,6 @@ as ␊: it would end its row.  An escape could be what another name says."
     (if old (concat (propertize (concat (vc-file-row--shown-name old) " → ") 'face 'shadow) file)
       file)))
 
-(defun vc-file-row--stats (entry rows)
-  "ENTRY's aligned counts and bar in ROWS, or nil."
-  (let ((added (plist-get entry :added)) (deleted (plist-get entry :deleted)))
-    (cond ((plist-get entry :binary) (propertize "binary" 'face 'shadow))
-          (added (concat (vc-file-row-counts added deleted (vc-file-rows-counts rows))
-                         (let ((bar (vc-file-row-bar added deleted (vc-file-rows-bar rows))))
-                           (unless (string-empty-p bar) (propertize (concat " " bar) 'vc-file-part 'bar))))))))
-
 (defun vc-file-row-icon (entry)
   "The icon of ENTRY's file or directory, or nil while the vc views show no glyphs."
   (when (romacs-icons-p 'vc)
@@ -100,13 +92,29 @@ space and STATUS in its face, or nil while the vc views show no glyphs."
   (when-let* ((icon (vc-file-row-icon entry)))
     (concat icon " " (propertize (substring-no-properties status) 'face (get-text-property 0 'face status)))))
 
+(defconst vc-file-row--bar-columns 2
+  "The columns to leave a bar's glyph: many a font draws it wider than one.")
+
+(defun vc-file-row-stats (entry &optional rows room)
+  "Format ENTRY's counts and bar, aligned with ROWS when supplied.
+For a summary in ROOM columns, omit the bar if it would wrap."
+  (let ((added (plist-get entry :added)) (deleted (plist-get entry :deleted)))
+    (cond ((plist-get entry :binary) (propertize "binary" 'face 'shadow))
+          (added
+           (let* ((counts (vc-file-row-counts added deleted (and rows (vc-file-rows-counts rows))))
+                  (width (if rows (vc-file-rows-bar rows) (max 2 vc-change-bar-width))))
+             (concat counts
+                     (when (or (null room) (<= (+ (length counts) 1 (* width vc-file-row--bar-columns)) room))
+                       (let ((bar (vc-file-row-bar added deleted width)))
+                         (unless (string-empty-p bar) (propertize (concat " " bar) 'vc-file-part 'bar))))))))))
+
 (defun vc-file-row (entry rows &optional defer-icon)
   "ENTRY's icon, status, path, counts and bar, aligned with ROWS.
 Mark each adjustable part for `vc-file-row-fit'.  With DEFER-ICON,
 leave the icon to `vc-file-row-drawn-status'."
   (let* ((status (assq (plist-get entry :status) vc-change-status-glyphs))
          (path (vc-file-row-path entry)) (icon (unless defer-icon (vc-file-row-icon entry)))
-         (stats (vc-file-row--stats entry rows)))
+         (stats (vc-file-row-stats entry rows)))
     (concat (and icon (concat icon " "))
             (propertize (or (nth 1 status) " ") 'face (nth 2 status) 'vc-file-part 'status) " "
             (propertize path 'vc-file-part 'path)
@@ -118,9 +126,6 @@ leave the icon to `vc-file-row-drawn-status'."
 
 ;; A row's text never depends on a window, so point and marks in it stay as
 ;; one changes.  What is too long there is drawn shorter instead.
-
-(defconst vc-file-row--bar-columns 2
-  "The columns to leave a bar's glyph: many a font draws it wider than one.")
 
 (defconst vc-file-row--path-least 24
   "The columns the paths keep, their gap too, while bars can still give way.")

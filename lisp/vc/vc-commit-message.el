@@ -43,6 +43,14 @@
 (defface vc-commit-match '((t :inherit match))
   "Search match highlight inside a commit message.")
 
+(defun vc-commit-format-subject (subject)
+  "Dim the scope prefix of SUBJECT.  Leave the action prominent."
+  (if (string-match "\\`\\(?:Merge\\|[^ ,:\t]+\\(?:, *[^ ,:\t]+\\)*:\\) " subject)
+      (let ((end (match-end 0)))
+        (concat (propertize (substring subject 0 end) 'face 'romacs-ui-row-muted)
+                (substring subject end)))
+    subject))
+
 ;;;; Pure trailer and body parsing
 
 (defconst vc-commit--trailer-re

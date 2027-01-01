@@ -75,19 +75,11 @@
   "The columns a log takes at least to show its authors: in fewer they
 would leave a subject no room.")
 
-(defun vc-log-graph--subject (subject)
-  "Dim the scope prefix of SUBJECT.  Leave the action prominent."
-  (if (string-match "\\`\\(?:Merge\\|[^ :\t]+:\\) " subject)
-      (let ((end (match-end 0)))
-        (concat (propertize (substring subject 0 end) 'face 'romacs-ui-row-muted)
-                (substring subject end)))
-    subject))
-
 (defvar vc-log-graph--icon-version 0 "Icon settings used by cached rows.")
 
 (defun vc-log-graph--text (graph refs subject width &optional sparse)
   "Align SUBJECT after GRAPH, with REFS grouped at the far edge of WIDTH."
-  (let* ((body (vc-log-graph--subject subject))
+  (let* ((body (vc-commit-format-subject subject))
          (gap (cond (sparse "")
                     ((romacs-icons-show-p 'vc)
                      (romacs-icons-cell (when-let* ((role (vc-commit-type subject)))
