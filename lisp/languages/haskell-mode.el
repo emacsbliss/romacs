@@ -88,74 +88,120 @@
 (defconst haskell--opener
   "\\(?:\\_<\\(?:do\\|where\\|of\\|let\\|then\\|else\\)\\|=\\|->\\|[({[]\\)\\'")
 
-(defun haskell--layout (indent previous kind step)
-  "Suggest a column after PREVIOUS, indented to INDENT.
-KIND is `new', `split' or `existing'.  Open a block by STEP spaces."
-  (cond
-   ((string-match-p "\\`\\(?:module\\_>\\|)[ \t]*where\\_>\\)" previous) 0)
-   ((or (eq kind 'split) (string-match-p haskell--opener previous))
-    (+ indent step))
-   ((eq kind 'new) indent)
-   ;; An explicit dedent can close several blocks at once.
-   (t 0)))
-
-(defun haskell--indentation (bird)
-  "Suggest indentation for a new or flush-left line, excluding a BIRD prefix."
-  (save-excursion
-    (let ((kind (cond ((eolp) 'new)
-                      ((and (bolp) (eq last-command-event ?\n))
-                       ;; Splitting before a statement leaves an empty line.
-                       (if (= (line-beginning-position 0) (1- (point))) 'new 'split))
-                      (t 'existing)))
-          (case-fold-search nil))
-      (beginning-of-line)
-      (forward-comment (- (point)))
-      (if (bobp)
-          (if (and bird (eq kind 'new)) 1 0)
-        (let ((end (point)))
-          (beginning-of-line)
-          (when (and bird (eq (char-after) ?>)) (forward-char 1))
-          (let ((base (current-column)))
-            (skip-chars-forward " \t")
-            (haskell--layout (- (current-column) base)
-                             (buffer-substring-no-properties (point) end)
-                             kind haskell-indent-spaces)))))))
-
 (defun haskell--prose-p ()
   "Whether the literate syntax pass marked this line as prose."
   (let ((bol (line-beginning-position)))
     (syntax-propertize (min (point-max) (1+ bol)))
     (equal (get-text-property bol 'syntax-table) (string-to-syntax "<"))))
 
-(defun haskell-indent-line ()
-  "Indent Haskell layout, preserving prose and the Bird track at column zero."
-  (interactive nil haskell-mode)
-  (let ((pos (point)))
+(defun haskell--bird-p ()
+  (and (derived-mode-p 'literate-haskell-mode)
+       (eq (char-after (line-beginning-position)) ?>)))
+
+(defun haskell--code-start ()
+  "Return the first code position on this line, or nil in prose."
+  (save-excursion
     (beginning-of-line)
-    (let* ((literate (derived-mode-p 'literate-haskell-mode))
-           (bird (and literate (eq (char-after) ?>)))
-           (start (progn (when bird (forward-char 1)) (point))))
+    (unless (and (derived-mode-p 'literate-haskell-mode)
+                 (not (haskell--bird-p))
+                 (if (eolp) (not (haskell--in-code-block-p)) (haskell--prose-p)))
+      (when (haskell--bird-p) (forward-char))
       (skip-chars-forward " \t")
-      (cond
-       ;; Existing indentation is part of the program, even after an opener.
-       ((and (> (point) start) (not (eolp)))
-        (goto-char (max pos (point))))
-       ((or (and literate (not bird)
-                 (or (haskell--prose-p) (and (eolp) (not (haskell--in-code-block-p)))))
-            (nth 8 (syntax-ppss)))
-        (goto-char pos))
-       (t
-        (let* ((offset (max 0 (- pos (point))))
-               (opener (and (looking-at "[])}]") (nth 1 (syntax-ppss))))
-               (column (if opener
-                           (save-excursion
-                             (goto-char opener)
-                             (max 0 (- (current-column) (if bird 1 0))))
-                         (haskell--indentation bird))))
-          (save-restriction
-            (narrow-to-region start (point-max))
-            (indent-line-to column))
-          (forward-char offset)))))))
+      (point))))
+
+(defun haskell--suggest-column ()
+  "Suggest indentation from the previous code line, skipping comments."
+  (save-excursion
+    (beginning-of-line)
+    (forward-comment (- (point)))
+    (if (bobp) 0
+      (let ((end (point)) (case-fold-search nil))
+        (beginning-of-line)
+        (when (haskell--bird-p) (forward-char))
+        (skip-chars-forward " \t" end)
+        (+ (current-column)
+           (if (string-match-p haskell--opener
+                               (buffer-substring-no-properties (point) end))
+               haskell-indent-spaces 0))))))
+
+(defun haskell-indent-line ()
+  "Suggest indentation on empty code lines.  Keep existing layout."
+  (interactive nil haskell-mode)
+  (when-let* ((start (haskell--code-start)))
+    (if (< start (line-end-position))
+        (goto-char (max start (point)))
+      (unless (nth 8 (syntax-ppss))
+        (goto-char start)
+        (delete-horizontal-space)
+        (indent-to (haskell--suggest-column))))))
+
+(defun haskell-plain-newline (&optional arg)
+  "Insert ARG newlines without indentation."
+  (interactive "*P" haskell-mode)
+  (let ((electric-indent-mode nil))
+    (newline arg t)))
+
+(defun haskell-newline-and-indent (&optional arg)
+  "Insert ARG newlines, preserving existing indentation before the first token.
+Continue Bird tracks and indent a split expression by one layout step."
+  (interactive "*P" haskell-mode)
+  (let ((start (haskell--code-start))
+        (bol (line-beginning-position)))
+    (cond
+     ((or (not start) (<= (prefix-numeric-value arg) 0))
+      (haskell-plain-newline arg))
+     ;; Insert before the indentation while it still belongs to this line.
+     ((and (<= (point) start) (< start (line-end-position)))
+      (goto-char bol)
+      (haskell-plain-newline arg)
+      (forward-char (- start bol)))
+     (t
+      (let ((bird (haskell--bird-p))
+            (split (and (not (eolp))
+                        (+ (save-excursion (goto-char start) (current-column))
+                           haskell-indent-spaces))))
+        (delete-horizontal-space)
+        (haskell-plain-newline arg)
+        (when bird (insert ">"))
+        (if split (indent-to split) (haskell-indent-line)))))))
+
+(defun haskell-newline (&optional arg)
+  "Insert ARG newlines, using Haskell layout when electric indentation is on."
+  (interactive "*P" haskell-mode)
+  (if electric-indent-mode
+      (haskell-newline-and-indent arg)
+    (haskell-plain-newline arg)))
+
+(defun haskell-electric-newline (&optional arg)
+  "Insert ARG newlines, reversing the electric indentation choice."
+  (interactive "*P" haskell-mode)
+  (if electric-indent-mode
+      (haskell-plain-newline arg)
+    (haskell-newline-and-indent arg)))
+
+(defun haskell-newline-or-comment ()
+  "Continue a comment with the standard command or split Haskell code."
+  (interactive "*" haskell-mode)
+  (if (and (nth 4 (syntax-ppss)) (haskell--code-start))
+      (default-indent-new-line nil t)
+    (haskell-newline-and-indent)))
+
+(defun haskell--literate-break (&optional soft)
+  "Keep Bird prefixes when continuing comments or auto-filling with SOFT breaks."
+  (cond
+   ((haskell--bird-p)
+    (let* ((start (nth 8 (syntax-ppss)))
+           (adaptive-fill-mode nil)
+           (fill-prefix (save-excursion
+                          (beginning-of-line)
+                          (cond ((looking-at ">[ \t]*--+[ \t]*")
+                                 (match-string-no-properties 0))
+                                ((and start (eq (char-after start) ?-)) "> -- ")
+                                (t "> ")))))
+      (comment-indent-new-line soft)))
+   ((haskell--prose-p)
+    (let ((comment-start nil)) (default-indent-new-line soft)))
+   (t (comment-indent-new-line soft))))
 
 (defun haskell--fill-paragraph (justify)
   "Fill prose or a comment at point without reflowing surrounding code."
@@ -172,9 +218,7 @@ KIND is `new', `split' or `existing'.  Open a block by STEP spaces."
       (if (and start (eq (char-after start) ?{))
           ;; The generic line-comment filler repeats the opener on every line.
           (let ((adaptive-fill-mode nil)
-                (fill-prefix (when (and (derived-mode-p 'literate-haskell-mode)
-                                        (eq (char-after (line-beginning-position)) ?>))
-                               "> ")))
+                (fill-prefix (when (haskell--bird-p) "> ")))
             (save-restriction
               (narrow-to-region start (save-excursion
                                         (goto-char start)
@@ -184,24 +228,28 @@ KIND is `new', `split' or `existing'.  Open a block by STEP spaces."
         (fill-comment-paragraph justify))))
   t)
 
-(defun haskell--comment-region (beg end &optional arg)
-  "Comment code between BEG and END, retaining Bird prefixes."
+(defun haskell--map-code-lines (function beg end arg)
+  "Apply FUNCTION to code between BEG and END with comment argument ARG."
   (save-excursion
     (goto-char end)
     (save-excursion
       (while (> (point) beg)
         (backward-char)
         (beginning-of-line)
-        (let ((start (point))
-              (limit (min end (line-end-position))))
-          (unless (haskell--prose-p)
-            (when (eq (char-after) ?>) (forward-char 1))
-            (skip-chars-forward " \t")
-            (when (< (point) limit)
-              (comment-region-default (max beg (point)) limit arg)))
-          (goto-char start))))
+        (unless (eolp)
+          (let ((start (haskell--code-start))
+                (limit (min end (line-end-position))))
+            (when (and start (< start limit))
+              (save-excursion
+                (funcall function (max beg start) limit arg)))))))
     ;; An immediate uncomment uses forward-comment before redisplay.
     (syntax-propertize (point))))
+
+(defun haskell--comment-region (beg end &optional arg)
+  (haskell--map-code-lines #'comment-region-default beg end arg))
+
+(defun haskell--uncomment-region (beg end &optional arg)
+  (haskell--map-code-lines #'uncomment-region-default beg end arg))
 
 (defun haskell--ghci ()
   "Start or reuse the GHCi Comint buffer."
@@ -240,13 +288,18 @@ KIND is `new', `split' or `existing'.  Open a block by STEP spaces."
 
 (defvar-keymap haskell-mode-map
   :doc "Keys of `haskell-mode'."
+  "<remap> <newline>" #'haskell-newline
+  "<remap> <newline-and-indent>" #'haskell-newline-and-indent
+  "<remap> <default-indent-new-line>" #'haskell-newline-or-comment
+  "<remap> <electric-indent-just-newline>" #'haskell-plain-newline
+  "<remap> <electric-newline-and-maybe-indent>" #'haskell-electric-newline
   "C-c C-z" #'haskell-ghci
   "C-c C-l" #'haskell-ghci-load
   "C-c C-e" #'haskell-ghci-eval)
 
 ;;;###autoload
 (define-derived-mode haskell-mode prog-mode "Haskell"
-  "Edit Haskell.  TAB suggests layout on new and flush-left lines.
+  "Edit Haskell.  TAB suggests indentation only on empty code lines.
 Use \\[haskell-ghci-load] to load the saved file, \\[haskell-ghci-eval]
 to evaluate an expression and \\[haskell-ghci] to switch to GHCi."
   (setq-local comment-start "-- ")
@@ -257,11 +310,14 @@ to evaluate an expression and \\[haskell-ghci] to switch to GHCi."
   (setq-local fill-paragraph-function #'haskell--fill-paragraph)
   (setq-local indent-tabs-mode nil)
   (setq-local electric-indent-inhibit t)
+  (setq-local indent-region-function #'ignore)
   (setq-local indent-line-function #'haskell-indent-line))
 
 ;;;###autoload
 (define-derived-mode literate-haskell-mode haskell-mode "Literate Haskell"
   "Edit Haskell on lines starting with > or inside LaTeX code blocks."
+  (setq-local comment-line-break-function #'haskell--literate-break)
+  (setq-local uncomment-region-function #'haskell--uncomment-region)
   (setq-local comment-region-function #'haskell--comment-region)
   (setq-local syntax-propertize-function #'haskell--literate-syntax))
 

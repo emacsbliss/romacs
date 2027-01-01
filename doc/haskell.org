@@ -4,10 +4,23 @@ Visit a =.hs= file for Haskell mode. In =.lhs= files, Literate Haskell
 mode treats lines starting with =>= and blocks between =\begin{code}=
 and =\end{code}= as code. Other lines are prose.
 
-On new and flush-left lines, =TAB= indents after layout openers such
-as =do=, =of= and =where=. It preserves existing nonzero indentation.
-Use =haskell-indent-spaces= to change the two-space step. A dedent
-can end a block, so choose the column for the next declaration yourself.
+* Layout
+
+=TAB= suggests indentation on empty code lines. It follows the previous
+code line and adds one step after openers such as =do=, =of= and =where=.
+Use =haskell-indent-spaces= to change the two-space step.
+
+Haskell layout affects meaning. =TAB= leaves populated lines unchanged,
+even at column zero. Plain =indent-region= and =TAB= on a selection also
+leave the text unchanged. Indent before typing, insert spaces yourself,
+or shift a selection with =indent-rigidly=.
+
+With electric indentation on, =RET= before the first token keeps its
+column. Splitting an expression adds one step. At the end of a line,
+=RET= uses the empty-line rule. Both splits and new code lines continue
+Bird tracks. =C-j= inserts a plain newline. Turning electric indentation
+off exchanges the roles of =RET= and =C-j=. Use =M-j= to continue a
+comment.
 
 * Try a definition in GHCi
 
