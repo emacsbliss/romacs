@@ -449,13 +449,15 @@ Join only where the next word would have passed a typical fill column."
   (or (memq mode '(python-ts-mode c-ts-mode)) (rassq mode romacs-complete--preview-modes)))
 
 (defun romacs-complete--keep-fontified (body coloured)
-  "Keep BODY's faces and already fontified runs when filling gaps with COLOURED."
+  "Keep BODY's fontified runs and Org document faces in COLOURED.
+Other faces can outlive the markup that gave them to a buried buffer."
   (when (equal body coloured)
     (let ((at 0) (end (length body)))
       (while (< at end)
         (let ((next (next-property-change at body end))
               (face (get-text-property at 'face body)))
-          (when (or face (get-text-property at 'fontified body))
+          (when (or (get-text-property at 'fontified body)
+                    (memq face '(org-document-title org-document-info org-document-info-keyword)))
             (put-text-property at next 'face face coloured))
           (setq at next))))
     coloured))

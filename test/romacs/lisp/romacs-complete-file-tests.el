@@ -322,6 +322,27 @@
     (should-not (get-text-property 2 'face (cadr answers)))
     (should (get-text-property 2 'face (car answers)))))
 
+(ert-deftest romacs-complete-preview-edited-buried-buffer ()
+  (require 'romacs-markdown-mode)
+  (save-window-excursion
+    (with-temp-buffer
+      (let ((source (current-buffer)))
+        (switch-to-buffer source)
+        (insert "## Former heading\n\n**Emphasis** removed\n\n# Still a heading\n")
+        (romacs-markdown-mode)
+        (font-lock-ensure)
+        (bury-buffer)
+        (with-current-buffer source
+          (goto-char (point-min))
+          (delete-char 3)
+          (while (search-forward "**" nil t) (delete-char -2))
+          (goto-char (point-min))
+          (let ((text (romacs-complete-file-tests--preview)))
+            (dolist (word '("Former" "Emphasis"))
+              (should-not (get-text-property (string-search word text) 'face text)))
+            (should (eq (get-text-property (string-search "Still" text) 'face text)
+                        'romacs-markdown-heading-1))))))))
+
 (ert-deftest romacs-complete-preview-markdown-link ()
   (require 'romacs-markdown-mode)
   (with-temp-buffer
