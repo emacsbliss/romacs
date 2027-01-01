@@ -507,6 +507,12 @@ Other faces can outlive the markup that gave them to a buried buffer."
                      (part (substring answer (length prefix))))
            (funcall deliver (if markdown (romacs-complete--markdown-body text part block) part))))))))
 
+(defun romacs-complete--back-over-cut-word (start &optional more)
+  "Back up no farther than START if point cuts a word, possibly before a URL's @.
+MORE means the file continues past the bytes in the buffer."
+  (when (and (not (bolp)) (or (not (eolp)) (and more (eobp))))
+    (skip-chars-backward "^ \t\n\r" start)))
+
 (defun romacs-complete--buffer-text (lines deliver)
   "Show LINES around point.  Fill in missing colours only with known context."
   (save-excursion
@@ -526,9 +532,8 @@ Other faces can outlive the markup that gave them to a buried buffer."
       (save-restriction
         (widen)
         (goto-char end)
-        (unless (or (bolp) (eolp))
-          (skip-chars-backward "^ \t\n\r" start)
-          (setq end (point)))
+        (romacs-complete--back-over-cut-word start)
+        (setq end (point))
         (goto-char start)
         (unless (bolp)
           (skip-chars-forward "^ \t\n\r" end)
@@ -641,6 +646,7 @@ KEEP-HIDDEN preserves offsets for merging colours from a live buffer."
                 (goto-char (point-min))
                 (when (eq mode 'org-mode) (romacs-complete--org-title))
                 (forward-line lines)
+                (romacs-complete--back-over-cut-word (point-min) (> size limit))
                 (let ((text (if (eq mode 'org-mode) (buffer-substring (point-min) (point))
                               (romacs-complete--colour-head mode (buffer-substring-no-properties (point-min) (point))))))
                   (if (and (romacs-complete--prose-file-p file)

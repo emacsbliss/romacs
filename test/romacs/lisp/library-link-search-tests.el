@@ -78,11 +78,16 @@
 
 (ert-deftest library-link-search-private-url-cut-before-host ()
   (with-temp-buffer
-    (insert "Read https://demo:invented" (make-string 9000 ?x) "@example.invalid/page")
+    (insert "Read https://demo:invented" (make-string 17000 ?x) "@example.invalid/page")
     (goto-char (point-min))
-    (let (text)
-      (romacs-complete--buffer-text 18 (lambda (excerpt) (setq text excerpt)))
-      (should (equal (string-trim text) "Read")))))
+    (let ((file (make-temp-file "preview" nil ".log" (buffer-string))) text)
+      (unwind-protect
+          (progn
+            (romacs-complete--buffer-text 18 (lambda (excerpt) (setq text excerpt)))
+            (should (equal (string-trim text) "Read"))
+            (setq text (cdr (romacs-complete--read-head file 18 nil nil romacs-complete-private-files)))
+            (should (equal (string-trim text) "Read")))
+        (delete-file file)))))
 
 (ert-deftest library-link-search-private-url-home ()
   (let* ((url "https://demo:invented@example.invalid/page")
