@@ -1200,7 +1200,7 @@ Return nil for background; reject stale or in-flight renderer state."
   (interactive)
   (let* ((context gnosis-model--author-context)
          (target (gnosis-model-target (plist-get context :scene) (plist-get context :target))))
-    (when (yes-or-no-p "Remove selected target? ")
+    (when (yes-or-no-p (romacs-icons-question 'delete "Remove selected target? "))
       (gnosis-model--author-check context)
       (gnosis-model--author-change target t))))
 

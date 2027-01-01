@@ -85,7 +85,7 @@
 
 (ert-deftest romacs-menus-dangerous-commands ()
   "Audit the shipped menus, including actions hidden behind another role or a click."
-  (dolist (lib '(romacs-icons vc-status vc-review vc-git bookmark message image-dired epa
+  (dolist (lib '(romacs-icons image-dired-tags vc-status vc-review vc-git bookmark message image-dired epa
                  romacs-agent-log romacs-agent-board romacs-term gnosis-dashboard library-ui
                  romacs-evil-leader romacs-evil-views romacs-browser-video documents romacs-remote-ui
                  romacs-bloodshot-review romacs-media emoji nix-tools romacs-mail-commands
@@ -100,7 +100,8 @@
                  vc-ops-abort vc-git-stash-delete vc-git-stash-delete-at-point romacs-agent-chat-rollback
                  message-kill-buffer image-dired-do-flagged-delete epa-delete-keys
                  dired-do-delete dired-do-flagged-delete bookmark-bmenu-execute-deletions
-                 ibuffer-do-kill-on-deletion-marks delete-file delete-directory)))
+                 ibuffer-do-kill-on-deletion-marks delete-file delete-directory archive-expunge tar-expunge
+                 gnosis-image-delete-target gnosis-image-delete-region gnosis-model-author-remove image-dired-delete-tag)))
     (dolist (command (romacs-menus-test--commands))
       (when (and (memq (romacs-icons-command-role command t) '(delete danger))
                  (not (memq command exceptions)))

@@ -41,7 +41,7 @@
     (erase "remove" "forget" "delete-output" "file-cache-delete" "ert-delete" "delete-file-local-variable"
            delete-dir-local-variable org-delete-indentation org-delete-property org-delete-property-globally
            org-table-delete-column table-delete-column table-delete-row diff-delete-other-hunks
-           message-delete-not-region quail-delete-last-char gnosis-image-delete-region gnosis-image-delete-target
+           message-delete-not-region quail-delete-last-char
            "erase" smerge-kill-current save-place-forget-unreadable-files "clear" "delete-backward" "narrow-delete" "complete-directory-delete" "delete-char" "delete-backward-char" "delete-word" delete-region
            delete-active-region delete-all-space delete-forward-char delete-blank-lines
            delete-duplicate-lines delete-horizontal-space delete-indentation delete-matching-lines
@@ -49,10 +49,11 @@
            delete-whitespace-rectangle close-rectangle diff-delete-trailing-whitespace backward-delete-char backward-delete-char-untabify
            flush-lines keep-lines just-one-space cycle-spacing canonically-space-region whitespace-cleanup
            whitespace-cleanup-region unix-word-rubout unix-filename-rubout)
-    ;; Red, so only for what loses work.
+    ;; Red, so only for what loses work that nothing brings back.
     (delete "delete" ibuffer-do-delete ibuffer-do-kill-on-deletion-marks bookmark-bmenu-execute-deletions
             "trash" "move-file-to-trash" "drop" "discard" "remove-worktree" "vc-ops-worktree-remove"
-            "vc-status-worktrees-remove" desktop-remove message-kill-buffer kill-all-abbrevs org-agenda-kill)
+            "vc-status-worktrees-remove" "gnosis-model-author-remove" archive-expunge tar-expunge
+            image-dired-do-flagged-delete desktop-remove message-kill-buffer kill-all-abbrevs org-agenda-kill)
     (undo "undo" "restore" "recover" "undelete")
     (redo "redo" undo-redo)
     (refresh "refresh" "revert-buffer" "reload" "sync" "update" "upgrade" "recompile" "byte-recompile" "byte-force-recompile" "rebuild" "redraw" "restart" "db-sync" "db-force-sync")
@@ -131,7 +132,7 @@
     (calendar "calendar" "agenda")
     ;; Version control.
     (branch "branch" "create-branch" "switch-branch")
-    (tag image-dired-delete-tag "tag" "set-tags" "create-tag" "retrieve-tag" "romacs-mail-remove-tag" "romacs-mail-add-tag")
+    (tag "tag" "set-tags" "create-tag" "retrieve-tag" "romacs-mail-remove-tag" "romacs-mail-add-tag")
     (commit "commit" "next-action" "land" "log-edit-done")
     (compare "diff" "diff-split" ediff-make-or-kill-fine-diffs dired-backup-diff ediff-backup "compare" "root-diff" "version-diff" "version-ediff" "root-version-diff" "ediff3" "edirs" "edir" "vc-log-graph-show-marked"
              "show-uncommitted")

@@ -358,8 +358,9 @@ while icons are off (`romacs-icons-show-p')."
 ;;;###autoload
 (defun romacs-icons-question (kind question)
   "QUESTION, a prompt, led by the icon of its KIND, a role: `file' about what
-is on disk, `lock', `delete' for what does not come back, `agent' for what an
-agent asks or loses.  A plain yes or no has none and does not come here."
+is on disk, `lock', `delete' for what does not come back, a file written over
+included, `agent' for what an agent asks or loses.  A plain yes or no has
+none and does not come here."
   (romacs-icons-lead kind question 'question))
 
 ;;;; Glyphs by name

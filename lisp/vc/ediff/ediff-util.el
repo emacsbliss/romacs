@@ -2672,7 +2672,7 @@ only if this merge job is part of a group, i.e., was invoked from within
 	(sit-for 2))
     (ediff-with-current-buffer buf
       (if (or (not (file-exists-p file))
-	      (y-or-n-p (romacs-icons-question 'file (format "File %s exists, overwrite? " file))))
+	      (y-or-n-p (romacs-icons-question 'delete (format "File %s exists, overwrite? " file))))
 	  (progn
 	    ;;(write-region nil nil file)
 	    (ediff-with-current-buffer buf

@@ -277,7 +277,7 @@ confirmation if NEWNAME already exists."
        (or (not ok-if-already-exists)
            (and (integerp ok-if-already-exists)
                 (not (yes-or-no-p
-                      (romacs-icons-question 'file (format "File %s already exists; copy to it anyway? "
+                      (romacs-icons-question 'delete (format "File %s already exists; copy to it anyway? "
                                                            newname))))))
        (signal 'file-already-exists (list "File already exists" newname)))
   (let* ((buffer (or (url-retrieve-synchronously url)

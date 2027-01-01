@@ -344,6 +344,7 @@
   (require 'dired-aux)
   (require 'rmc)
   (require 'vc-ops-branch)
+  (require 'org-table)
   (let* ((asked nil) (file (make-temp-file "romacs-icons-"))
          (is (lambda (name words)
                (let ((question (pop asked)))
@@ -358,7 +359,15 @@
                    ((symbol-function 'vc-ops-step)
                     (lambda (_ _ _ then &rest _) (funcall then '(:branches ((:name "topic" :id "abc" :ahead 2))) nil))))
            (dired--compress-over-p file)
-           (funcall is "nf-md-file_outline" "already exists")
+           (funcall is "nf-md-trash_can_outline" "already exists")
+           ;; Yes writes over the file that is there.
+           (with-temp-buffer
+             (org-mode)
+             (insert "| a |\n")
+             (goto-char (point-min))
+             (cl-letf (((symbol-function 'read-file-name) (lambda (&rest _) file)))
+               (should-error (org-table-export) :type 'user-error))
+             (funcall is "nf-md-trash_can_outline" "Overwrite file"))
            (let ((noninteractive nil)) (ask-user-about-lock file "someone"))
            (funcall is "nf-md-lock_outline" "is locked by someone")
            (vc-ops--delete-step "/r" "topic" #'ignore)
@@ -474,12 +483,15 @@ row or edits text that undo brings back has no bin; what loses work has."
                      eglot-forget-pending-continuations bookmark-bmenu-delete bookmark-bmenu-delete-all
                      recentf-list-remove project-forget-project library-forget-source org-remove-file
                      comint-delete-output org-babel-remove-result table-delete-row org-delete-property
-                     delete-file-local-variable file-cache-delete-file image-dired-delete-tag kill-local-variable))
+                     delete-file-local-variable file-cache-delete-file kill-local-variable))
     (should-not (memq (romacs-icons-command-role command) '(delete danger))))
   (should (eq (romacs-icons-command-role 'org-remove-occur-highlights) 'hide))
   (dolist (command '(delete-file vc-ops-worktree-remove vc-review-remove-worktree vc-status-worktrees-remove
                      desktop-remove vc-status-discard vc-ops-stash-drop org-attach-delete-all bookmark-delete
-                     kill-all-abbrevs message-kill-buffer package-delete))
+                     kill-all-abbrevs message-kill-buffer package-delete archive-expunge tar-expunge
+                     ;; Of a draft nothing else keeps, and of a database saved at once.
+                     gnosis-image-delete-target gnosis-image-delete-region gnosis-model-author-remove
+                     image-dired-delete-tag image-dired-do-flagged-delete))
     (should (eq (romacs-icons-command-role command) 'delete))))
 
 (defun romacs-icons-tests-command (name &optional role)
