@@ -128,8 +128,9 @@
       (should (= (romacs-complete--snap-top 93 68) 93)))))
 
 (defun romacs-complete-file-tests--preview ()
-  (let (text)
+  (let (text romacs-complete--preview-job)
     (romacs-complete--buffer-preview (buffer-name) 80 18 (lambda (s) (setq text s)))
+    (when romacs-complete--preview-job (isolate-await romacs-complete--preview-job))
     text))
 
 (ert-deftest romacs-complete-preview-keeps-gaps-without-revealing-text ()
@@ -245,6 +246,70 @@
 (ert-deftest romacs-complete-preview-keeps-line-breaks ()
   (let ((text "- one\n- two\n\n| a | b |\n| c | d |\n"))
     (should (equal text (romacs-complete-preview-prose text)))))
+
+(ert-deftest romacs-complete-preview-reflows-only-paragraphs ()
+  (let* ((body "Here is a hard\nwrapped paragraph.\n\n- first\n- second\n  indented\n  example\n(fn X)\n\n```\ncode\nlines\n```")
+         (given (replace-regexp-in-string "hard\nwrapped" "hard wrapped" body)))
+    (should (equal given (romacs-complete-preview-prose body)))))
+
+(ert-deftest romacs-complete-preview-clips-code-with-an-ellipsis ()
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (let ((romacs-complete--preview-window (selected-window))
+            (romacs-complete--preview-state (list (current-buffer) "a" 12 20)))
+        (romacs-complete--preview-draw romacs-complete--preview-state "first\n  code in a long line\nlast")
+        (should (equal (buffer-string) "first\n  code in a…\nlast"))))))
+
+(ert-deftest romacs-complete-preview-page-starts-at-the-headline ()
+  (require 'romacs-page)
+  (with-temp-buffer
+    (insert "Headline\nIntro\n")
+    (dotimes (_ 10) (insert "Action\n"))
+    (romacs-page-mode 1)
+    (goto-char (point-max))
+    (should (string-search "Headline" (romacs-complete-file-tests--preview)))))
+
+(ert-deftest romacs-complete-preview-colours-an-unseen-buffer ()
+  (require 'org)
+  (with-temp-buffer
+    (org-mode)
+    (insert (propertize "Title" 'face 'org-document-title) "\n* Principles\n\nA *bold* word.\n")
+    (let ((before (buffer-string)) (tick (buffer-modified-tick)) romacs-complete--preview-job text
+          (org-mode-hook (list (lambda () (error "Preview ran the mode hook")))))
+      (romacs-complete--buffer-preview (buffer-name) 50 12 (lambda (s) (setq text s)))
+      (should (string-search "Principles" text))
+      (when romacs-complete--preview-job (isolate-await romacs-complete--preview-job))
+      (should (eq (get-text-property (string-search "Principles" text) 'face text) 'org-level-1))
+      (should (string-search "A bold word." text))
+      (should (equal-including-properties before (buffer-string)))
+      (should (= tick (buffer-modified-tick))))))
+
+(ert-deftest romacs-complete-preview-directory-rows-match-dired ()
+  (require 'dired)
+  (let ((dir (make-temp-file "picker" t))
+        (romacs-icons-mode t) (romacs-icons--font t) (romacs-icons-ascii nil)
+        (romacs-icons-source 'romacs) (romacs-icons-surfaces '(completion)))
+    (unwind-protect
+        (progn
+          (make-directory (expand-file-name "menus" dir))
+          (with-current-buffer (dired-noselect dir)
+            (unwind-protect
+                (should (string-search (concat (romacs-icons-for-completion 'file "menus/") "menus/")
+                                       (romacs-complete-file-tests--preview)))
+              (kill-buffer))))
+      (delete-directory dir t))))
+
+(ert-deftest romacs-complete-preview-label-follows-the-pane ()
+  (with-temp-buffer
+    (use-local-map romacs-complete-map)
+    (let ((romacs-complete--provider #'ignore) (romacs-complete--preview-limit 12)
+          (romacs-complete--count-ov (make-overlay 1 1)))
+      (romacs-complete--display-count)
+      (should (string-suffix-p "hide preview" romacs-complete-count-hint))
+      (setq romacs-complete--preview-limit nil)
+      (romacs-complete--display-count)
+      (should (string-suffix-p "C-c C-p preview" romacs-complete-count-hint)))))
 
 (ert-deftest romacs-complete-private-files-need-no-read ()
   (dolist (name '(".authinfo" ".netrc" ".env.local" "id_ed25519" "client.key" "client.pem" "notes.gpg"

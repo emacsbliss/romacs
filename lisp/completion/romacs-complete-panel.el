@@ -110,8 +110,28 @@ in, for their text to start where what is typed does.")
              (romacs-icons-for-completion category (if (and (eq category 'multi-category) (> romacs-complete--total 0))
                                                        (aref romacs-complete--candidates 0) ""))))))
 
+(defun romacs-complete-toggle-preview ()
+  "Toggle previews for this and subsequent readers."
+  (interactive nil minibuffer-mode)
+  (let ((shown (window-live-p romacs-complete--preview-window)))
+    (customize-set-variable 'romacs-complete-file-preview (not romacs-complete-file-preview))
+    (romacs-complete--preview-resize)
+    (unless (or shown (window-live-p romacs-complete--preview-window))
+      (message (if romacs-complete--provider "No room for a preview" "No preview for this list")))))
+
+(defun romacs-complete--toggle-hint ()
+  "The preview key on input glass, only for readers with a provider."
+  (when-let* ((label (if romacs-complete--preview-limit "hide preview" "preview"))
+              (hint (romacs-key-hints (list (cons 'romacs-complete-toggle-preview label)) 'romacs-complete-note))
+              ((not (string-empty-p hint))))
+    (let ((line (copy-sequence hint)))
+      (put-text-property 0 (next-single-property-change 0 'face line) 'face 'romacs-input-key line)
+      line)))
+
 (defun romacs-complete--display-count ()
   "Align the prompt with candidate names and the count with the right edge."
+  (when (and romacs-complete--provider (not (romacs-layer-question-reads-p)))
+    (setq romacs-complete-count-hint (romacs-complete--toggle-hint)))
   (romacs-complete--align-count
    (and (romacs-complete--icon-column-p) (if (romacs-complete--given) "  " "   "))))
 
