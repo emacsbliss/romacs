@@ -56,14 +56,15 @@ fn files_at(path: &Path) -> std::io::Result<Vec<PathBuf>> {
 }
 
 /// Digest what the analysis of a tree-sitter query depends on besides its
-/// text: the query compiler, the FFI and grammars it reads, as locked.
+/// text: the query compiler, the C runtime it reads grammars through, and
+/// the grammars, as locked.
 /// Decisions kept on disk (`src/treesit/query_store.rs`) hold while this does.
 fn query_engine(root: &Path) -> std::io::Result<String> {
     let mut hash = Sha256::new();
-    let grammars = root.join("../romacs-grammars");
     let mut files = rust_files(&root.join("src/treesit/query"));
-    for source in ["Cargo.toml", "build.rs", "src", "kotlin", "kotlin/tree_sitter"] {
-        files.extend(files_at(&grammars.join(source))?);
+    for source in ["romacs-grammars/Cargo.toml", "romacs-grammars/build.rs", "romacs-grammars/src",
+                   "romacs-grammars/kotlin", "romacs-grammars/kotlin/tree_sitter", "vendor/tree-sitter/src"] {
+        files.extend(files_at(&root.join("..").join(source))?);
     }
     for path in files {
         hash_file(&path, &mut hash);
