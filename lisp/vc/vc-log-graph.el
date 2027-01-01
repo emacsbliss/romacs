@@ -548,7 +548,7 @@ or nil with no commit marked."
     (seq-find (lambda (window)
                 (let ((buf (window-buffer window)))
                   (and (eq (buffer-local-value 'major-mode buf) 'vc-commit-mode)
-                       (equal vc-log-graph--root (buffer-local-value 'vc-commit--root buf)))))
+                       (equal vc-log-graph--root (vc-commit-root buf)))))
               (window-list))))
 
 (defun vc-log-graph--preview-room ()

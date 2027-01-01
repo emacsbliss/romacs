@@ -13,6 +13,7 @@
 (require 'subr-x)
 (require 'vc)
 (require 'vc-request)
+(require 'romacs-desktop-view)
 (require 'vc-file-row)
 (require 'romacs-list)
 (require 'button)
@@ -212,10 +213,13 @@ HIGHLIGHT and LOG belong to the same selection as the message."
     (setq vc-commit--pending request)
     (cl-labels ((finish (info error)
                   (setq vc-commit--pending nil)
-                  (unless (and (eq log (window-buffer (selected-window)))
+                  ;; A restored log may still be waiting for its rows.
+                  (unless (and (not (romacs-desktop-view-recipe))
+                               (eq log (window-buffer (selected-window)))
                                (not (equal id (with-current-buffer log
                                                 (get-text-property (pos-bol) 'romacs-list-id)))))
-                    (vc-commit--present id highlight log info error))))
+                    (vc-commit--present id highlight log info error)
+                    (when info (romacs-desktop-view-settle)))))
       (condition-case failure
           (vc-request 'vc-commit--reading #'finish vc-commit--backend 'commit-info vc-commit--root id)
         (error
@@ -228,7 +232,8 @@ HIGHLIGHT and LOG belong to the same selection as the message."
 (defun vc-commit-refresh ()
   "Read the displayed commit again, even if another selection is pending."
   (interactive nil vc-commit-mode)
-  (cond (vc-commit--id (vc-commit--read vc-commit--id vc-commit--highlight vc-commit--log))
+  (cond ((romacs-desktop-view-refill))
+        (vc-commit--id (vc-commit--read vc-commit--id vc-commit--highlight vc-commit--log))
         (vc-commit--pending (apply #'vc-commit--read vc-commit--pending))
         (t (user-error "No commit loaded"))))
 
@@ -264,16 +269,39 @@ HIGHLIGHT and LOG belong to the same selection as the message."
   (romacs-set-page-default 160) ; Match the log above this pane.
   (add-hook 'quit-window-hook #'vc-commit--stop nil t)
   (add-hook 'window-size-change-functions #'vc-commit--fit nil t)
-  (setq-local header-line-format '((:eval (vc-commit--header-line)))
+  (setq-local desktop-save-buffer #'romacs-desktop-view-save
+              header-line-format '((:eval (vc-commit--header-line)))
               revert-buffer-function (lambda (&rest _) (vc-commit-refresh))
               truncate-lines nil
               word-wrap t))
+
+(romacs-desktop-view-define 'vc-commit-mode
+  :save (lambda ()
+          (pcase-let ((`(,id ,highlight ,log)
+                       (or vc-commit--pending (list vc-commit--id vc-commit--highlight vc-commit--log))))
+            (when id
+              `((,vc-commit--root ,vc-commit--backend ,id)
+                :highlight ,highlight :log ,(and (buffer-live-p log) (buffer-name log))))))
+  :fill (pcase-lambda (`(,root ,backend ,id) how)
+          (vc-change-check-root root backend)
+          (setq default-directory root vc-commit--root root vc-commit--backend backend)
+          (let ((log (when-let* ((name (plist-get how :log))
+                                 (buffer (get-buffer name))
+                                 ((buffer-local-value 'vc-commit-parent-loaded-function buffer))
+                                 ((equal root (buffer-local-value 'default-directory buffer))))
+                       buffer)))
+            (vc-commit--read id (plist-get how :highlight) log)))
+  :refresh #'vc-commit-refresh)
+
+(defun vc-commit-root (buffer)
+  "Return the repository of inspector BUFFER, even before its first read."
+  (with-current-buffer buffer (or vc-commit--root (caar (romacs-desktop-view-recipe)))))
 
 (defun vc-commit-buffer-name (root)
   "Reuse the inspector of worktree ROOT regardless of its buffer name."
   (or (cl-loop for buffer in (buffer-list)
                when (and (eq (buffer-local-value 'major-mode buffer) 'vc-commit-mode)
-                         (equal (buffer-local-value 'vc-commit--root buffer) root))
+                         (equal (vc-commit-root buffer) root))
                return (buffer-name buffer))
       (let ((name (concat "Commit · " (file-name-nondirectory (directory-file-name root)))))
         (if (get-buffer name)
@@ -309,6 +337,10 @@ in the caller's window.  LOG supplies parent links.  Return the buffer."
     (with-current-buffer buffer
       (unless (derived-mode-p 'vc-commit-mode)
         (vc-commit-mode))
+      ;; The live log's choice supersedes a saved selection, even unseen.
+      (when (romacs-desktop-view-recipe)
+        (romacs-desktop-view-claim)
+        (romacs-desktop-view-settle))
       (setq default-directory root vc-commit--root root vc-commit--backend backend)
       (cond
        ((and vc-commit--info (equal vc-commit--id id))
