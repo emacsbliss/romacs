@@ -77,6 +77,17 @@ fn matching_chunks<'a>(a: &'a [u8], b: &'a [u8]) -> impl Iterator<Item = usize> 
     })
 }
 
+/// Narrow the first unequal chunk without decoding the bytes it shares.
+fn shared_bytes(a: &[u8], b: &[u8]) -> usize {
+    let mut low = matching_chunks(a, b).last().unwrap_or(0);
+    let mut high = a.len().min(low + crate::quit::KERNEL_CHUNK);
+    while low < high {
+        let mid = low.midpoint(high);
+        if a[low..=mid] == b[low..=mid] { low = mid + 1; } else { high = mid; }
+    }
+    low
+}
+
 fn view_parting(
     (mut a, sa, na): (StrView<'_>, usize, usize),
     (mut b, sb, nb): (StrView<'_>, usize, usize),
@@ -91,7 +102,7 @@ fn view_parting(
         let limit = na.min(nb).min(a.chars).min(b.chars);
         while limit - matched >= 64 {
             let n = limit - matched;
-            let bytes = matching_chunks(&a.bytes[..n], &b.bytes[..n]).last().unwrap_or(0);
+            let bytes = shared_bytes(&a.bytes[..n], &b.bytes[..n]);
             let (off, chars) = whole_prefix(a, bytes);
             matched += chars;
             a.bytes = &a.bytes[off..];
@@ -336,11 +347,14 @@ mod assoc_tests {
         let result = vm.eval_source_raw(&format!(r#"
             (let* ((prefix (concat "γ" (make-string {} ?x)))
                    (a (concat prefix "α!"))
-                   (b (concat prefix "β!")))
+                   (b (concat prefix "β!"))
+                   (pad (string-to-unibyte (make-string 80 ?x))))
               (list (compare-strings a nil nil b nil nil)
+                    (compare-strings (concat pad "é!") nil nil
+                                     (concat pad (unibyte-string 195 169 33)) nil nil)
                     (compare-strings a nil 100 b nil 100)
                     (compare-strings b nil nil a nil 100)))"#, n - 3)).unwrap();
-        assert_eq!(vm.display(result).unwrap(), format!("(-{} t 101)", n - 1));
+        assert_eq!(vm.display(result).unwrap(), format!("(-{} -81 t 101)", n - 1));
     }
 
     #[test]
