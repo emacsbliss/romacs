@@ -145,9 +145,9 @@ fn within<T: Copy>(items: &[T], from: usize, to: usize, at: impl Fn(&T) -> usize
 
 impl Walk {
     pub(super) fn skipped_condition_in(&self, shown: &ShownText) -> bool {
-        let bytes = &self.marks.skipped_conditions;
-        let first = bytes.partition_point(|&b| b < shown.range.start);
-        bytes.get(first).is_some_and(|&b| b < shown.range.end || (shown.at_zv && b == shown.range.end))
+        let runs = &self.marks.skipped_conditions;
+        let first = runs.partition_point(|run| run.end <= shown.range.start);
+        runs.get(first).is_some_and(|run| run.start < shown.range.end || (shown.at_zv && run.start == shown.range.end))
     }
 
     /// Its faces' handles index TABLE.
@@ -421,7 +421,10 @@ impl Vm {
                 let mut walk = rows.elements(shown, &e.shown, (&e.images, &e.trees), &mut sources)?;
                 let mut skipped = e.skipped_conditions;
                 // The iterator can look past the last delivered element.
-                if walk.to < b.accessible().end.0 { skipped.truncate(skipped.partition_point(|&at| at < walk.to)); }
+                if walk.to < b.accessible().end.0 {
+                    skipped.truncate(skipped.partition_point(|run| run.start < walk.to));
+                    if let Some(last) = skipped.last_mut() { last.end = last.end.min(walk.to); }
+                }
                 walk.marks.skipped_conditions = skipped;
                 walk
             }

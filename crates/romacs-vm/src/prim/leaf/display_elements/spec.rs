@@ -74,7 +74,7 @@ impl Leaf<'_> {
         let mut conditional = false;
         if let Some((head, rest)) = self.pair(spec) && head == s.when {
             let Some((form, value)) = self.pair(rest) else { return Ok(DisplaySpec::default()) };
-            if !conditions || form == Value::NIL { return Ok(DisplaySpec::default()); }
+            if !conditions || form == Value::NIL || value == Value::NIL { return Ok(DisplaySpec::default()); }
             conditional = form != Value::TRUE;
             spec = value;
         }

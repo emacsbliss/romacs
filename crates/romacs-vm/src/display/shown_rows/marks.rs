@@ -68,8 +68,8 @@ pub(in crate::display) struct Published {
 pub(super) struct Marks {
     runs: Vec<Mark>,
     newlines: Vec<usize>,
-    /// Absolute buffer bytes, including skips that produced no glyph.
-    pub(super) skipped_conditions: Vec<usize>,
+    /// Absolute buffer ranges, including skips that produced no glyph.
+    pub(super) skipped_conditions: Vec<std::ops::Range<usize>>,
 }
 
 impl Marks {

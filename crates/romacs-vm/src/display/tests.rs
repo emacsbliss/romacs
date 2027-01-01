@@ -43,12 +43,13 @@ fn conditional_display_keeps_string_indicators_and_reports_skipped_overlay_image
     vm.eval_source(r#"
         (insert (propertize "a" 'display '(when nil . "hidden"))
                 (propertize "b" 'display '(disable-eval (when (identity t) . "hidden")))
-                (propertize "c" 'display '(when t . "C")))
+                (propertize "c" 'display '(when t . "C"))
+                (propertize "d" 'display '(when (predicate))))
         (overlay-put (make-overlay 1 2) 'before-string
                      (propertize "!" 'display '(when (identity t) (margin left-margin) "mark")))
     "#).unwrap();
     let shown = vm.display_snapshot(640, 480).unwrap();
-    assert_eq!(shown.text.utf8, "abC");
+    assert_eq!(shown.text.utf8, "abCd");
     assert_eq!(shown.chrome.indicators.rows.len(), 1);
     assert!(vm.take_display_diagnostics().is_empty());
 
@@ -56,7 +57,7 @@ fn conditional_display_keeps_string_indicators_and_reports_skipped_overlay_image
         (overlay-put (make-overlay 1 2) 'display
                      '(when (private-call "secret") image :data "private-image"))
     "#).unwrap();
-    assert_eq!(vm.display_snapshot(640, 480).unwrap().text.utf8, "abC");
+    assert_eq!(vm.display_snapshot(640, 480).unwrap().text.utf8, "abCd");
     let messages = vm.take_display_diagnostics();
     assert_eq!(messages.len(), 1);
     assert!(!messages[0].contains("private") && !messages[0].contains("secret"));

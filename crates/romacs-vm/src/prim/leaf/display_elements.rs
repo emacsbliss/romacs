@@ -103,12 +103,12 @@ const POLL_STEPS: u32 = 1024;
 /// A display string's bytes decoded between polls.
 const DECODE_BYTES: usize = 1 << 20;
 
-/// Buffer byte anchors travel with the elements until the snapshot
+/// Buffer byte ranges travel with the elements until the snapshot
 /// selects a range. A measurement can read well past that range.
 #[derive(Default)]
 pub(super) struct Annotations {
     pub(super) indicators: Vec<(usize, Indicator)>,
-    pub(super) skipped_conditions: Vec<usize>,
+    pub(super) skipped_conditions: Vec<std::ops::Range<usize>>,
 }
 
 pub(super) struct Source<'l, 'a> {
@@ -295,6 +295,7 @@ impl<'l, 'a> Source<'l, 'a> {
     /// `handle_stop` at the next buffer position.
     fn handle_stop(&mut self) -> R<()> {
         let p = self.next;
+        let mark = self.annotations.skipped_conditions.len();
         self.stop_due = false;
         if p < self.view.zv {
             let (spec, overlay) = self.property(p, self.syms.display)?;
@@ -325,6 +326,8 @@ impl<'l, 'a> Source<'l, 'a> {
                 return Ok(());
             }
         }
+        // Only a buffer condition spans a run. Strings stay at their anchor.
+        let skipped_buffer = self.annotations.skipped_conditions.len() > mark;
         self.overlay_strings(p, p)?;
         if p >= self.view.zv {
             self.ended = true;
@@ -333,6 +336,7 @@ impl<'l, 'a> Source<'l, 'a> {
         let zv_byte = self.leaf.buffer_byte(self.view.buffer, self.view.zv)?;
         let boundary = self.leaf.vm.next_property_boundary(self.view.buffer, ByteOffset(self.byte), ByteOffset(zv_byte))
             .map_err(Fault::Error)?;
+        if skipped_buffer { self.annotations.skipped_conditions[mark].end = boundary.0; }
         self.run_end = self.text().char_of_byte(boundary).map_err(Fault::Error)?.position().max(p + 1);
         Ok(())
     }
@@ -529,7 +533,9 @@ impl<'l, 'a> Source<'l, 'a> {
         let result = self.leaf.display_spec(&self.syms, spec, in_string.then_some(&self.view))?;
         if result.skipped_condition && self.leaf.vm.display_state.track_skipped_conditions() {
             let skipped = &mut self.annotations.skipped_conditions;
-            if skipped.last() != Some(&self.byte) { skipped.push(self.byte); }
+            if !in_string || skipped.last().is_none_or(|run| run.start != self.byte) {
+                skipped.push(self.byte..self.byte + 1);
+            }
         }
         Ok(result.replacement)
     }

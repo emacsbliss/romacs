@@ -22,7 +22,7 @@ pub(crate) struct Elements {
     pub images: Vec<InlineImage>,
     pub trees: Vec<Stretch>,
     pub indicators: Vec<(usize, crate::fringe::Indicator)>,
-    pub skipped_conditions: Vec<usize>,
+    pub skipped_conditions: Vec<std::ops::Range<usize>>,
     pub end: i64,
 }
 
