@@ -490,3 +490,24 @@ fn horizontal_strokes_keep_one_weight_across_snapped_columns() {
         }
     }
 }
+
+#[test]
+fn coloured_bridge_edge_covers_exactly_the_horizontal_pixels() {
+    use romacs_display_protocol::{Rect, px};
+    for scale in [1.0, 1.25, 1.5, 1.75] {
+        for start in [0.0, 1.0, 2.0, 3.0] {
+            let rect = Rect::new(start, start, 10.0, 25.0);
+            let baseline = start + 18.0;
+            let cell = GeometricCellBox::for_char_inset('\u{F60E}', rect, baseline, (0.0, 0.0, 0.0), scale).unwrap();
+            let edge = cell.bridge_edge(rect.x, baseline, scale);
+            let rows = col_lit_rows(&super::rasterize_geometric_sprite('─', cell).unwrap(), 0);
+            let origin = super::snap_pixel(start * scale);
+            let top = origin + px::of(rows[0]);
+            let bottom = origin + px::of(rows.last().unwrap() + 1);
+            for (bound, expected) in [(edge.x, origin), (edge.right(), origin + px::of(cell.width)),
+                                      (edge.y, top), (edge.bottom(), bottom)] {
+                assert!((bound * scale - expected).abs() < 0.001, "{scale}x at {start}");
+            }
+        }
+    }
+}
