@@ -5,6 +5,7 @@
 (require 'cl-lib)
 (require 'romacs-complete)
 (require 'romacs-fzf)
+(require 'romacs-theme-test-support)
 
 (defun romacs-complete-buffer-tests--contrast (surface faces)
   "Check the actual row remappings FACES on SURFACE."
@@ -46,8 +47,8 @@ grounds, at LEAST, or 4.5:1."
         (should (>= (romacs-color-contrast ink (aref selected 10)) (or least 4.5)))
         (should (>= (romacs-color-contrast ink (face-background 'romacs-popup nil t)) (or least 4.5)))))))
 
-(defun romacs-complete-buffer-tests--selected ()
-  "Each view using the selected row's fill needs readable text."
+(defun romacs-complete-buffer-tests--selected (theme)
+  "Each view using the selected row's fill needs readable text in THEME."
   (dolist (face '(calendar-selected romacs-attach-selected romacs-search-selected romacs-complete-current))
     (let ((ink (or (face-foreground face nil t) (face-foreground 'default nil t))))
       (ert-info ((symbol-name face))
@@ -60,9 +61,7 @@ grounds, at LEAST, or 4.5:1."
      '("First" "Second" "1" "Note" "Other" "Send"))
     (let ((text (car (romacs-click-menu--text (list item kill) 60))))
       (romacs-complete-buffer-tests--overlay 'romacs-click-menu-row text '("Open" "C-o"))
-      ;; `romacs-ui-danger-is-one-red-and-additions-one-green-in-every-theme'
-      ;; names the few themes whose red reads at less than 4.5:1.
-      (romacs-complete-buffer-tests--overlay 'romacs-click-menu-row text '("Kill") 3.5)
+      (romacs-complete-buffer-tests--overlay 'romacs-click-menu-row text '("Kill") (romacs-theme-test-danger-least theme))
       (cl-flet ((ink (word) (face-foreground (get-text-property (string-search word text) 'face text) nil t)))
         (should-not (romacs-color-alike-p (ink "Open") (ink "Kill")))))))
 
@@ -90,7 +89,7 @@ grounds, at LEAST, or 4.5:1."
                                                (face-background 'romacs-layer-glass nil t)) 4.5))
             (should (>= (romacs-color-contrast (face-foreground drawer nil t)
                                                (face-background 'romacs-popup-drawer-header nil t)) 4.5))
-            (romacs-complete-buffer-tests--selected)
+            (romacs-complete-buffer-tests--selected (car row))
             (romacs-complete-buffer-tests--match)
             (romacs-complete-buffer-tests--contrast 'romacs-layer-glass faces)
             (romacs-complete-buffer-tests--contrast 'romacs-complete-current faces))

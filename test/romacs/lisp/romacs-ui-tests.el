@@ -16,6 +16,8 @@
 (require 'romacs-icons)
 (require 'vc-status)
 (require 'vc-review-view)
+(require 'romacs-click-menu)
+(require 'romacs-theme-test-support)
 
 (defun romacs-ui-tests--display (string &optional pos)
   "The `display' property of STRING at POS (default 0)."
@@ -587,10 +589,9 @@ label, and what is added is the green of a clean tree."
     (romacs-ui-tests--each-shipped-theme
      (lambda (theme)
        (setq seen (1+ seen))
-       (let ((least (if (memq theme '(ephemeral fairy-floss nova zenburn)) 3.5 4.5))
+       (let ((least (romacs-theme-test-danger-least theme))
              (danger (funcall ink 'romacs-menu-danger)) (clean (funcall ink 'vc-status-clean)))
-         ;; A hue one sees, not a pink near white; the few themes of pale
-         ;; rows give some contrast for it.
+         ;; A hue one sees, not a pink near white.
          (should (romacs-ui-faces--in-band-p (or (romacs-ui-faces--hue danger 0.06) 180) '(340 . 45)))
          (dolist (ground '(default romacs-layer-glass romacs-complete-current))
            (should (>= (+ 0.01 (romacs-color-contrast danger (romacs-color-hex (face-background ground nil t)))) least)))
@@ -600,6 +601,22 @@ label, and what is added is the green of a clean tree."
          (dolist (face '(vc-change-added vc-status-ahead vc-review-ahead))
            (should (equal (funcall ink face) clean))))))
     (should (> seen 80))))
+
+(ert-deftest romacs-ui-danger-reads-on-the-menu-s-own-row ()
+  "A user's colour for the current candidate is no menu's: what destroys is
+fitted to the row a menu selects."
+  (let ((contrast (lambda () (romacs-color-contrast (romacs-color-hex (face-foreground 'romacs-menu-danger nil t))
+                                                    (romacs-color-hex (face-background 'romacs-click-menu-row nil t))))))
+    (unwind-protect
+        (romacs-ui-tests--each-shipped-theme
+         (lambda (theme)
+           (dolist (candidate '("#000000" "#ffffff"))
+             (set-face-background 'romacs-complete-current candidate)
+             (romacs-ui-faces-refresh)
+             (ert-info (candidate) (should (>= (+ 0.01 (funcall contrast)) (romacs-theme-test-danger-least theme)))))
+           (face-spec-recalc 'romacs-complete-current nil)))
+      (face-spec-recalc 'romacs-complete-current nil)
+      (romacs-ui-faces-refresh))))
 
 (provide 'romacs-ui-tests)
 ;;; romacs-ui-tests.el ends here

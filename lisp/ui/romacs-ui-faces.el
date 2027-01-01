@@ -422,6 +422,7 @@ the wave under each, and the glyph beside its text."
   (let* ((bg (plist-get colours :bg)) (fg (plist-get colours :fg))
          (grounds (list bg (plist-get colours :glass)))
          (rows (cons (plist-get colours :selection) grounds))
+         (menu (delq nil (list (or (plist-get colours :menu-row) (car rows)) bg (plist-get colours :glass))))
          (label (romacs-color-mix fg bg 0.4))
          (title (romacs-ui-faces--on label rows 4.5))
          (note (romacs-color-mix fg bg 0.5)))
@@ -432,7 +433,7 @@ the wave under each, and the glyph beside its text."
       (romacs-complete-group-title :weight bold :foreground ,title)
       ;; Where a quieter note would be illegible, share the title colour.
       (romacs-complete-note :foreground ,(if (equal note (romacs-ui-faces--on note rows 4.5)) note title))
-      (romacs-menu-danger :foreground ,(romacs-color-floor-vivid (romacs-ui-faces--tone colours 'error) (delq nil rows)))
+      (romacs-menu-danger :foreground ,(romacs-color-floor-vivid (romacs-ui-faces--tone colours 'error) menu))
       (romacs-complete-name :foreground ,(romacs-ui-faces--on fg rows (/ 4.5 0.85))))))
 
 (defun romacs-ui-faces--pills (colours)
@@ -726,8 +727,9 @@ and marked-row bands (`romacs-ui-row-marked', `-marked-active',
 (defun romacs-ui-faces-derive (colours)
   "The kit's faces as ((FACE . ATTRIBUTES) ...) for COLOURS, a plist of
 #rrggbb colours: :bg and :fg (required, else nil), :glass (the floating
-layers' background), :accent, :info, :note, :success, :warning, :error,
-:muted, :hl-line (the current line's band).  The states are kept
+layers' background), :menu-row (a menu's selected row), :accent, :info,
+:note, :success, :warning, :error, :muted, :hl-line (the current line's
+band).  The states are kept
 apart and the mark takes the accent (`romacs-ui-faces--semantic').
 Pure: every foreground is floored for contrast against the backgrounds
 it is drawn on."
@@ -773,6 +775,7 @@ the neutral glass where no theme sets that face and it still shows
     (list :bg bg :fg fg
           :glass (romacs-ui-faces--hex 'romacs-layer-glass t)
           :selection (romacs-ui-faces--hex 'romacs-complete-current t)
+          :menu-row (romacs-ui-faces--hex 'romacs-layer-selection t)
           :accent (romacs-ui-faces--accent)
           :note (and bg fg (romacs-ui-hue-colour 295 bg fg))
           :success (romacs-ui-faces--hex 'success) :warning (romacs-ui-faces--hex 'warning)
