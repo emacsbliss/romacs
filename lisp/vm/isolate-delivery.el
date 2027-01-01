@@ -177,7 +177,7 @@ later wait point.  Never waits."
           (let ((deadline (romacs--isolate-get isolate :deadline))
                 (end (romacs--isolate-end-due-at isolate)))
             (cond ((and deadline (< (cdr deadline) now) (assq (car deadline) (romacs--isolate-get isolate :pending)))
-                   (romacs--isolate-drain-after (lambda () (romacs--isolate-end isolate))))
+                   (romacs--isolate-drain-after (lambda () (romacs--isolate-end-overdue isolate))))
                   ((and end (< end now))
                    (romacs--isolate-step isolate '(deadline))))))
       (let ((next nil))
@@ -188,6 +188,17 @@ later wait point.  Never waits."
             (when (and at (or (null next) (< at next))) (setq next at))))
         (setq romacs--isolate-next-deadline next)
         (when next (romacs--isolate-wake-at next))))))
+
+(defun romacs--isolate-end-overdue (isolate)
+  "End ISOLATE, whose interrupted job did not stop, inside a batch: an
+`isolate-error' its own callbacks signal is no news to whoever waits,
+where those of the jobs dispatched in its place are heard."
+  (let ((own (list nil)))
+    (let ((romacs--isolate-batch own)) (romacs--isolate-end isolate))
+    (romacs--isolate-defer
+     (lambda ()
+       (condition-case nil (romacs--isolate-each #'funcall (car own))
+         (isolate-error nil))))))
 
 (defun romacs--isolate-end-due-at (isolate)
   "When retired ISOLATE is next to be signalled for not ending, or nil: a

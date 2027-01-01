@@ -193,6 +193,8 @@ fn waiting_jobs_that_cannot_start_and_respawn_do_not_hold_the_pump() {
     let mut vm = vm("nil");
     let out = eval(&mut vm, "(progn
         (setq isolate-pool-size 1 busy (isolate-spawn '(lambda () (while t))) heard 0)
+        ;; The reply to its preparation would drain them by another way.
+        (pump-until (lambda () (= 1 (isolate-pending (isolate-future-isolate busy)))))
         ;; A bound of its own, so a pump that goes on fails here, not hangs.
         (setq again (lambda (_)
                       (setq heard (1+ heard))
@@ -204,6 +206,31 @@ fn waiting_jobs_that_cannot_start_and_respawn_do_not_hold_the_pump() {
         (list heard (length romacs--isolate-waiting)))");
     assert_eq!(out, "(2 0)");
     eval(&mut vm, "(isolate-kill-all)");
+}
+
+/// What the callback of an overdue job signals ends no other wait; what
+/// that of a job dispatched in its place signals does.
+#[test]
+fn an_overdue_jobs_callback_errors_stay_its_own() {
+    // With a queue limit of 1 a new worker's preparation leaves no place
+    // for its job, which fails.
+    for (limit, heard) in [("nil", "t"), ("1", "isolate-queue-full")] {
+        let mut vm = vm("nil");
+        let out = eval(&mut vm, &format!("(progn
+            (setq isolate-pool-size 1 isolate-interrupt-timeout 0 ready nil
+                  isolate-message-functions (list (lambda (_ message) (setq ready message)))
+                  a (isolate-spawn '(lambda () (let ((inhibit-quit t)) (isolate-send 'parent 'ready) (while t))))
+                  b (isolate-spawn 'list 'b))
+            (isolate-on-done a (lambda (future) (isolate-await future 0)))
+            (isolate-on-done b (lambda (future) (isolate-await future 0)))
+            (pump-until (lambda () ready))
+            (setq isolate-queue-limit {limit})
+            (isolate-interrupt (isolate-future-isolate a))
+            (list (condition-case err (pump-until (lambda () (isolate-future-done-p b))) (error (car err)))
+                  (aref a 3)))"));
+        assert_eq!(out, format!("({heard} isolate-killed)"), "isolate-queue-limit {limit}");
+        eval(&mut vm, "(isolate-kill-all)");
+    }
 }
 
 /// The session's end is the host's, after the close was accepted: it kills
