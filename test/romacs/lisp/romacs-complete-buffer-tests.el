@@ -65,6 +65,30 @@ grounds, at LEAST, or 4.5:1."
       (cl-flet ((ink (word) (face-foreground (get-text-property (string-search word text) 'face text) nil t)))
         (should-not (romacs-color-alike-p (ink "Open") (ink "Kill")))))))
 
+(ert-deftest romacs-complete-play-only-the-selected-preview ()
+  (save-window-excursion
+    (let ((romacs-complete--preview-window (split-window-below))
+          (romacs-complete--preview-state nil) (romacs-complete--preview-timer nil)
+          (romacs-complete--provider #'romacs-complete-preview-file)
+          (romacs-complete--input '("a" . 1)) (romacs-complete--index 0)
+          (romacs-complete--candidates ["a.mp3" "b.mp3"])
+          (display (generate-new-buffer romacs-complete--preview-buffer)) played)
+      (set-window-buffer romacs-complete--preview-window display)
+      ;; SMELL(test-stub): record the requested file without launching an audio player.
+      (cl-letf (((symbol-function 'romacs-media-preview--start)
+                 (lambda (ov) (push (overlay-get ov 'romacs-media-file) played))))
+        (unwind-protect
+            (progn
+              (romacs-complete--preview nil)
+              (romacs-complete--preview-draw romacs-complete--preview-state '(media "a.mp3" 80 10))
+              (romacs-complete-play-preview)
+              (setq romacs-complete--index 1)
+              (romacs-complete--preview nil)
+              (should-error (romacs-complete-play-preview) :type 'user-error)
+              (should (equal played '("a.mp3"))))
+          (romacs-complete--preview-stop)
+          (kill-buffer display))))))
+
 (ert-deftest romacs-complete-group-contrast ()
   (require 'romacs-agent-ask)
   (require 'romacs-click-menu)

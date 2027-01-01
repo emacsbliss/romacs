@@ -27,9 +27,6 @@ Playback starts only on request."
   :group 'romacs-complete
   :type 'boolean)
 
-(defvar-local romacs-preview-private nil
-  "Non-nil means never show this buffer's contents in a preview.")
-
 (defcustom romacs-complete-private-files
   (rx (or (seq (or string-start "/") (optional "#")
                (or ".authinfo" ".netrc" ".env" ".npmrc" ".pypirc" ".git-credentials" ".pgpass" ".my.cnf"
@@ -103,7 +100,9 @@ annotate a whole page at once and must see every name together."
 (defvar romacs-complete-preview-functions nil
   "Completion categories and their preview providers.
 A provider gets the selected name, available columns and lines and a
-callback for its snapshot.  It runs in the reader, after a short idle.")
+callback for its snapshot.  It runs in the reader, after a short idle.
+If a name can refer to different items, set `romacs-complete-preview-item'
+in table metadata to a function mapping the name to its target or id.")
 
 (defvar-local romacs-complete--provider nil)
 (defvar romacs-complete--preview-timer nil)
@@ -181,17 +180,33 @@ callback for its snapshot.  It runs in the reader, after a short idle.")
   "The key that plays a recording or a GIF."
   (romacs-key-hint "\\<romacs-complete-map>\\[romacs-complete-play-preview] play/pause"))
 
+(defvar romacs-complete--preview-shown nil
+  "Request whose answer is on screen.")
+
+(defun romacs-complete--preview-request ()
+  "Identify the selected item and the space available for its preview."
+  (let ((window romacs-complete--preview-window)
+        (name (if romacs-complete--candidates (romacs-complete--candidate) ""))
+        (item (romacs-complete--metadata-get 'romacs-complete-preview-item)))
+    (list (current-buffer) name (- (window-body-width window) 2) (window-body-height window)
+          (and item (not (string-empty-p name)) (funcall item name)))))
+
 (defun romacs-complete-play-preview ()
   "Play or pause the selected local recording or GIF beside the prompt."
   (interactive)
-  (unless romacs-complete--preview-state (user-error "No file preview"))
-  (romacs-media-preview-toggle (get-buffer romacs-complete--preview-buffer)))
+  (unless (and (window-live-p romacs-complete--preview-window)
+               romacs-complete--preview-shown
+               (eq romacs-complete--preview-shown romacs-complete--preview-state)
+               (equal romacs-complete--preview-state (romacs-complete--preview-request)))
+    (user-error "No file preview"))
+  (romacs-media-preview-toggle (window-buffer romacs-complete--preview-window)))
 
 (defun romacs-complete--preview-stop ()
   "Invalidate the pending result before releasing a reader or asking a question."
   (when romacs-complete--preview-timer (cancel-timer romacs-complete--preview-timer))
   (let ((job romacs-complete--preview-job))
-    (setq romacs-complete--preview-state nil romacs-complete--preview-timer nil romacs-complete--preview-job nil)
+    (setq romacs-complete--preview-state nil romacs-complete--preview-shown nil
+          romacs-complete--preview-timer nil romacs-complete--preview-job nil)
     (when (and job (not (isolate-future-done-p job))) (isolate-future-cancel job))))
 
 (defun romacs-complete--preview-clear ()
@@ -248,6 +263,7 @@ callback for its snapshot.  It runs in the reader, after a short idle.")
            (setq-local truncate-lines (not (text-property-any 0 (length content) 'romacs-preview-prose t content))
                        word-wrap t truncate-partial-width-windows nil)
            (unless (romacs-secret-in 0 (length content) content)
+             (setq content (romacs-mask-url-passwords content))
              (insert (if truncate-lines
                          (let ((truncate-string-ellipsis "…"))
                            (mapconcat (lambda (line) (romacs-complete--code-line line (nth 2 state)))
@@ -262,13 +278,14 @@ callback for its snapshot.  It runs in the reader, after a short idle.")
            (when (eq (plist-get properties :type) 'gif)
              (insert "\n" (romacs-complete--preview-hint)))))
         (goto-char (point-min)))
+      (setq romacs-complete--preview-shown state)
       (set-window-start romacs-complete--preview-window (point-min))
       (when (stringp content)
         (romacs-complete--whole-rows romacs-complete--preview-window)))))
 
 (defun romacs-complete--preview-start (state)
   "Request STATE's preview in the reader which asked for it."
-  (pcase-let ((`(,reader ,name ,width ,lines) state))
+  (pcase-let ((`(,reader ,name ,width ,lines ,_) state))
     (when (and (eq state romacs-complete--preview-state)
                (active-minibuffer-window) (eq reader (window-buffer (active-minibuffer-window))))
       (setq romacs-complete--preview-timer nil)
@@ -283,9 +300,7 @@ callback for its snapshot.  It runs in the reader, after a short idle.")
   "Follow the current selection after typing has paused."
   (when (and romacs-complete--provider (not (romacs-layer-question-reads-p))
              (window-live-p romacs-complete--preview-window))
-    (let* ((window romacs-complete--preview-window)
-           (state (list (current-buffer) (if romacs-complete--candidates (romacs-complete--candidate) "")
-                        (- (window-body-width window) 2) (window-body-height window))))
+    (let ((state (romacs-complete--preview-request)))
       (unless (equal state romacs-complete--preview-state)
         (romacs-complete--preview-stop)
         (setq romacs-complete--preview-state state
@@ -296,7 +311,8 @@ callback for its snapshot.  It runs in the reader, after a short idle.")
   (let* ((icon (if (eq category 'command)
                    (romacs-icons-cell (romacs-icons-for-command (intern-soft name)) 'completion)
                  (romacs-icons-for-completion category name)))
-         (title (romacs-truncate-middle name (max 6 (- width 2 (string-width (or icon "")) (string-width fact))))))
+         (room (max 6 (- width 2 (string-width (or icon "")) (string-width fact))))
+         (title (romacs-truncate-middle (romacs-mask-url-passwords name) room)))
     (concat icon (propertize title 'face 'romacs-popup-title) "  "
             (propertize fact 'face 'romacs-complete-note) "\n\n")))
 
@@ -362,15 +378,17 @@ callback for its snapshot.  It runs in the reader, after a short idle.")
 
 (defun romacs-complete--dired-rows (end)
   "Read Dired's listed names up to END without touching the filesystem."
-  (let (names)
-    (while (< (point) end)
-      (when-let* ((start (text-property-any (point) (line-end-position) 'dired-filename t))
-                  (stop (next-single-property-change start 'dired-filename nil (line-end-position)))
-                  (name (romacs-complete--visible-text start stop))
-                  ((not (string-empty-p name))))
-        (push (if (looking-at-p dired-re-dir) (file-name-as-directory name) name) names))
-      (forward-line))
-    (romacs-complete--directory-rows (nreverse names))))
+  (save-restriction
+    (let (names)
+      (narrow-to-region (point) end)
+      (while (< (point) end)
+        (when-let* ((start (text-property-any (point) (line-end-position) 'dired-filename t))
+                    (stop (next-single-property-change start 'dired-filename nil (line-end-position)))
+                    (name (romacs-complete--visible-text start stop))
+                    ((not (string-empty-p name))))
+          (push (if (looking-at-p dired-re-dir) (file-name-as-directory name) name) names))
+        (forward-line))
+      (romacs-complete--directory-rows (nreverse names)))))
 
 (defun romacs-complete--preview-block (block line first)
   "Return the block enclosing the next line after LINE in BLOCK.
@@ -393,13 +411,15 @@ Only FIRST, the document's first line, can start front matter."
   "Find the block open at START, keeping the scan bounded."
   (if (or (buffer-narrowed-p) (> (- start (point-min)) 4096)) 'unknown
     (save-excursion
-      (goto-char (point-min))
-      (let (block)
-        (while (re-search-forward (rx bol (* blank) (any "#`~\\.:+-")) start t)
-          (setq block (romacs-complete--preview-block
-                       block (buffer-substring-no-properties (match-beginning 0) (pos-eol))
-                       (= (match-beginning 0) (point-min)))))
-        block))))
+      (save-restriction
+        (narrow-to-region (point-min) start)
+        (goto-char (point-min))
+        (let (block)
+          (while (re-search-forward (rx bol (* blank) (any "#`~\\.:+-")) start t)
+            (setq block (romacs-complete--preview-block
+                         block (buffer-substring-no-properties (match-beginning 0) (pos-eol))
+                         (= (match-beginning 0) (point-min)))))
+          block)))))
 
 (defun romacs-complete--prose-line-p (line)
   "Exclude structure and alignment, including tables in documentation."
@@ -502,7 +522,17 @@ Other faces can outlive the markup that gave them to a buried buffer."
         (setq start (point))
         (forward-line lines)
         (setq end (point)))
-      (goto-char start)
+      ;; Either cut can leave a password without its URL scheme or host.
+      (save-restriction
+        (widen)
+        (goto-char end)
+        (unless (or (bolp) (eolp))
+          (skip-chars-backward "^ \t\n\r" start)
+          (setq end (point)))
+        (goto-char start)
+        (unless (bolp)
+          (skip-chars-forward "^ \t\n\r" end)
+          (setq start (point))))
       (let* ((text (if (derived-mode-p 'dired-mode) (romacs-complete--dired-rows end)
                      (romacs-complete--visible-text start end)))
              (block (and prose (romacs-complete--preview-block-at start)))

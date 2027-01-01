@@ -102,7 +102,7 @@ An interrupted page leaves no partial titles or cursor in the reader."
          (note (alist-get 'annotation (plist-get item :place)))
          (text (string-join (append (library-ui-preview-lines item width nil)
                                     (and author (list (romacs-truncate author width)))
-                                    (and (stringp note) (list "" (romacs-complete-preview-prose note))))
+                                    (and (stringp note) (list "" (romacs-complete-preview-prose (romacs-mask-url-passwords note)))))
                            "\n")))
     (if (and path (file-name-absolute-p path) (image-supported-file-p path))
         (romacs-complete-preview-file
@@ -126,9 +126,13 @@ An interrupted page leaves no partial titles or cursor in the reader."
 
 (setf (alist-get 'library-item romacs-complete-preview-functions) #'library-ui-pick--preview)
 
+(defun library-ui-pick--id (name)
+  (plist-get (gethash name library-ui-pick--by-name) :id))
+
 (defun library-ui-pick--table (text pred action)
   (if (eq action 'metadata)
       '(metadata (category . library-item) (display-sort-function . identity)
+                 (romacs-complete-preview-item . library-ui-pick--id)
                  (affixation-function . library-ui-pick--affixes))
     (complete-with-action action library-ui-pick--items text pred)))
 

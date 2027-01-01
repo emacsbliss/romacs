@@ -10,6 +10,7 @@
 (require 'romacs-link)
 (require 'romacs-icons-roles)
 (require 'romacs-ui-card)
+(require 'romacs-truncate)
 (require 'url-parse)
 
 (defvar romacs-complete-preselect)
@@ -82,7 +83,9 @@ Leave DIRECTORY nil to skip file existence checks."
   (pcase type
     ("id" "Note")
     ("file" (file-name-nondirectory (directory-file-name path)))
-    (_ (and (string-match-p "://" link) (url-host (url-generic-parse-url link))))))
+    (_ (when-let* (((string-match-p "://" link)) (host (url-host (url-generic-parse-url link))))
+         ;; The parser splits at the first @, even in an email username.
+         (car (last (split-string host "@")))))))
 
 (defun romacs-link-read--static (types)
   "Stored links and pickers in TYPES as (LABEL GROUP ICON TARGET ORIGIN) rows.
@@ -158,10 +161,11 @@ A stored TARGET is a pair of link and title, a type is a string."
      (item (library-ui-pick-preview-link item width lines deliver))
      (file (romacs-complete-preview-file (substring file 0 (string-search "::" file)) width lines deliver))
      (t (funcall deliver
-                 (concat (romacs-icons-cell (if (stringp icon) icon (and icon (romacs-icon icon))) 'completion)
-                         (propertize name 'face 'romacs-popup-title) "  "
-                         (propertize (or origin group "") 'face 'romacs-complete-note)
-                         (when (stringp link) (concat "\n\n" link))))))))
+                 (romacs-mask-url-passwords
+                  (concat (romacs-icons-cell (if (stringp icon) icon (and icon (romacs-icon icon))) 'completion)
+                          (propertize name 'face 'romacs-popup-title) "  "
+                          (propertize (or origin group "") 'face 'romacs-complete-note)
+                          (when (stringp link) (concat "\n\n" link)))))))))
 
 (defun romacs-link-read--table (reader)
   "Complete the current page of READER with group headings and origins."
@@ -169,6 +173,7 @@ A stored TARGET is a pair of link and title, a type is a string."
     (if (eq action 'metadata)
         `(metadata
           (category . romacs-link)
+          (romacs-complete-preview-item . ,(lambda (name) (nth 3 (assoc name (romacs-link-read--rows reader)))))
           (romacs-complete-preview . ,(apply-partially #'romacs-link-read--preview reader))
           (display-sort-function . identity)
           (group-function . ,(lambda (name transform)

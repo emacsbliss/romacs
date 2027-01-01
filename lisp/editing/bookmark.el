@@ -1966,7 +1966,7 @@ The words are no text of the buffer, so no command takes them for a row."
     (unless (equal (mapcar #'car format) (mapcar #'car tabulated-list-format))
       (setq tabulated-list-format format))
     (dolist (full-record (bookmark-maybe-sort-alist))
-      (let* ((name       (bookmark-name-from-full-record full-record))
+      (let* ((name       (romacs-mask-url-passwords (bookmark-name-from-full-record full-record)))
              (type       (bookmark-type-from-full-record full-record))
              (annotation (bookmark-get-annotation full-record))
              (location   (bookmark-location full-record)))
@@ -1983,7 +1983,7 @@ The words are no text of the buffer, so no command takes them for a row."
                     name)
                  ,@(if typed (list (or type "")))
                  ,@(if bookmark-bmenu-toggle-filenames
-                       (list (path-fit-text location)))])
+                       (list (path-fit-text (romacs-mask-url-passwords location))))])
               entries)))
     ;; The value of `bookmark-sort-flag' might have changed since the
     ;; last time the buffer contents were generated, so re-check it.

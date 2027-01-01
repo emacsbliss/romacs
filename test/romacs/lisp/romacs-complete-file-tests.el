@@ -178,7 +178,7 @@
   (dolist (owner '(plstore epa org-crypt))
     (with-temp-buffer
       (pcase owner
-        ('plstore (plstore-mode))
+        ('plstore (plstore-mode) (text-mode))
         ('epa (setq-local epa-file--decrypted t))
         ('org-crypt (setq-local org-crypt--decrypted t)))
       (insert "private-value")
@@ -206,11 +206,18 @@
     (unwind-protect
         (with-current-buffer buffer
           (romacs-pass--edit-fill buffer "private-value\n")
-          (should-not (string-match-p "private-value" (romacs-complete-file-tests--preview))))
+          (should-not (string-match-p "private-value" (romacs-complete-file-tests--preview)))
+          (rename-buffer "test-entry" t)
+          (text-mode)
+          (should-not (string-search "private-value" (romacs-complete-file-tests--preview)))
+          (with-current-buffer (make-indirect-buffer buffer "test-indirect-entry")
+            (should-not (string-search "private-value" (romacs-complete-file-tests--preview)))))
       (kill-buffer buffer)))
   (with-temp-buffer
     (insert "machine example.org login me password private-value\n")
-    (authinfo-mode)
+    (setq-local buffer-file-name (expand-file-name "ordinary.txt"))
+    (let ((authinfo-hide-elements nil)) (authinfo-mode))
+    (text-mode)
     (should-not (string-match-p "private-value" (romacs-complete-file-tests--preview))))
   (with-temp-buffer
     (org-mode)
@@ -259,6 +266,19 @@
                         (concat line "\nC-x C-s    save-buffer")
                         "- first\n- second\n  indented\n  example\n(fn X)\n\n```\ncode\nlines\n```"))
       (should (equal body (romacs-complete-preview-prose body))))))
+
+(ert-deftest romacs-complete-preview-bounds-block-scan ()
+  (with-temp-buffer
+    (text-mode)
+    (insert "#" (make-string 50000 ?x))
+    (goto-char 4200)
+    (let ((copy (symbol-function 'buffer-substring-no-properties)) (furthest 0))
+      (cl-letf (((symbol-function 'buffer-substring-no-properties)
+                 (lambda (start end)
+                   (setq furthest (max furthest end))
+                   (funcall copy start end))))
+        (romacs-complete--buffer-text 18 #'ignore))
+      (should (<= furthest (+ (point) 8192))))))
 
 (ert-deftest romacs-complete-preview-inside-a-fence ()
   (with-temp-buffer
@@ -640,6 +660,15 @@
       (should (get-text-property (string-search "bold" text) 'face text))
       (should (equal-including-properties before (buffer-string)))
       (should (= tick (buffer-modified-tick))))))
+
+(ert-deftest romacs-complete-preview-bounds-dired-rows ()
+  (require 'dired)
+  (with-temp-buffer
+    (insert (propertize (make-string 50000 ?x) 'dired-filename t))
+    (goto-char 4200)
+    (let ((major-mode 'dired-mode))
+      (should (< (length (romacs-complete-file-tests--preview)) 13000))
+      (should (= (point-max) 50001)))))
 
 (ert-deftest romacs-complete-preview-directory-rows-match-dired ()
   (require 'dired)
