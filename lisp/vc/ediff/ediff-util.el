@@ -3118,11 +3118,9 @@ Hit \\[ediff-recenter] to reset the windows afterward."
 	;; If buffer is not obsolete and is not modified, do nothing
 	nil)
     ;; If buffer is obsolete, offer to revert
-    (if (yes-or-no-p
-	 (romacs-icons-question
-	  (if (buffer-modified-p) 'delete 'file)
-	  (format "File %s was modified since visited by buffer %s.  REVERT file %s? "
-		  buffer-file-name (buffer-name) buffer-file-name)))
+    (if (let ((question (format "File %s was modified since visited by buffer %s.  REVERT file %s? "
+				buffer-file-name (buffer-name) buffer-file-name)))
+	  (files-confirm-dropping (current-buffer) question (romacs-icons-question 'file question)))
 	(progn
 	  (if file-magic                ;FIXME: Why?
 	      (erase-buffer))

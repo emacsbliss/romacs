@@ -158,7 +158,7 @@ nothing is in flight."
   "Keep the change key ahead of the trunk, path and row counts."
   (pcase-let* ((`(,worktrees ,branches ,dirty) vc-review--tally)
                (trunk (concat (propertize "against " 'face 'vc-review-hint)
-                              (vc-icon-space 'branch 'vc-review-chip)
+                              (vc-icon-space 'branch 'vc-review-chip-icon)
                               (propertize (string-replace "%" "%%" (or vc-review--trunk "...")) 'face 'vc-review-chip)))
                (repo (concat (vc-icon-space 'worktree 'romacs-icons-cyan)
                              (propertize (string-replace "%" "%%" (abbreviate-file-name (or vc-review--root "")))
