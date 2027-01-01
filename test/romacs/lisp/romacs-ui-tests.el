@@ -581,6 +581,19 @@ then the stock one again."
       (mapc #'enable-theme (or (reverse before) '(default)))
       (romacs-ui-faces-refresh))))
 
+(ert-deftest romacs-ui-quiet-icons-read-on-a-card-and-worktrees-are-one-hue-in-every-theme ()
+  "An icon under 3.5:1 on a menu's card looks switched off, and one as strong
+as the text is not quiet.  A worktree's row has the hue of its icon in menus."
+  (let ((hex #'romacs-ui-faces--hex))
+    (romacs-ui-tests--each-shipped-theme
+     (lambda (_)
+       (dolist (ground '(default romacs-layer-glass))
+         (let ((back (funcall hex ground t)))
+           (should (<= 3.49 (romacs-color-contrast (funcall hex 'romacs-icons-dim) back)
+                       (* 0.95 (romacs-color-contrast (funcall hex 'default) back))))))
+       (dolist (face '(vc-status-worktree-path vc-review-path))
+         (should (equal (funcall hex face) (funcall hex (nth 4 (romacs-icons--role 'worktree))))))))))
+
 (ert-deftest romacs-ui-danger-is-one-red-and-additions-one-green-in-every-theme ()
   "Some themes' `error' washes out on a selected row, and the `success' of
 many is grey or blue: what destroys is red all the same, its icon as its

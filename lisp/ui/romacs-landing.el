@@ -50,7 +50,7 @@
     ("l" library-ui "Library" library romacs-ui-hue-6)
     ("g" gnosis-dashboard "Study" gnosis romacs-ui-hue-1)
     ("s" romacs-term "Terminal" term romacs-ui-hue-4)
-    ("o" project-switch-project "Open project" worktree romacs-ui-hue-2)
+    ("o" project-switch-project "Open project" dired romacs-icons-blue)
     ("f" find-file "Open file" text romacs-ui-hue-5)))
 
 (defconst romacs-landing--checkout

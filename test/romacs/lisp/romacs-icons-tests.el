@@ -301,10 +301,37 @@
   (dolist (hue '(red orange yellow green cyan blue magenta dim))
     (let* ((face (intern (format "romacs-icons-%s" hue)))
            (spec (get face 'face-defface-spec)))
-      (should (= (length spec) 2))
+      (should spec)
       (dolist (clause spec)
         (should (eq (plist-get (cdr clause) :inherit) 'romacs-icon)))
-      (should (eq (plist-get (cdr (assq face romacs-theme-face-table)) :inherit) 'romacs-icon)))))
+      ;; The quiet one is derived, for a card as for the page: a theme's would win.
+      (should (eq (plist-get (cdr (assq face romacs-theme-face-table)) :inherit) (and (not (eq hue 'dim)) 'romacs-icon))))))
+
+(ert-deftest romacs-icons-a-folder-is-one-icon-in-every-view ()
+  "A file's completion, a Dired buffer, the buffer list and the landing."
+  (require 'romacs-landing)
+  (romacs-icons-tests--shown
+   (let ((folder (romacs-icons-for-kind 'directory)))
+     (with-temp-buffer
+       (setq major-mode 'dired-mode)
+       (dolist (icon (list (romacs-icons-for-buffer) (romacs-icons-for-command 'dired-mode) (romacs-icons-for-role 'dired)
+                           (romacs-landing--icon (seq-find (lambda (app) (equal (nth 2 app) "Open project")) romacs-landing--apps))))
+         (should (equal-including-properties icon folder)))))))
+
+(ert-deftest romacs-icons-red-and-near-red-are-for-danger ()
+  "On dark themes orange is nearly danger's red: Git's mark has it where it
+names Git, but is quiet on the many commands that are only Git's."
+  (let ((face (lambda (icon) (car (ensure-list (get-text-property 0 'face icon))))))
+    (romacs-icons-tests--shown
+     (should (eq (funcall face (romacs-icons-for-mode 'vc-status-mode)) 'romacs-icons-orange))
+     (dolist (command '(vc-dir vc-status vc-ignore))
+       (should (eq (funcall face (romacs-icons-for-command command)) 'romacs-icons-dim))
+       (should-not (romacs-icons-for-command command t)))
+     (should (eq (funcall face (romacs-icons-for-mode 'lisp-interaction-mode)) (funcall face (romacs-icons-for-mode 'emacs-lisp-mode))))
+     ;; A commit that undoes one loses nothing; dropping a file's edits does.
+     (should (eq (funcall face (romacs-icons-for-command 'vc-ops-revert)) 'romacs-icons-yellow))
+     (dolist (command '(vc-revert vc-revert-or-delete-revision))
+       (should (eq (funcall face (romacs-icons-for-command command)) 'romacs-menu-danger))))))
 
 (ert-deftest romacs-icons-every-role-names-a-private-use-glyph ()
   ;; Romacs Icons maps only Private Use codepoints.

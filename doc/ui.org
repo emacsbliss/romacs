@@ -100,8 +100,9 @@ A module says what it has.  The shared parts show it.
   icon, so text starts at the same place in each.  Never pad one by hand.
 - The hue says what kind of act it is: green makes or keeps, blue looks or
   opens, yellow changes, cyan goes or sends, and red destroys or is an error.
-  The rest are dim.  Hues are the faces =romacs-icons-green= and so on, never a
-  color.  An icon is quieter than the chosen row's text, and the words
+  The rest are dim, and so is an icon that only says whose a command is.  Dim
+  still reads on a card.  Hues are the faces =romacs-icons-green= and so on,
+  never a color.  An icon is quieter than the chosen row's text, and the words
   say all that it says.
 - =romacs-icons-mode=, =romacs-icons-surfaces=, =romacs-icons-source= and
   =romacs-icons-ascii= are the user's.  Off means no icon and no gap.

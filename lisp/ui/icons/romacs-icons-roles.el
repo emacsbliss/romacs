@@ -207,7 +207,7 @@ for nil and for a name Romacs Icons lacks."
     (lisp "nf-custom-emacs" nil nil romacs-icons-magenta) (rust "nf-dev-rust" nil nil) (c "nf-custom-c" nil nil)
     (python "nf-dev-python" nil nil) (shell "nf-dev-terminal" nil nil)
     (text "nf-md-file_document_outline" nil nil) (org "nf-custom-orgmode" nil nil romacs-icons-green)
-    (markdown "nf-oct-markdown" nil nil romacs-icons-blue) (dired "nf-md-folder_outline" nil nil romacs-icons-blue)
+    (markdown "nf-oct-markdown" nil nil romacs-icons-blue) (dired "nf-custom-folder_oct" nil nil romacs-icons-blue)
     (mail "nf-md-email_outline" nil nil romacs-icons-blue) (chat "nf-md-chat" nil nil) (term "nf-md-console" nil nil romacs-icons-green)
     (web "nf-md-web" nil nil romacs-icons-blue) (image "nf-md-image_outline" nil nil romacs-icons-dim)
     (scratch "nf-md-note_text_outline" nil nil) (help "nf-md-help_circle_outline" nil nil romacs-icons-blue)
@@ -271,15 +271,16 @@ for nil and for a name Romacs Icons lacks."
     (sql "nf-md-database_outline" nil nil romacs-icons-dim) (dictionary "nf-md-book_alphabet" nil nil romacs-icons-dim)
     (calculator "nf-md-calculator" nil nil romacs-icons-dim) (mouse "nf-md-mouse" nil nil romacs-icons-dim)
     (menu "nf-md-menu" nil nil romacs-icons-dim)
-    ;; Whose a command is, in the hue of its owner's buffers.  An owner's
-    ;; mode above has the icon already where it has one.
+    ;; Whose a command is, in the hue of its owner's buffers; on a command,
+    ;; of which it tells no act, it is quiet.  An owner's mode above has the
+    ;; icon already where it has one.
     (vc "nf-dev-git" nil nil romacs-icons-orange) (project "nf-md-briefcase_outline" nil nil romacs-icons-yellow)
     (package "nf-md-package_variant_closed" nil nil romacs-icons-yellow) (buffer "nf-md-file_multiple_outline" nil nil romacs-icons-dim)
     ;; What a commit does, by its subject's prefix or its parents.
     (commit-merge "nf-oct-git_merge" "⋎" nil romacs-icons-yellow) (commit-fix "nf-md-wrench_outline" nil nil romacs-icons-yellow)
     (commit-feature "nf-md-star_four_points_outline" nil nil romacs-icons-green) (commit-docs "nf-md-text_box_outline" nil nil romacs-icons-blue)
     (commit-test "nf-md-flask_outline" nil nil romacs-icons-cyan) (commit-perf "nf-md-speedometer" nil nil romacs-icons-magenta)
-    (commit-refactor "nf-md-recycle_variant" nil nil romacs-icons-dim) (commit-revert "nf-md-undo_variant" nil nil romacs-icons-orange)
+    (commit-refactor "nf-md-recycle_variant" nil nil romacs-icons-dim) (commit-revert "nf-md-undo_variant" nil nil romacs-icons-yellow)
     (commit-release "nf-md-rocket_launch_outline" nil nil romacs-icons-green)
     ;; A package's state, package-STATUS for each of `package-menu-status-faces'.
     (package-installed "nf-md-check_circle_outline" nil nil romacs-icons-green) (package-dependency "nf-md-link_variant" nil nil romacs-icons-dim)

@@ -323,7 +323,8 @@ derived by `romacs-theme-rules'."
     (dired-flagged :foreground (text red))
     (dired-header :foreground (text accent))
     ;; Icons' hues (romacs-icons.el): the palette's, sized by `romacs-icon'
-    ;; as their defface specs are, which a theme's spec replaces.
+    ;; as their defface specs are, which a theme's spec replaces.  The quiet
+    ;; one is made readable on glass too (romacs-ui-faces.el).
     (romacs-icons-red :inherit romacs-icon :foreground (text red))
     (romacs-icons-orange :inherit romacs-icon :foreground (text orange))
     (romacs-icons-yellow :inherit romacs-icon :foreground (text yellow))
@@ -331,7 +332,6 @@ derived by `romacs-theme-rules'."
     (romacs-icons-cyan :inherit romacs-icon :foreground (text cyan))
     (romacs-icons-blue :inherit romacs-icon :foreground (text blue))
     (romacs-icons-magenta :inherit romacs-icon :foreground (text magenta))
-    (romacs-icons-dim :inherit romacs-icon :foreground (dim fg-muted))
     (org-todo :foreground (text bright-green))
     (org-done :foreground (dim fg-muted))
     (org-date :foreground (text cyan) :underline t)

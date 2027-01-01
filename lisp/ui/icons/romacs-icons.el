@@ -197,16 +197,17 @@ only whose it is."
 (defun romacs-icons-for-command (command &optional without-owner)
   "The icon of COMMAND, a symbol, in its face, or nil for none: what was said
 of it alone (`romacs-icons-command-declared'), else that of its major mode,
-else of its role (`romacs-icons-command-role'): what it does or
-is about, else whose it is.  WITHOUT-OWNER leaves out the last, where every
-row has the same owner, as in a view's own menu.  Nil too while icons are
+else of its role (`romacs-icons-command-role'): what it does or is about,
+else, quiet, whose it is.  WITHOUT-OWNER leaves out the last, where every row
+has the same owner, as in a view's own menu.  Nil too while icons are
 off; put it in a `romacs-icons-cell', which knows the surface.  A command
 with no icon, or a misleading one, declares its role:
 \(put \\='COMMAND \\='romacs-icon ROLE)."
   (and command (symbolp command) romacs-icons-mode
        (if-let* ((declared (romacs-icons-command-declared command))) (romacs-icons-for-role (car declared))
          (or (and (romacs-icons--major-mode-p command) (romacs-icons-for-mode command))
-             (romacs-icons-for-role (romacs-icons-command-role command without-owner))))))
+             (romacs-icons-for-role (romacs-icons-command-role command t))
+             (unless without-owner (romacs-icon (romacs-icons-command-role command) 'romacs-icons-dim))))))
 
 (defun romacs-icons--for-candidate (category candidate)
   "CANDIDATE's icon, of completion CATEGORY, or nil."
