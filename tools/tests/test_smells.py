@@ -811,6 +811,25 @@ class TwoLanesTest(unittest.TestCase):
         self.assertEqual(out, '')
         return status, problems
 
+    def test_check_from_a_hook_leaves_the_outer_repository_intact(self):
+        outer = Path(self.cache) / 'outer'
+        self.git('clone', '-q', '.', str(outer))
+        self.git('clone', '-q', '.', str(Path(self.cache) / 'base'))
+        self.write('crates/romacs-vm/src/extra.rs', self.LIB)  # Force a cold merge-base measurement.
+        staged, sentinel = outer / 'staged', outer / 'sentinel'
+        staged.write_text('mine')
+        self.git('-C', str(outer), 'add', 'staged')
+        sentinel.write_text('untracked')
+        index = outer / '.git/index'
+        before = index.read_bytes()
+        with mock.patch.dict(os.environ, GIT_DIR=str(outer / '.git'), GIT_WORK_TREE=str(outer),
+                             GIT_INDEX_FILE=str(index)):
+            result = self.check()
+        self.assertEqual(index.read_bytes(), before)
+        self.assertEqual(staged.read_text(), 'mine')
+        self.assertEqual(sentinel.read_text(), 'untracked')
+        self.assertEqual(result, (0, []))
+
     def test_unchanged_or_reduced_pedantic_and_default_warnings_still_fail(self):
         codes = ('clippy::doc_markdown', 'dead_code')
 
