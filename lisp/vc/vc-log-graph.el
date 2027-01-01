@@ -548,7 +548,7 @@ or nil with no commit marked."
     (seq-find (lambda (window)
                 (let ((buf (window-buffer window)))
                   (and (eq (buffer-local-value 'major-mode buf) 'vc-commit-mode)
-                       (equal vc-log-graph--root (buffer-local-value 'vc-commit--root buf)))))
+                       (equal vc-log-graph--root (vc-commit-root buf)))))
               (window-list))))
 
 (defun vc-log-graph--preview-room ()
@@ -691,11 +691,19 @@ without the rows between; any command meanwhile stays where it is."
           (when vc-log-graph--root
             `((,vc-log-graph--root ,vc-log-graph--backend ,vc-log-graph--scope)
               :base ,vc-log-graph--base-scope :title ,vc-log-graph--title
+              :preview ,(cond ((eq vc-log-graph--preview 'auto) 'auto)
+                              ((and vc-log-graph--preview
+                                    (eq vc-log-graph--preview (vc-log-graph--inspector-window))) 'owned)
+                              (t 'manual))
               :spot ,(or (romacs-list-rows-spot) (plist-get (cdr (romacs-desktop-view-recipe)) :spot)))))
   :fill (pcase-lambda (`(,root ,backend ,scope) how)
           (setq default-directory root vc-log-graph--root root
                 vc-log-graph--backend backend vc-log-graph--scope scope
-                vc-log-graph--base-scope (plist-get how :base) vc-log-graph--title (plist-get how :title))
+                vc-log-graph--base-scope (plist-get how :base) vc-log-graph--title (plist-get how :title)
+                vc-log-graph--preview (pcase (plist-get how :preview)
+                                        ('manual nil)
+                                        ('owned (or (vc-log-graph--inspector-window) 'auto))
+                                        (_ 'auto)))
           (vc-change-check-root root backend)
           (vc-log-graph--list (plist-get how :spot)))
   :refresh #'vc-log-graph-refresh)
