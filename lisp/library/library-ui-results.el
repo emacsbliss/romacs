@@ -84,7 +84,8 @@ columns beside them."
 (defun library-ui-results--title (title room regexp)
   "TITLE in ROOM columns.  What is cut is its end or, when what REGEXP finds
 first would go with that, its middle."
-  (let* ((marked (library-ui-results--matches title regexp))
+  (let* ((title (romacs-mask-url-passwords title))
+         (marked (library-ui-results--matches title regexp))
          (beg (and (> (string-width title) room)
                    (text-property-not-all 0 (length marked) 'face nil marked)))
          (end (and beg (next-single-property-change beg 'face marked (length marked)))))

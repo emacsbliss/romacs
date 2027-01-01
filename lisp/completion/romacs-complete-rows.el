@@ -250,6 +250,7 @@ only at their ends, so one wider than ROOM columns is cut in its middle."
   (when (or (text-property-not-all 0 (length str) 'display nil str)
             (text-property-not-all 0 (length str) 'invisible nil str))
     (setq str (romacs-complete--expand-display str)))
+  (setq str (romacs-mask-url-passwords str))
   (if (or (string-search "\n" str) (string-search "\r" str) (string-search "\t" str))
       (replace-regexp-in-string "[\n\r\t]+" " " str)
     str))
@@ -297,7 +298,7 @@ only at their ends, so one wider than ROOM columns is cut in its middle."
     (romacs-complete--remove-face 0 (length title) 'completions-first-difference title))
   (setq title (substring title))
   (add-face-text-property 0 (length title) 'romacs-complete-group-title t title)
-  (format romacs-complete-group-format title))
+  (format romacs-complete-group-format (romacs-mask-url-passwords title)))
 
 (defun romacs-complete--key-mark (row width hint)
   "Right-align HINT after ROW if it fits within WIDTH."
@@ -355,7 +356,7 @@ INDENT gives a boxed row its padding.  HINT is (KEY . UNIT)."
   (let ((truncate-string-ellipsis "…") (room (- width (or indent 0))))
     ;; A kill can have a display string on each newline.
     (when (string-search "\n" cand)
-      (setq cand (romacs-complete--truncate-multiline cand width)))
+      (setq cand (romacs-complete--truncate-multiline (romacs-mask-url-passwords cand) width)))
     (setq cand (romacs-complete--display-string cand)
           prefix (romacs-complete--display-string (or prefix ""))
           suffix (romacs-complete--display-string (or suffix "")))

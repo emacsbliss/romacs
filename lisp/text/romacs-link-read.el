@@ -10,6 +10,7 @@
 (require 'romacs-link)
 (require 'romacs-icons-roles)
 (require 'romacs-ui-card)
+(require 'romacs-truncate)
 (require 'url-parse)
 
 (defvar romacs-complete-preselect)
@@ -158,10 +159,11 @@ A stored TARGET is a pair of link and title, a type is a string."
      (item (library-ui-pick-preview-link item width lines deliver))
      (file (romacs-complete-preview-file (substring file 0 (string-search "::" file)) width lines deliver))
      (t (funcall deliver
-                 (concat (romacs-icons-cell (if (stringp icon) icon (and icon (romacs-icon icon))) 'completion)
-                         (propertize name 'face 'romacs-popup-title) "  "
-                         (propertize (or origin group "") 'face 'romacs-complete-note)
-                         (when (stringp link) (concat "\n\n" link))))))))
+                 (romacs-mask-url-passwords
+                  (concat (romacs-icons-cell (if (stringp icon) icon (and icon (romacs-icon icon))) 'completion)
+                          (propertize name 'face 'romacs-popup-title) "  "
+                          (propertize (or origin group "") 'face 'romacs-complete-note)
+                          (when (stringp link) (concat "\n\n" link)))))))))
 
 (defun romacs-link-read--table (reader)
   "Complete the current page of READER with group headings and origins."

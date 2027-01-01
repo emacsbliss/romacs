@@ -14,6 +14,36 @@
   (add-hook 'post-command-hook
             (lambda () (when minibuffer-completion-table (romacs-complete--update))) 90 t))
 
+(ert-deftest library-link-search-private-url ()
+  (let* ((url "https://demo:invented:word@example.invalid/page")
+         (org-stored-links (list (list url "My page")))
+         (types (romacs-link-read--prefixes))
+         (reader (make-romacs-link-read--reader :types types :directory default-directory
+                                               :base (romacs-link-read--static types)))
+         snapshot)
+    (romacs-link-read--preview reader "My page" 80 10 (lambda (text) (setq snapshot text)))
+    (should (string-search "example.invalid/page" snapshot))
+    (should-not (string-search "invented" snapshot))
+    (should (equal url (car (nth 3 (assoc "My page" (romacs-link-read--rows reader))))))))
+
+(ert-deftest library-link-search-private-url-rows ()
+  (require 'romacs-browser-url)
+  (let ((url "https://demo:invented@example.invalid/page"))
+    (dolist (group '("Bookmarks" "History"))
+      (let* ((candidate (romacs-browser--candidate (cons url "Title") group))
+             (row (romacs-complete--format-candidate candidate "" "" 0 90 0 nil nil 'url)))
+        (should (string-search "example.invalid/page" row))
+        (should-not (string-search "invented" row))
+        (should (equal url (romacs-browser--candidate-url candidate)))))))
+
+(ert-deftest library-link-search-private-url-item ()
+  (let* ((url "https://demo:invented@example.invalid/page")
+         (item (list :title url :type 'book :place (list (cons 'annotation url)))))
+    (library-ui-pick--snapshot item 28 10
+                                (lambda (text)
+                                  (should (string-search "example.invalid" text))
+                                  (should-not (string-search "invented" text))))))
+
 (ert-deftest library-link-search-preview-namesakes ()
   (library-ui-tests--with '(("demo:old" "Manual" :type book :year 2001)
                             ("demo:new" "Manual" :type book :year 2011))

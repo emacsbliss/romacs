@@ -102,7 +102,7 @@ An interrupted page leaves no partial titles or cursor in the reader."
          (note (alist-get 'annotation (plist-get item :place)))
          (text (string-join (append (library-ui-preview-lines item width nil)
                                     (and author (list (romacs-truncate author width)))
-                                    (and (stringp note) (list "" (romacs-complete-preview-prose note))))
+                                    (and (stringp note) (list "" (romacs-complete-preview-prose (romacs-mask-url-passwords note)))))
                            "\n")))
     (if (and path (file-name-absolute-p path) (image-supported-file-p path))
         (romacs-complete-preview-file

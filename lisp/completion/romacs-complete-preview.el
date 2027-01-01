@@ -260,6 +260,7 @@ callback for its snapshot.  It runs in the reader, after a short idle.")
            (setq-local truncate-lines (not (text-property-any 0 (length content) 'romacs-preview-prose t content))
                        word-wrap t truncate-partial-width-windows nil)
            (unless (romacs-secret-in 0 (length content) content)
+             (setq content (romacs-mask-url-passwords content))
              (insert (if truncate-lines
                          (let ((truncate-string-ellipsis "…"))
                            (mapconcat (lambda (line) (romacs-complete--code-line line (nth 2 state)))
@@ -313,7 +314,8 @@ callback for its snapshot.  It runs in the reader, after a short idle.")
   (let* ((icon (if (eq category 'command)
                    (romacs-icons-cell (romacs-icons-for-command (intern-soft name)) 'completion)
                  (romacs-icons-for-completion category name)))
-         (title (romacs-truncate-middle name (max 6 (- width 2 (string-width (or icon "")) (string-width fact))))))
+         (room (max 6 (- width 2 (string-width (or icon "")) (string-width fact))))
+         (title (romacs-truncate-middle (romacs-mask-url-passwords name) room)))
     (concat icon (propertize title 'face 'romacs-popup-title) "  "
             (propertize fact 'face 'romacs-complete-note) "\n\n")))
 
