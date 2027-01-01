@@ -25,7 +25,7 @@
 
 (defface vc-review-group '((t :inherit bold))
   "A group's title: Worktrees, Branches.")
-(defface vc-review-path '((t :inherit font-lock-type-face :weight semi-bold))
+(defface vc-review-path '((t :inherit romacs-icons-cyan :weight semi-bold))
   "A worktree's directory.")
 (defface vc-review-branch '((t :inherit font-lock-constant-face))
   "A branch's name.")
@@ -268,7 +268,8 @@ listed (:progress), as `3/12' after a check icon; nil when unknown."
   "The start of ROW's line: an indent, then its ROLE icon's two columns.
 A worktree an agent works in shows the agent's icon instead."
   (concat "  " (vc-icon-space (if (plist-get row :owner) 'vc-agent role)
-                              (if (plist-get row :owner) 'vc-review-owner (vc-review--face row nil)))))
+                              (if (plist-get row :owner) 'vc-review-owner
+                                (vc-review--face row (and (eq role 'worktree) 'vc-review-path))))))
 
 (defun vc-review--path-cell (row width)
   "ROW's worktree directory's own name in WIDTH columns, its start cut

@@ -47,7 +47,7 @@
 (defface vc-status-stash '((t :inherit font-lock-type-face))
   "A stash reference name such as stash@{0}.")
 
-(defface vc-status-worktree-path '((t :inherit font-lock-type-face :weight semi-bold))
+(defface vc-status-worktree-path '((t :inherit romacs-icons-cyan :weight semi-bold))
   "A worktree directory name in a status buffer.")
 
 (defface vc-status-worktree-owner '((t :inherit font-lock-variable-name-face))

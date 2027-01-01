@@ -232,13 +232,13 @@ colours, not near-black.  Nil when the theme has no colours."
   "COLOUR floored at MINIMUM on every one of BACKGROUNDS, or nil."
   (and colour (romacs-color-floor-on colour (delq nil backgrounds) minimum)))
 
-(defun romacs-ui-faces--quiet (colour colours backgrounds)
+(defun romacs-ui-faces--quiet (colour colours backgrounds &optional least)
   "COLOUR, of text quieter than COLOURS' own, floored on BACKGROUNDS: at
-4.5:1, or where the theme's own text hardly has that, at 85% of what the
-text has, so that it never stands out over the text."
+LEAST, 4.5:1, or where the theme's own text hardly has that, at 85% of
+what the text has, so that it never stands out over the text."
   (let* ((backgrounds (delq nil backgrounds))
          (text (mapcar (lambda (back) (romacs-color-contrast (plist-get colours :fg) back)) backgrounds)))
-    (romacs-ui-faces--on colour backgrounds (min 4.5 (* 0.85 (apply #'min text))))))
+    (romacs-ui-faces--on colour backgrounds (min (or least 4.5) (* 0.85 (apply #'min text))))))
 
 (defconst romacs-ui-faces--tint-step '(0.045 . -0.035)
   "How far, in Oklch lightness, a card's tint stands off the
@@ -423,9 +423,9 @@ the wave under each, and the glyph beside its text."
          (grounds (list bg (plist-get colours :glass)))
          (rows (cons (plist-get colours :selection) grounds))
          (menu (delq nil (list (or (plist-get colours :menu-row) (car rows)) bg (plist-get colours :glass))))
-         (label (romacs-color-mix fg bg 0.4))
+         (label (romacs-color-mix fg bg 0.4)) (note (romacs-color-mix fg bg 0.5))
          (title (romacs-ui-faces--on label rows 4.5))
-         (note (romacs-color-mix fg bg 0.5)))
+         (faint (romacs-ui-faces--on (romacs-color-mix (romacs-ui-faces--tone colours 'muted) bg 0.5) grounds 3.5)))
     `((romacs-ui-rule :foreground ,(romacs-ui-faces--hairline colours))
       (romacs-ui-rule-accent :foreground ,(romacs-ui-faces--on (plist-get colours :accent) grounds 3.0))
       (romacs-ui-rule-label :foreground ,(romacs-ui-faces--quiet label colours grounds))
@@ -434,6 +434,7 @@ the wave under each, and the glyph beside its text."
       ;; Where a quieter note would be illegible, share the title colour.
       (romacs-complete-note :foreground ,(if (equal note (romacs-ui-faces--on note rows 4.5)) note title))
       (romacs-menu-danger :foreground ,(romacs-color-floor-vivid (romacs-ui-faces--tone colours 'error) menu))
+      (romacs-icons-dim :inherit romacs-icon :foreground ,(romacs-ui-faces--quiet faint colours (append menu rows) 3.0))
       (romacs-complete-name :foreground ,(romacs-ui-faces--on fg rows (/ 4.5 0.85))))))
 
 (defun romacs-ui-faces--pills (colours)

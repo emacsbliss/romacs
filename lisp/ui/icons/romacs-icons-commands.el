@@ -149,7 +149,7 @@
     (blame "blame" "annotate")
     (commit-merge "merge" "resolve")
     (commit-revert "revert" "uncommit")
-    (danger "reset-hard" ibuffer-do-revert)
+    (danger "reset-hard" ibuffer-do-revert vc-revert vc-revert-or-delete-revision)
     (worktree "worktree" "worktrees")
     ;; Mail.
     (mail-replied "reply")
