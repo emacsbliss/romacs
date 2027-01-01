@@ -624,14 +624,15 @@ fn zygotes_past_their_limit_wait_their_turn() {
     }
     let mut vm = vm();
     let out = eval(&mut vm, "(let ((end (+ (float-time) 20))
-                                   (isolate-zygote-warm-functions '((isolate . (lambda () (error \"Unprepared\"))))))
+                                   (isolate-zygote-warm-functions
+                                    '((isolate . (lambda () (setq timer-list (cons 'zygote-test-timer timer-list)))))))
         (setq isolate-zygote-limit 1)
         (isolate-zygote '(isolate))
         (while (and (eq (nth 1 (isolate-zygote '(isolate))) 'preparing) (< (float-time) end))
           (romacs--isolate-pump 0.02))
-        (isolate-await (isolate-spawn 'list 'other) 20)
-        (nth 1 (isolate-zygote '(isolate))))");
-    assert_eq!(out, "refused");
+        (list (nth 1 (isolate-zygote '(isolate))) (isolate-await (isolate-spawn 'list 'other) 20)
+              (nth 1 (isolate-zygote '(isolate)))))");
+    assert_eq!(out, "(refused (other) refused)");
     eval(&mut vm, "(isolate-kill-all)");
 }
 
