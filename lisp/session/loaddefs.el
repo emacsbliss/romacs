@@ -13016,6 +13016,8 @@ values are:
   buffer's modification flag.
 DANGEROUS is a boolean which should be set if the user should be
 prompted before performing this operation.
+QUESTION is the role of that prompt's icon (`romacs-icons-question'),
+`delete' where what is lost does not come back; nil for a plain prompt.
 OPSTRING is a string which will be displayed to the user after the
 operation is complete, in the form:
  \"Operation complete; OPSTRING x buffers\"
@@ -13036,7 +13038,7 @@ BODY define the operation; they are forms to evaluate per each
 marked buffer.  BODY is evaluated with `buf' bound to the
 buffer object.
 
-(fn OP ARGS DOCUMENTATION (&key INTERACTIVE MARK MODIFIER-P DANGEROUS OPSTRING ACTIVE-OPSTRING BEFORE AFTER COMPLEX) &rest BODY)" nil t)
+(fn OP ARGS DOCUMENTATION (&key INTERACTIVE MARK MODIFIER-P DANGEROUS QUESTION OPSTRING ACTIVE-OPSTRING BEFORE AFTER COMPLEX) &rest BODY)" nil t)
 (function-put 'define-ibuffer-op 'doc-string-elt 3)
 (autoload 'define-ibuffer-filter "ibuf-macs"
 "Define a filter named NAME.
