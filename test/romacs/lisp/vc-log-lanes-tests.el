@@ -399,7 +399,11 @@
                 (should (>= (window-body-height) 16))
                 (funcall answer '(:id "a" :subject "First choice" :parents ("b")) nil)
                 (should (with-current-buffer pane (next-button (point-min))))
-                (forward-line 1)
+                ;; Mouse and keyboard activate the same parent button.  A
+                ;; pending read without a source log must not detach it.
+                (vc-commit-show vc-log-graph--root 'Git "other")
+                (with-current-buffer pane (button-activate (next-button (point-min))))
+                (should (equal (vc-log-graph--commit-at-point) "b"))
                 (vc-log-graph--follow-update log vc-log-graph--feed)
                 (forward-line 1)
                 (funcall answer '(:id "b" :subject "Passed choice") nil)
