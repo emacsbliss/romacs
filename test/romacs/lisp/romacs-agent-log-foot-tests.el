@@ -73,8 +73,8 @@
         (should (equal (cons what (blank-rows)) (cons what 1)))))))
 
 ;; Defect: each key typed in the composer took a reader who had scrolled up
-;; to the chat's end.  They go there once what they wrote is sent.
-(ert-deftest romacs-agent-log-foot-typing-stays-and-sending-goes-to-the-end ()
+;; to the chat's end.  Sending leaves them there too.
+(ert-deftest romacs-agent-log-foot-typing-and-sending-stay ()
   (let ((config (current-window-configuration))
         (chat (generate-new-buffer " *foot-typed*")))
     (unwind-protect
@@ -97,10 +97,9 @@
             (cl-flet ((answered (status)
                         (with-current-buffer chat (setq romacs-agent-log--sending "d"))
                         (romacs-agent-log--draft-answered chat (list :draft-id "d" :status status :message "no" :queued t))))
-              (answered 'refused)
-              (should (= (window-point window) 1))
-              (answered 'accepted)
-              (should (= (window-point window) (with-current-buffer chat (point-max)))))))
+              (dolist (status '(refused accepted))
+                (answered status)
+                (should (equal (list (window-start window) (window-point window)) '(1 1)))))))
       (set-window-configuration config)
       (kill-buffer chat))))
 
@@ -185,12 +184,12 @@
       (set-window-configuration config))))
 
 ;; Narrowed to an earlier turn, a chat shows no end of its own: a composer
-;; that grows and a key in it leave the window.
+;; that grows leaves the window.
 (ert-deftest romacs-agent-log-foot-a-narrowed-chat-has-no-end ()
   (let ((config (current-window-configuration))
         (chat (generate-new-buffer " *foot-narrowed*")))
     (unwind-protect
-        (cl-letf (((symbol-function 'romacs-agent-composer--window-for) (lambda (_) (selected-window))))
+        (progn
           (delete-other-windows)
           (switch-to-buffer chat)
           (romacs-agent-log-mode)
@@ -206,11 +205,9 @@
             (romacs-agent-log-foot-cover (selected-window) 40)
             (stays)
             (should (= (overlay-end romacs-agent-log-foot--overlay) (1+ (buffer-size))))
-            (romacs-agent-composer-to-end chat)
-            (stays)
             (widen)
-            (romacs-agent-composer-to-end chat)
-            (should (= (point) (point-max)))))
+            (romacs-agent-log-foot-cover (selected-window) 60)
+            (stays)))
       (set-window-configuration config)
       (kill-buffer chat))))
 
