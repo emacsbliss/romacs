@@ -147,27 +147,29 @@ one line per file, even for renames.  Jump by line index between them."
 (defun vc-git--commit-info-parse ()
   "Read the commit fields and bounded file preview from Git's buffer."
   (goto-char (point-min))
-  (search-forward "\0" nil nil 11)
-  (pcase-let ((`(,id ,short ,parents ,refs ,author ,email ,time ,committer ,ctime ,subject ,body . ,_)
-               (split-string (buffer-substring-no-properties (point-min) (point)) "\0")))
-    (skip-chars-forward "\n")
-    (cl-list* :id id
-              :short short
-              :parents (split-string (or parents "") " " t)
-              :refs (mapcar #'vc-git--log-ref (split-string (or refs "") ", " t))
-              :author (or author "")
-              :email (or email "")
-              :time (and time (not (string-empty-p time)) (string-to-number time))
-              :committer (or committer "")
-              :commit-time (and ctime (not (string-empty-p ctime)) (string-to-number ctime))
-              :subject (or subject "")
-              :body (string-trim-right (or body ""))
-              (vc-git--commit-preview))))
+  (when (search-forward "\0" nil t 11)
+    (pcase-let ((`(,id ,short ,parents ,refs ,author ,email ,time ,committer ,ctime ,subject ,body . ,_)
+                 (split-string (buffer-substring-no-properties (point-min) (point)) "\0")))
+      (skip-chars-forward "\n")
+      (cl-list* :id id
+                :short short
+                :parents (split-string (or parents "") " " t)
+                :refs (mapcar #'vc-git--log-ref (split-string (or refs "") ", " t))
+                :author (or author "")
+                :email (or email "")
+                :time (and time (not (string-empty-p time)) (string-to-number time))
+                :committer (or committer "")
+                :commit-time (and ctime (not (string-empty-p ctime)) (string-to-number ctime))
+                :subject (or subject "")
+                :body (string-trim-right (or body ""))
+                (vc-git--commit-preview)))))
 
 (defun vc-git-commit-info (root id callback)
   "Start reading structured metadata, message and diffstat for commit ID in ROOT.
-Return a stopper.  CALLBACK receives (INFO ERROR)."
-  (vc-git--async root (list "-c" "log.showRoot=true" "show" "--no-color" "--no-show-signature" "--no-ext-diff"
+Return a stopper.  CALLBACK receives (INFO ERROR), both nil if ID
+names a tree or blob.  Annotated tags yield their commit's metadata."
+  (vc-git--async root (list "-c" "log.showRoot=true" "log" "--no-walk" "-1"
+                            "--no-color" "--no-show-signature" "--no-ext-diff"
                             "-M" "--raw" "--numstat" "--shortstat" "--diff-merges=first-parent" "--decorate=full"
                             (concat "--format=" vc-git--commit-info-format)
                             "--end-of-options" id "--")

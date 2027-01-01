@@ -306,6 +306,20 @@
                    (should (equal (plist-get a field) (plist-get b field)))))
                (plist-get preview :files) full))))
 
+(ert-deftest vc-commit-git-peels-annotated-tags-and-ignores-blob-contents ()
+  (vc-commit-tests--with-repo
+    (let* ((default-directory root)
+           (id (vc-commit-tests--commit root "file" (make-string 11 0) "Subject")))
+      (should (zerop (call-process "git" nil nil nil "tag" "-a" "release" "-m" "Tag text")))
+      (dolist (revision '("release" "HEAD:file"))
+        (let (answer)
+          (vc-git-commit-info root revision (lambda (info err) (setq answer (cons info err))))
+          (vc-commit-tests--wait (lambda () answer))
+          (should-not (cdr answer))
+          (if (equal revision "release")
+              (should (equal id (plist-get (car answer) :id)))
+            (should-not (car answer))))))))
+
 (ert-deftest vc-commit-start-failure-replaces-the-previous-commit ()
   (vc-commit-tests--with-repo
     (let* ((id (vc-commit-tests--commit root "file" "one" "First subject"))
