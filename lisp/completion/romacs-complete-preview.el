@@ -217,11 +217,19 @@ callback for its snapshot.  It runs in the reader, after a short idle.")
               ((> cut 0)))
     (narrow-to-region (point-min) start)))
 
+(defun romacs-complete--comment-line-p (line)
+  "Whether LINE is commentary rather than a banner or code after a comment."
+  (let ((body (string-trim line)))
+    (when-let* ((start (get-text-property 0 'romacs-preview-comment body)))
+      (and (string-match-p "[[:alnum:]]" body)
+           (not (string-match-p (rx "*/" any) body))
+           (or (eql 0 (string-match-p start body))
+               (and (string-prefix-p "*" body)
+                    (memq (get-text-property 0 'face body) '(font-lock-comment-face font-lock-doc-face))))))))
+
 (defun romacs-complete--code-line (line width)
   "Wrap a full line of commentary at words.  Clip code at WIDTH."
-  (if-let* (((not (string-empty-p line)))
-            (prefix (get-text-property 0 'romacs-preview-comment line))
-            ((string-prefix-p prefix (string-trim-left line))))
+  (if (romacs-complete--comment-line-p line)
       (progn (setq-local truncate-lines nil) line)
     (romacs-truncate line width)))
 
@@ -334,7 +342,8 @@ callback for its snapshot.  It runs in the reader, after a short idle.")
         (setq at next)))
     (let ((text (apply #'concat (nreverse parts))))
       (when (and (derived-mode-p 'prog-mode) (stringp comment-start) (not (string-blank-p comment-start)))
-        (put-text-property 0 (length text) 'romacs-preview-comment comment-start text))
+        (put-text-property 0 (length text) 'romacs-preview-comment
+                           (or comment-start-skip (regexp-quote (string-trim-right comment-start))) text))
       text)))
 
 (defun romacs-complete--directory-rows (names)

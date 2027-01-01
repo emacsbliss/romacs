@@ -461,6 +461,28 @@
           (should (string-suffix-p "…" (buffer-string)))
           (should (and word-wrap (not truncate-lines))))))))
 
+(ert-deftest romacs-complete-preview-wraps-rust-comments ()
+  (with-temp-buffer
+    (let* ((body "/// A public item\n//! Inner documentation\n/* A block comment */")
+           (text (romacs-complete--colour-head 'rust-ts-mode body)))
+      (dolist (line (split-string text "\n"))
+        (should (equal line (romacs-complete--code-line line 10)))))))
+
+(ert-deftest romacs-complete-preview-wraps-c-comments ()
+  (with-temp-buffer
+    (let* ((body "//No leading space\n/* A block comment\n * on another line\n */\n/* short */ int answer = 42;")
+           (lines (split-string (romacs-complete--colour-head 'c-ts-mode body) "\n")))
+      (dolist (line (take 3 lines))
+        (should (equal line (romacs-complete--code-line line 10))))
+      (should (<= (string-width (romacs-complete--code-line (car (last lines)) 16)) 16)))))
+
+(ert-deftest romacs-complete-preview-clips-comment-banners ()
+  (with-temp-buffer
+    (lisp-interaction-mode)
+    (insert (make-string 40 ?\;))
+    (let ((line (romacs-complete--visible-text (point-min) (point-max))))
+      (should (<= (string-width (romacs-complete--code-line line 16)) 16)))))
+
 (ert-deftest romacs-complete-preview-clips-code-with-an-ellipsis ()
   (save-window-excursion
     (with-temp-buffer
