@@ -15833,17 +15833,17 @@ changes from another.  I believe the procedure must be like this:
 2. Pull changes from the other machine, resolve conflicts
 3. \\[org-revert-all-org-buffers]"
   (interactive)
-  (unless (yes-or-no-p (romacs-icons-question 'file "Revert all Org buffers from their files? "))
-    (user-error "Abort"))
-  (save-excursion
-    (save-window-excursion
-      (dolist (b (buffer-list))
-	(when (and (with-current-buffer b (derived-mode-p 'org-mode))
-		   (with-current-buffer b buffer-file-name))
+  (let ((buffers (seq-filter (lambda (b) (with-current-buffer b (and (derived-mode-p 'org-mode) buffer-file-name))) (buffer-list))))
+    (unless (yes-or-no-p (romacs-icons-question (if (seq-some #'buffer-modified-p buffers) 'delete 'file)
+						"Revert all Org buffers from their files? "))
+      (user-error "Abort"))
+    (save-excursion
+      (save-window-excursion
+	(dolist (b buffers)
 	  (pop-to-buffer-same-window b)
-	  (revert-buffer t 'no-confirm)))
-      (when (and (featurep 'org-id) org-id-track-globally)
-	(org-id-locations-load)))))
+	  (revert-buffer t 'no-confirm))
+	(when (and (featurep 'org-id) org-id-track-globally)
+	  (org-id-locations-load))))))
 
 ;;;; Agenda files
 

@@ -107,11 +107,9 @@ operating on the next file and nil otherwise."
                           (setq revertible t)))
                       revertible))
 	     (y-or-n-p
-	      (format
-	       (if (buffer-modified-p buffer)
-	           "File %s changed on disk.  Discard your edits? "
-	         "File %s changed on disk.  Reread from disk? ")
-	       next)))
+	      (if (buffer-modified-p buffer)
+	          (romacs-icons-question 'delete (format "File %s changed on disk.  Discard your edits? " next))
+	        (romacs-icons-question 'file (format "File %s changed on disk.  Reread from disk? " next)))))
 	   (with-current-buffer buffer
 	     (revert-buffer t t)))
       (if (not (and new novisit))
