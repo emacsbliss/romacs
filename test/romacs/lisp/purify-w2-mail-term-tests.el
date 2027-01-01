@@ -229,6 +229,116 @@
                      (should-error (ansi-osc-apply-on-region beg (point))))))))
       (should (= (cdr res) 0)))))
 
+(defun purify-w2--osc-feed (fn chunk)
+  (let ((beg (point-max)))
+    (goto-char beg)
+    (insert chunk)
+    (funcall fn beg (point))))
+
+(ert-deftest purify-w2-osc-every-split ()
+  "Adjacent OSCs survive every cut, including inside the opener and ST."
+  (dolist (fn '(ansi-osc-filter-region ansi-osc-apply-on-region))
+    (let ((stream "a\e]0;title\a\e]2;next\e\\b\e]7;file:///tmp\a\e]8;;url\e\\c"))
+      (dotimes (cut (1+ (length stream)))
+        (with-temp-buffer
+          (let* (seen
+                 (ansi-osc-handlers
+                  (mapcar (lambda (code)
+                            (cons code (lambda (key text)
+                                         (push (list key text (point)) seen))))
+                          '("0" "2" "7" "8"))))
+            (purify-w2--osc-feed fn (substring stream 0 cut))
+            (purify-w2--osc-feed fn (substring stream cut))
+            (should (equal (buffer-string) "abc"))
+            (should-not ansi-osc--marker)
+            (should (equal (reverse seen)
+                           (and (eq fn 'ansi-osc-apply-on-region)
+                                '(("0" "title" 2) ("2" "next" 2)
+                                  ("7" "file:///tmp" 3) ("8" ";url" 3)))))))))))
+
+(ert-deftest purify-w2-osc-filter-impossible-tail ()
+  "Restricted payloads allow initial whitespace only, and ST can split."
+  (dolist (invalid '("λ" "\n" "\0" "\eX"))
+    (with-temp-buffer
+      (let ((fn #'ansi-osc-filter-region))
+        (purify-w2--osc-feed fn "\e]\t")
+        (purify-w2--osc-feed fn "\r2;title\e")
+        (purify-w2--osc-feed fn "\\a\e]2;bad")
+        (purify-w2--osc-feed fn invalid)
+        (should-not ansi-osc--marker)
+        (purify-w2--osc-feed fn "\a\e]0;valid\ab")
+        (should (equal (buffer-string) (concat "a\e]2;bad" invalid "\ab")))))))
+
+(ert-deftest purify-w2-osc-apply-interruption ()
+  "Abandon a superseded partial control without clobbering other properties."
+  (with-temp-buffer
+    (let ((fn #'ansi-osc-apply-on-region))
+      (purify-w2--osc-feed fn (concat "\e]2;" (propertize "x" 'invisible 'other)
+                                      (propertize "old" 'face 'bold)))
+      (should (get-char-property 1 'invisible))
+      (purify-w2--osc-feed fn "\e")
+      (purify-w2--osc-feed fn "]0;νέα\n")
+      (should-not (get-char-property 1 'invisible))
+      (should (eq (get-text-property 5 'invisible) 'other))
+      (should (eq (get-text-property 6 'face) 'bold))
+      (should-not ansi-osc-window-title)
+      (purify-w2--osc-feed fn "γραμμή\a")
+      (should (equal ansi-osc-window-title "νέα\nγραμμή"))
+      (should (equal (buffer-string) "\e]2;xold"))
+      (purify-w2--osc-feed fn "\e]2;inside\e]0;payload\a")
+      (should (equal ansi-osc-window-title "inside\e]0;payload")))))
+
+(ert-deftest purify-w2-osc-apply-resume-after-edit ()
+  "Discard invalidated state and detach pending markers before dispatch."
+  (with-temp-buffer
+    (let ((fn #'ansi-osc-apply-on-region))
+      (purify-w2--osc-feed fn "\e]0;old")
+      (delete-region 1 3)
+      (purify-w2--osc-feed fn " text")
+      (should-not ansi-osc--marker)
+      (should-not (get-char-property 1 'invisible))
+      (purify-w2--osc-feed fn "\e]2;fresh")
+      (remove-overlays)
+      (purify-w2--osc-feed fn "\a")
+      (should (equal ansi-osc-window-title "fresh"))
+      (let ((ansi-osc-handlers '(("9" . (lambda (_ _) (error "failure"))))))
+        (purify-w2--osc-feed fn "\e]9;bad")
+        (should-error (purify-w2--osc-feed fn "\a"))
+        (should-not ansi-osc--marker)
+        (should-not (overlays-in (point-min) (point-max))))
+      (should (equal (buffer-string) "0;old text")))))
+
+(ert-deftest purify-w2-osc-incremental-payload ()
+  "Bound search ranges on a long unfinished link with no early dispatch."
+  (dolist (fn '(ansi-osc-filter-region ansi-osc-apply-on-region))
+    (dolist (count '(50 100 200))
+      (with-temp-buffer
+        (let ((original (symbol-function 're-search-forward))
+              (filter (symbol-function 'ansi-osc--filter))
+              (chunk (make-string 256 ?x))
+              (scanned 0))
+          (cl-letf (((symbol-function 're-search-forward)
+                     (lambda (regexp &optional bound &rest args)
+                       (cl-incf scanned (- (or bound (point-max)) (point)))
+                       (apply original regexp bound args)))
+                    ;; SMELL(test-stub): Count the real filter's input range
+                    ;; because skip-chars-forward is open-coded.
+                    ((symbol-function 'ansi-osc--filter)
+                     (lambda (start end)
+                       (cl-incf scanned (- end (point)))
+                       (funcall filter start end))))
+            (purify-w2--osc-feed fn "\e]8;;https://x/")
+            (dotimes (_ count) (purify-w2--osc-feed fn chunk)))
+          (should ansi-osc--marker)
+          (should-not ansi-osc-hyperlink--state)
+          (should (<= (* count 256) scanned (* 3 (buffer-size))))
+          (purify-w2--osc-feed fn "\e\\label\e]8;;\a")
+          (should (equal (buffer-string) "label"))
+          (should-not ansi-osc--marker)
+          (when (eq fn 'ansi-osc-apply-on-region)
+            (should (equal (get-text-property 1 'browse-url-data)
+                           (concat "https://x/" (make-string (* count 256) ?x))))))))))
+
 (ert-deftest purify-w2-eshell-truncate-buffer-skips-count-lines ()
   "Non-interactive `eshell-truncate-buffer' skips `count-lines'; interactive uses it."
   (with-temp-buffer
