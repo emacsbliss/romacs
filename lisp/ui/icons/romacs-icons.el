@@ -29,6 +29,13 @@ name begins with a dot, a directory and a symbolic link."
   :type '(repeat (list symbol string (choice (const nil) face)))
   :group 'romacs-icons)
 
+(defcustom romacs-icons-plain-command "•"
+  "What a list of commands shows, dim, for one without an icon, so that its
+icons' column has no holes; nil leaves it blank.  With `romacs-icons-ascii'
+it is a full stop."
+  :type '(choice (const :tag "Blank" nil) string)
+  :group 'romacs-icons)
+
 (defvar romacs-icons--index nil
   "The tables' icons, indexed: (TABLES . INDEX), TABLES the values of the
 tables INDEX was built from (`romacs-icons--tables').")
@@ -210,14 +217,17 @@ with no icon, or a misleading one, declares its role:
        (romacs-icons-for-file candidate)))
     ((or 'buffer 'project-buffer)
      (when-let* ((buffer (get-buffer candidate))) (romacs-icons-for-buffer buffer)))
-    ('command (romacs-icons-for-command (intern-soft candidate)))))
+    ('command
+     (or (romacs-icons-for-command (intern-soft candidate))
+         (and romacs-icons-plain-command
+              (propertize (if romacs-icons-ascii "." romacs-icons-plain-command) 'face '(romacs-icons-dim romacs-icon)))))))
 
 (defun romacs-icons-for-completion (category candidate)
   "What goes before CANDIDATE, of completion CATEGORY: its icon's column
-\(`romacs-icons-cell'), blank for one that has none; nil for a category
-without icons here.  Files, buffers and modes have them as glyphs only,
-commands as symbols too.  A list of several categories has the column in
-every row: one row cannot tell what the others are."
+\(`romacs-icons-cell'), a quiet dot for a command that has none, blank for
+any other; nil for a category without icons here.  Files, buffers and
+modes have them as glyphs only, commands as symbols too.  A list of several
+categories has the column in every row: one row cannot tell what the others are."
   (when (and (romacs-icons-show-p 'completion)
              (or (memq category '(command multi-category))
                  (and (memq category '(file project-file recentf buffer project-buffer)) (romacs-icons-p))))
