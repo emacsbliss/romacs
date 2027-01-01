@@ -269,13 +269,32 @@ fn what_a_link_leads_to_does_not_tell_of_the_link() {
     assert_eq!(link.expect("attributes").kind, FileKind::Symlink);
 }
 
+/// A listing's word on what its names lead to has no promise, whatever the
+/// agent watches.
 #[test]
-fn a_listing_without_a_promise_answers_no_later_question() {
+fn a_listing_past_its_time_answers_for_no_name() {
     let (mgr, dir) = (RemoteManager::new(Duration::ZERO), tempfile::tempdir().expect("tempdir"));
     fill(dir.path());
     mgr.read_dir(&remote(dir.path()), true, &mut || false).expect("listing");
     let calls = ["file", "linked", "sub", "sub/"].map(|name| followed(&mgr, dir.path(), name).1);
-    assert_eq!(calls, [u64::from(!cfg!(target_os = "linux")), 1, 1, 1]);
+    assert_eq!(calls, [1; 4]);
+}
+
+/// No watch of a directory tells that a file in it got a name in another, nor
+/// of a write by that one.
+#[test]
+fn a_listed_file_given_another_name_elsewhere_is_not_trusted() {
+    let (mgr, dir) = (RemoteManager::new(Duration::ZERO), tempfile::tempdir().expect("tempdir"));
+    let (here, elsewhere) = (dir.path().join("a/f"), dir.path().join("b/g"));
+    for file in [&here, &elsewhere] {
+        fs::create_dir(file.parent().expect("parent")).expect("mkdir");
+    }
+    fs::write(&here, "old").expect("write");
+    let listing = mgr.read_dir(&remote(&dir.path().join("a")), true, &mut || false).expect("listing");
+    assert_eq!(listing.watched, cfg!(target_os = "linux"), "only Linux has a file watcher");
+    fs::hard_link(&here, &elsewhere).expect("link");
+    fs::write(&elsewhere, "newer").expect("write");
+    assert_eq!(follow(&mgr, &here).map(|attr| (attr.size, attr.nlinks)), Some((5, 2)));
 }
 
 /// A connection to an agent of each kind.

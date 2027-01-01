@@ -3,11 +3,13 @@
 //! An answer the agent calls `watched` stays valid until a pushed
 //! `CacheInvalidate` or `CacheUnwatched`, or a local mutating RPC. Only the
 //! agent knows what it watches, so anything else expires after `soft_ttl`.
-//! An answer that a push or such an RPC overtook is not kept at all.
+//! An answer that a push or such an RPC overtook is not kept at all, nor any
+//! while an RPC that changes something is unanswered, given up on or not.
 //!
 //! A change made here may reach a file by another name, through a link or a
 //! linked directory, and no agent need tell. So it ends all that is known of
-//! what names lead to, and every listing, which would tell of that again.
+//! what names lead to, and every listing, which would tell of that again. One
+//! made elsewhere may too, so a listing's word on that has no promise.
 //!
 //! The promise is about names: the agent watches the directory it read, not
 //! those above it. Renaming one of those gives the names to other files
@@ -59,6 +61,8 @@ pub struct RemoteCache {
     files_bytes: usize,
     /// How often the agent has pushed a change, or the client made one.
     changes: u64,
+    /// The calls changing something that the agent has not answered.
+    changing: HashSet<u64>,
     hits: AtomicU64,
     misses: AtomicU64,
 }
@@ -75,6 +79,7 @@ impl RemoteCache {
             files: HashMap::new(),
             files_bytes: 0,
             changes: 0,
+            changing: HashSet::new(),
             hits: AtomicU64::new(0),
             misses: AtomicU64::new(0),
         }
@@ -83,6 +88,26 @@ impl RemoteCache {
     /// The changes so far, pushed or made here.
     pub fn changes(&self) -> u64 {
         self.changes
+    }
+
+    /// Whether an answer to what was asked after CHANGES changes still holds.
+    pub fn is_current(&self, changes: u64) -> bool {
+        self.changing.is_empty() && self.changes == changes
+    }
+
+    /// The client has call ID change PATHS, some time before it is answered.
+    pub fn begin_change(&mut self, id: u64, paths: &[String]) {
+        self.changing.insert(id);
+        for path in paths {
+            self.invalidate_path(path);
+        }
+    }
+
+    /// Call ID is answered. What was asked before may be from before its change.
+    pub fn end_change(&mut self, id: u64) {
+        if self.changing.remove(&id) {
+            self.changes += 1;
+        }
     }
 
     /// The agent saw PATHS change.
@@ -164,14 +189,14 @@ impl RemoteCache {
                 // What a directory holds changes its own times unseen from here,
                 // and so does a write to a file by another name.
                 let watched = watched && attr.kind != FileKind::Directory && attr.nlinks == 1;
-                let kept = Cached { value: Some(attr.clone()), inserted: now, watched };
+                let kept = Cached { value: Some(attr.clone()), inserted: now, watched: false };
                 if attr.kind == FileKind::Directory {
                     self.followed.insert(format!("{child}/"), kept.clone());
                 }
                 if attr.kind != FileKind::Symlink {
                     self.followed.insert(child.clone(), kept.clone());
                 }
-                self.lstats.insert(child, kept);
+                self.lstats.insert(child, Cached { watched, ..kept });
             }
         }
         // With attributes it tells those of directories too, `..` at least.
@@ -301,6 +326,22 @@ mod tests {
         assert!(cache.get_file_fresh("/a/watched").is_some());
         assert!(cache.get_stat("/a/not", false).is_none(), "a watched neighbour promises nothing");
         assert!(cache.get_file_fresh("/a/not").is_none());
+    }
+
+    #[test]
+    fn an_answer_holds_unless_something_changed_since_it_was_asked_for() {
+        let mut cache = RemoteCache::new(Duration::ZERO);
+        let before = cache.changes();
+        assert!(cache.is_current(before));
+        cache.begin_change(1, &["/a/f".to_owned()]);
+        cache.begin_change(2, &["/a/g".to_owned()]);
+        let during = cache.changes();
+        cache.end_change(1);
+        assert!(!cache.is_current(cache.changes()), "the other is unanswered");
+        cache.end_change(2);
+        assert_eq!([before, during, cache.changes()].map(|asked| cache.is_current(asked)), [false, false, true]);
+        cache.end_change(3);
+        assert!(cache.is_current(cache.changes()));
     }
 
     #[test]

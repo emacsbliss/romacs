@@ -287,7 +287,6 @@ impl RemoteManager {
         let conn = self.get_or_connect(remote, quit)?;
         let path = remote.localname.clone();
         let resp = conn.ask_within(Request::WriteFile { path, data, offset, append, atomic, mode }, LONG_CALL, quit);
-        lock(&conn.cache).invalidate_path(&remote.localname);
         match resp? {
             // The attributes are of what was written to, which a link only names,
             // and nothing tells which of the two REMOTE is. So none are kept.
