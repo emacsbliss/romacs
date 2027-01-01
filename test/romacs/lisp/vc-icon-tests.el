@@ -51,6 +51,13 @@ Its folds, patches and the row at point stay, and no process is started."
         (save-excursion (insert (vc-icon 'worktree face)))
         (should (equal (list face (faces--attribute-at-point :weight)) (list face 'normal)))))))
 
+(ert-deftest vc-icon-keeps-its-hue-in-a-header ()
+  "A header line draws a list of faces in the first it names."
+  (let* ((romacs-icons-mode t) (romacs-icons-surfaces '(vc)) (noninteractive nil) ; Batch has no mode line.
+         (shown (lambda (line) (get-text-property 0 'face (format-mode-line line)))))
+    (should (eq (funcall shown (vc-icon 'check 'vc-status-clean)) 'vc-status-clean))
+    (should (eq (funcall shown (vc-icon 'worktree 'romacs-icons-cyan)) 'romacs-icons-cyan))))
+
 (ert-deftest vc-icon-open-views-follow-the-options ()
   "Each view open is drawn again from what it has read."
   (vc-status-tests--with-repo
