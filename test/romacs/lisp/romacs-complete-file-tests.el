@@ -501,6 +501,41 @@
     (goto-char (point-max))
     (should (string-search "Headline" (romacs-complete-file-tests--preview)))))
 
+(ert-deftest romacs-complete-preview-org-title-at-point ()
+  (require 'org-presentation-blocks)
+  (with-temp-buffer
+    (insert "#+title: An ordinary title" (propertize "private" 'romacs-secret t) "\n\n* Principles\n")
+    (org-mode)
+    (goto-char (point-min))
+    (org-presentation-blocks--reveal)
+    (set-buffer-modified-p nil)
+    (let ((before (buffer-string)) (tick (buffer-modified-tick))
+          (body (romacs-complete-file-tests--preview)))
+      (should (string-search "#+title: An ordinary title\n" body))
+      (should (eq (get-text-property (string-search "Principles" body) 'face body) 'org-level-1))
+      (should (equal-including-properties before (buffer-string)))
+      (should (= (point-min) (point)))
+      (should-not (buffer-modified-p))
+      (should (= tick (buffer-modified-tick))))))
+
+(ert-deftest romacs-complete-preview-keeps-emphasis-across-a-wrap ()
+  (with-temp-buffer
+    (org-mode)
+    (insert "The same paragraph can start with words on the first *line of this long\nsentence* and end here.\n")
+    (let ((body (romacs-complete-file-tests--preview)))
+      (should (string-search "long sentence" body))
+      (should (get-text-property (string-search "sentence" body) 'face body)))))
+
+(ert-deftest romacs-complete-preview-colours-past-the-first-line ()
+  (require 'romacs-markdown-mode)
+  (with-temp-buffer
+    (romacs-markdown-mode)
+    (insert "Introduction\n\n# Section\n")
+    (goto-char (point-min))
+    (put-text-property (point-min) (pos-bol 2) 'fontified t)
+    (let ((body (romacs-complete-file-tests--preview)))
+      (should (get-text-property (string-search "Section" body) 'face body)))))
+
 (ert-deftest romacs-complete-preview-colours-an-unseen-buffer ()
   (require 'org)
   (with-temp-buffer
@@ -566,7 +601,15 @@
       ;; One column for the right margin, one for the end of the line.
       (let ((row (car (romacs-complete--panel-lines (- (romacs-complete--list-width 140) 2)))))
         (should (string-search "add-change-log-entry-other-window" row))
-        (should (string-search "C-x 4 a" row))))))
+        (should (string-search "C-x 4 a" row)))
+      (save-window-excursion
+        (switch-to-buffer (current-buffer))
+        (emacs-lisp-mode)
+        (let* ((romacs-complete--list-columns nil)
+               (romacs-complete--candidates ["elisp-eval-region-or-buffer"])
+               (row (car (romacs-complete--panel-lines (- (romacs-complete--list-width 92) 2)))))
+          (should (string-search "elisp-eval-region-or-buffer" row))
+          (should (string-search "C-c C-e" row)))))))
 
 (ert-deftest romacs-complete-preview-pages-follow-the-selection ()
   "Scrolling in both directions and replacing the names must agree with a fresh page."

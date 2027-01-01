@@ -128,6 +128,7 @@ callback for its snapshot.  It runs in the reader, after a short idle.")
   (or romacs-complete--list-columns
       (let* ((category (romacs-complete--metadata-get 'category))
              (library (memq category '(library-item romacs-link)))
+             (minimum (if (eq category 'command) 42 38))
              (extra (pcase category
                       ('command (+ 14 (* 2 romacs-complete--list-inset)))
                       ((or 'library-item 'romacs-link) 26)
@@ -135,7 +136,7 @@ callback for its snapshot.  It runs in the reader, after a short idle.")
              (longest (cl-loop for i below (min romacs-complete--preview-limit romacs-complete--total)
                                maximize (string-width (aref romacs-complete--candidates i)))))
         (setq romacs-complete--list-columns
-              (min (if library (min 66 (- columns 35)) (min (max 38 (- columns 84)) (/ columns 2)))
+              (min (if library (min 66 (- columns 35)) (min (max minimum (- columns 84)) (/ columns 2)))
                    (max (if library 50 34) (+ extra (or longest 0))))))))
 
 (defun romacs-complete--rule-colour ()
@@ -310,27 +311,28 @@ callback for its snapshot.  It runs in the reader, after a short idle.")
                  (concat (romacs-complete--preview-heading 'command name (if key (key-description key) "") width)
                          (when doc (romacs-complete-preview-prose doc))))))))
 
-(defun romacs-complete--excerpt-part (at next)
-  "Copy visible text between AT and NEXT, replacing display gaps with blanks."
+(defun romacs-complete--excerpt-part (at next display)
+  "Copy visible text between AT and NEXT, replacing DISPLAY gaps with blanks."
   (unless (or (get-char-property at 'romacs-secret) (get-char-property at 'invisible))
-    (let ((display (get-char-property at 'display)))
-      (cond
-       ((null display)
-        (let ((text (buffer-substring-no-properties at next)))
-          (when-let* ((face (get-char-property at 'face)))
-            (put-text-property 0 (length text) 'face face text))
-          text))
-       ((and (stringp display) (string-blank-p display)) (make-string (length display) ?\s))
-       ((or (memq (car-safe display) '(space margin align-to))
-            (eq (car-safe (car-safe display)) 'margin)) " ")))))
+    (cond
+     ((null display)
+      (let ((text (buffer-substring-no-properties at next)))
+        (when-let* ((face (get-char-property at 'face)))
+          (put-text-property 0 (length text) 'face face text))
+        text))
+     ((and (stringp display) (string-blank-p display)) (make-string (length display) ?\s))
+     ((or (memq (car-safe display) '(space margin align-to))
+          (eq (car-safe (car-safe display)) 'margin)) " "))))
 
 (defun romacs-complete--visible-text (at end)
   "Take only visible text with its faces from AT to END."
   (let ((page (bound-and-true-p romacs-page-mode)) parts)
     (while (< at end)
-      (let ((next (if (get-char-property at 'display)
-                      (next-single-char-property-change at 'display nil end)
-                    (next-char-property-change at end))))
+      ;; A raised line still displays its text, including any changes of visibility.
+      (let* ((display (get-char-property at 'display))
+             (replacement (unless (eq (car-safe display) 'raise) display))
+             (next (if replacement (next-single-char-property-change at 'display nil end)
+                     (next-char-property-change at end))))
         (when (and page (> at (point-min)))
           (cond ((and (eq (char-before at) ?\n) (eq (get-char-property at 'face) 'romacs-landing-label))
                  (push "\n" parts))
@@ -338,7 +340,7 @@ callback for its snapshot.  It runs in the reader, after a short idle.")
                       (eq (char-before at) ?\s)
                       (not (get-char-property (1- at) 'romacs-page-stop)))
                  (push "  " parts))))
-        (push (romacs-complete--excerpt-part at next) parts)
+        (push (romacs-complete--excerpt-part at next replacement) parts)
         (setq at next)))
     (let ((text (apply #'concat (nreverse parts))))
       (when (and (derived-mode-p 'prog-mode) (stringp comment-start) (not (string-blank-p comment-start)))
@@ -458,16 +460,19 @@ Join only where the next word would have passed a typical fill column."
       (let* ((text (if (derived-mode-p 'dired-mode) (romacs-complete--dired-rows end)
                      (romacs-complete--visible-text start end)))
              (block (and prose (romacs-complete--preview-block-at start)))
-             (show (lambda (body)
-                     (when body (funcall deliver (if prose (romacs-complete-preview-prose body block) body))))))
+             (body (if prose (romacs-complete-preview-prose text block) text))
+             (show (lambda (result)
+                     (when result (funcall deliver (if prose (romacs-complete-preview-prose result block) result))))))
         (if (or page (derived-mode-p 'messages-buffer-mode))
             (funcall deliver (propertize (if page (string-trim-left text) text) 'romacs-preview-prose t))
-          (funcall show text)
+          (funcall deliver body)
           (when (and (romacs-complete--preview-mode-p major-mode)
-                     (not (get-text-property start 'fontified))
+                     (text-property-not-all start end 'fontified t)
                      (romacs-complete--colourable-p major-mode text))
-            (romacs-complete--request 'romacs-complete--colour-head
-                                      (list major-mode (substring-no-properties text) block) show)))))))
+            (if (eq major-mode 'org-mode)
+                (romacs-complete--request-org body block deliver)
+              (romacs-complete--request 'romacs-complete--colour-head
+                                        (list major-mode (substring-no-properties text) block) show))))))))
 
 (defun romacs-complete--buffer-preview (name width lines deliver)
   "Show a bounded excerpt at point or the saved image, leaving NAME where it is."
@@ -605,6 +610,15 @@ formatters, ignoring document settings and embedded languages."
                (setq romacs-complete--preview-job nil)
                (funcall deliver (ignore-errors (isolate-await done)))))))))
 
+(defun romacs-complete--request-org (body block deliver)
+  "Colour the reflowed BODY so emphasis can span a hard wrap."
+  (romacs-complete--request
+   'romacs-complete--colour-head (list 'org-mode (substring-no-properties body) block)
+   (lambda (text)
+     (when text
+       (unless (facep 'org-level-1) (require 'org-faces))
+       (funcall deliver (propertize text 'romacs-preview-prose t))))))
+
 (defun romacs-complete--request-file (file width lines deliver)
   (let ((type (or (and (romacs-media-preview-file-p file) 'media) (image-supported-file-p file)))
         (state romacs-complete--preview-state)
@@ -618,12 +632,7 @@ formatters, ignoring document settings and embedded languages."
        ;; Loading Org can take longer than reading the file.
        (when (and (eq state romacs-complete--preview-state)
                   (stringp (cdr result)) (equal (file-name-extension file) "org"))
-         (romacs-complete--request
-          'romacs-complete--colour-head (list 'org-mode (substring-no-properties (cdr result)))
-          (lambda (text)
-            (when text
-              (unless (facep 'org-level-1) (require 'org-faces))
-              (funcall show (cons (car result) (propertize text 'romacs-preview-prose t)))))))))))
+         (romacs-complete--request-org (cdr result) nil (lambda (text) (funcall show (cons (car result) text)))))))))
 
 (defun romacs-complete-preview-file (name width lines deliver)
   "Fetch a local preview of NAME without visiting it."
