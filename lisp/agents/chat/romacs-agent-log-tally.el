@@ -106,10 +106,8 @@ in the order they came: each says what it is as `romacs-agent-log-outcome',
          (rows (vc-file-rows shown)))
     (append
      (cl-loop for file in files for entry in shown
-              for row = (if (cdr files)
-                            (propertize (vc-file-row entry rows 'inline) 'romacs-agent-log-file (cons entry rows))
-                          (vc-file-row entry rows))
-              collect (propertize row 'romacs-agent-log-outcome (cons 'file (plist-get file :file))))
+              collect (propertize (vc-file-row entry rows) 'romacs-agent-log-file (cons entry rows)
+                                  'romacs-agent-log-outcome (cons 'file (plist-get file :file))))
      (cl-loop for (id . subject) in (reverse (romacs-agent-log-tally-commits tally))
               collect (propertize (concat (propertize (substring id 0 7) 'face 'romacs-ui-muted) "  " subject)
                                   'romacs-agent-log-outcome (cons 'commit id))))))

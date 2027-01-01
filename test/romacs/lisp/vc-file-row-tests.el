@@ -24,7 +24,7 @@
     (:file "src/a/deeply/nested/module/long_handler_implementation.py" :status modified :added 5 :deleted 17)
     (:file "README" :status modified :added 1 :deleted 0)
     (:file "a_scratch_file_of_a_name_long_enough_to_be_cut_in_a_narrow_window.txt" :status untracked))
-  "A moved file of a long bar, others of one, and one without counts.")
+  "A moved file with big counts, two with small counts, and one without.")
 
 (defun vc-file-row-tests--rows (columns function &optional files)
   "Call FUNCTION with each of FILES, its row as drawn in COLUMNS, start and end."
@@ -85,7 +85,7 @@
       (should (equal (nreverse shown) '("␊news" "\\nnews" "dev\\x2ddisk" "␡x" "\\177x"))))))
 
 (ert-deftest vc-file-rows-keep-their-counts-in-any-window ()
-  "Bars give way first, then the paths; a count that wraps is a count misread.
+  "Keep both counts on the row, with the whole bar or none.
 A row's own text, and what is copied from it, stay whole."
   (dolist (columns '(26 33 45 60 84 160))
     (let (aligned)
@@ -100,7 +100,7 @@ A row's own text, and what is copied from it, stay whole."
            (should (string-search path copied))
            (dolist (name '(display romacs-tiles)) (should-not (text-property-not-all 0 (length copied) name nil copied)))
            (when cut
-             (should (<= (cl-count ?■ row) 3))
+             (should (memq (cl-count ?■ row) '(0 5)))
              (should (equal (get-text-property (+ start 6) 'help-echo) path)))
            (if (null added) (should (or (not cut) (>= (string-width row) (1- columns))))
              (let ((counts (substring-no-properties (vc-file-row-counts added (plist-get file :deleted)))))
@@ -112,7 +112,7 @@ A row's own text, and what is copied from it, stay whole."
 
 (ert-deftest vc-file-rows-align-both-counts-and-the-start-of-the-bar ()
   "The two widest counts need not come from the same file."
-  (dolist (columns '(44 100))
+  (dolist (columns '(50 100))
     (let (starts)
       (vc-file-row-tests--rows
        columns
@@ -125,28 +125,20 @@ A row's own text, and what is copied from it, stay whole."
          (:file "c.el" :status modified :added 2 :deleted 1)))
       (should (length= (delete-dups starts) 1)))))
 
-(ert-deftest vc-file-rows-keep-both-inks-or-hide-the-bar ()
-  "Scaling a mixed change twice cannot turn it into a pure addition or deletion."
-  (dolist (columns '(100 24 22))
+(ert-deftest vc-file-rows-show-the-split-within-each-file ()
+  "A large file in the same commit cannot change another file's split."
+  (let ((changes '((15 1 4) (5 2 4) (6 12 2) (2 6 1) (26 0 5) (0 26 0) (1 99 1) (70 58 3))))
     (vc-file-row-tests--rows
-     columns
-     (lambda (_file row start end)
-       (let (inks)
-         (cl-loop for at from start below end
-                  when (and (eq (char-after at) ?■) (not (get-text-property at 'display)))
-                  do (push (get-text-property at 'face) inks))
-         (should (equal (delete-dups (nreverse inks))
-                        (and (> columns 22) '(vc-change-added vc-change-removed))))
-         (should (<= (+ (string-width row) (cl-count ?■ row)) columns))))
-     '((:file "a.el" :status modified :added 2 :deleted 1)
-       (:file "b.el" :status modified :added 99 :deleted 1)
-       (:file "c.el" :status modified :added 1 :deleted 99)))))
-
-(ert-deftest vc-file-rows-scale-their-bars-together ()
-  "In a narrower window the longest bar still says it is the longest."
-  (let (bars)
-    (vc-file-row-tests--rows 90 (lambda (_file row &rest _) (push (cl-count ?■ row) bars)))
-    (should (equal (nreverse bars) '(3 2 1 0)))))
+     100
+     (lambda (file row _start end)
+       (let ((green (nth 2 (assq (plist-get file :added) changes))))
+         (should (string-suffix-p "■■■■■" row))
+         (should (= (cl-count ?■ row) 5))
+         (dotimes (i 5)
+           (should (eq (get-text-property (+ (- end 5) i) 'face)
+                       (if (< i green) 'vc-change-added 'vc-change-removed))))))
+     (cl-loop for (added deleted) in changes
+              collect (list :file (format "file-%d.el" added) :status 'modified :added added :deleted deleted)))))
 
 (ert-deftest vc-file-rows-of-a-moved-file-with-no-room-for-both-names ()
   "Two ellipses and an arrow would push the counts out of the window."
@@ -186,38 +178,34 @@ A row's own text, and what is copied from it, stay whole."
    '((:file "file.txt" :status modified :added 1010 :deleted 100)
      (:file "an_untracked_file_of_a_long_name.txt" :status untracked))))
 
-(ert-deftest vc-file-rows-of-a-short-name-give-its-bar-the-rest ()
-  (should (equal (mapcar (lambda (columns)
-                           (let (bars)
-                             (vc-file-row-tests--rows
-                              columns (lambda (_file row &rest _)
-                                        (should (string-search "file.txt" row))
-                                        (setq bars (cl-count ?■ row)))
-                              '((:file "file.txt" :status modified :added 10 :deleted 0)))
-                             bars))
-                         '(26 33 42 43 45 46))
-                 '(1 5 9 10 10 10))))
+(ert-deftest vc-file-rows-hide-the-whole-bar-when-one-block-would-be-lost ()
+  (dolist (width '(5 7))
+    (let ((vc-change-bar-width width))
+      ;; Six leading cells, the name and gap, the counts and gap, then the bar.
+      (let ((fits (+ 6 10 7 (* 2 width))))
+        (dolist (columns (list (1- fits) fits (1+ fits)))
+          (vc-file-row-tests--rows
+           columns (lambda (_file row &rest _)
+                     (should (string-search "file.txt  +10 −1" row))
+                     (should (= (cl-count ?■ row) (if (< columns fits) 0 width))))
+           '((:file "file.txt" :status modified :added 10 :deleted 1))))))))
 
-(ert-deftest vc-file-row-layout-gives-way-in-order ()
-  "In every room: bars before paths, bars never fewer in a wider one, and
-nothing out of the room while the counts leave a path two columns."
+(ert-deftest vc-file-row-layout-keeps-counts-and-room-for-the-path ()
   (dolist (path '(1 8 23 40 100))
     (dolist (counts '(0 6 8 16))
-      (dolist (longest (if (zerop counts) '(0) '(0 1 2 5 10)))
-        (let ((whole (+ path (if (zerop counts) 0 2))) (last 0))
+      (dolist (bar (if (zerop counts) '(0) '(0 5)))
+        (let ((whole (+ path (if (zerop counts) 0 2))) visible)
           (dolist (room (number-sequence (+ counts 2) 140))
-            (pcase-let ((`(,column ,bars ,bare) (vc-file-row-layout room path counts longest)))
-              (ert-info ((format "%S" (list room path counts longest column bars bare)))
-                (should (<= (+ column counts (* 2 bars)) room))
-                (should (<= last bars longest))
+            (pcase-let* ((`(,column ,shown ,bare) (vc-file-row-layout room path counts bar))
+                         (used (+ column counts (if shown (* 2 bar) 0))))
+              (ert-info ((format "%S" (list room path counts bar column shown bare)))
                 (should (= bare (min path room)))
                 (should (<= (min whole 2) column whole))
-                (when (< column whole) (should (<= bars 3)))
-                (when (< column (min whole 24)) (should (<= bars 0)))
-                ;; What is left out would not have fitted.
-                (when (< column whole) (should (> (+ column 2 counts (* 2 bars)) room)))
-                (when (and (= column whole) (< bars longest)) (should (> (+ whole counts (* 2 (1+ bars))) room))))
-              (setq last bars))))))))
+                (should (<= used room))
+                (when (< column whole) (should (= used room)))
+                (when visible (should shown))
+                (when shown (should (and (> bar 0) (>= column (min whole 24)))))
+                (setq visible shown)))))))))
 
 (ert-deftest vc-file-rows-that-fit-align-to-the-longest-path ()
   (let (columns)
