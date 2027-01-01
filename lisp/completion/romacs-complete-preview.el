@@ -178,17 +178,32 @@ callback for its snapshot.  It runs in the reader, after a short idle.")
   "The key that plays a recording or a GIF."
   (romacs-key-hint "\\<romacs-complete-map>\\[romacs-complete-play-preview] play/pause"))
 
+(defvar romacs-complete--preview-shown nil
+  "Request whose answer is on screen.")
+
+(defun romacs-complete--preview-current-p (name)
+  "Does the request still refer to NAME in this listing?"
+  (let ((state romacs-complete--preview-state))
+    (and (eq (car-safe state) (current-buffer))
+         (eq (nth 4 state) romacs-complete--candidates)
+         (equal (nth 1 state) name))))
+
 (defun romacs-complete-play-preview ()
   "Play or pause the selected local recording or GIF beside the prompt."
   (interactive)
-  (unless romacs-complete--preview-state (user-error "No file preview"))
-  (romacs-media-preview-toggle (get-buffer romacs-complete--preview-buffer)))
+  (unless (and (window-live-p romacs-complete--preview-window)
+               romacs-complete--preview-shown
+               (eq romacs-complete--preview-shown romacs-complete--preview-state)
+               (romacs-complete--preview-current-p (romacs-complete--candidate)))
+    (user-error "No file preview"))
+  (romacs-media-preview-toggle (window-buffer romacs-complete--preview-window)))
 
 (defun romacs-complete--preview-stop ()
   "Invalidate the pending result before releasing a reader or asking a question."
   (when romacs-complete--preview-timer (cancel-timer romacs-complete--preview-timer))
   (let ((job romacs-complete--preview-job))
-    (setq romacs-complete--preview-state nil romacs-complete--preview-timer nil romacs-complete--preview-job nil)
+    (setq romacs-complete--preview-state nil romacs-complete--preview-shown nil
+          romacs-complete--preview-timer nil romacs-complete--preview-job nil)
     (when (and job (not (isolate-future-done-p job))) (isolate-future-cancel job))))
 
 (defun romacs-complete--preview-clear ()
@@ -259,13 +274,14 @@ callback for its snapshot.  It runs in the reader, after a short idle.")
            (when (eq (plist-get properties :type) 'gif)
              (insert "\n" (romacs-complete--preview-hint)))))
         (goto-char (point-min)))
+      (setq romacs-complete--preview-shown state)
       (set-window-start romacs-complete--preview-window (point-min))
       (when (stringp content)
         (romacs-complete--whole-rows romacs-complete--preview-window)))))
 
 (defun romacs-complete--preview-start (state)
   "Request STATE's preview in the reader which asked for it."
-  (pcase-let ((`(,reader ,name ,width ,lines) state))
+  (pcase-let ((`(,reader ,name ,width ,lines ,_) state))
     (when (and (eq state romacs-complete--preview-state)
                (active-minibuffer-window) (eq reader (window-buffer (active-minibuffer-window))))
       (setq romacs-complete--preview-timer nil)
@@ -282,8 +298,12 @@ callback for its snapshot.  It runs in the reader, after a short idle.")
              (window-live-p romacs-complete--preview-window))
     (let* ((window romacs-complete--preview-window)
            (state (list (current-buffer) (if romacs-complete--candidates (romacs-complete--candidate) "")
-                        (- (window-body-width window) 2) (window-body-height window))))
-      (unless (equal state romacs-complete--preview-state)
+                        (- (window-body-width window) 2) (window-body-height window)
+                        romacs-complete--candidates)))
+      ;; Two catalogs can give the same label to different items.
+      (unless (and (romacs-complete--preview-current-p (nth 1 state))
+                   (= (nth 2 state) (nth 2 romacs-complete--preview-state))
+                   (= (nth 3 state) (nth 3 romacs-complete--preview-state)))
         (romacs-complete--preview-stop)
         (setq romacs-complete--preview-state state
               romacs-complete--preview-timer

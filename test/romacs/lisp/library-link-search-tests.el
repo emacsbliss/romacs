@@ -14,6 +14,27 @@
   (add-hook 'post-command-hook
             (lambda () (when minibuffer-completion-table (romacs-complete--update))) 90 t))
 
+(ert-deftest library-link-search-preview-namesakes ()
+  (library-ui-tests--with '(("demo:old" "Manual" :type book :year 2001)
+                            ("demo:new" "Manual" :type book :year 2011))
+    (let ((reader (selected-window))
+          (romacs-complete--preview-window (split-window-below))
+          (romacs-complete--preview-state nil) (romacs-complete--preview-timer nil)
+          (romacs-complete--provider #'library-ui-pick--preview)
+          (romacs-complete--index 0))
+      (set-window-buffer romacs-complete--preview-window (generate-new-buffer " *Manual*"))
+      (cl-letf (((symbol-function 'active-minibuffer-window) (lambda () reader)))
+        (dolist (year '("2001" "2011"))
+          (let* ((query (concat "year:" year))
+                 (romacs-complete--input (cons query (length query)))
+                 (romacs-complete--candidates (vconcat (library-ui-pick--matches query nil nil 0))))
+            (romacs-complete--preview nil)
+            (when romacs-complete--preview-timer
+              (cancel-timer romacs-complete--preview-timer)
+              (romacs-complete--preview-start romacs-complete--preview-state))
+            (with-current-buffer (window-buffer romacs-complete--preview-window)
+              (should (string-search year (buffer-string))))))))))
+
 (ert-deftest library-link-search-namesakes ()
   "Completing a label selects it but leaves the same title in another group reachable."
   (library-link-pick-tests--catalog
