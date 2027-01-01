@@ -266,6 +266,19 @@
                         "- first\n- second\n  indented\n  example\n(fn X)\n\n```\ncode\nlines\n```"))
       (should (equal body (romacs-complete-preview-prose body))))))
 
+(ert-deftest romacs-complete-preview-bounds-block-scan ()
+  (with-temp-buffer
+    (text-mode)
+    (insert "#" (make-string 50000 ?x))
+    (goto-char 4200)
+    (let ((copy (symbol-function 'buffer-substring-no-properties)) (furthest 0))
+      (cl-letf (((symbol-function 'buffer-substring-no-properties)
+                 (lambda (start end)
+                   (setq furthest (max furthest end))
+                   (funcall copy start end))))
+        (romacs-complete--buffer-text 18 #'ignore))
+      (should (<= furthest (+ (point) 8192))))))
+
 (ert-deftest romacs-complete-preview-inside-a-fence ()
   (with-temp-buffer
     (text-mode)

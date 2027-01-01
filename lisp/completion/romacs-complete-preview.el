@@ -359,15 +359,17 @@ callback for its snapshot.  It runs in the reader, after a short idle.")
 
 (defun romacs-complete--dired-rows (end)
   "Read Dired's listed names up to END without touching the filesystem."
-  (let (names)
-    (while (< (point) end)
-      (when-let* ((start (text-property-any (point) (line-end-position) 'dired-filename t))
-                  (stop (next-single-property-change start 'dired-filename nil (line-end-position)))
-                  (name (romacs-complete--visible-text start stop))
-                  ((not (string-empty-p name))))
-        (push (if (looking-at-p dired-re-dir) (file-name-as-directory name) name) names))
-      (forward-line))
-    (romacs-complete--directory-rows (nreverse names))))
+  (save-restriction
+    (let (names)
+      (narrow-to-region (point) end)
+      (while (< (point) end)
+        (when-let* ((start (text-property-any (point) (line-end-position) 'dired-filename t))
+                    (stop (next-single-property-change start 'dired-filename nil (line-end-position)))
+                    (name (romacs-complete--visible-text start stop))
+                    ((not (string-empty-p name))))
+          (push (if (looking-at-p dired-re-dir) (file-name-as-directory name) name) names))
+        (forward-line))
+      (romacs-complete--directory-rows (nreverse names)))))
 
 (defun romacs-complete--preview-block (block line first)
   "Return the block enclosing the next line after LINE in BLOCK.
@@ -390,13 +392,15 @@ Only FIRST, the document's first line, can start front matter."
   "Find the block open at START, keeping the scan bounded."
   (if (or (buffer-narrowed-p) (> (- start (point-min)) 4096)) 'unknown
     (save-excursion
-      (goto-char (point-min))
-      (let (block)
-        (while (re-search-forward (rx bol (* blank) (any "#`~\\.:+-")) start t)
-          (setq block (romacs-complete--preview-block
-                       block (buffer-substring-no-properties (match-beginning 0) (pos-eol))
-                       (= (match-beginning 0) (point-min)))))
-        block))))
+      (save-restriction
+        (narrow-to-region (point-min) start)
+        (goto-char (point-min))
+        (let (block)
+          (while (re-search-forward (rx bol (* blank) (any "#`~\\.:+-")) start t)
+            (setq block (romacs-complete--preview-block
+                         block (buffer-substring-no-properties (match-beginning 0) (pos-eol))
+                         (= (match-beginning 0) (point-min)))))
+          block)))))
 
 (defun romacs-complete--prose-line-p (line)
   "Exclude structure and alignment, including tables in documentation."
