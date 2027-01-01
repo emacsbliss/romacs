@@ -26,14 +26,27 @@ visited file is checked against it before that."
   :type '(repeat string)
   :group 'romacs-media)
 
+(defun romacs-media-preview--coding (_name size)
+  "Read coding declarations as data.  Never let the file select a converter."
+  (let* ((auto-coding-alist nil)
+         (auto-coding-regexp-alist nil)
+         (auto-coding-functions '(sgml-xml-auto-coding-function sgml-html-meta-auto-coding-function))
+         (coding (car (ignore-errors (find-auto-coding "" size)))))
+    (if (and coding (coding-system-p coding) (eq (coding-system-type coding) 'charset)
+             (not (coding-system-get coding :post-read-conversion)))
+        coding
+      'undecided)))
+
 (defun romacs-media-preview-insert-text (file bytes)
-  "Insert at most BYTES of local FILE using native encoding detection.
-Preview the text itself, without format handlers or coding cookies."
-  (let ((coding-system-for-read 'undecided)
+  "Insert at most BYTES of local FILE without format or conversion hooks."
+  (let ((coding-system-for-read nil)
+        (set-auto-coding-function #'romacs-media-preview--coding)
+        (file-coding-system-alist nil)
         (file-name-handler-alist nil)
         (format-alist nil)
         (after-insert-file-functions nil))
-    (insert-file-contents file nil 0 bytes))
+    (insert-file-contents file nil 0 bytes)
+    (when (eq (char-after) ?\ufeff) (delete-char 1)))
   (goto-char (point-max)))
 
 (defun romacs-media-preview-file-p (file)
