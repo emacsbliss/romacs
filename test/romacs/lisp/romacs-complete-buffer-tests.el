@@ -443,10 +443,14 @@ grounds, at LEAST, or 4.5:1."
 ;; SMELL(phantom-stub): an autoload of a command that is not there is what it describes
 (ert-deftest romacs-complete-autoload-note ()
   (cl-letf (((symbol-function 'romacs-test-command)
-             '(autoload "no-such-command" "Read \\[goto-char] here.\nMore." t)))
+             '(autoload "no-such-command" "Read \\[goto-char] here.\nMore about (fn X).\n\n(fn ARG)" t))
+            ((symbol-function 'minibuffer-selected-window) #'selected-window))
     (let ((note (caddar (read-extended-command--affixation '("romacs-test-command")))))
       (should (string-search (substitute-command-keys "Read \\[goto-char] here.") note))
-      (should-not (string-search "More." note))
+      (should-not (string-search "More about" note))
+      (let (text)
+        (romacs-complete--command-preview "romacs-test-command" 60 12 (lambda (s) (setq text s)))
+        (should (string-suffix-p "More about (fn X)." text)))
       (should (autoloadp (symbol-function 'romacs-test-command))))))
 
 (ert-deftest romacs-complete-command-name-order ()
