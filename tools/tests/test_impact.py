@@ -365,6 +365,20 @@ class Select(unittest.TestCase):
             self.assertEqual((answer['filter'], answer['harnesses']), ('', {}))
             self.assertEqual(answer['python'], [f'tools/tests/test_{suite}.py'])
 
+    def test_headless_and_cef_tools_reach_the_python_suite_that_runs_them(self):
+        headless, cef = 'tools/tests/test_headless.py', 'tools/tests/test_cef_packaging.py'
+        for path, suite in (('tools/romacs-headless', headless), ('tools/lib/headless_mcp.py', headless), (headless, headless),
+                            ('tools/cef/build-cef.sh', cef), ('tools/cef/package-cef.sh', cef),
+                            ('tools/cef/fetch-widevine.sh', cef), ('tools/cef/widevine.py', cef), (cef, cef)):
+            with self.subTest(path=path):
+                answer = self.select(path)
+                self.assertEqual((answer.get('python'), answer['filter'], answer['harnesses']), ([suite], '', {}))
+        # The library beside them keeps the live harnesses that import it.
+        mixed = self.select('tools/romacs-headless', 'tools/lib/headless_mcp.py', headless, 'tools/lib/headless.py')
+        self.assertEqual((mixed.get('python'), mixed['packages'], mixed['everything']), ([headless], {}, False))
+        self.assertEqual(mixed['harnesses'], self.select('tools/lib/headless.py')['harnesses'])
+        self.assertIn('agent', mixed['harnesses'])
+
     def test_unmapped_lint_and_git_helpers_reach_everything(self):
         for path in ('tools/romacs-lint', 'tools/lib/git_changes.py'):
             self.assertTrue(self.select(path)['everything'])
