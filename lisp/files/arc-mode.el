@@ -1140,7 +1140,7 @@ NEW-NAME."
                          new-name))
              (write-to-dir (file-name-directory write-to)))
         (when (and (file-exists-p write-to)
-                   (not (yes-or-no-p (romacs-icons-question 'file (format "%s already exists; overwrite? "
+                   (not (yes-or-no-p (romacs-icons-question 'delete (format "%s already exists; overwrite? "
                                                                           write-to)))))
           (user-error "Not overwriting %s" write-to))
         (unless (file-directory-p write-to-dir)

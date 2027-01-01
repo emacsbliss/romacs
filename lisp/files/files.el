@@ -5277,7 +5277,7 @@ Interactively, confirmation is required unless you supply a prefix argument."
 	       (not (and (eq (framep-on-display) 'ns)
 		         (listp last-nonmenu-event)
 		         use-dialog-box))
-	       (or (y-or-n-p (romacs-icons-question 'file (format-message
+	       (or (y-or-n-p (romacs-icons-question 'delete (format-message
 							   "File `%s' exists; overwrite? " filename)))
 		   (user-error "Canceled")))
 	  (set-visited-file-name filename (not confirm))))
@@ -6033,7 +6033,7 @@ change.  The version AGREED is not asked about again."
         (when (bound-and-true-p userlock-inhibit-questions)
           (userlock--signal-changed buffer-file-name "save"))
         (unless (yes-or-no-p
-                 (romacs-icons-question 'file (format "%s has changed since visited or saved.  Save anyway? "
+                 (romacs-icons-question 'delete (format "%s has changed since visited or saved.  Save anyway? "
 						      (file-name-nondirectory buffer-file-name))))
           (user-error "Save not confirmed"))
         ;; What is there now has no backup, whatever had one before.
@@ -6098,7 +6098,7 @@ Before and after saving the buffer, this function runs
                             ;; Signal an error if the user specified the name of an
                             ;; existing directory.
                             (error "%s is a directory" filename)
-                          (unless (y-or-n-p (romacs-icons-question 'file (format-message
+                          (unless (y-or-n-p (romacs-icons-question 'delete (format-message
 									  "File `%s' exists; overwrite? "
 									  filename)))
                             (error "Canceled"))))

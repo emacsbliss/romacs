@@ -5592,7 +5592,7 @@ Ask means pop up a menu for the user to select one of copy, move or link."
 	    ((memq action '(copy private move link))
 	     (let ((overwrite (and (file-exists-p to)
 				   (y-or-n-p
-				    (romacs-icons-question 'file (format-message
+				    (romacs-icons-question 'delete (format-message
 								  "Overwrite existing file `%s'? " to)))))
 		   ;; Binding dired-overwrite-confirmed to nil makes
 		   ;; dired-handle-overwrite a no-op.  We instead use

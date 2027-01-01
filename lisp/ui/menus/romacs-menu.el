@@ -21,9 +21,11 @@
 (autoload 'romacs-icons-command-role "romacs-icons-commands")
 
 ;; Built-in deletion commands can occur in click menus before a view loads.
+;; Those of an image's or a model's draft lose what nothing else keeps.
 (dolist (command '(delete-file delete-directory dired-do-delete dired-do-flagged-delete
                    bookmark-delete bookmark-delete-all bookmark-bmenu-execute-deletions
-                   vc-revert vc-revert-or-delete-revision process-menu-delete-process
+                   archive-expunge tar-expunge gnosis-image-delete-target gnosis-image-delete-region
+                   gnosis-model-author-remove vc-revert vc-revert-or-delete-revision process-menu-delete-process
                    ibuffer-do-delete ibuffer-do-kill-on-deletion-marks ibuffer-do-revert))
   (put command 'romacs-danger t))
 

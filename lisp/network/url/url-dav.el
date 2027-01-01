@@ -802,7 +802,7 @@ If NOSORT is non-nil, the list is not sorted--its order is unpredictable.
 	      (null overwrite)
 	      (and (numberp overwrite)
 		   (not (yes-or-no-p
-			 (romacs-icons-question 'file (format "File %s already exists; rename to it anyway? "
+			 (romacs-icons-question 'delete (format "File %s already exists; rename to it anyway? "
 				                              newname)))))))
 	(signal 'file-already-exists (list "File already exists" newname)))
 
