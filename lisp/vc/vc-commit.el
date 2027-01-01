@@ -226,13 +226,14 @@ HIGHLIGHT and LOG belong to the same selection as the message."
   (let ((request (list id highlight log)))
     (setq vc-commit--pending request)
     (cl-labels ((finish (info error)
-                  (setq vc-commit--pending nil)
                   ;; A restored log may still be waiting for its rows.
                   (if (and (not (romacs-desktop-view-recipe))
                            (eq log (window-buffer (selected-window)))
                            (not (equal id (with-current-buffer log
                                             (get-text-property (pos-bol) 'romacs-list-id)))))
-                      (unless vc-commit--id (vc-commit--render))
+                      ;; Until the first commit is shown, refresh retries this request.
+                      (when vc-commit--id (setq vc-commit--pending nil))
+                    (setq vc-commit--pending nil)
                     (vc-commit--present id highlight log info error)
                     (when info (romacs-desktop-view-settle)))))
       (condition-case failure

@@ -181,21 +181,39 @@
       (let ((text (concat prefix break suffix)))
         (should (equal (vc-commit-unfill text) text))))))
 
+(defun vc-commit-tests--retry-after-motion (pane answer first)
+  "Move off FIRST before its ANSWER arrives, then retry from PANE."
+  (let ((text (with-current-buffer pane
+                (should (string-search "aaaaaaa" (vc-commit--header-line)))
+                (should-error (vc-commit-copy-id) :type 'user-error)
+                (buffer-string))))
+    (forward-line 1)
+    (funcall answer first nil)
+    (with-selected-window (get-buffer-window pane)
+      (should (equal text (buffer-string)))
+      (should (string-search "aaaaaaa" (vc-commit--header-line)))
+      (should-error (vc-commit-copy-id) :type 'user-error)
+      (vc-commit-refresh)
+      (should vc-commit--reading))))
+
 (ert-deftest vc-commit-keys-follow-the-displayed-commit-during-a-read ()
   (let* ((a (make-string 40 ?a)) (b (make-string 40 ?b)) (root temporary-file-directory)
          (first (list :id a :subject "First" :parents '("base") :files '((:file "one" :status added))))
-         (second (list :id b :subject "Second")) requested answer opened)
+         (second (list :id b :subject "Second")) pane requested answer opened)
     (cl-letf (((symbol-function 'vc-call-backend)
                (lambda (_backend _op _root id callback) (setq requested id answer callback) #'ignore))
               ((symbol-function 'vc-change-show-file)
                (lambda (_root base target file _title) (setq opened (list base target file)))))
-      (let ((pane (save-window-excursion (vc-commit-show root 'Git a))))
+      (with-temp-buffer
         (unwind-protect
             (save-window-excursion
-              (with-current-buffer pane
-                (should (string-search "aaaaaaa" (vc-commit--header-line)))
-                (should-error (vc-commit-copy-id) :type 'user-error))
-              (funcall answer first nil)
+              (switch-to-buffer (current-buffer))
+              (insert (propertize "First\n" 'romacs-list-id a) (propertize "Second\n" 'romacs-list-id b))
+              (goto-char (point-min))
+              (setq pane (vc-commit-show root 'Git a nil nil (current-buffer)))
+              (vc-commit-tests--retry-after-motion pane answer first)
+              (should (equal requested a))
+              (with-selected-window (get-buffer-window pane) (funcall answer first nil))
               (vc-commit-show root 'Git b)
               (with-current-buffer pane
                 (vc-commit-copy-id)
@@ -217,12 +235,12 @@
                 (should (string-search "bbbbbbb" (vc-commit--header-line)))
                 (vc-commit-copy-id)
                 (should (equal (current-kill 0) b))))
-          (kill-buffer pane))))))
+          (when pane (kill-buffer pane)))))))
 
 (ert-deftest vc-commit-failure-and-quit-cannot-retarget-visible-text ()
-  (let ((root temporary-file-directory) answer)
+  (let ((root temporary-file-directory) (reads 0) answer)
     (cl-letf (((symbol-function 'vc-call-backend)
-               (lambda (_backend _op _root _id callback) (setq answer callback) #'ignore)))
+               (lambda (_backend _op _root _id callback) (cl-incf reads) (setq answer callback) #'ignore)))
       (save-window-excursion
         (let ((pane (vc-commit-show root 'Git "abc1234")))
           (unwind-protect
@@ -237,7 +255,7 @@
                   (should-not (string-search "Reading commit" (buffer-string)))
                   (should (string-search "abc1234" (vc-commit--header-line)))
                   (romacs--run-window-change-functions)
-                  (should vc-commit--reading)
+                  (should (and vc-commit--reading (= reads 2)))
                   (funcall late '(:id "abc1234" :subject "Late") nil)
                   (should-not vc-commit--info))
                 (run-hooks 'quit-window-hook)
