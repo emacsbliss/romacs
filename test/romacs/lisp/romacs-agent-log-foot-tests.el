@@ -72,37 +72,6 @@
         (apply #'draw event)
         (should (equal (cons what (blank-rows)) (cons what 1)))))))
 
-;; Defect: each key typed in the composer took a reader who had scrolled up
-;; to the chat's end.  Sending leaves them there too.
-(ert-deftest romacs-agent-log-foot-typing-and-sending-stay ()
-  (let ((config (current-window-configuration))
-        (chat (generate-new-buffer " *foot-typed*")))
-    (unwind-protect
-        (cl-letf (((symbol-function 'romacs-agent-composer-active-p) (lambda () t))
-                  ((symbol-function 'romacs-agent-composer-fit) #'ignore))
-          (delete-other-windows)
-          (switch-to-buffer chat)
-          (romacs-agent-log-mode)
-          (let ((inhibit-read-only t)) (dotimes (_ 200) (insert "said\n")))
-          (setq romacs-agent-log--session (romacs-agent--make :id "typed" :harness 'claude :state 'idle)
-                romacs-agent-log--floating t
-                romacs-agent-log--end (copy-marker (point)) romacs-agent-log--input (copy-marker (point)))
-          (romacs-agent-log--separator t)
-          (let ((window (selected-window)) (composer (romacs-agent-composer-buffer chat)))
-            (goto-char 1)
-            (select-window (split-window))
-            (switch-to-buffer composer)
-            (insert "x")
-            (should (equal (list (window-start window) (window-point window)) '(1 1)))
-            (cl-flet ((answered (status)
-                        (with-current-buffer chat (setq romacs-agent-log--sending "d"))
-                        (romacs-agent-log--draft-answered chat (list :draft-id "d" :status status :message "no" :queued t))))
-              (dolist (status '(refused accepted))
-                (answered status)
-                (should (equal (list (window-start window) (window-point window)) '(1 1)))))))
-      (set-window-configuration config)
-      (kill-buffer chat))))
-
 ;; Defect: what stands under the page was done, and its rows left a gap as
 ;; high between the composer and the window's bottom.
 (ert-deftest romacs-agent-log-foot-stays-down-as-rows-under-the-page-go ()

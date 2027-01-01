@@ -9,6 +9,8 @@
 ;; and hiding it leave the owner's window where its reader put it: same text,
 ;; same point.  So does sending.  Only a window already at the end stays at
 ;; the end.  Code that moves a reader's point from here is a bug.
+;; A module that makes an input adds itself to romacs-input-stays-tests.el,
+;; which holds it to this.
 ;;
 ;; Public entry point for window-anchored floating glass inputs (doc/ui.org).
 ;; Re-exports `romacs-input-core' (faces, pure geometry/formatting) and
