@@ -330,6 +330,23 @@
     (let ((text (romacs-complete-file-tests--preview)))
       (should (get-text-property (string-search "Title" text) 'face text)))))
 
+(ert-deftest romacs-complete-preview-long-org-file ()
+  (let* ((body (concat "* Intro\n" (make-string 4100 ?x) "\n* Tail"))
+         (text (car (romacs-complete-file-tests--org-answers body))))
+    (should (get-text-property 2 'face text))
+    (should (equal text body))
+    (should-not (get-text-property (string-search "Tail" text) 'face text))))
+
+(ert-deftest romacs-complete-preview-long-markdown-buffer ()
+  (with-temp-buffer
+    (require 'romacs-markdown-mode)
+    (romacs-markdown-mode)
+    (insert "# Intro\n" (make-string 4100 ?x) "\n# Tail")
+    (goto-char (point-min))
+    (let ((text (romacs-complete-file-tests--preview)))
+      (should (get-text-property (string-search "Intro" text) 'face text))
+      (should-not (get-text-property (string-search "Tail" text) 'face text)))))
+
 (ert-deftest romacs-complete-preview-home-gaps ()
   (require 'romacs-landing)
   (save-window-excursion
@@ -428,6 +445,21 @@
           (progn (romacs-complete--buffer-text 10 #'ignore)
                  (should-not romacs-complete--preview-job))
         (romacs-complete--preview-stop)))))
+
+(ert-deftest romacs-complete-preview-wraps-comments-but-clips-code ()
+  (let ((body (with-temp-buffer
+                (lisp-interaction-mode)
+                (insert ";; A comment that needs another line\n(message \"A long line of code\")")
+                (romacs-complete-file-tests--preview))))
+    (save-window-excursion
+      (with-temp-buffer
+        (switch-to-buffer (current-buffer))
+        (let ((romacs-complete--preview-window (selected-window))
+              (romacs-complete--preview-state (list (current-buffer) "a" 18 20)))
+          (romacs-complete--preview-draw romacs-complete--preview-state body)
+          (should (string-search "needs another line\n" (buffer-string)))
+          (should (string-suffix-p "…" (buffer-string)))
+          (should (and word-wrap (not truncate-lines))))))))
 
 (ert-deftest romacs-complete-preview-clips-code-with-an-ellipsis ()
   (save-window-excursion

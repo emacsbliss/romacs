@@ -217,6 +217,14 @@ callback for its snapshot.  It runs in the reader, after a short idle.")
               ((> cut 0)))
     (narrow-to-region (point-min) start)))
 
+(defun romacs-complete--code-line (line width)
+  "Wrap a full line of commentary at words.  Clip code at WIDTH."
+  (if-let* (((not (string-empty-p line)))
+            (prefix (get-text-property 0 'romacs-preview-comment line))
+            ((string-prefix-p prefix (string-trim-left line))))
+      (progn (setq-local truncate-lines nil) line)
+    (romacs-truncate line width)))
+
 (defun romacs-complete--preview-draw (state content)
   "Draw CONTENT only while STATE is still the active request."
   (when (and (eq state romacs-complete--preview-state)
@@ -233,7 +241,7 @@ callback for its snapshot.  It runs in the reader, after a short idle.")
            (unless (romacs-secret-in 0 (length content) content)
              (insert (if truncate-lines
                          (let ((truncate-string-ellipsis "…"))
-                           (mapconcat (lambda (line) (romacs-truncate line (nth 2 state)))
+                           (mapconcat (lambda (line) (romacs-complete--code-line line (nth 2 state)))
                                       (split-string content "\n") "\n"))
                        content))))
           (`(media ,file ,width ,height)
@@ -324,7 +332,10 @@ callback for its snapshot.  It runs in the reader, after a short idle.")
                  (push "  " parts))))
         (push (romacs-complete--excerpt-part at next) parts)
         (setq at next)))
-    (apply #'concat (nreverse parts))))
+    (let ((text (apply #'concat (nreverse parts))))
+      (when (and (derived-mode-p 'prog-mode) (stringp comment-start) (not (string-blank-p comment-start)))
+        (put-text-property 0 (length text) 'romacs-preview-comment comment-start text))
+      text)))
 
 (defun romacs-complete--directory-rows (names)
   (mapconcat (lambda (entry) (concat (romacs-icons-for-completion 'file entry) entry)) names "\n"))
@@ -445,7 +456,7 @@ Join only where the next word would have passed a typical fill column."
           (funcall show text)
           (when (and (romacs-complete--preview-mode-p major-mode)
                      (not (get-text-property start 'fontified))
-                     (romacs-complete--short-head-p major-mode text))
+                     (romacs-complete--colourable-p major-mode text))
             (romacs-complete--request 'romacs-complete--colour-head
                                       (list major-mode (substring-no-properties text) block) show)))))))
 
@@ -463,11 +474,13 @@ Join only where the next word would have passed a typical fill column."
            (t (romacs-complete--buffer-text lines (lambda (body) (funcall deliver (concat heading body))))))))
     (funcall deliver nil)))
 
-(defun romacs-complete--short-head-p (mode text)
-  "Bound all colouring by excerpt size and code modes by line length too."
-  (and (<= (length text) 4096)
-       (or (memq mode '(org-mode romacs-markdown-mode))
-           (not (string-match-p ".\\{256\\}" text)))))
+(defconst romacs-complete--colour-limit 4096
+  "Maximum number of characters to colour in a preview.")
+
+(defun romacs-complete--colourable-p (mode text)
+  "Colour markup by prefix, and code only for small, short-lined excerpts."
+  (or (memq mode '(org-mode romacs-markdown-mode))
+      (and (<= (length text) romacs-complete--colour-limit) (not (string-match-p ".\\{256\\}" text)))))
 
 (defvar org-hide-emphasis-markers)
 (defvar org-heading-regexp)
@@ -499,21 +512,24 @@ Join only where the next word would have passed a typical fill column."
   "Colour a short excerpt in the worker.  TEXT never selects a mode.
 Start code modes on an empty buffer.  For markup use just the passive
 formatters, ignoring document settings and embedded languages."
-  (or (and (romacs-complete--preview-mode-p mode) (romacs-complete--short-head-p mode text)
+  (or (and (romacs-complete--preview-mode-p mode) (romacs-complete--colourable-p mode text)
            (ignore-errors
              (with-temp-buffer
-               (let ((inhibit-message t) (message-log-max nil))
+               (let* ((inhibit-message t) (message-log-max nil)
+                      (limit romacs-complete--colour-limit)
+                      (head (if (> (length text) limit) (substring text 0 limit) text)))
                  (pcase mode
-                   ('org-mode (insert text) (romacs-complete--colour-org block))
+                   ('org-mode (insert head) (romacs-complete--colour-org block))
                    ('romacs-markdown-mode
                     (require 'romacs-markdown)
-                    (insert text)
+                    (insert head)
                     (with-silent-modifications
                       (romacs-markdown--fontify-buffer (point-min) (point-max) romacs-markdown-faces)))
                    (_ (delay-mode-hooks (funcall mode))
-                      (insert text)
-                      (font-lock-ensure))))
-               (romacs-complete--visible-text (point-min) (point-max)))))
+                      (insert head)
+                      (font-lock-ensure)))
+                 (let ((coloured (romacs-complete--visible-text (point-min) (point-max))))
+                   (if (eq head text) coloured (concat coloured (substring text limit))))))))
       text))
 
 (defun romacs-complete--text-head (file size age lines)
@@ -592,8 +608,7 @@ formatters, ignoring document settings and embedded languages."
        (funcall show result)
        ;; Loading Org can take longer than reading the file.
        (when (and (eq state romacs-complete--preview-state)
-                  (stringp (cdr result)) (equal (file-name-extension file) "org")
-                  (romacs-complete--short-head-p 'org-mode (cdr result)))
+                  (stringp (cdr result)) (equal (file-name-extension file) "org"))
          (romacs-complete--request
           'romacs-complete--colour-head (list 'org-mode (substring-no-properties (cdr result)))
           (lambda (text)
