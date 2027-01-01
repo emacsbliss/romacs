@@ -53,44 +53,54 @@ be handled in next call.")
 See `ansi-osc-apply-on-region' for details.")
 
 (defvar-local ansi-osc--tail nil
-  "End of checked input.  An overlay hides pending apply text.
-A marker tracks filter text, which remains visible.")
+  "Overlay spanning checked input, invisible only when interpreting.")
+
+(defvar-local ansi-osc--tick nil
+  "Character-change tick for which the checked input is still valid.")
+
+(defun ansi-osc--append (overlay after begin &rest _)
+  "Accept an append only if the prefix was current before insertion.
+Other edits, even with modification hooks inhibited, leave a stale tick."
+  (when (and (eq overlay ansi-osc--tail) ansi-osc--tick)
+    (if after
+        (setq ansi-osc--tick (and (equal (overlay-end overlay) begin)
+                                  (buffer-chars-modified-tick)))
+      (unless (= ansi-osc--tick (buffer-chars-modified-tick))
+        (setq ansi-osc--tick nil)))))
 
 (defun ansi-osc--clear ()
   (when ansi-osc--marker
     (set-marker ansi-osc--marker nil)
-    (cond ((overlayp ansi-osc--tail) (delete-overlay ansi-osc--tail))
-          ((markerp ansi-osc--tail) (set-marker ansi-osc--tail nil)))
-    (setq ansi-osc--marker nil ansi-osc--tail nil)))
+    (delete-overlay ansi-osc--tail)
+    (setq ansi-osc--marker nil ansi-osc--tail nil ansi-osc--tick nil)))
 
 (defun ansi-osc--save (start end interpret)
-  (if ansi-osc--marker
-      (set-marker ansi-osc--marker start)
-    (setq ansi-osc--marker (copy-marker start)))
-  (if interpret
-      (if ansi-osc--tail
-          (move-overlay ansi-osc--tail start end)
-        (setq ansi-osc--tail (make-overlay start end))
-        (overlay-put ansi-osc--tail 'invisible t))
-    (if ansi-osc--tail
-        (set-marker ansi-osc--tail end)
-      (setq ansi-osc--tail (copy-marker end)))))
+  (if ansi-osc--tail
+      (progn
+        (set-marker ansi-osc--marker start)
+        (move-overlay ansi-osc--tail start end))
+    (setq ansi-osc--marker (copy-marker start)
+          ansi-osc--tail (make-overlay start end))
+    (overlay-put ansi-osc--tail 'evaporate t)
+    (overlay-put ansi-osc--tail 'insert-behind-hooks '(ansi-osc--append))
+    (when interpret (overlay-put ansi-osc--tail 'invisible t)))
+  (setq ansi-osc--tick (buffer-chars-modified-tick)))
 
 (defun ansi-osc--resume (end interpret)
   "Resume at the unchecked suffix, retaining a possible split ST."
   (when ansi-osc--marker
     (let ((start (marker-position ansi-osc--marker))
-          (cursor (if interpret
-                      (and (overlayp ansi-osc--tail) (overlay-end ansi-osc--tail))
-                    (and (markerp ansi-osc--tail) (marker-position ansi-osc--tail)))))
-      (if (and cursor (<= (point-min) start) (<= (+ start 2) cursor end)
+          (cursor (overlay-end ansi-osc--tail)))
+      (if (and start cursor (eq interpret (overlay-get ansi-osc--tail 'invisible))
+               (equal ansi-osc--tick (buffer-chars-modified-tick))
+               (<= (point-min) start) (<= (+ start 2) cursor end)
                (eq (char-after start) ?\e) (eq (char-after (1+ start)) ?\]))
           (progn
             (goto-char cursor)
             (when (eq (char-before) ?\e) (backward-char))
             start)
         (ansi-osc--clear)
-        (goto-char start)
+        (when start (goto-char start))
         nil))))
 
 (defun ansi-osc--filter (start end)
