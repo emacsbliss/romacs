@@ -54,12 +54,11 @@
 (defconst haskell--prose
   (syntax-propertize-rules
    ("^\\([^>\n]\\)" (1 "<"))
-   ;; Let forward-comment skip empty tracks along with blank lines.
-   ("^\\(>\\)[ \t]*$" (1 " "))
-   ;; Let comment commands skip the track.  In >-- the dashes start
-   ;; a comment even though the operator rule above saw a leading >.
+   ;; In >-- restore the comment syntax masked by the operator rule.
    ("^\\(>\\)[ \t]*\\(--+\\)\\(?:[^!#$%&*+./:<=>?@\\^|~-]\\|$\\)"
-    (1 " ") (2 ". 123"))))
+    (1 " ") (2 ". 123"))
+   ;; Let forward-comment skip the track before any kind of comment.
+   ("^>" (0 " "))))
 
 (defun haskell--literate-syntax (start end)
   "Treat prose as line comments, including its quotes and braces."
@@ -169,14 +168,7 @@ Continue Bird tracks and indent a split expression by one layout step."
         (delete-horizontal-space)
         (let ((split (not (eolp))))
           (haskell-plain-newline arg)
-          (when bird
-            (insert ">")
-            ;; Electric Pair may have moved the suffix onto a second line.
-            (when (and split (eolp))
-              (save-excursion
-                (forward-line)
-                (insert ">")
-                (indent-to column))))
+          (when bird (insert ">"))
           (if split
               (indent-to (+ column haskell-indent-spaces))
             (haskell-indent-line))))))))
@@ -365,6 +357,7 @@ to evaluate an expression and \\[haskell-ghci] to switch to GHCi."
   (setq-local fill-paragraph-function #'haskell--fill-paragraph)
   (setq-local indent-tabs-mode nil)
   (setq-local electric-indent-inhibit t)
+  (setq-local electric-pair-open-newline-between-pairs nil)
   (setq-local indent-region-function #'ignore)
   (setq-local indent-line-function #'haskell-indent-line))
 

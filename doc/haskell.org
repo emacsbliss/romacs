@@ -22,6 +22,10 @@ Bird tracks. =C-j= inserts a plain newline. Turning electric indentation
 off exchanges the roles of =RET= and =C-j=. Use =M-j= to continue a
 comment.
 
+Electric Pair still inserts matching delimiters when enabled. Both
+Haskell modes set =electric-pair-open-newline-between-pairs= to nil
+locally so =RET= keeps the closer on the line where you type.
+
 * Try a definition in GHCi
 
 With =ghci= on your path, save a file containing =double x = 2 * x=.
