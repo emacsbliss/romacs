@@ -1310,11 +1310,11 @@ The length of FILES is prime, so that each stride reaches every file."
       (dolist (stride (list 1 2 3 5 (1- count)))
         (let ((order (cl-loop for i below count
                               collect (nth (mod (+ offset (* i stride)) count) files))))
-          (should (equal (gnosis-nodes--unique-files order)
+          (should (equal (gnosis-journal--unique-files (copy-sequence order) t)
                          (cl-delete-duplicates
                           (copy-sequence order)
                           :test #'gnosis-journal--physical-equal :from-end t)))
-          (should (equal (gnosis-nodes--unique-files order 'last)
+          (should (equal (gnosis-journal--unique-files (copy-sequence order))
                          (cl-delete-duplicates
                           (copy-sequence order)
                           :test #'gnosis-journal--physical-equal))))))))
@@ -1361,11 +1361,11 @@ The length of FILES is prime, so that each stride reaches every file."
            (c (gnosis-test-journal--link a "c.org"))
            (b2 (gnosis-test-journal--create-file "b2.org" ""))
            (d (gnosis-test-journal--create-file "d.org" "")))
-      (should (equal (gnosis-nodes--unique-files (list a a2 b c)) (list a b c)))
-      (should (equal (gnosis-nodes--unique-files (list a a2 b c) 'last) (list a2 b c)))
+      (should (equal (gnosis-journal--unique-files (list a a2 b c) t) (list a b c)))
+      (should (equal (gnosis-journal--unique-files (list a a2 b c)) (list a2 b c)))
       ;; One name of the two with a handler is enough for it to decide.
-      (should (equal (gnosis-nodes--unique-files (list b b2)) (list b)))
-      (should (equal (gnosis-nodes--unique-files (list b2 b)) (list b2)))
+      (should (equal (gnosis-journal--unique-files (list b b2) t) (list b)))
+      (should (equal (gnosis-journal--unique-files (list b2 b) t) (list b2)))
       (gnosis-test-journal--should-match-pairs (list a a2 b c b2 d "d.org")))))
 
 (ert-deftest gnosis-test-journal-file-lists-keep-their-own-name-for-a-file ()
@@ -1400,6 +1400,42 @@ The length of FILES is prime, so that each stride reaches every file."
         (should (equal (mapcar (lambda (entry) (list (nth 1 entry) (nth 2 entry)))
                                (gnosis-journal--entries))
                        `(("Live" ,file) ("Row" ,old) ("Row" ,old-alias) ("Row" ,old))))))))
+
+(ert-deftest gnosis-test-journal-unique-files-pass-no-answer-of-a-handler-on ()
+  "A file that only equals a handler's file is not equal to its other names.
+The handler takes a.vault for a.org and a2.org, which are two files."
+  (gnosis-test-journal--in-temp-dir
+    (let* ((file-name-handler-alist
+            (cons '("\\.vault\\'" . gnosis-test-journal--vault-handler)
+                  file-name-handler-alist))
+           (a (gnosis-test-journal--create-file "a.org" ""))
+           (vault (gnosis-test-journal--create-file "a.vault" ""))
+           (a2 (gnosis-test-journal--create-file "a2.org" ""))
+           (c (gnosis-test-journal--create-file "c.org" "")))
+      (should (equal (gnosis-journal--unique-files (list a vault a2)) (list a2)))
+      (should (equal (gnosis-journal--unique-files (list a vault a2) t) (list a a2)))
+      (should (equal (gnosis-journal--unique-files (list vault a a2) t) (list vault)))
+      (should (equal (gnosis-journal--todo-files (list a a2 c)) (list a a2 c)))
+      (gnosis-test-journal--should-match-pairs
+       (list a vault a2 (gnosis-test-journal--link a "b.org") c
+             (gnosis-test-journal--link c "c.vault")
+             (gnosis-test-journal--link a2 "d.org"))))))
+
+(ert-deftest gnosis-test-journal-entries-keep-a-link-of-a-superseded-row ()
+  "A handler's answer hides the row it is about and no other name of its file."
+  (gnosis-test-journal--in-temp-dir
+    (let* ((file-name-handler-alist
+            (cons '("\\.vault\\'" . gnosis-test-journal--vault-handler)
+                  file-name-handler-alist))
+           (gnosis-journal-file (gnosis-test-journal--create-file "a.vault" "#+title: J\n"))
+           (a (gnosis-test-journal--create-file "a.org" ""))
+           (b (gnosis-test-journal--link a "b.org"))
+           (c (gnosis-test-journal--link gnosis-journal-file "c.org")))
+      (cl-letf (((symbol-function 'gnosis-journal--indexed-entries)
+                 (lambda () (list (list "2026-01-01" "2026-01-01" a "a")
+                                  (list "2026-01-02" "2026-01-02" b "b")
+                                  (list "2026-01-03" "2026-01-03" c "c")))))
+        (should (equal (gnosis-journal--dated-titles) '("2026-01-02" "2026-01-03")))))))
 
 (defun gnosis-test-journal--inspected-in-buffers (files)
   "Return the inspected journal files while an Org buffer visits each of FILES."
@@ -1445,7 +1481,27 @@ The length of FILES is prime, so that each stride reaches every file."
                    (lambda () (mapcar (lambda (path) (list nil "Row" path "id"))
                                       (append files files files)))))
           (should (equal (gnosis-test-journal--count-looks #'gnosis-journal--entries)
-                         (cons count 0))))))))
+                         (cons count 0)))
+          ;; With no inspected file there is nothing to look for.
+          (let ((gnosis-journal-file nil))
+            (should (equal (gnosis-test-journal--count-looks #'gnosis-journal--entries)
+                           '(0 . 0)))))))))
+
+(ert-deftest gnosis-test-journal-compares-archives-only-with-inspected-files ()
+  "Archives that a handler decides on are not compared with each other."
+  (dolist (count '(4 12))
+    (gnosis-test-journal--in-temp-dir
+      (let ((file-name-handler-alist
+             (cons '("\\.vault\\'" . gnosis-test-journal--vault-handler)
+                   file-name-handler-alist))
+            (gnosis-journal-file (gnosis-test-journal--create-file "journal.org" ""))
+            (files (cl-loop for i below count
+                            collect (gnosis-test-journal--create-file (format "%d.vault" i) ""))))
+        (cl-letf (((symbol-function 'gnosis-journal--indexed-entries)
+                   (lambda () (mapcar (lambda (path) (list nil "Row" path "id"))
+                                      (append files files)))))
+          (should (equal (gnosis-test-journal--count-looks #'gnosis-journal--entries)
+                         (cons 1 count))))))))
 
 (provide 'gnosis-test-journal)
 
