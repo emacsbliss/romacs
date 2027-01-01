@@ -143,6 +143,25 @@
     (let ((romacs-icons-ascii t))
       (should (equal (vc-log-graph--graph row 4) "*--+")))))
 
+(ert-deftest vc-log-crossing-keeps-the-vertical-hue-even-when-lit ()
+  (let* ((row (cdr (vc-log-lanes-step [tip rail nil parent] 'tip '(parent))))
+         (plain (vc-log-graph--graph row 4))
+         (across (vc-log-graph--graph row 4 nil 0 3))
+         (down (vc-log-graph--graph row 4 nil 1)))
+    (should (eq (get-text-property 1 'face plain) (vc-log-graph--lane 1)))
+    (should (eq (get-text-property 1 'face across) (vc-log-graph--lane 1)))
+    (should (eq (get-text-property 2 'face across) (aref vc-log-track--bright 0)))
+    (should (eq (get-text-property 3 'face across) (aref vc-log-track--bright 3)))
+    (should (eq (get-text-property 1 'face down) (aref vc-log-track--bright 1)))))
+
+(ert-deftest vc-log-secondary-text-uses-the-selected-row-contrast-floor ()
+  (let* ((commit '(:graph [42 6] :subject "Merge topic" :author "Ann" :time 0))
+         (row (vc-log-graph-row 1 commit 7200 70 commit))
+         (subject (aref row 2)))
+    (should (eq (get-text-property (string-search "Merge" subject) 'face subject) 'romacs-ui-row-muted))
+    (should (eq (get-text-property 0 'face (aref row 3)) 'romacs-ui-row-muted))
+    (should (eq (plist-get (nthcdr 3 (assoc "Age" (vc-log-graph--columns 10))) :face) 'romacs-ui-row-muted))))
+
 (ert-deftest vc-log-local-filter-reclaims-graph-columns-and-restores-them ()
   (require 'vc-log-graph)
   (with-temp-buffer

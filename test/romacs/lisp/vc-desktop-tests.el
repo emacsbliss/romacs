@@ -154,6 +154,19 @@ has what it was restored from."
       (should (= reads 1))
       (should (string-search "b.txt" (with-current-buffer buffer (buffer-string)))))))
 
+(ert-deftest vc-desktop-status-finds-a-namesake-after-the-first-closes ()
+  (vc-desktop-tests--with-repo
+    (let ((other (expand-file-name "../side/repo/" root))
+          (first (vc-status-tests--open root)))
+      (vc-status-tests--git root "worktree" "add" "-q" "-b" "side" other)
+      (let ((second (vc-desktop-tests--restart (vc-status-tests--open other))))
+        (should (equal (buffer-name first) "Status · repo"))
+        (should (equal (buffer-name second) (format "Status · repo <%s>" (abbreviate-file-name other))))
+        (kill-buffer first)
+        (should (eq second (vc-status other)))
+        (vc-status-tests--settle second)
+        (should (equal other (buffer-local-value 'default-directory second)))))))
+
 (ert-deftest vc-desktop-commands-open-unseen-views ()
   (vc-desktop-tests--with-repo
     (vc-status-tests--write root "b.txt" "bees\n")

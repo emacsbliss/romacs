@@ -848,7 +848,7 @@ rows of the old width: the next resize fits them."
   (vc-status-tests--with-repo
     (let ((default-directory root))
       (call-interactively #'vc-status-or-dir))
-    (let ((buffer (get-buffer (format "*status: %s*" (abbreviate-file-name (directory-file-name root))))))
+    (let ((buffer (get-buffer "Status · repo")))
       (should (eq (window-buffer (selected-window)) buffer))
       (vc-status-tests--settle buffer))))
 

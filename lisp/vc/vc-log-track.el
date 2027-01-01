@@ -110,16 +110,19 @@
    (substring-no-properties text) t t))
 
 (defun vc-log-track--ink (mask i node columns lane first)
-  "Face of projected cell I with MASK.  Light LANE up to FIRST."
+  "Keep each vertical in its own hue, including bridges along the lit path."
   (let* ((slot (if columns (nth i columns) i))
-         (to (or first lane))
-         (owner (if (or (memq mask '(12 140)) (/= 0 (logand mask 48))) node slot)))
+         (horizontal (= mask 12))
+         (commit (/= 0 (logand mask 48)))
+         (owner (if (or horizontal commit) node slot)))
     (cond
      ((= mask 64) 'vc-log-graph-hint)
-     ((and lane slot (<= (min lane to) slot (max lane to))
-           (not (and (= lane to) (memq mask '(12 140)))))
-      (aref vc-log-track--bright (% lane (length vc-log-track--bright))))
-     ((/= 0 (logand mask 48)) (list (vc-log-graph--lane owner) 'vc-log-graph-commit))
+     ((and lane slot
+           (if horizontal
+               (and first (<= (min lane first) slot (max lane first)))
+             (or (eq slot lane) (eq slot first))))
+      (aref vc-log-track--bright (% owner (length vc-log-track--bright))))
+     (commit (list (vc-log-graph--lane owner) 'vc-log-graph-commit))
      (t (vc-log-graph--lane owner)))))
 
 (defun vc-log-graph--graph (graph width &optional columns lane first)
