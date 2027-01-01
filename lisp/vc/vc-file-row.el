@@ -29,6 +29,12 @@
   "The glyph diffstat bars are drawn with."
   :type 'string :group 'vc-change)
 
+(defcustom vc-change-bar-width 5
+  "Blocks in a file's bar, divided between added and removed lines.
+Use at least two so each nonempty side gets a block.  In a narrow
+window the whole bar is omitted."
+  :type 'natnum :group 'vc-change)
+
 (defface vc-change-added '((t :inherit romacs-ui-success :weight normal))
   "Added: a status glyph, a count, a bar's part." :group 'vc-change)
 
@@ -43,22 +49,18 @@
 
 (cl-defstruct (vc-file-rows (:constructor vc-file-rows--make) (:copier nil))
   "How the rows of a group of files are laid out.
-LARGEST is their bars' scale and WIDTH the columns their text pads a path to.
-PATH is the longest path's width, COUNTS the signed widths (PLUS . MINUS),
-BARS the glyphs of the longest bar.  LAYOUT is how they are drawn now, as
-`vc-file-rows-layout-in' says."
-  largest width path counts bars layout)
-
-(defun vc-file-row--plus (added deleted width)
-  "How many of WIDTH blocks to give ADDED, leaving one for DELETED if needed."
-  (max (min 1 added) (min (- width (min 1 deleted)) (round (* width added) (+ added deleted)))))
+WIDTH is the column their text pads a path to, PATH the longest path's
+width, COUNTS the signed widths (PLUS . MINUS), BAR the number of blocks
+per file.  LAYOUT is how they are drawn now, as `vc-file-rows-layout-in' says."
+  width path counts bar layout)
 
 (defun vc-file-row-bar (added deleted width)
-  "A bar of WIDTH blocks, one per nonempty side at least, or none if too narrow."
-  (if (or (zerop (+ added deleted)) (< width (+ (min 1 added) (min 1 deleted)))) ""
-    (let ((plus (vc-file-row--plus added deleted width)))
-      (concat (propertize (apply #'concat (make-list plus vc-change-bar-glyph)) 'face 'vc-change-added)
-              (propertize (apply #'concat (make-list (- width plus) vc-change-bar-glyph)) 'face 'vc-change-removed)))))
+  "Divide WIDTH blocks between ADDED and DELETED, one per nonempty side at least."
+  (let ((total (+ added deleted)) (least (min 1 added)) (most (- width (min 1 deleted))))
+    (if (or (zerop total) (> least most)) ""
+      (let ((plus (max least (min most (round (* width added) total)))))
+        (concat (propertize (apply #'concat (make-list plus vc-change-bar-glyph)) 'face 'vc-change-added)
+                (propertize (apply #'concat (make-list (- width plus) vc-change-bar-glyph)) 'face 'vc-change-removed))))))
 
 (defun vc-file-row-counts (added deleted &optional widths)
   "ADDED and DELETED as `+N −M', flush right in WIDTHS (PLUS . MINUS)."
@@ -78,18 +80,13 @@ as ␊: it would end its row.  An escape could be what another name says."
     (if old (concat (propertize (concat (vc-file-row--shown-name old) " → ") 'face 'shadow) file)
       file)))
 
-(defun vc-file-row--bar-length (added deleted largest &optional limit)
-  "Scale ADDED and DELETED against LARGEST, with LIMIT blocks available."
-  (let ((room (or limit 10)) (least (+ (min 1 added) (min 1 deleted))))
-    (if (< room least) 0 (max least (round (* room (+ added deleted)) (if limit largest (max 10 largest)))))))
-
-(defun vc-file-row--stats (entry rows part)
-  "ENTRY's aligned counts and bar in ROWS, or nil.  PART is as in `vc-file-row'."
+(defun vc-file-row--stats (entry rows)
+  "ENTRY's aligned counts and bar in ROWS, or nil."
   (let ((added (plist-get entry :added)) (deleted (plist-get entry :deleted)))
     (cond ((plist-get entry :binary) (propertize "binary" 'face 'shadow))
-          (added (let ((width (vc-file-row--bar-length added deleted (vc-file-rows-largest rows))))
-                   (concat (vc-file-row-counts added deleted (vc-file-rows-counts rows)) " "
-                           (funcall part 'bar (vc-file-row-bar added deleted width))))))))
+          (added (concat (vc-file-row-counts added deleted (vc-file-rows-counts rows))
+                         (let ((bar (vc-file-row-bar added deleted (vc-file-rows-bar rows))))
+                           (unless (string-empty-p bar) (propertize (concat " " bar) 'vc-file-part 'bar))))))))
 
 (defun vc-file-row-icon (entry)
   "The icon of ENTRY's file or directory, or nil while the vc views show no glyphs."
@@ -103,25 +100,19 @@ space and STATUS in its face, or nil while the vc views show no glyphs."
   (when-let* ((icon (vc-file-row-icon entry)))
     (concat icon " " (propertize (substring-no-properties status) 'face (get-text-property 0 'face status)))))
 
-(defun vc-file-row (entry rows &optional fits)
-  "ENTRY's icon, status, path, counts and bar, aligned and scaled with ROWS.
-With FITS the `vc-file-part' of its text is `path', `pad' or `bar' where
-`vc-file-row-cuts' can shorten it, and `status' where its icon, left out then,
-is to be drawn, by `vc-file-row-drawn-status'.  With FITS `inline' the icon
-stays in the text."
+(defun vc-file-row (entry rows &optional defer-icon)
+  "ENTRY's icon, status, path, counts and bar, aligned with ROWS.
+Mark each adjustable part for `vc-file-row-fit'.  With DEFER-ICON,
+leave the icon to `vc-file-row-drawn-status'."
   (let* ((status (assq (plist-get entry :status) vc-change-status-glyphs))
-         (part (if fits (lambda (name text) (propertize text 'vc-file-part name)) (lambda (_name text) text)))
-         (path (vc-file-row-path entry)) (icon (and (not (eq fits t)) (vc-file-row-icon entry)))
-         (stats (vc-file-row--stats entry rows part)))
+         (path (vc-file-row-path entry)) (icon (unless defer-icon (vc-file-row-icon entry)))
+         (stats (vc-file-row--stats entry rows)))
     (concat (and icon (concat icon " "))
-            (funcall part 'status (propertize (or (nth 1 status) " ") 'face (nth 2 status))) " "
-            (funcall part 'path path)
-            (and stats (funcall part 'pad (make-string (max 1 (- (vc-file-rows-width rows) (string-width path))) ?\s)))
+            (propertize (or (nth 1 status) " ") 'face (nth 2 status) 'vc-file-part 'status) " "
+            (propertize path 'vc-file-part 'path)
+            (and stats (propertize (make-string (max 1 (- (vc-file-rows-width rows) (string-width path))) ?\s)
+                                   'vc-file-part 'pad))
             stats)))
-
-(defun vc-file-row-largest (files)
-  "The most lines any of FILES changed."
-  (apply #'max 1 (mapcar (lambda (f) (+ (or (plist-get f :added) 0) (or (plist-get f :deleted) 0))) files)))
 
 ;;;; Rows too long for their window
 
@@ -130,9 +121,6 @@ stays in the text."
 
 (defconst vc-file-row--bar-columns 2
   "The columns to leave a bar's glyph: many a font draws it wider than one.")
-
-(defconst vc-file-row--bar-least 3
-  "The glyphs the longest bar keeps while paths can still give way.")
 
 (defconst vc-file-row--path-least 24
   "The columns the paths keep, their gap too, while bars can still give way.")
@@ -145,47 +133,36 @@ stays in the text."
 
 (defconst vc-file-row--lead 4 "The columns before a row's path: its icon and status.")
 
-(defun vc-file-row--bar-of (entry largest)
-  "The glyphs of ENTRY's bar, scaled against LARGEST."
-  (if-let* (((not (plist-get entry :binary))) (added (plist-get entry :added)))
-      (vc-file-row--bar-length added (plist-get entry :deleted) largest)
-    0))
-
 (defun vc-file-rows (files)
   "How FILES' rows are laid out."
-  (let ((largest (vc-file-row-largest files)) (path 0) (plus 0) (minus 0) (bars 0))
+  (let ((path 0) (plus 0) (minus 0) (bar 0))
     (dolist (file files)
-      (setq path (max path (string-width (vc-file-row-path file)))
-            bars (max bars (vc-file-row--bar-of file largest)))
-      (when (or (plist-get file :added) (plist-get file :binary))
-        ;; The word "binary" fits the six columns of the smallest pair.
-        (setq plus (max plus (1+ (length (number-to-string (or (plist-get file :added) 0)))))
-              minus (max minus (1+ (length (number-to-string (or (plist-get file :deleted) 0))))))))
-    (vc-file-rows--make :largest largest :width (min 72 (+ 2 path)) :path path
-                        :counts (when (> plus 0) (cons plus minus)) :bars bars)))
+      (setq path (max path (string-width (vc-file-row-path file))))
+      (let ((added (plist-get file :added)) (deleted (plist-get file :deleted)))
+        (when (or added (plist-get file :binary))
+          ;; The word "binary" fits the six columns of the smallest pair.
+          (setq plus (max plus (1+ (length (number-to-string (or added 0)))))
+                minus (max minus (1+ (length (number-to-string (or deleted 0))))))
+          (when (and added (not (plist-get file :binary)) (> (+ added deleted) 0))
+            (setq bar (max 2 vc-change-bar-width))))))
+    (vc-file-rows--make :width (min 72 (+ 2 path)) :path path
+                        :counts (when (> plus 0) (cons plus minus)) :bar bar)))
 
-(defun vc-file-row-layout (room path counts bars)
-  "How a group's rows are drawn in ROOM columns, from where their paths start:
-\(COLUMN BARS BARE), their counts at COLUMN, past the longest path where all
-fits, the longest bar scaled to BARS glyphs, and a path without counts in BARE
-columns.  PATH and COUNTS are the columns of the longest of each, BARS the
-longest bar's glyphs.
-The bars give way first, to `vc-file-row--bar-least', then the paths, to
-`vc-file-row--path-least', then the bars, then the paths, to an ellipsis and a
-space: the counts never do."
+(defun vc-file-row-layout (room path counts bar)
+  "Fit PATH, COUNTS and BAR blocks in ROOM columns from the path's start.
+Return (COLUMN SHOW-BAR BARE), the counts' column, whether the whole
+bar fits beside a legible path, and the width for a path without counts."
   (let* ((whole (+ path (if (zerop counts) 0 2)))
          (space (- room counts))
-         (bars-beside (lambda (column) (max 0 (/ (- space column) vc-file-row--bar-columns))))
-         (bars (min bars
-                    (max vc-file-row--bar-least (funcall bars-beside whole))
-                    (funcall bars-beside (min whole vc-file-row--path-least)))))
-    (list (min whole (max 2 (- space (* vc-file-row--bar-columns bars)))) bars (max 1 (min path room)))))
+         (blocks (* vc-file-row--bar-columns bar))
+         (show (and (> bar 0) (>= space (+ blocks (min whole vc-file-row--path-least))))))
+    (list (min whole (max 2 (- space (if show blocks 0)))) show (max 1 (min path room)))))
 
 (defun vc-file-rows-layout-in (rows columns)
   "How ROWS are drawn in COLUMNS, as `vc-file-row-layout' says."
   (let ((counts (vc-file-rows-counts rows)))
     (vc-file-row-layout (- columns vc-file-row--lead) (vc-file-rows-path rows)
-                        (if counts (+ 2 (car counts) (cdr counts)) 0) (vc-file-rows-bars rows))))
+                        (if counts (+ 2 (car counts) (cdr counts)) 0) (vc-file-rows-bar rows))))
 
 (defun vc-file-row--elided (name width)
   "The part of NAME to draw as an ellipsis for it to fit in WIDTH columns,
@@ -211,32 +188,18 @@ where that has no room for both."
                                (when-let* ((cut (vc-file-row--elided file (- room first))))
                                  (cons (+ after (car cut)) (+ after (cdr cut)))))))))))
 
-(defun vc-file-row--bar-cut (entry rows bars)
-  "The part of ENTRY's bar to leave out where the longest of ROWS has BARS
-glyphs, (FROM . TO), or nil: its middle, as much added as was."
-  (let* ((largest (vc-file-rows-largest rows)) (length (vc-file-row--bar-of entry largest))
-         (longest (vc-file-rows-bars rows)))
-    (when (and (> length 0) (< bars longest))
-      (let* ((added (plist-get entry :added)) (deleted (plist-get entry :deleted))
-             (fits (vc-file-row--bar-length added deleted largest bars))
-             (plus (if (zerop fits) 0 (vc-file-row--plus added deleted fits))))
-        (when (< fits length)
-          (cons (* plus (length vc-change-bar-glyph))
-                (* (- length (- fits plus)) (length vc-change-bar-glyph))))))))
-
 (defun vc-file-row-cuts (entry rows before)
   "How ENTRY's row, BEFORE columns into its line, is drawn as ROWS are now:
 a list of (PART FROM TO . DISPLAY), the text of `vc-file-part' PART from
 FROM to TO, nil its end, having that `display'.  The counts are aligned by
 their column, not by blanks: a font may draw a moved file's arrow wider."
-  (pcase-let* ((`(,column ,bars ,bare) (vc-file-rows-layout rows))
+  (pcase-let* ((`(,column ,show ,bare) (vc-file-rows-layout rows))
                (counted (or (plist-get entry :added) (plist-get entry :binary))))
     `(,@(mapcar (lambda (range) `(path ,(car range) ,(cdr range) . ,(truncate-string-ellipsis)))
                 (vc-file-row--path-cuts entry (if counted (max 1 (- column 2)) bare)))
       ,@(when counted
           `((pad 0 nil . (space :align-to ,(+ before vc-file-row--lead column)))))
-      ,@(when-let* ((range (vc-file-row--bar-cut entry rows bars)))
-          `((bar ,(car range) ,(cdr range) . ""))))))
+      ,@(unless show '((bar 0 nil . ""))))))
 
 (defun vc-file-row-fit (entry rows before beg end &optional text)
   "Apply ENTRY's cuts in ROWS to BEG..END of TEXT or the current buffer.
