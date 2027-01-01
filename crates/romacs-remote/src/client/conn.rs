@@ -214,14 +214,15 @@ impl RemoteConn {
     /// [`Self::keep`] with the answer to a call.
     pub(super) fn recall<T>(&self, get: impl FnOnce(&RemoteCache) -> T) -> (T, u64) {
         let cache = lock(&self.cache);
-        (get(&cache), cache.pushes())
+        (get(&cache), cache.changes())
     }
 
     /// PUT the answer to a call made at ASKED into the cache. If the agent has
-    /// pushed a change since, the answer may be older than that, and is not kept.
+    /// pushed a change since, or the client made one, the answer may be older
+    /// than that, and is not kept.
     pub(super) fn keep(&self, asked: u64, put: impl FnOnce(&mut RemoteCache)) {
         let mut cache = lock(&self.cache);
-        if cache.pushes() == asked {
+        if cache.changes() == asked {
             put(&mut cache);
         }
     }
@@ -363,6 +364,7 @@ fn read_initial_hello(reader: &mut impl Read, codec: Codec) -> Result<HelloOk, R
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::client::cache::CachedDir;
     use crate::client::{Exit, Launch};
     use std::process::{Command, Stdio};
 
@@ -436,5 +438,26 @@ mod tests {
             conn.keep(asked, |cache| cache.put_stat(path, false, None, false));
             assert_eq!(lock(&conn.cache).get_stat(path, false).is_some(), !overtaken, "{path}");
         }
+    }
+
+    /// A listing read before a write, by an agent that tells of no change, is
+    /// not kept after it, whatever name the write was made by.
+    #[test]
+    fn a_listing_that_a_change_made_here_overtook_is_not_kept() {
+        let (conn, dir) = (python(), tempfile::tempdir().expect("tempdir"));
+        let at = |name: &str| dir.path().join(name).to_string_lossy().into_owned();
+        let (root, target, link) = (at(""), at("target"), at("link"));
+        std::fs::write(&target, "old").expect("write");
+        std::os::unix::fs::symlink("target", &link).expect("symlink");
+        let ((), asked) = conn.recall(|_| ());
+        let listing = conn.call(Request::ReadDir { path: root.clone(), with_attrs: true, watch: true });
+        let Ok(Response::DirListing { entries, uid_names, gid_names, watched }) = listing else { panic!("no listing") };
+        let write = Request::WriteFile { path: link.clone(), data: b"newer".to_vec(), offset: None, append: false, atomic: true, mode: None };
+        conn.call(write).expect("write");
+        lock(&conn.cache).invalidate_path(&link); // As `RemoteManager::write_file` does.
+        conn.keep(asked, |cache| cache.put_dir(&root, CachedDir { entries, uid_names, gid_names, watched }));
+        let cache = lock(&conn.cache);
+        let kept = [true, false].map(|follow| cache.get_stat(&target, follow).flatten().map(|attr| attr.size));
+        assert_eq!((kept, cache.get_dir(&root).is_some()), ([None; 2], false));
     }
 }
