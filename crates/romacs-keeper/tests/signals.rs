@@ -61,6 +61,15 @@ fn numeric_signals_distinguish_the_leader_and_its_group() {
     assert_eq!(signal(&watch, None, 0).unwrap_err().raw_os_error(), Some(libc::ESRCH));
 }
 
+/// Whether the running Linux predates 6.9, the first to signal a group
+/// through a pidfd. A release that cannot be read counts as new.
+fn kernel_before_group_signals() -> bool {
+    let name = rustix::system::uname();
+    let release = name.release().to_string_lossy();
+    let mut numbers = release.split(|c: char| !c.is_ascii_digit()).map(str::parse::<u32>);
+    matches!((numbers.next(), numbers.next()), (Some(Ok(major)), Some(Ok(minor))) if (major, minor) < (6, 9))
+}
+
 #[test]
 fn a_pidfd_group_signal_reaches_both_children_where_supported() {
     let mut leader = Reader::in_group(0);
@@ -73,7 +82,7 @@ fn a_pidfd_group_signal_reaches_both_children_where_supported() {
         return;
     }
     match sent {
-        Err(error) if error.raw_os_error() == Some(libc::EINVAL) => {
+        Err(error) if error.raw_os_error() == Some(libc::EINVAL) && kernel_before_group_signals() => {
             pidfd_send_signal(watch.as_fd(), libc::SIGTERM, PidfdTarget::Process).unwrap();
             assert!(member.0.try_wait().unwrap().is_none());
         }
