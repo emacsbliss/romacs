@@ -144,7 +144,10 @@
     (forward-line 1)
     (let ((bol (point)))
       (should (= (eglot-move-to-utf-16-linepos 3) (+ bol 3)))
-      (should (= (eglot-move-to-utf-8-linepos 4) (+ bol 2))))
+      (should (= (eglot-move-to-utf-8-linepos 4) (+ bol 2)))
+      ;; A server may say "the end of the line" with the largest number.
+      (should (= (eglot-move-to-utf-8-linepos most-positive-fixnum)
+                 (+ bol 5))))
     ;; Line 2: supplementary emoji (2 UTF-16 units per emoji)
     (forward-line 1)
     (let ((bol (point)))

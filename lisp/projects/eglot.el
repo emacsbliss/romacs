@@ -2172,7 +2172,9 @@ and Eglot will set this variable automatically.")
         (goto-char bol)
         (while (and (< (position-bytes (point)) goal-byte) (< (point) eol))
           (skip-chars-forward "\0-\x3fff7f"
-                              (min eol (or (byte-to-position goal-byte) eol)))
+                              (min eol (or (and (fixnump goal-byte)
+                                                (byte-to-position goal-byte))
+                                           eol)))
           (when (and (< (position-bytes (point)) goal-byte) (< (point) eol))
             ;; raw bytes take 2 bytes in the buffer
             (when (>= (char-after) #x3fff80) (setq goal-byte (1+ goal-byte)))
