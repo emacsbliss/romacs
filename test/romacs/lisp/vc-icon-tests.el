@@ -41,6 +41,16 @@ Its folds, patches and the row at point stay, and no process is started."
       (should (equal (buffer-substring-no-properties (point-min) (point-max)) text))
       (should (equal (funcall kept) before)))))
 
+(ert-deftest vc-icon-is-not-bold-beside-bold-words ()
+  "A worktree's two folders ran together in its bold row and heading."
+  (let ((romacs-icons-mode t) (romacs-icons-surfaces '(vc)))
+    (with-temp-buffer
+      (dolist (face '(vc-status-worktree-path vc-review-path romacs-ui-section-heading))
+        (should (memq (face-attribute face :weight nil t) '(semi-bold bold)))
+        (erase-buffer)
+        (save-excursion (insert (vc-icon 'worktree face)))
+        (should (equal (list face (faces--attribute-at-point :weight)) (list face 'normal)))))))
+
 (ert-deftest vc-icon-open-views-follow-the-options ()
   "Each view open is drawn again from what it has read."
   (vc-status-tests--with-repo

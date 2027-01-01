@@ -25,7 +25,7 @@
 (dolist (command '(delete-file delete-directory dired-do-delete dired-do-flagged-delete
                    bookmark-delete bookmark-delete-all bookmark-bmenu-execute-deletions
                    archive-expunge tar-expunge gnosis-image-delete-target gnosis-image-delete-region
-                   gnosis-model-author-remove vc-revert vc-revert-or-delete-revision process-menu-delete-process
+                   gnosis-model-author-remove vc-revert vc-restore vc-revert-or-delete-revision process-menu-delete-process
                    ibuffer-do-delete ibuffer-do-kill-on-deletion-marks ibuffer-do-revert))
   (put command 'romacs-danger t))
 

@@ -15,8 +15,11 @@
 (require 'romacs-icons-roles)
 
 (defun vc-icon (role &optional face)
-  "The icon of ROLE, or nil, in FACE; nil while the vc views show none."
-  (and role (romacs-icons-show-p 'vc) (romacs-icon role face)))
+  "The icon of ROLE, or nil, in FACE; nil while the vc views show none.
+Beside bold words it is not bold: the font has one weight, and a worktree's
+two folders would run together."
+  (and role (romacs-icons-show-p 'vc)
+       (romacs-icon role (and face `(:inherit ,face :weight normal)))))
 
 (defun vc-icon-space (role &optional face)
   "The icon of ROLE in FACE as a column of the vc views (`romacs-icons-cell'),
