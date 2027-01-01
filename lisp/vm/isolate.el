@@ -205,10 +205,14 @@ most `isolate-queue-limit'.  Each has no isolate until it is dispatched.")
 (defvar romacs--isolate-unprepared nil
   "In a worker: the error its preparation failed with, (CONDITION . DATA),
 or nil.  A zygote is refused for it (`romacs--isolate-become-zygote').")
+(defvar romacs--isolate-caller-inhibit nil
+  "`inhibit-quit' where the running batch began: what its callbacks and
+hooks run with (`romacs--isolate-call-out').")
+
 (defvar romacs--isolate-batch nil
   "While the effects of a lifecycle batch run (`romacs--isolate-run',
-lisp/vm/isolate-lifecycle.el), (LATER): LATER the thunks, in order, to
-run once they are all done; nil outside.  A transition an effect leads to
+lisp/vm/isolate-lifecycle.el), (LATER): LATER the thunks, newest first,
+to run once they are all done; nil outside.  A transition an effect leads to
 joins the batch, and a future resolved meanwhile
 \(`romacs--isolate-resolve') is notified with it.")
 (defvar romacs--isolate-next-deadline nil
@@ -499,14 +503,6 @@ running their job, or prepared for one; not zygotes nor their children,
 nor a caller's own (`isolate-create')."
   (delq nil (mapcar (lambda (i) (and (isolate-live-p i) (eq (romacs--isolate-get i :role) 'pool) i)) romacs--isolates)))
 
-(defun romacs--isolate-running ()
-  "How many pooled jobs run, on forked children or on the pool's own
-workers: what `isolate-pool-size' bounds, whichever run them."
-  (let ((count (romacs--isolate-busy-children)))
-    (dolist (isolate (romacs--isolate-pooled) count)
-      (when (and (romacs--isolate-get isolate :tainted) (romacs--isolate-get isolate :pending))
-        (setq count (1+ count))))))
-
 (defun romacs--isolate-unspent ()
   "The live workers the pool made that have taken no job: the ones a
 pooled job may go to."
@@ -538,13 +534,16 @@ and is prepared with REQUIRE either way, so a world boot loads them."
 
 (defun isolate-idle-worker (require)
   "A worker prepared with REQUIRE's features and running nothing, or nil:
-the spare child of REQUIRE's zygote, else an idle pooled worker."
-  (or (condition-case nil (romacs--isolate-zygote-worker (romacs--isolate-zygote-key require) nil) (isolate-process-limit nil))
-      (let (found)
-        (romacs--isolate-recycle)
-        (dolist (isolate (romacs--isolate-unspent) found)
-          (when (and (romacs--isolate-get isolate :hello) (null (romacs--isolate-get isolate :pending)) (equal (romacs--isolate-get isolate :require) require))
-            (setq found isolate))))))
+the spare child of REQUIRE's zygote, else an idle pooled worker; none
+while as many jobs run as the pool allows."
+  (let ((key (romacs--isolate-zygote-key require)) (found nil))
+    (or (condition-case nil (romacs--isolate-zygote-worker key nil) (isolate-process-limit nil))
+        (progn
+          (romacs--isolate-recycle)
+          (when (romacs--isolate-width-p key)
+            (dolist (isolate (romacs--isolate-unspent) found)
+              (when (and (romacs--isolate-get isolate :hello) (null (romacs--isolate-get isolate :pending)) (equal (romacs--isolate-get isolate :require) require))
+                (setq found isolate))))))))
 
 (defun isolate-warm (require)
   "Prepare a worker with REQUIRE's features ahead of its first job: its
@@ -580,9 +579,7 @@ worker can take the job.
 Unlike `isolate-spawn', never kill a worker of other features to make room."
   (let ((key (romacs--isolate-zygote-key require)))
     (cond
-     ((or romacs--isolate-waiting
-          (>= (romacs--isolate-running) (isolate--pool-size (gethash key romacs--isolate-zygotes))))
-      if-busy)
+     ((or romacs--isolate-waiting (not (romacs--isolate-width-p key))) if-busy)
      ((or (null isolate-queue-limit) (> isolate-queue-limit 0))
       (let* ((forked (or (isolate-idle-worker require)
                          (condition-case nil (romacs--isolate-zygote-worker key t)

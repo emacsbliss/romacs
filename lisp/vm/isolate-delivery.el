@@ -171,7 +171,7 @@ lose a frame taken.  Nil when none has arrived."
 (defun romacs--isolate-hear (isolate message)
   "Have `isolate-message-functions' hear MESSAGE of ISOLATE after the batch."
   (romacs--isolate-defer
-   (lambda () (run-hook-with-args 'isolate-message-functions isolate message))))
+   (lambda () (romacs--isolate-call-out #'run-hook-with-args 'isolate-message-functions isolate message))))
 
 (defun romacs--isolate-check-deadlines ()
   "End a worker whose interrupted job has not stopped in time, its calls
@@ -207,7 +207,7 @@ where those of the jobs dispatched in its place are heard."
     (let ((romacs--isolate-batch own)) (romacs--isolate-end isolate))
     (romacs--isolate-defer
      (lambda ()
-       (condition-case nil (romacs--isolate-each #'funcall (car own))
+       (condition-case nil (romacs--isolate-run-deferred own)
          (isolate-error nil))))))
 
 (defun romacs--isolate-end-due-at (isolate)

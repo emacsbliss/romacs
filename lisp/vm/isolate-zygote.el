@@ -241,6 +241,18 @@ read beside others that were (mostly ones exiting) count for nothing."
              (<= (+ (* 1024 kilobytes) (romacs--isolate-reserved) (or headroom 0))
                  isolate-pool-memory-limit)))))
 
+(defun romacs--isolate-running ()
+  "How many pooled jobs run, on forked children or on the pool's own
+workers: what `isolate-pool-size' bounds, whichever run them."
+  (let ((count (romacs--isolate-busy-children)))
+    (dolist (isolate (romacs--isolate-pooled) count)
+      (when (and (romacs--isolate-get isolate :tainted) (romacs--isolate-get isolate :pending))
+        (setq count (1+ count))))))
+
+(defun romacs--isolate-width-p (key)
+  "Whether fewer jobs run than the pool's width on KEY's zygote allows."
+  (< (romacs--isolate-running) (isolate--pool-size (gethash key romacs--isolate-zygotes))))
+
 (defun romacs--isolate-room-p (&optional zygote)
   "Whether one more forked job fits, on ZYGOTE if given: fewer than the
 pool's width run, and its memory with the reservations of those and this

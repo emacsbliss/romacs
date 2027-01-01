@@ -330,6 +330,43 @@ fn a_background_worker_keeps_to_the_pools_limits() {
     }
 }
 
+/// A command's idle worker is no way past the pool's width either.
+#[test]
+fn an_idle_worker_is_none_while_the_pool_is_at_its_width() {
+    let mut vm = vm("t");
+    let out = eval(&mut vm, "(let ((isolate-zygote-warm-functions
+                   '((isolate . (lambda () (setq timer-list (cons 'zygote-test-timer timer-list)))))))
+        (setq isolate-pool-size 1)
+        (isolate-zygote '(isolate))
+        (pump-until (lambda () (eq (nth 1 (isolate-zygote '(isolate))) 'refused)))
+        (isolate-warm '(isolate))
+        (let ((idle (pump-until (lambda () (isolate-idle-worker '(isolate))))))
+          (isolate-spawn '(lambda () (while t)))
+          (list idle (null (isolate-idle-worker '(isolate))))))");
+    assert_eq!(out, "(t t)");
+    eval(&mut vm, "(isolate-kill-all)");
+}
+
+/// A quit on the way to a job's callbacks loses none of them, and each
+/// still runs where a quit can end it.
+#[test]
+fn a_quit_before_the_callbacks_run_loses_none() {
+    for function in ["romacs--isolate-each", "romacs--isolate-notify"] {
+        let mut vm = vm("nil");
+        let out = eval(&mut vm, &format!("(let ((job (isolate-spawn 'list 'a)))
+            (setq quits 1 heard nil real (symbol-function '{function}))
+            (isolate-on-done job (lambda (_) (push (list 'first inhibit-quit) heard) (signal 'quit nil)))
+            (isolate-on-done job (lambda (_) (push (list 'second inhibit-quit) heard)))
+            (fset '{function} (lambda (&rest args)
+                                (when (and (not inhibit-quit) (> quits 0)) (setq quits 0) (signal 'quit nil))
+                                (apply real args)))
+            (list (condition-case nil (pump-until (lambda () (isolate-future-done-p job))) (quit 'quit))
+                  (reverse heard)))"));
+        assert_eq!(out, "(quit ((first nil) (second nil)))", "{function}");
+        eval(&mut vm, "(isolate-kill-all)");
+    }
+}
+
 /// A job waiting behind one that is cancelled runs at once if it has room.
 #[test]
 fn cancelling_a_waiting_job_lets_the_next_one_run() {
