@@ -4,7 +4,8 @@ Visit a =.hs= file for Haskell mode. In =.lhs= files, Literate Haskell
 mode treats lines starting with =>= and blocks between =\begin{code}=
 and =\end{code}= as code. Other lines are prose.
 
-=TAB= indents after layout openers such as =do=, =of= and =where=.
+On new and flush-left lines, =TAB= indents after layout openers such
+as =do=, =of= and =where=. It preserves existing nonzero indentation.
 Use =haskell-indent-spaces= to change the two-space step. A dedent
 can end a block, so choose the column for the next declaration yourself.
 
@@ -14,4 +15,6 @@ With =ghci= on your path, save a file containing =double x = 2 * x=.
 Press =C-c C-l= to load it, then =C-c C-e= and enter =double 21=.
 The result, =42=, appears in =*GHCi*=. Switch there with =C-c C-z=
 to work at the prompt. These commands share one Comint session and
-start GHCi with =-ignore-dot-ghci=. Editing alone needs no compiler.
+start GHCi with =-ignore-dot-ghci=. Loading changes to the file's
+directory so GHCi can find sibling modules. This unloads previously
+loaded modules. Editing alone needs no compiler.

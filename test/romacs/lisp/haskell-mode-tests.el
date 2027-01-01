@@ -85,11 +85,115 @@
 
 (ert-deftest haskell-mode-region-keeps-dedents-and-bird-tracks ()
   (dolist (sample '((haskell-mode "main = do\n  print 1\n\nf x =\n  x + 1\ng = 2\n")
+                    (literate-haskell-mode ">module Foo where\n>f = 1\n>g = 2\n")
                     (literate-haskell-mode "> module Foo where\n> double x =\n>   2 * x\n")))
     (with-temp-buffer
       (insert (cadr sample))
       (funcall (car sample))
       (indent-region (point-min) (point-max))
       (should (equal (buffer-string) (cadr sample))))))
+
+(ert-deftest haskell-mode-preserves-declaration-and-expression-layout ()
+  (dolist (code '("xs =\n  [ 1\n  , 2\n  ]\n"
+                  "module Foo\n  ( bar\n  ) where\n\nimport Data.List\nimport Data.Char\n"
+                  "-- | Return the length of\n-- the list, and more of\nh :: Int\nh = 1\n"
+                  "pick x\n  | x > 0 =\n  1\n  | otherwise = 0\n"
+                  "data T\n  = A\n  | B\n"
+                  "pick x\n  | x > 0 =\n      1\n  | otherwise = 0\n"
+                  "f =\n  let a =\n      1\n  in a\n"))
+    (with-temp-buffer
+      (insert code)
+      (haskell-mode)
+      (indent-region (point-min) (point-max))
+      (should (equal (buffer-string) code)))))
+
+(ert-deftest haskell-mode-return-keeps-the-split-inside-its-block ()
+  (with-temp-buffer
+    (haskell-mode)
+    (insert "main = do\n  print 1\n  print 2")
+    (search-backward "print 2")
+    (let ((electric-indent-mode t))
+      (call-interactively (key-binding (kbd "RET"))))
+    (should (looking-at "print 2"))
+    (should (= (current-indentation) 2))
+    (erase-buffer)
+    (insert "foo a b")
+    (search-backward "b")
+    (let ((electric-indent-mode t))
+      (call-interactively (key-binding (kbd "RET"))))
+    (should (equal (buffer-string) "foo a\n  b"))
+    (erase-buffer)
+    (insert "xs =\n  [ 1, 2 ]")
+    (backward-char)
+    (let ((electric-indent-mode t))
+      (call-interactively (key-binding (kbd "RET"))))
+    (should (equal (buffer-string) "xs =\n  [ 1, 2\n  ]"))
+    (erase-buffer)
+    (insert "module Foo\n  ( bar\n  ) where")
+    (newline-and-indent)
+    (should (zerop (current-column)))))
+
+(ert-deftest haskell-mode-fills-without-opening-another-comment ()
+  (dolist (where '("{-" "description"))
+    (with-temp-buffer
+      (haskell-mode)
+      (insert "{- A long description with enough words to fill several lines of text. -}\nf = 2\n")
+      (goto-char (haskell-tests--at where))
+      (let ((fill-column 22)) (fill-paragraph))
+      (should (> (line-number-at-pos (haskell-tests--at "f =")) 2))
+      (should-not (nth 4 (syntax-ppss (haskell-tests--at "f =")))))))
+
+(ert-deftest haskell-mode-fills-leading-prose ()
+  (with-temp-buffer
+    (literate-haskell-mode)
+    (insert "A long paragraph with enough words to fill several lines of text.\n\n> f = 2\n")
+    (goto-char (point-min))
+    (let ((fill-column 22)) (fill-paragraph))
+    (should (> (line-number-at-pos (haskell-tests--at "> f = 2")) 3))
+    (erase-buffer)
+    (let ((block "\\begin{code}\nx = 1\n\\end{code}\n"))
+      (insert "Some prose just before a code block.\n" block)
+      (goto-char (point-min))
+      (let ((fill-column 15)) (fill-paragraph))
+      (should (string-suffix-p block (buffer-string))))))
+
+(ert-deftest haskell-mode-distinguishes-expressions-from-definitions ()
+  (haskell-tests--visit ".hs"
+      (concat "import qualified Data.List as L\n"
+              "f (a:as) = do\n  when (a == 1) (print as)\n  return $ r { x = 1 }\n")
+    (should (eq (haskell-tests--face "as L") 'font-lock-keyword-face))
+    (should-not (haskell-tests--face "as)"))
+    (should-not (haskell-tests--face "when"))
+    (should-not (haskell-tests--face "return"))))
+
+(ert-deftest haskell-mode-lambda-pattern-and-escaped-quote ()
+  (with-temp-buffer
+    (haskell-mode)
+    (insert "f = \\(a, b) -> a\ns = \"\\\"-- text\"\n")
+    (check-parens)
+    (should (= (car (syntax-ppss (haskell-tests--at "a, b"))) 1))
+    (should (nth 3 (syntax-ppss (haskell-tests--at "text"))))))
+
+(ert-deftest haskell-mode-comments-inside-bird-tracks ()
+  (with-temp-buffer
+    (literate-haskell-mode)
+    (insert "> f = 1\n> g = 2\n")
+    (goto-char (haskell-tests--at "g ="))
+    (comment-line 1)
+    (should (equal (buffer-string) "> f = 1\n> -- g = 2\n"))
+    (forward-line -1)
+    (comment-line 1)
+    (should (equal (buffer-string) "> f = 1\n> g = 2\n"))
+    (goto-char (point-max))
+    (delete-char -1)
+    (goto-char (point-min))
+    (comment-line 2)
+    (should (equal (buffer-string) "> -- f = 1\n> -- g = 2"))
+    (erase-buffer)
+    (insert "> {- A long comment on a Bird track that needs wrapping. -}\n> g = 2\n")
+    (goto-char (haskell-tests--at "long"))
+    (let ((fill-column 16)) (fill-paragraph))
+    (goto-char (point-min))
+    (should-not (re-search-forward "^[^>]" nil t))))
 
 ;;; haskell-mode-tests.el ends here
