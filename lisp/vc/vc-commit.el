@@ -147,13 +147,15 @@ NOW is the listing time.  HIGHLIGHT marks matching message text."
   "Commands shown in the commit inspector header line.")
 
 (defun vc-commit--header-line ()
-  "Header line for `vc-commit-mode': short id, repo and live key hints."
+  "Show the displayed commit's id, read status and live key hints."
   (let* ((id (or vc-commit--id (car vc-commit--pending)))
          (short (if id (vc-change-short id) ""))
-         (status (cond (vc-commit--error (propertize "  failed" 'face 'error))
-                       (vc-commit--reading (propertize "  ..." 'face 'shadow))
-                       (t "")))
-         (title (concat (vc-icon-space 'commit) (propertize short 'face 'vc-commit-subject) status "   ")))
+         ;; Embedded headers trim ordinary leading spaces.
+         (mark (if (and vc-commit--reading vc-commit--id)
+                   (propertize "…" 'face 'vc-commit-date)
+                 "\u00a0"))
+         (title (concat mark " " (vc-icon-space 'commit) (propertize short 'face 'vc-commit-subject)
+                        (when vc-commit--error (propertize "  failed" 'face 'error)) "  ")))
     (romacs-key-hints-after title vc-commit--hints 'shadow)))
 
 (defvar-local vc-commit--width nil "The width of the last inspector layout.")
@@ -173,14 +175,14 @@ NOW is the listing time.  HIGHLIGHT marks matching message text."
     (erase-buffer)
     (cond
      (vc-commit--error
-      (insert (propertize (concat "  " vc-commit--error "\n") 'face 'error)))
+      (insert (propertize (concat vc-commit--error "\n") 'face 'error)))
      (vc-commit--info
       (insert (vc-commit-format-view vc-commit--info (float-time) vc-commit--highlight (max 18 (- width 4)))))
      (t
-      (insert (propertize (cond (vc-commit--reading "  Reading commit...\n")
-                                (vc-commit--pending "  Read stopped.\n")
-                                (t "  No commit.\n"))
-                          'face 'shadow))))
+      (insert (propertize (cond (vc-commit--reading "Reading commit…\n")
+                                (vc-commit--pending "Read stopped.\n")
+                                (t "No commit.\n"))
+                          'face 'vc-commit-date))))
     (goto-char (min pos (point-max)))
     (force-mode-line-update)))
 
@@ -209,15 +211,20 @@ NOW is the listing time.  HIGHLIGHT marks matching message text."
          (add-hook 'window-buffer-change-functions #'vc-commit--resume nil t)
          (vc-commit--render))))
 
+(defun vc-commit--align (log)
+  "Use LOG's left edge from the first line of the read onward."
+  (unless (eq log vc-commit--log)
+    (setq-local line-prefix (and (buffer-live-p log) (buffer-local-value 'line-prefix log))
+                wrap-prefix line-prefix
+                vc-commit--log log)))
+
 (defun vc-commit--present (id highlight log info error)
   "Replace the pane and its command targets with ID's INFO or ERROR.
 HIGHLIGHT and LOG belong to the same selection as the message."
   (let ((inhibit-quit t))
     (unless (equal id vc-commit--id) (goto-char (point-min)))
-    (unless (eq log vc-commit--log)
-      (setq-local line-prefix (and (buffer-live-p log) (buffer-local-value 'line-prefix log))
-                  wrap-prefix line-prefix))
-    (setq vc-commit--id id vc-commit--log log vc-commit--highlight highlight
+    (vc-commit--align log)
+    (setq vc-commit--id id vc-commit--highlight highlight
           vc-commit--info info vc-commit--error error)
     (vc-commit--render)))
 
@@ -243,6 +250,7 @@ HIGHLIGHT and LOG belong to the same selection as the message."
              (finish nil (error-message-string failure))
            (signal (car failure) (cdr failure)))))))
   (when (and vc-commit--reading (not vc-commit--id))
+    (vc-commit--align log)
     (vc-commit--render)))
 
 (defun vc-commit-refresh ()
