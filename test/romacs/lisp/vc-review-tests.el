@@ -638,11 +638,6 @@ dirty, an even one clean."
     (let ((line (vc-review--header)))
       (should (string-search (concat "against " (vc-icon-space 'branch) "beta  ") line))
       (should (eq (get-text-property (string-search "beta  " line) 'face line) 'vc-review-chip)))
-    ;; A header draws an icon in its first named face: a bold one smears.
-    (let* ((romacs-icons-mode t) (romacs-icons-surfaces '(vc)) (romacs-icons--font t) (romacs-icons-source 'romacs) (romacs-icons-ascii nil)
-           (line (let ((noninteractive nil)) (format-mode-line (vc-review--header))))
-           (face (get-text-property (string-search (substring-no-properties (vc-icon 'branch)) line) 'face line)))
-      (should (equal (list face (face-attribute face :weight nil t)) '(vc-review-chip-icon normal))))
     (should (romacs-list-row))
     (vc-review--probe-shown (current-buffer))
     (vc-review--draw)

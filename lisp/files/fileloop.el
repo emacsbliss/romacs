@@ -106,15 +106,18 @@ operating on the next file and nil otherwise."
                         (when (string-match-p re next)
                           (setq revertible t)))
                       revertible))
-	     (files-confirm-dropping
-	      buffer (format "File %s changed on disk.  Discard your edits? " next)
-	      (romacs-icons-question 'file (format "File %s changed on disk.  Reread from disk? " next)) #'y-or-n-p))
+	     (y-or-n-p
+	      (romacs-icons-question
+	       (if (buffer-modified-p buffer) 'delete 'file)
+	       (format
+		(if (buffer-modified-p buffer)
+		    "File %s changed on disk.  Discard your edits? "
+		  "File %s changed on disk.  Reread from disk? ")
+		next))))
 	   (with-current-buffer buffer
 	     (revert-buffer t t)))
       (if (not (and new novisit))
-	  (set-buffer (find-file-noselect
-                       ;; Refused above, a reread is not offered again.
-                       next (and buffer (eq fileloop-revert-buffers t) (not (verify-visited-file-modtime buffer)))))
+	  (set-buffer (find-file-noselect next))
         ;; Like find-file, but avoids random warning messages.
         (set-buffer (get-buffer-create " *next-file*"))
         (kill-all-local-variables)

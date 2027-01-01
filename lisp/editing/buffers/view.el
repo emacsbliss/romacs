@@ -709,9 +709,10 @@ invocations return to earlier marks."
 	       (setq file (file-name-nondirectory file))
 	       (not (yes-or-no-p
 		     (romacs-icons-question
-		      'delete (format "File %s changed on disk.  Discard your edits%s? "
-				      file
-				      (if (string= bufname file) "" (concat " in " bufname)))))))
+		      'delete
+		      (format
+		       "File %s changed on disk.  Discard your edits%s? " file
+		       (if (string= bufname file) "" (concat " in " bufname)))))))
 	     (progn
 	       (revert-buffer t t t)
 	       (pos-visible-in-window-p (point-max)))))))

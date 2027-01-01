@@ -2544,14 +2544,6 @@ be visible in the echo area."
 read, until one returns a buffer, which then visits the file.  A file
 visited literally is never given to them.")
 
-(defun files-confirm-dropping (buffer dropped kept &optional ask)
-  "Ask KEPT, or DROPPED led by the bin where BUFFER has edits a yes drops.
-Edits made while KEPT waits are asked about in turn.  KEPT has its icon
-already.  ASK is the function that asks, `yes-or-no-p' by default."
-  (let ((edited (buffer-modified-p buffer)))
-    (and (funcall (or ask #'yes-or-no-p) (if edited (romacs-icons-question 'delete dropped) kept))
-         (or edited (not (buffer-modified-p buffer)) (files-confirm-dropping buffer dropped kept ask)))))
-
 (defun find-file-noselect (filename &optional nowarn rawfile wildcards)
   "Read file FILENAME into a buffer and return the buffer.
 If a buffer exists visiting FILENAME, return that one, but
@@ -2653,12 +2645,20 @@ the various files."
                           (if (buffer-modified-p buf)
                               " and discard your edits"
                             "")))
-			((let* ((name (file-name-nondirectory filename)) (other (unless (string= name (buffer-name buf)) (buffer-name buf))))
-			   (files-confirm-dropping
-			    buf
-			    (format "File %s changed on disk.  Discard your edits%s? " name (if other (concat " in " other) ""))
-			    (romacs-icons-question
-			     'file (format "File %s changed on disk.  Reread from disk%s? " name (if other (concat " into " other) "")))))
+			((yes-or-no-p
+			  (romacs-icons-question
+			   (if (buffer-modified-p buf) 'delete 'file)
+			   (if (string= (file-name-nondirectory filename) (buffer-name buf))
+			       (format
+				(if (buffer-modified-p buf)
+				    "File %s changed on disk.  Discard your edits? "
+				  "File %s changed on disk.  Reread from disk? ")
+				(file-name-nondirectory filename))
+			     (format
+			      (if (buffer-modified-p buf)
+				  "File %s changed on disk.  Discard your edits in %s? "
+				"File %s changed on disk.  Reread from disk into %s? ")
+			      (file-name-nondirectory filename) (buffer-name buf)))))
 			 (with-current-buffer buf
 			   (revert-buffer t t)))))
 	      (with-current-buffer buf
@@ -2709,8 +2709,9 @@ Do you want to save the file, and visit it normally instead? ")))
 			    (find-file-noselect-1 buf filename nowarn
 						  rawfile truename number))
 			(if (y-or-n-p
-			     (romacs-icons-question
-			      'delete (format "Do you want to discard your changes, and visit the file %s now? " (if rawfile "literally" "normally"))))
+			     (romacs-icons-question 'delete (if rawfile "\
+Do you want to discard your changes, and visit the file literally now? " "\
+Do you want to discard your changes, and visit the file normally now? ")))
 			    (find-file-noselect-1 buf filename nowarn
 						  rawfile truename number)
 			  (error (if rawfile "File already visited non-literally"
@@ -2728,9 +2729,10 @@ meaning no coding system decoding, format conversion, or local variables.
 You have asked to visit it normally,
 but Romacs can visit a file in only one way at a time.")
 				(file-name-nondirectory filename))))
-			  (files-confirm-dropping
-			   buf (format "Do you want to discard your changes, and visit the file %s now? " (if rawfile "literally" "normally"))
-			   (romacs-icons-question 'file (format "Do you want to revisit the file %s now? " (if rawfile "literally" "normally"))) #'y-or-n-p))
+			  (y-or-n-p
+			   (romacs-icons-question 'file (if rawfile "\
+Do you want to revisit the file literally now? " "\
+Do you want to revisit the file normally now? "))))
 			(find-file-noselect-1 buf filename nowarn
 					      rawfile truename number)
 		      (error (if rawfile "File already visited non-literally"
@@ -7143,9 +7145,11 @@ Revert from auto-save file? "))))
                         (dolist (regexp revert-without-query)
                           (when (string-match regexp file-name)
                             (throw 'found t)))))
-                 (files-confirm-dropping
-                  (current-buffer) (format "Discard edits and reread from %s? " file-name)
-                  (romacs-icons-question 'file (format "Revert buffer from file %s? " file-name))))
+                 (yes-or-no-p
+                  (romacs-icons-question
+                   (if (buffer-modified-p) 'delete 'file)
+                   (format (if (buffer-modified-p) "Discard edits and reread from %s? " "Revert buffer from file %s? ")
+                           file-name))))
              (run-hooks 'before-revert-hook)
              ;; If file was backed up but has changed since,
              ;; we should make another backup.
@@ -7529,8 +7533,10 @@ This command is used in the special Dired buffer created by
 
 (defun kill-buffer-ask (buffer)
   "Kill BUFFER if confirmed."
-  (when (files-confirm-dropping buffer (format "Buffer %s HAS BEEN EDITED.  Kill? " (buffer-name buffer))
-				(format "Buffer %s is unmodified.  Kill? " (buffer-name buffer)))
+  (when (yes-or-no-p (romacs-icons-question
+		      (and (buffer-modified-p buffer) 'delete)
+		      (format "Buffer %s %s.  Kill? " (buffer-name buffer)
+			      (if (buffer-modified-p buffer) "HAS BEEN EDITED" "is unmodified"))))
     (kill-buffer buffer)))
 
 (defun kill-some-buffers (&optional list)
