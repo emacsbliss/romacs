@@ -139,15 +139,19 @@ fn jobs_a_retired_worker_sends_back_wait_in_the_order_they_were_submitted() {
 /// the slot, whether the job answered, was killed or overran an interrupt.
 #[test]
 fn a_job_spawned_by_a_callback_runs_after_those_already_waiting() {
-    let endless = "'(lambda () (let ((inhibit-quit t)) (while t)))";
-    let ends = [("'list", "nil"), (endless, "(isolate-kill (isolate-future-isolate a))"),
-                (endless, "(isolate-interrupt (isolate-future-isolate a))")];
-    for (zygotes, (job, end)) in ["nil", "t"].into_iter().flat_map(|z| ends.map(|e| (z, e))) {
+    // It reports once no quit can end it: an interrupt before that could
+    // find the worker at its preparation.
+    let endless = "'(lambda () (let ((inhibit-quit t)) (isolate-send 'parent 'ready) (while t)))";
+    let ends = [("'list", "nil", "done"), (endless, "(isolate-kill (isolate-future-isolate a))", "isolate-killed"),
+                (endless, "(isolate-interrupt (isolate-future-isolate a))", "isolate-killed")];
+    for (zygotes, (job, end, state)) in ["nil", "t"].into_iter().flat_map(|z| ends.map(|e| (z, e))) {
         let mut vm = vm(zygotes);
         let out = eval(&mut vm, &format!("(progn
-            (setq isolate-pool-size 1 isolate-interrupt-timeout 0 order nil refused nil
+            (setq isolate-pool-size 1 isolate-interrupt-timeout 0 order nil refused nil ready nil
+                  isolate-message-functions (list (lambda (_ message) (setq ready message)))
                   note (lambda (future) (push (car (isolate-await future 0)) order))
                   a (isolate-spawn {job}))
+            (when (quote {end}) (pump-until (lambda () ready)))
             (isolate-on-done a (lambda (_)
                                  (push 'a order)
                                  (condition-case err (isolate-on-done (isolate-spawn 'list 'resubmitted) note)
@@ -157,10 +161,27 @@ fn a_job_spawned_by_a_callback_runs_after_those_already_waiting() {
             (setq isolate-queue-limit 2)
             {end}
             (pump-until (lambda () (or refused (= (length order) 4))))
-            (list refused (reverse order)))"));
-        assert_eq!(out, "(nil (a b c resubmitted))", "isolate-zygotes {zygotes}, {end}");
+            (list refused (aref a 3) (reverse order)))"));
+        assert_eq!(out, format!("(nil {state} (a b c resubmitted))"), "isolate-zygotes {zygotes}, {end}");
         eval(&mut vm, "(isolate-kill-all)");
     }
+}
+
+/// A prepared worker that fits a new job is no way past a job that waits
+/// for its room.
+#[test]
+fn a_job_a_prepared_worker_fits_waits_behind_one_it_does_not() {
+    let mut vm = vm("nil");
+    let out = eval(&mut vm, "(progn
+        (setq isolate-pool-size 1 order nil
+              note (lambda (future) (push (car (isolate-await future 0)) order)))
+        (isolate-warm '(isolate))
+        (isolate-on-done (isolate-spawn 'list 'other) note)
+        (isolate-on-done (isolate-spawn 'list 'fits :require '(isolate)) note)
+        (pump-until (lambda () (= (length order) 2)))
+        (reverse order))");
+    assert_eq!(out, "(other fits)");
+    eval(&mut vm, "(isolate-kill-all)");
 }
 
 /// The session's end is the host's, after the close was accepted: it kills

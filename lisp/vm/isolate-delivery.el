@@ -61,13 +61,15 @@ have sent), its futures settle, the event is reported, and it is forgotten
   (romacs--isolate-step-and-drain isolate (list 'death event data)))
 
 (defun romacs--isolate-step-and-drain (isolate event)
-  "Carry out EVENT on ISOLATE and give the room it frees to the jobs
-waiting, before any callback: one that spawns waits behind them.
-The value is `romacs--isolate-step''s."
+  "Carry out EVENT on ISOLATE (`romacs--isolate-step') and give the room
+it frees to the jobs waiting."
+  (romacs--isolate-drain-after (lambda () (romacs--isolate-step isolate event))))
+
+(defun romacs--isolate-drain-after (function)
+  "FUNCTION's value, the room it frees given to the jobs waiting before
+any callback runs: one that spawns waits behind them."
   (romacs--isolate-call-batched
-   (lambda ()
-     (prog1 (romacs--isolate-step isolate event)
-       (romacs--isolate-drain-waiting)))))
+   (lambda () (prog1 (funcall function) (romacs--isolate-drain-waiting)))))
 
 (defun romacs--isolate-memory-error (budget)
   "A job's reply when its child ended for growing past BUDGET bytes."
@@ -173,8 +175,7 @@ later wait point.  Never waits."
           (let ((deadline (romacs--isolate-get isolate :deadline))
                 (end (romacs--isolate-end-due-at isolate)))
             (cond ((and deadline (< (cdr deadline) now) (assq (car deadline) (romacs--isolate-get isolate :pending)))
-                   (condition-case nil (romacs--isolate-step-and-drain isolate '(end))
-                     (isolate-error nil)))
+                   (romacs--isolate-drain-after (lambda () (romacs--isolate-end isolate))))
                   ((and end (< end now))
                    (romacs--isolate-step isolate '(deadline))))))
       (let ((next nil))
