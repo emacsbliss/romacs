@@ -466,6 +466,22 @@ its name stood for another act."
                      (ibuffer-do-delete . delete) (bookmark-bmenu-execute-deletions . delete) (orgtbl-tab . table)
                      (f90-comment-region . comment) (lua-kill-process . stop) (pascal-mode . file) (auto-fill-mode . toggle))))))
 
+(ert-deftest romacs-icons-red-is-only-for-what-destroys ()
+  "A command that clears a mark or a filter, takes a row off a list, marks a
+row or edits text that undo brings back has no bin; what loses work has."
+  (dolist (command '(org-remove-occur-highlights org-agenda-remove-filter org-agenda-remove-restriction-lock
+                     edebug-remove-instrumentation gdb-delete-breakpoint gdb-delete-frame-or-window
+                     eglot-forget-pending-continuations bookmark-bmenu-delete bookmark-bmenu-delete-all
+                     recentf-list-remove project-forget-project library-forget-source org-remove-file
+                     comint-delete-output org-babel-remove-result table-delete-row org-delete-property
+                     delete-file-local-variable file-cache-delete-file image-dired-delete-tag kill-local-variable))
+    (should-not (memq (romacs-icons-command-role command) '(delete danger))))
+  (should (eq (romacs-icons-command-role 'org-remove-occur-highlights) 'hide))
+  (dolist (command '(delete-file vc-ops-worktree-remove vc-review-remove-worktree vc-status-worktrees-remove
+                     desktop-remove vc-status-discard vc-ops-stash-drop org-attach-delete-all bookmark-delete
+                     kill-all-abbrevs message-kill-buffer package-delete))
+    (should (eq (romacs-icons-command-role command) 'delete))))
+
 (defun romacs-icons-tests-command (name &optional role)
   "The command NAME, whose own icon is ROLE's."
   (let ((command (intern (concat "romacs-icons-tests--" name))))
@@ -538,6 +554,8 @@ its name stood for another act."
       (dolist (icon (append '(nil "" "漢" "abc") (mapcar (lambda (role) (romacs-icons-for-role (car role))) romacs-icons-roles)))
         (should (= (string-width (romacs-icons-cell icon 'menu)) 2))
         (should (equal (romacs-icons-cell icon 'vc) "")))
+      ;; A wide symbol that does not fit is cut, and what is left still padded.
+      (should (equal (romacs-icons-cell " 🔹" 'menu) "  "))
       (let ((romacs-icons-mode nil)) (should (equal (romacs-icons-cell "x" 'menu) ""))))))
 
 (ert-deftest romacs-icons-a-surface-a-saved-list-never-heard-of-is-on ()

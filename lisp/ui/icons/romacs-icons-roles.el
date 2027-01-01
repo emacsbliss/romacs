@@ -128,7 +128,8 @@ empty string while SURFACE shows no icons (`romacs-icons-show-p')."
   (cond ((not (romacs-icons-show-p surface)) "")
         ((null icon) "  ")
         ((string-empty-p icon) "  ")
-        (t (concat (if (> (string-width icon) 2) (truncate-string-to-width icon 2) icon) (romacs-icons--rest icon)))))
+        (t (let ((shown (if (> (string-width icon) 2) (truncate-string-to-width icon 2) icon)))
+             (concat shown (romacs-icons--rest shown))))))
 
 ;;;; Roles
 

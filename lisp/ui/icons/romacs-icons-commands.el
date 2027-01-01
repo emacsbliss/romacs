@@ -24,7 +24,7 @@
           "scratch-buffer" "context-menu-open" "goto-address-at" dired recentf
           "select" "goto-error" compile-goto-error compile-mouse-goto-error)
     (view "view" "show" "inspect" "preview" "source" "reveal" "review" "display" "print-current")
-    (hide "hide" ibuffer-kill-line ibuffer-do-kill-lines vc-dir-kill-line dired-do-kill-lines dired-kill-subdir dired-kill-tree)
+    (hide "hide" org-remove-occur-highlights ibuffer-kill-line ibuffer-do-kill-lines vc-dir-kill-line dired-do-kill-lines dired-kill-subdir dired-kill-tree)
     (tree "romacs-mail-search-tree" "romacs-mail-tree")
     (message "vc-log-graph-describe" "commit-message")
     (save "save" bookmark-edit-annotation-confirm "write" "backup" "append-to-file" "do-auto-save" basic-save-buffer)
@@ -37,20 +37,27 @@
     (copy "copy" htmlfontify-copy-and-link-dir "ffap-copy" "kill-ring-save" "clipboard-kill-ring-save" "romacs-mail-stash" append-next-kill)
     (cut "kill" "backward-kill" "cut" "clipboard-kill-region" zap-to-char zap-up-to-char)
     (paste "yank" "paste" "clipboard-yank" rotate-yank-pointer)
-    (erase "erase" smerge-kill-current save-place-forget-unreadable-files "clear" "delete-backward" "narrow-delete" "complete-directory-delete" "delete-char" "delete-backward-char" "delete-word" delete-region
+    ;; What undo brings back, a row off a list, a cache: no work is lost.
+    (erase "remove" "forget" "delete-output" "file-cache-delete" "ert-delete" "delete-file-local-variable"
+           delete-dir-local-variable org-delete-indentation org-delete-property org-delete-property-globally
+           org-table-delete-column table-delete-column table-delete-row diff-delete-other-hunks
+           message-delete-not-region quail-delete-last-char gnosis-image-delete-region gnosis-image-delete-target
+           "erase" smerge-kill-current save-place-forget-unreadable-files "clear" "delete-backward" "narrow-delete" "complete-directory-delete" "delete-char" "delete-backward-char" "delete-word" delete-region
            delete-active-region delete-all-space delete-forward-char delete-blank-lines
            delete-duplicate-lines delete-horizontal-space delete-indentation delete-matching-lines
            delete-non-matching-lines delete-minibuffer-contents delete-pair delete-rectangle delete-trailing-whitespace
            delete-whitespace-rectangle close-rectangle diff-delete-trailing-whitespace backward-delete-char backward-delete-char-untabify
            flush-lines keep-lines just-one-space cycle-spacing canonically-space-region whitespace-cleanup
            whitespace-cleanup-region unix-word-rubout unix-filename-rubout)
+    ;; Red, so only for what loses work.
     (delete "delete" ibuffer-do-delete ibuffer-do-kill-on-deletion-marks bookmark-bmenu-execute-deletions
-            "trash" "move-file-to-trash" "drop" "remove" "forget" "discard" message-kill-buffer kill-all-abbrevs kill-local-variable org-agenda-kill)
+            "trash" "move-file-to-trash" "drop" "discard" "remove-worktree" "vc-ops-worktree-remove"
+            "vc-status-worktrees-remove" desktop-remove message-kill-buffer kill-all-abbrevs org-agenda-kill)
     (undo "undo" "restore" "recover" "undelete")
     (redo "redo" undo-redo)
     (refresh "refresh" "revert-buffer" "reload" "sync" "update" "upgrade" "recompile" "byte-recompile" "byte-force-recompile" "rebuild" "redraw" "restart" "db-sync" "db-force-sync")
     (close "close" "quit" "exit" "cancel" "abort" "dismiss" "bury" "keyboard-quit" "keyboard-escape-quit" "kill-buffers" finder-exit select-tags-table-quit
-           delete-window delete-other-windows delete-other-windows-vertically delete-windows-on delete-frame
+           gdb-delete-frame-or-window delete-window delete-other-windows delete-other-windows-vertically delete-windows-on delete-frame
            delete-other-frames "kill-buffer" ert-kill-all-test-buffers org-agenda-kill-all-agenda-buffers
            vc-kill-other-working-tree-buffers org-kill-note-or-show-branches kill-current-buffer kill-this-buffer kill-buffer-and-window kill-some-buffers
            kill-matching-buffers kill-matching-buffers-no-ask delete-completion-window
@@ -68,10 +75,10 @@
     (recenter "recenter" tex-recenter-output-buffer "reposition-window")
     (search "search" "find" isearch-reverse-exit-minibuffer "isearch-forward" "isearch-backward" "isearch-repeat" "grep" "apropos" "lookup" "word-search" "how-many"
             "rgrep" "lgrep" "zrgrep" "rzgrep" "multi-occur" "nonincremental" "romacs-mail-search" "re-search" "posix-search" "text-property-search" "re-builder" "regexp-builder")
-    (replace "replace" "query-replace")
-    (filter "filter" "narrow" "only")
+    (replace "replace" "query-replace" delete-selection-repeat-replace-region)
+    (filter "filter" "narrow" "only" org-agenda-remove-filter org-agenda-remove-restriction-lock)
     (sort "sort" "reverse" "align")
-    (mark "mark" "unmark" "backup-unmark" comint-set-process-mark "pick" "done" "complete-task" "accept" "approve" "settle" "toggle-reviewed" "allow" romacs-agent-resolve-queued)
+    (mark bookmark-bmenu-delete bookmark-bmenu-delete-backwards bookmark-bmenu-delete-all "mark" "unmark" "backup-unmark" comint-set-process-mark "pick" "done" "complete-task" "accept" "approve" "settle" "toggle-reviewed" "allow" romacs-agent-resolve-queued)
     (toggle "toggle" "toggle-follow" elisp-last-sexp-toggle-display "enable" "disable")
     (settings "customize" romacs-agent-set-mode "set" "configure" "settings" "options" "setenv" "getenv" "prefer-coding-system")
     ;; To text.
@@ -94,7 +101,7 @@
     (run "run" octave-eval-print-last-sexp octave-source-file "ielm-return" "execute" "eval" "compile" "byte-compile" "prepare-user-lisp" "disassemble" "play" "start" "launch" "resume" "continue" "call" "submit" edebug-step-mode edebug-next-mode edebug-go-mode
          edebug-continue-mode edebug-trace-mode "async-shell-command"
          "shell-command" "sqlite" "pp-eval")
-    (stop "stop" "interrupt" "shutdown" "suspend" "kill-process" "delete-process" "kill-subjob" "quit-subjob" "quit-process" kill-compilation
+    (stop eglot-forget-pending-continuations "stop" "interrupt" "shutdown" "suspend" "kill-process" "delete-process" "kill-subjob" "quit-subjob" "quit-process" kill-compilation
           ispell-kill-ispell romacs-term-attention-kill vc-dir-kill-dir-status-process kill-find)
     (link "link" "backlinks" "make-xrefs")
     (listing "list" "ibuffer" "buffer-menu")
@@ -109,7 +116,7 @@
     (menu "menu-bar")
     (theme "load-theme" "enable-theme" "disable-theme" "theme" "toggle-theme" "customize-themes" "customize-create-theme")
     (print "print-buffer" "print-region" "lpr" "ps-print")
-    (debug "debug" "toggle-debug-on-error" "toggle-debug-on-quit" "trace-function" edebug-set-breakpoint edebug-set-conditional-breakpoint
+    (debug edebug-remove-instrumentation edebug-delete-eval-item gdb-delete-breakpoint "debug" "toggle-debug-on-error" "toggle-debug-on-quit" "trace-function" edebug-set-breakpoint edebug-set-conditional-breakpoint
            edebug-set-global-break-condition "lldb" "pdb" "jdb" "perldb" "xdb" "sdb" "dbx" "guiler"
            "benchmark" "memory-report" "garbage-collect")
     (record "start-kbd-macro" "kmacro-start-macro" "end-kbd-macro" "defining-kbd-macro" "name-last-kbd-macro" "apply-macro-to-region-lines" "kbd-macro-query")
@@ -124,7 +131,7 @@
     (calendar "calendar" "agenda")
     ;; Version control.
     (branch "branch" "create-branch" "switch-branch")
-    (tag "tag" "set-tags" "create-tag" "retrieve-tag" "romacs-mail-remove-tag" "romacs-mail-add-tag")
+    (tag image-dired-delete-tag "tag" "set-tags" "create-tag" "retrieve-tag" "romacs-mail-remove-tag" "romacs-mail-add-tag")
     (commit "commit" "next-action" "land" "log-edit-done")
     (compare "diff" "diff-split" ediff-make-or-kill-fine-diffs dired-backup-diff ediff-backup "compare" "root-diff" "version-diff" "version-ediff" "root-version-diff" "ediff3" "edirs" "edir" "vc-log-graph-show-marked"
              "show-uncommitted")
@@ -135,7 +142,7 @@
     (vc-pull "pull")
     (fetch "fetch" "download")
     (rebase "rebase")
-    (reset "reset")
+    (reset "reset" kill-local-variable)
     (cherry-pick "cherry-pick")
     (bisect "bisect")
     (blame "blame" "annotate")
@@ -150,7 +157,7 @@
     (mail-spam "spam")
     ;; Names that mislead.
     (calculator calculator-open-paren calculator-close-paren)
-    (nil "drop-files" compose-region compose-last-chars indian-compose-region lao-compose-region thai-compose-region thai-compose-buffer
+    (nil "drop-files" easy-menu-remove compose-region compose-last-chars indian-compose-region lao-compose-region thai-compose-region thai-compose-buffer
          tibetan-compose-region tibetan-compose-buffer evil-visual-make-region rst-bullet-list-region follow-mwheel-scroll "follow-scroll" "follow-delete" set-mark-command remove-hook delete-other-windows-internal))
   "What commands do: (ROLE KEY...), ROLE one of `romacs-icons-roles', nil for
 no icon.  KEY is a command's name, a symbol, or whole words, a string, that
