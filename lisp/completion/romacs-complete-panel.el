@@ -96,7 +96,9 @@ in, for their text to start where what is typed does.")
 ;; Romacs: the rows are as wide as the layer's candidate window.
 (defun romacs-complete--window-width ()
   "The width of the window showing the candidates, in columns of their text."
-  (let ((window (frame-first-window (romacs-complete--frame))))
+  ;; A batch reader still prepares the rows, including their affixes.
+  (let ((window (if (display-graphic-p) (frame-first-window (romacs-complete--frame))
+                  (minibuffer-window))))
     (if (romacs-complete--text) (/ (window-body-width window t) (default-font-width))
       (window-width window))))
 
@@ -681,8 +683,9 @@ show, of a mark or a selected row."
 (defun romacs-complete--show (buffer rows &optional selection)
   "Show the minibuffer's layer with BUFFER's ROWS candidate rows, SELECTION
 the current one's, running `romacs-floater-show-functions' when shown anew."
-  (let* ((frame (romacs-complete--frame))
-         (window (frame-first-window frame)))
+  (when-let* (((display-graphic-p))
+              (frame (romacs-complete--frame))
+              (window (frame-first-window frame)))
     (unless (eq (frame-parameter frame 'romacs-layer-selection) selection)
       (set-frame-parameter frame 'romacs-layer-selection selection))
     (unless (eq (window-buffer window) buffer) (set-window-buffer window buffer))
