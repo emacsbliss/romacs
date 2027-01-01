@@ -227,6 +227,11 @@ fn block_child_signals() {
     }
 }
 
+/// Whether a stopped child that continues sends its parent SIGCHLD. macOS
+/// only marks it for waitpid(2). Its `NOTE_SIGNAL` cannot stand in: that
+/// fires before the mark is set, so a parent it wakes may look too early.
+pub(crate) const CONTINUING_SIGNALS: bool = cfg!(target_os = "linux");
+
 /// A descriptor that reads when SIGCHLD arrives; the signal stays blocked.
 /// rustix has no signalfd.
 #[cfg(target_os = "linux")]
