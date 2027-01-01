@@ -95,22 +95,26 @@
 (defconst haskell--opener
   "\\(?:\\_<\\(?:do\\|where\\|of\\|let\\|then\\|else\\)\\|=\\|->\\|[({[]\\)\\'")
 
-(defun haskell--prose-p ()
-  "Whether the literate syntax pass marked this line as prose."
+(defun haskell--line-syntax ()
+  "Return the syntax property assigned to the start of this line."
   (let ((bol (line-beginning-position)))
     (syntax-propertize (min (point-max) (1+ bol)))
-    (equal (get-text-property bol 'syntax-table) (string-to-syntax "<"))))
+    (get-text-property bol 'syntax-table)))
+
+(defun haskell--prose-p ()
+  "Whether the literate syntax pass marked this line as prose."
+  (equal (haskell--line-syntax) (string-to-syntax "<")))
 
 (defun haskell--bird-p ()
   (and (derived-mode-p 'literate-haskell-mode)
-       (eq (char-after (line-beginning-position)) ?>)))
+       (eq (char-after (line-beginning-position)) ?>)
+       (equal (haskell--line-syntax) (string-to-syntax " "))))
 
 (defun haskell--code-start ()
   "Return the first code position on this line, or nil in prose."
   (save-excursion
     (beginning-of-line)
     (unless (and (derived-mode-p 'literate-haskell-mode)
-                 (not (haskell--bird-p))
                  (if (eolp) (not (haskell--in-code-block-p)) (haskell--prose-p)))
       (when (haskell--bird-p) (forward-char))
       (skip-chars-forward " \t")
@@ -158,7 +162,8 @@ Continue Bird tracks and indent a split expression by one layout step."
      ((or (not start) (<= (prefix-numeric-value arg) 0))
       (haskell-plain-newline arg))
      ;; Insert before the indentation while it still belongs to this line.
-     ((and (<= (point) start) (< start (line-end-position)))
+     ((or (and (bolp) (haskell--bird-p))
+          (and (<= (point) start) (< start (line-end-position))))
       (goto-char bol)
       (haskell-plain-newline arg)
       (forward-char (- start bol)))
@@ -198,18 +203,20 @@ Continue Bird tracks and indent a split expression by one layout step."
       (default-indent-new-line nil t)
     (haskell-newline-and-indent)))
 
+(defun haskell--bird-prefix (start)
+  "Return the continuation prefix for a Bird comment starting at START."
+  (save-excursion
+    (beginning-of-line)
+    (cond ((looking-at ">[ \t]*--+[ \t]*") (match-string-no-properties 0))
+          ((and start (eq (char-after start) ?-)) "> -- ")
+          (t "> "))))
+
 (defun haskell--literate-break (&optional soft)
   "Keep Bird prefixes when continuing comments or auto-filling with SOFT breaks."
   (cond
    ((haskell--bird-p)
-    (let* ((start (nth 8 (syntax-ppss)))
-           (adaptive-fill-mode nil)
-           (fill-prefix (save-excursion
-                          (beginning-of-line)
-                          (cond ((looking-at ">[ \t]*--+[ \t]*")
-                                 (match-string-no-properties 0))
-                                ((and start (eq (char-after start) ?-)) "> -- ")
-                                (t "> ")))))
+    (let ((adaptive-fill-mode nil)
+          (fill-prefix (haskell--bird-prefix (nth 8 (syntax-ppss)))))
       (comment-indent-new-line soft)))
    ((haskell--prose-p)
     (let ((comment-start nil)) (default-indent-new-line soft)))
@@ -218,9 +225,12 @@ Continue Bird tracks and indent a split expression by one layout step."
 (defun haskell--fill-paragraph (justify)
   "Fill prose or a comment at point without reflowing surrounding code."
   (if (and (derived-mode-p 'literate-haskell-mode) (haskell--prose-p))
-      (let ((paragraph-start (concat paragraph-start "\\|" haskell--code-marker))
-            (paragraph-separate (concat paragraph-separate "\\|" haskell--code-marker)))
-        (fill-paragraph justify))
+      (let* ((boundary (concat "\\|^>\\|" haskell--code-marker))
+             (paragraph-start (concat paragraph-start boundary))
+             (paragraph-separate (concat paragraph-separate boundary)))
+        ;; Filling a separator would advance into the following code.
+        (unless (save-excursion (beginning-of-line) (looking-at paragraph-separate))
+          (fill-paragraph justify)))
     (comment-normalize-vars)
     (let* ((state (syntax-ppss))
            (start (or (and (nth 4 state) (nth 8 state))
@@ -237,7 +247,11 @@ Continue Bird tracks and indent a split expression by one layout step."
                                         (forward-comment 1)
                                         (point)))
               (fill-paragraph justify)))
-        (fill-comment-paragraph justify))))
+        (when start
+          (let ((fill-prefix (if (haskell--bird-p)
+                                 (haskell--bird-prefix start)
+                               fill-prefix)))
+            (fill-comment-paragraph justify))))))
   t)
 
 (defun haskell--code-ranges (beg end)
