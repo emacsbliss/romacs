@@ -156,7 +156,7 @@ for nil and for a name Romacs Icons lacks."
     (search "nf-md-magnify" "⌕" "/" romacs-icons-blue) (filter "nf-md-filter_outline" "∇" "F" romacs-icons-blue) (region "nf-md-selection" "▭" "=" romacs-icons-dim)
     (keyboard "nf-md-keyboard_outline" "⌨" "K" romacs-icons-dim) (clock "nf-md-clock_outline" "◷" "T")
     (missing "nf-md-cancel" "⊘" "!") (vc-edited "nf-dev-git_compare" "±" "*")
-    (vc-conflict "nf-oct-alert" "⚠" "!") (worktree "nf-oct-file_directory_fill" "▣" "W" romacs-icons-cyan) (vc-untracked "nf-md-file_plus_outline" "+" "+")
+    (vc-conflict "nf-oct-alert" "⚠" "!") (worktree "nf-md-folder_multiple_outline" "▣" "W" romacs-icons-cyan) (vc-untracked "nf-md-file_plus_outline" "+" "+")
     (vc-agent "nf-oct-sparkle_fill" "✦" "A")
     (vc-modified "nf-oct-dot_fill" "●" "*") (vc-ahead "nf-oct-arrow_up" "+" "+")
     (vc-behind "nf-oct-arrow_down" "-" "-")

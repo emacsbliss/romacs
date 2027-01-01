@@ -501,7 +501,7 @@ its name stood for another act."
                      (ibuffer-filter-by-mode . filter) (eshell-kill-process . stop) (message-kill-buffer . delete) (diff-kill-ring-save . copy)
                      (tab-bar-close-tab . close) (kmacro-start-macro . record) (org-edit-src-abort . close) (org-return . newline)
                      (Info-scroll-down . previous) (Info-scroll-up . next) (documents-scroll-down-page . next)
-                     (ibuffer-do-save . save) (ibuffer-do-revert . danger) (ibuffer-do-kill-lines . hide) (ibuffer-do-kill-on-deletion-marks . delete)
+                     (ibuffer-do-save . save) (ibuffer-do-revert . delete) (ibuffer-do-kill-lines . hide) (ibuffer-do-kill-on-deletion-marks . delete)
                      (ibuffer-do-delete . delete) (bookmark-bmenu-execute-deletions . delete) (orgtbl-tab . table)
                      (f90-comment-region . comment) (lua-kill-process . stop) (pascal-mode . file) (auto-fill-mode . toggle))))))
 
@@ -519,6 +519,7 @@ row or edits text that undo brings back has no bin; what loses work has."
   (dolist (command '(delete-file vc-ops-worktree-remove vc-review-remove-worktree vc-status-worktrees-remove
                      desktop-remove vc-status-discard vc-ops-stash-drop org-attach-delete-all bookmark-delete
                      kill-all-abbrevs message-kill-buffer package-delete archive-expunge tar-expunge
+                     vc-revert vc-restore vc-revert-or-delete-revision
                      ;; Of a draft nothing else keeps, and of a database saved at once.
                      gnosis-image-delete-target gnosis-image-delete-region gnosis-model-author-remove
                      image-dired-delete-tag image-dired-do-flagged-delete))
