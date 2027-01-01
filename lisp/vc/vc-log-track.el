@@ -10,7 +10,7 @@
 (require 'romacs-icons-roles)
 
 (defface vc-log-graph-commit '((t :inherit bold))
-  "A commit's mark in a log's graph.")
+  "A commit's ASCII mark.  Geometric nodes have a fixed stroke.")
 
 (defface vc-log-graph-lane-1 '((t :inherit romacs-icons-cyan)) "First log lane.")
 (defface vc-log-graph-lane-2 '((t :inherit romacs-icons-magenta)) "Second log lane.")
@@ -28,6 +28,12 @@
    romacs-icons-yellow romacs-icons-blue romacs-icons-orange])
 
 (defvar vc-log-track--bright vc-log-track--palette)
+
+(defconst vc-log-track--strikes
+  (mapcar (lambda (face)
+            (cons face (make-face (intern (format "vc-log-cross-%s" face)))))
+          (append vc-log-graph--lanes vc-log-track--palette nil))
+  "One horizontal ink per lane face, shared by all crossings across theme changes.")
 
 (defun vc-log-track--order (tones)
   "Indices into TONES, skipping neighbours that look alike, including at the wrap."
@@ -55,7 +61,9 @@
            (order (vc-log-track--order tones)))
       (setq vc-log-track--bright (cl-map 'vector (lambda (i) (aref vc-log-track--palette i)) order))
       (dotimes (i (length order))
-        (set-face-foreground (aref vc-log-graph--lanes i) (aref tones (aref order i)))))))
+        (set-face-foreground (aref vc-log-graph--lanes i) (aref tones (aref order i))))
+      (pcase-dolist (`(,lane . ,edge) vc-log-track--strikes)
+        (set-face-attribute edge nil :strike-through (face-foreground lane nil t))))))
 
 (add-hook 'enable-theme-functions #'vc-log-track--colours)
 (add-hook 'disable-theme-functions #'vc-log-track--colours)
@@ -109,21 +117,32 @@
              (t " "))))
    (substring-no-properties text) t t))
 
-(defun vc-log-track--ink (mask i node columns lane first)
-  "Keep each vertical in its own hue, including bridges along the lit path."
-  (let* ((slot (if columns (nth i columns) i))
-         (horizontal (= mask 12))
-         (commit (/= 0 (logand mask 48)))
-         (owner (if (or horizontal commit) node slot)))
-    (cond
-     ((= mask 64) 'vc-log-graph-hint)
-     ((and lane slot
-           (if horizontal
-               (and first (<= (min lane first) slot (max lane first)))
-             (or (eq slot lane) (eq slot first))))
-      (aref vc-log-track--bright (% owner (length vc-log-track--bright))))
-     (commit (list (vc-log-graph--lane owner) 'vc-log-graph-commit))
-     (t (vc-log-graph--lane owner)))))
+(defun vc-log-track--connector (cells i slots node right lane first)
+  "Follow one horizontal run from I out to its parent's lane in CELLS.
+RIGHT says the node is on the left.  SLOTS maps back to original lanes."
+  (let ((step (if right 1 -1)))
+    (while (memq (aref cells i) '(12 140))
+      (setq i (+ i step)))
+    ;; A gap has no visible destination.  Keep the node's colour up to it.
+    (let ((target (if slots (aref slots i) i)))
+      (if (and lane first target (<= (min lane first) target (max lane first)))
+          (aref vc-log-track--bright (% target (length vc-log-track--bright)))
+        (vc-log-graph--lane (or target node))))))
+
+(defun vc-log-track--ink (mask slot node lane first edge)
+  "Keep each vertical in its own hue.  A bridge carries EDGE independently."
+  (cond
+   ((= mask 64) 'vc-log-graph-hint)
+   ((or (= mask 12) (and edge romacs-icons-ascii)) edge)
+   (t
+    (let* ((commit (/= 0 (logand mask 48)))
+           (owner (if commit node slot))
+           (face (if (and lane (or (eq owner lane) (eq owner first)))
+                     (aref vc-log-track--bright (% owner (length vc-log-track--bright)))
+                   (vc-log-graph--lane owner))))
+      (cond (edge (list face (alist-get edge vc-log-track--strikes)))
+            ((and commit romacs-icons-ascii (not (eq owner lane))) (list face 'vc-log-graph-commit))
+            (t face))))))
 
 (defun vc-log-graph--graph (graph width &optional columns lane first)
   "Draw GRAPH in WIDTH columns.  COLUMNS projects lanes for one window."
@@ -131,14 +150,19 @@
          (slots (or columns (and (> (length graph) width) (number-sequence 0 (- width 2)))))
          (cells (if slots (vc-log-lanes-project graph slots) graph))
          (gap (/= 0 (logand 64 (aref graph node))))
-         (end (length cells)) pieces)
+         (end (length cells)) right edge pieces)
     ;; A new row can require overflow where all slots used to fit.
     (when (> end width)
       (setq slots (butlast slots) cells (vc-log-lanes-project graph slots) end (length cells)))
+    (when slots (setq slots (vconcat slots [nil])))
     (dotimes (i end)
       (let ((mask (aref cells i)))
+        (unless (zerop (logand mask 48)) (setq right t))
+        (setq edge (and (memq mask '(12 140))
+                        (or edge (vc-log-track--connector cells i slots node right lane first))))
         (push (propertize (vc-log-graph--glyph mask) 'face
-                          (vc-log-track--ink mask i node slots lane first)) pieces)))
+                          (vc-log-track--ink mask (if slots (aref slots i) i) node lane first edge))
+              pieces)))
     (when (and gap (< end width))
       (push (propertize (vc-log-track--gap) 'face 'vc-log-graph-hint) pieces)
       (cl-incf end))
@@ -192,7 +216,7 @@
              (while (< i (length text))
                (let ((face (get-text-property i 'face text))
                      (end (next-single-property-change i 'face text (length text))))
-                 (when (seq-contains-p vc-log-track--bright face)
+                 (unless (equal face (get-text-property (+ at i) 'face))
                    (vc-log-track--strip entry (+ at i) (+ at end) 'face face))
                  (setq i end))))
          (vc-log-track--strip entry at (+ at (length text)) 'display text))))))
