@@ -427,6 +427,37 @@ mod listing_tests {
         ["getpwuid", "getgrgid"].map(|api| calls.iter().filter(|t| t.api == api).map(|t| t.calls).sum())
     }
 
+    /// Exercise both cache outcomes even on a host with no account for the build user.
+    #[test]
+    fn cached_names_are_private_to_each_row_and_absences_stay_numeric() -> std::io::Result<()> {
+        use std::os::unix::fs::MetadataExt;
+        let dir = tempfile::tempdir()?;
+        let metadata = dir.path().metadata()?;
+        let (uid, gid) = (metadata.uid(), metadata.gid());
+        let mut vm = vm();
+        let mut cx = super::Leaf::new(&mut vm);
+        let mut row = |names: &mut super::ListingNames| {
+            let mut entry = super::Attributes::read(dir.path()).expect("fixture directory");
+            entry.resolve(Some(names), || Err("unexpected NSS lookup")).expect("cached IDs");
+            let attrs = super::attribute_list(&mut cx, Some(entry), None).ok().expect("attributes");
+            let fields = cx.list_elements(attrs).ok().expect("attribute list");
+            [fields[2], fields[3]]
+        };
+        let mut names = super::ListingNames::default();
+        names.users.insert(uid, None);
+        names.groups.insert(gid, None);
+        assert_eq!(row(&mut names), [uid, gid].map(super::Value::expect_fixnum));
+        names.users.insert(uid, Some("alice".into()));
+        names.groups.insert(gid, Some("staff".into()));
+        let first = row(&mut names);
+        let second = row(&mut names);
+        for (i, expected) in ["alice", "staff"].into_iter().enumerate() {
+            assert!(cx.fill_string(first[i], u32::from(b'x')).is_ok());
+            assert_eq!(cx.string_text(second[i]).ok().as_deref(), Some(expected));
+        }
+        Ok(())
+    }
+
     #[test]
     fn directory_names_are_looked_up_once_per_listing_and_copied_per_row() -> std::io::Result<()> {
         let tmp = tempfile::tempdir()?;
@@ -440,22 +471,28 @@ mod listing_tests {
         assert_eq!(nss_calls(&mut vm, plain), [0, 0]);
         assert_eq!(nss_calls(&mut vm, numeric), [0, 0]);
         assert_eq!(text(&mut vm, "(list (length rows) (equal files (mapcar 'car rows)))"), "(3 t)");
+        // A single account can need several NSS calls as its buffer grows.
+        let baseline = nss_calls(&mut vm, r#"(file-attributes (concat dir "/a") 'string)"#);
+        assert!(baseline.into_iter().all(|calls| calls >= 1));
         for _ in 0..2 {
             // Reading a link can advance its atime. The listing stats it before readlink.
             use std::os::unix::fs::MetadataExt;
             let link = std::fs::symlink_metadata(path.join("link"))?;
             let atime = super::super::time_value::nanos(link.atime(), link.atime_nsec());
             text(&mut vm, &format!("(setq current-time-list nil link-atime '({atime} . 1000000000))"));
-            assert_eq!(nss_calls(&mut vm, named), [1, 1]);
+            assert_eq!(nss_calls(&mut vm, named), baseline);
             assert_eq!(text(&mut vm, r#"(let ((expected (mapcar (lambda (f) (cons f (file-attributes f 'string)))
                                                        (directory-files dir t "^[^.]"))))
                 (setcar (nthcdr 5 (assoc (concat dir "/link") expected)) link-atime)
                 (or (equal rows expected)
                     (mapcar (lambda (r) (list (cdr r) (cdr (assoc (car r) expected)))) rows)))"#), "t");
-            assert_eq!(text(&mut vm, "(let* ((a (nth 3 (car rows))) (b (nth 3 (car (cdr rows))))
-                                            (original (copy-sequence b)))
-                                        (aset a 0 (if (= (aref a 0) 88) 89 88))
-                                        (list (equal a b) (equal b original)))"), "(nil t)");
+            assert_eq!(text(&mut vm, "(mapcar (lambda (i)
+                (let ((a (nth i (car rows))) (b (nth i (car (cdr rows)))))
+                  (if (and (stringp a) (> (length a) 0))
+                      (let ((original (copy-sequence b)))
+                        (aset a 0 (if (= (aref a 0) 88) 89 88))
+                        (and (not (equal a b)) (equal b original)))
+                    (equal a b)))) '(3 4))"), "(t t)");
         }
         Ok(())
     }
