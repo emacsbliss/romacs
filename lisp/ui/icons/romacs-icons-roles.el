@@ -235,7 +235,7 @@ for nil and for a name Romacs Icons lacks."
     (cut "nf-md-content_cut" nil nil romacs-icons-yellow) (paste "nf-md-content_paste" nil nil romacs-icons-yellow)
     (undo "nf-md-undo" "↶" "<" romacs-icons-yellow) (redo "nf-md-redo" "↷" ">" romacs-icons-yellow)
     (refresh "nf-md-refresh" "↻" nil romacs-icons-dim) (close "nf-md-close" "×" nil romacs-icons-dim)
-    (delete "nf-md-trash_can_outline" "×" "-" romacs-icons-red) (danger "nf-md-alert_octagon_outline" "⚠" "!" romacs-icons-red)
+    (delete "nf-md-trash_can_outline" "×" "-" romacs-menu-danger) (danger "nf-md-alert_octagon_outline" "⚠" "!" romacs-menu-danger)
     (erase "nf-md-eraser" nil nil romacs-icons-yellow) (move "nf-md-arrow_all" "↔" nil romacs-icons-yellow)
     (back "nf-oct-arrow_left" "←" nil romacs-icons-cyan) (forward "nf-oct-arrow_right" "→" nil romacs-icons-cyan)
     (first "nf-oct-move_to_top" nil nil romacs-icons-cyan)

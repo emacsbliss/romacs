@@ -49,6 +49,12 @@ Only the foreground moves."
     (or (gethash key romacs-color--memo)
         (romacs-color--remember key (romacs-color--floor-on fg backgrounds minimum)))))
 
+(defun romacs-color-floor-vivid (fg backgrounds)
+  "FG as text on BACKGROUNDS that still shows its hue: at 4.5:1, or where
+that leaves it nearly white or black, at 4:1, else 3.5:1."
+  (let ((inks (mapcar (lambda (least) (romacs-color-floor-on fg backgrounds least)) '(4.5 4.0 3.5))))
+    (or (seq-find (lambda (ink) (>= (nth 1 (romacs-color--lch ink)) 0.06)) inks) (car inks))))
+
 (defun romacs-color-floor (fg bg minimum)
   "FG floored at the contrast MINIMUM on BG (`romacs-color-floor-on')."
   (romacs-color-floor-on fg (list bg) minimum))

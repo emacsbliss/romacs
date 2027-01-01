@@ -12,6 +12,10 @@
 (require 'ert)
 (require 'cl-lib)
 (require 'romacs-ui)
+(require 'romacs-chrome)
+(require 'romacs-icons)
+(require 'vc-status)
+(require 'vc-review-view)
 
 (defun romacs-ui-tests--display (string &optional pos)
   "The `display' property of STRING at POS (default 0)."
@@ -554,6 +558,48 @@ takes the glass instead, and follows `hl-line' once that has its own colour."
                               "-Q" "--batch" "--eval" (prin1-to-string form))
                 (buffer-string))))
     (should (equal out "(nil t \"#b4eeb4\")"))))
+
+;;;; Danger and additions, in every shipped theme
+
+(defun romacs-ui-tests--each-shipped-theme (check)
+  "Enable each shipped colour theme in turn and call CHECK with its name,
+then the stock one again."
+  (let ((before custom-enabled-themes))
+    (unwind-protect
+        (dolist (file (directory-files (expand-file-name "themes" data-directory) nil "-theme\\.el\\'"))
+          (let ((theme (intern (string-remove-suffix "-theme.el" file))))
+            ;; `system' has no palette until one is written for it.
+            (unless (eq theme 'system) (load-theme theme t t))
+            (when (eq (plist-get (get theme 'theme-properties) :kind) 'color-scheme)
+              (mapc #'disable-theme custom-enabled-themes)
+              (enable-theme theme)
+              (romacs-ui-faces-refresh)
+              (ert-info ((symbol-name theme)) (funcall check theme)))))
+      (mapc #'disable-theme custom-enabled-themes)
+      (mapc #'enable-theme (or (reverse before) '(default)))
+      (romacs-ui-faces-refresh))))
+
+(ert-deftest romacs-ui-danger-is-one-red-and-additions-one-green-in-every-theme ()
+  "Some themes' `error' washes out on a selected row, and the `success' of
+many is grey or blue: what destroys is red all the same, its icon as its
+label, and what is added is the green of a clean tree."
+  (let ((ink (lambda (face) (romacs-color-hex (face-foreground face nil t)))) (seen 0))
+    (romacs-ui-tests--each-shipped-theme
+     (lambda (theme)
+       (setq seen (1+ seen))
+       (let ((least (if (memq theme '(ephemeral fairy-floss nova zenburn)) 3.5 4.5))
+             (danger (funcall ink 'romacs-menu-danger)) (clean (funcall ink 'vc-status-clean)))
+         ;; A hue one sees, not a pink near white; the few themes of pale
+         ;; rows give some contrast for it.
+         (should (romacs-ui-faces--in-band-p (or (romacs-ui-faces--hue danger 0.06) 180) '(340 . 45)))
+         (dolist (ground '(default romacs-layer-glass romacs-complete-current))
+           (should (>= (+ 0.01 (romacs-color-contrast danger (romacs-color-hex (face-background ground nil t)))) least)))
+         (dolist (role '(delete danger))
+           (should (equal (funcall ink (nth 4 (romacs-icons--role role))) danger)))
+         (should (romacs-ui-faces--in-band-p (or (romacs-ui-faces--hue clean) 0) '(115 . 175)))
+         (dolist (face '(vc-change-added vc-status-ahead vc-review-ahead))
+           (should (equal (funcall ink face) clean))))))
+    (should (> seen 80))))
 
 (provide 'romacs-ui-tests)
 ;;; romacs-ui-tests.el ends here

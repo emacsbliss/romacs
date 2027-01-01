@@ -28,10 +28,10 @@
   "The glyph diffstat bars are drawn with."
   :type 'string :group 'vc-change)
 
-(defface vc-change-added '((t :inherit success :weight normal))
+(defface vc-change-added '((t :inherit romacs-ui-success :weight normal))
   "Added: a status glyph, a count, a bar's part." :group 'vc-change)
 
-(defface vc-change-removed '((t :inherit error :weight normal))
+(defface vc-change-removed '((t :inherit romacs-ui-error :weight normal))
   "Removed: a status glyph, a count, a bar's part." :group 'vc-change)
 
 (defface vc-change-modified '((t :inherit warning :weight normal))
