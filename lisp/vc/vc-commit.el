@@ -190,8 +190,17 @@ NOW is the listing time.  HIGHLIGHT marks matching message text."
 
 (add-hook 'romacs-icons-refresh-hook #'vc-commit--refresh-icons)
 
+(defun vc-commit--resume (window)
+  "Resume an interrupted restore when WINDOW shows the inspector again."
+  (when (and (window-live-p window) (eq (window-buffer window) (current-buffer)))
+    (remove-hook 'window-buffer-change-functions #'vc-commit--resume t)
+    (romacs-desktop-view-refill)))
+
 (defun vc-commit--stop ()
   "Discard an outstanding read without changing the displayed commit."
+  ;; The quit hook runs while the window still shows this buffer.
+  (when (and vc-commit--reading (romacs-desktop-view-recipe))
+    (add-hook 'window-buffer-change-functions #'vc-commit--resume nil t))
   (vc-request-drop 'vc-commit--reading)
   (setq vc-commit--pending nil))
 
@@ -337,10 +346,6 @@ in the caller's window.  LOG supplies parent links.  Return the buffer."
     (with-current-buffer buffer
       (unless (derived-mode-p 'vc-commit-mode)
         (vc-commit-mode))
-      ;; The live log's choice supersedes a saved selection, even unseen.
-      (when (romacs-desktop-view-recipe)
-        (romacs-desktop-view-claim)
-        (romacs-desktop-view-settle))
       (setq default-directory root vc-commit--root root vc-commit--backend backend)
       (cond
        ((and vc-commit--info (equal vc-commit--id id))
@@ -348,6 +353,10 @@ in the caller's window.  LOG supplies parent links.  Return the buffer."
         (unless (and (eq log vc-commit--log) (equal vc-commit--highlight highlight))
           (vc-commit--present id highlight log vc-commit--info nil)))
        ((not (and vc-commit--reading (equal vc-commit--pending (list id highlight log))))
+        ;; A new choice supersedes the recipe, a repeated request does not.
+        (when (romacs-desktop-view-recipe)
+          (romacs-desktop-view-claim)
+          (romacs-desktop-view-settle))
         (vc-commit--read id highlight log))))
     (if select
         (pop-to-buffer buffer)

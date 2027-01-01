@@ -521,6 +521,72 @@ restored, unseen."
         (should (string-search "one" (with-current-buffer pane (buffer-string))))
         (should (eq (window-buffer window) pane))))))
 
+(defun vc-desktop-tests--follow ()
+  "Let the Log follow point with room for an automatic pane."
+  (let ((width (frame-width)) (height (frame-height)))
+    (unwind-protect
+        (progn
+          (delete-other-windows)
+          (set-frame-size nil 137 37)
+          (should (vc-log-graph--preview-room))
+          (vc-log-graph--follow-update (current-buffer) vc-log-graph--feed))
+      (set-frame-size nil width height))))
+
+(ert-deftest vc-desktop-log-closes-only-its-own-restored-pane ()
+  (dolist (manual '(nil t))
+    (vc-desktop-tests--with-repo
+      (let ((log (vc-log-graph-show root nil)) pane)
+        (set-buffer log)
+        (vc-log-graph-tests--settle log)
+        (if manual (vc-log-graph-describe)
+          (vc-desktop-tests--follow))
+        (setq pane (window-buffer (vc-log-graph--inspector-window)))
+        (should (vc-desktop-tests--commit pane))
+        (setq log (vc-desktop-tests--restart log)
+              pane (vc-desktop-tests--restart pane))
+        (delete-other-windows)
+        (with-selected-window (split-window-below) (vc-desktop-tests--show pane))
+        (vc-desktop-tests--show log)
+        (vc-log-graph-tests--settle log)
+        (should (get-buffer-window pane))
+        (kill-buffer log)
+        (should (eq (and (get-buffer-window pane) t) manual))))))
+
+(ert-deftest vc-desktop-log-keeps-a-closed-pane-closed ()
+  (vc-desktop-tests--with-repo
+    (let ((log (vc-log-graph-show root nil)))
+      (set-buffer log)
+      (vc-log-graph-tests--settle log)
+      (vc-log-graph-describe)
+      (should (vc-log-graph--inspector-window))
+      (vc-log-graph-describe)
+      (should-not (vc-log-graph--inspector-window))
+      (setq log (vc-desktop-tests--restart log))
+      (vc-desktop-tests--show log)
+      (vc-log-graph-tests--settle log)
+      (vc-desktop-tests--follow)
+      (should-not (vc-log-graph--inspector-window)))))
+
+(ert-deftest vc-desktop-commit-quit-during-restore-reads-on-next-display ()
+  (vc-desktop-tests--with-repo
+    (let* ((id (string-trim (vc-status-tests--git root "rev-parse" "HEAD")))
+           (pane (save-window-excursion (vc-commit-show root 'Git id))))
+      (should (equal id (vc-desktop-tests--commit pane)))
+      (setq pane (vc-desktop-tests--restart pane))
+      (cl-letf (((symbol-function 'vc-git-commit-info) (lambda (&rest _) #'ignore)))
+        (vc-desktop-tests--show pane)
+        (should vc-commit--reading)
+        ;; Following the same selection must not discard the pending recipe.
+        (should (eq pane (vc-commit-show root 'Git id)))
+        (quit-window)
+        (should-not (get-buffer-window pane))
+        (vc-desktop-tests--starting 0 (romacs--run-window-change-functions))
+        (should-not (buffer-local-value 'vc-commit--reading pane)))
+      (vc-desktop-tests--reading 1 'commit-info
+        (vc-desktop-tests--show pane)
+        (should (equal id (vc-desktop-tests--commit pane))))
+      (should-not (romacs-desktop-view-recipe)))))
+
 (ert-deftest vc-desktop-commit-opened-before-first-display-reads-only-the-new-selection ()
   (vc-desktop-tests--with-repo
     (let* ((id (string-trim (vc-status-tests--git root "rev-parse" "HEAD")))
